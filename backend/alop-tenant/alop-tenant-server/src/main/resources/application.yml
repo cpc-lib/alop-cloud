@@ -3,6 +3,9 @@ spring:
     name: alop-tenant
 server:
   port: 48100
+  ssl:
+    client-auth: need
+    bundle: ${ALOP_TENANT_SERVER_SSL_BUNDLE:tenant-server}
 alop:
   security:
     iam:
