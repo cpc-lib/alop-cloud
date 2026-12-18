@@ -87,3 +87,14 @@ PRODUCTION                NOT READY
 - [x] 可重复真实 mTLS 握手验证（`GatewayIamMtlsHandshakeTest` 使用临时 JDK `keytool` CA/server/`CN=alop-gateway` 客户端证书对抗 `needClientAuth=true`，验证合法客户端成功与无客户端证书 fail-closed 503，仓库无证书残留）
 - [x] 真实 MySQL 8.4 + RS256 RSA 签名 JWT 集成验证（`IntegrationIamMembershipIT` 4/4，Docker 集成套件总计 36/36 PASS，容器零残留）
 - [ ] TASK-001 其余范围（登录/刷新/JWKS 签发轮换、单端口多内部端点按路径 X.509 主体隔离、可观测性指标追踪、`SPEC-GAP-TASK-001-002` 最终关闭）、`TASK-002` 租户生命周期联动与整体 V7.0 生产就绪尚未完成
+
+## TASK-002: Tenant Lifecycle (Optimistic CAS) & Gateway Live Admission (2026-12-18)
+
+详细实现证据见 [TASK-002-TENANT-LIFECYCLE-ADMISSION.md](../development/implementation/TASK-002-TENANT-LIFECYCLE-ADMISSION.md)。
+
+- [x] 生命周期事件与内部准入合约冻结（`DOMAIN-SPEC.md` §9 对齐无 `SELECT FOR UPDATE` 乐观锁、`iam/V3__platform_tenant_lifecycle_permissions.sql` 新增 `platform:tenant:suspend`、`tenant-internal.yaml` `POST /internal/tenant/v1/admission/verify`、`error-codes.yaml` / `API-CATALOG.yaml` / `TRACEABILITY-MATRIX.csv` `TENANT-LIFECYCLE-ADMISSION-001` 及 4 份生命周期 Outbox JSON Schema 与事件矩阵，保持冻结 V1 DDL、`iam.yaml`、`tenant.yaml`、`permissions.yaml` 零变更）
+- [x] `alop-tenant-server` 零 `SELECT ... FOR UPDATE` 两阶段乐观锁生命周期编排与冻结 V1 REST 端点（`/api/platform/v1/tenants/{tenantId}/{suspend,resume,terminate}`、`WHERE id = ? AND status = ? AND version = ?` 原子 CAS + 同事务 Outbox、`FailClosedTenantTerminationReadinessChecker` 默认拒绝、原始输入控制字符/Unicode 空白校验与 `Error` 安全回滚）
+- [x] `alop-tenant-server` 内部 mTLS 实时准入端点（`POST /internal/tenant/v1/admission/verify`，无锁点查 `tenant.status`，`ACTIVE` 放行、非 `ACTIVE` 返回 `403 TENANT_DISABLED`、缺失返回 `404 TENANT_NOT_FOUND`、故障 fail-closed `503 TENANT_UNAVAILABLE`，强制 `server.ssl.client-auth: need`）
+- [x] `alop-gateway` 并行 mTLS 租户状态准入与真实 mTLS 握手验证（`Mono.zip` 并行核验 IAM Membership 与 Tenant `ACTIVE` 状态、确定性 IAM 优先防探测顺序、精确 `bypass-paths`、零 `Authorization` 透传、500ms 超时与 128 有界并发及 `doOnTerminate`+`doFinally` 原子释放、`GatewayTenantMtlsHandshakeTest` 临时 `keytool` 正/反双向 TLS 验证，仓库零证书残留）
+- [x] 真实 MySQL 8.4 + RS256 RSA 签名 JWT 集成验证（`IntegrationTenantLifecycleAndAdmissionIT` 5/5，含 `CyclicBarrier(2)` 确定性 `OPTIMISTIC_LOCK_CONFLICT` 并发竞态、真实 MySQL Outbox 失败原子回滚、租户 A/B 隔离与 `iam/V3` 迁移，Docker 集成套件总计 41/41 PASS，容器零残留）
+- [ ] TASK-002 其余范围（套餐/配额/特性/配置/路由/品牌/支持会话管理 API、到期自动过期调度、跨服务注销就绪检查适配器、`finalizeTermination` 触发入口、单端口 `:48100` 按路径 X.509 主体隔离）及后续路线（B: IAM 登录/签发/JWKS、C: 租户 RBAC/组织/数据权限、D: 资产域与整体 V7.0 生产就绪）尚未完成
