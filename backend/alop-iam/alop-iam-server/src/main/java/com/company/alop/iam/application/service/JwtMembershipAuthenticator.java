@@ -26,9 +26,17 @@ public final class JwtMembershipAuthenticator {
     private final String expectedIssuer;
     private final String expectedAudience;
     private final Clock clock;
+    private final AuthSessionStore sessionStore;
+    private final boolean requireSessionJti;
 
     public JwtMembershipAuthenticator(JwtDecoder jwtDecoder, MembershipAuthority authority,
             String expectedIssuer, String expectedAudience, Clock clock) {
+        this(jwtDecoder, authority, expectedIssuer, expectedAudience, clock, null, false);
+    }
+
+    public JwtMembershipAuthenticator(JwtDecoder jwtDecoder, MembershipAuthority authority,
+            String expectedIssuer, String expectedAudience, Clock clock,
+            AuthSessionStore sessionStore, boolean requireSessionJti) {
         this.jwtDecoder = Objects.requireNonNull(jwtDecoder, "jwtDecoder");
         this.authority = Objects.requireNonNull(authority, "authority");
         if (expectedIssuer == null || expectedIssuer.isBlank()) {
@@ -40,6 +48,8 @@ public final class JwtMembershipAuthenticator {
         this.expectedIssuer = expectedIssuer;
         this.expectedAudience = expectedAudience;
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.sessionStore = sessionStore;
+        this.requireSessionJti = requireSessionJti;
     }
 
     public TenantContext authenticate(String accessToken, long selectedTenantId) throws SQLException {
@@ -92,6 +102,19 @@ public final class JwtMembershipAuthenticator {
 
         if (tokenTenantId != selectedTenantId) {
             throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+        }
+        if (sessionStore != null) {
+            Object rawJti = claims.get("jti");
+            if (rawJti instanceof String jti && !jti.isBlank()) {
+                AuthSession session = sessionStore.find(jti).orElseThrow(JwtMembershipAuthenticator::invalidContext);
+                if (session.userId() != userId || session.tenantId() != selectedTenantId
+                        || session.membershipId() != membershipId
+                        || (session.expiresAt() != null && !session.expiresAt().isAfter(now))) {
+                    throw invalidContext();
+                }
+            } else if (requireSessionJti) {
+                throw invalidContext();
+            }
         }
         TenantContext verified = authority.verify(userId, selectedTenantId, membershipId);
         if (verified == null || verified.userId() != userId

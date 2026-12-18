@@ -1,0 +1,326 @@
+package com.company.alop.iam.application.service;
+
+import com.company.alop.framework.common.error.BusinessException;
+import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.tenant.api.dto.TenantDirectoryItem;
+import java.net.URL;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
+
+/**
+ * Application service for frozen V1 IAM auth endpoints (/login, /logout, /me).
+ */
+public class AuthService {
+
+  private static final String REQUIRED_ALG = "RS256";
+  private static final String DUMMY_BCRYPT_HASH =
+      "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi6e8x0i5wS5h3n1f1M6b6u5f5f5f5u";
+
+  private final AuthRepository authRepository;
+  private final TenantDirectoryClient tenantDirectoryClient;
+  private final JwtTokenIssuer tokenIssuer;
+  private final JwtDecoder jwtDecoder;
+  private final AuthSessionStore sessionStore;
+  private final PasswordEncoder passwordEncoder;
+  private final String expectedIssuer;
+  private final String expectedAudience;
+  private final Duration accessTokenTtl;
+  private final Clock clock;
+
+  public AuthService(
+      AuthRepository authRepository,
+      TenantDirectoryClient tenantDirectoryClient,
+      JwtTokenIssuer tokenIssuer,
+      JwtDecoder jwtDecoder,
+      AuthSessionStore sessionStore,
+      String expectedIssuer,
+      String expectedAudience,
+      Duration accessTokenTtl,
+      Clock clock) {
+    this(authRepository, tenantDirectoryClient, tokenIssuer, jwtDecoder, sessionStore,
+        new BCryptPasswordEncoder(), expectedIssuer, expectedAudience, accessTokenTtl, clock);
+  }
+
+  public AuthService(
+      AuthRepository authRepository,
+      TenantDirectoryClient tenantDirectoryClient,
+      JwtTokenIssuer tokenIssuer,
+      JwtDecoder jwtDecoder,
+      AuthSessionStore sessionStore,
+      PasswordEncoder passwordEncoder,
+      String expectedIssuer,
+      String expectedAudience,
+      Duration accessTokenTtl,
+      Clock clock) {
+    this.authRepository = Objects.requireNonNull(authRepository, "authRepository must not be null");
+    this.tenantDirectoryClient = Objects.requireNonNull(tenantDirectoryClient, "tenantDirectoryClient must not be null");
+    this.tokenIssuer = Objects.requireNonNull(tokenIssuer, "tokenIssuer must not be null");
+    this.jwtDecoder = Objects.requireNonNull(jwtDecoder, "jwtDecoder must not be null");
+    this.sessionStore = Objects.requireNonNull(sessionStore, "sessionStore must not be null");
+    this.passwordEncoder = Objects.requireNonNull(passwordEncoder, "passwordEncoder must not be null");
+    this.expectedIssuer = Objects.requireNonNull(expectedIssuer, "expectedIssuer must not be null");
+    this.expectedAudience = Objects.requireNonNull(expectedAudience, "expectedAudience must not be null");
+    this.accessTokenTtl = Objects.requireNonNull(accessTokenTtl, "accessTokenTtl must not be null");
+    this.clock = Objects.requireNonNull(clock, "clock must not be null");
+  }
+
+  public record RoleView(long roleId, String roleCode, String roleName, String status) {
+  }
+
+  public record MembershipView(
+      long tenantId,
+      String tenantCode,
+      String tenantName,
+      String status,
+      List<RoleView> roles,
+      boolean isDefault
+  ) {
+  }
+
+  public record LoginResult(
+      String token,
+      String tokenType,
+      long expiresIn,
+      String refreshToken,
+      List<MembershipView> memberships
+  ) {
+  }
+
+  public record CurrentUserResult(
+      long userId,
+      String username,
+      String displayName,
+      String email,
+      String phone,
+      String avatarUrl,
+      List<String> permissions,
+      List<MembershipView> memberships
+  ) {
+  }
+
+  public LoginResult login(String account, String password, String requestedTenantCode) throws SQLException {
+    if (account == null || account.isBlank() || account.length() > 128
+        || password == null || password.isEmpty() || password.length() > 256) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    Optional<AuthRepository.UserRecord> userOpt = authRepository.findUserByUsername(account.trim());
+    if (userOpt.isEmpty()) {
+      passwordEncoder.matches(password, DUMMY_BCRYPT_HASH);
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    AuthRepository.UserRecord user = userOpt.get();
+    boolean validPassword = user.passwordHash() != null
+        && user.passwordHash().startsWith("$2")
+        && passwordEncoder.matches(password, user.passwordHash());
+    if (!validPassword || !"ACTIVE".equals(user.status())) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+
+    List<AuthRepository.MembershipRecord> memberships = authRepository.findActiveMembershipsByUserId(user.userId());
+    if (memberships.isEmpty()) {
+      throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+    }
+    List<Long> tenantIds = memberships.stream().map(AuthRepository.MembershipRecord::tenantId).distinct().toList();
+    Map<Long, TenantDirectoryItem> directory = tenantDirectoryClient.batchQuery(tenantIds);
+
+    AuthRepository.MembershipRecord selected = selectMembership(memberships, directory, requestedTenantCode);
+    List<MembershipView> views = buildMembershipViews(memberships, directory, selected.tenantId());
+
+    String sessionId = UUID.randomUUID().toString();
+    JwtTokenIssuer.IssuedToken issued = tokenIssuer.issue(
+        user.userId(), selected.tenantId(), selected.membershipId(), sessionId, accessTokenTtl);
+    sessionStore.save(
+        new AuthSession(sessionId, user.userId(), selected.tenantId(), selected.membershipId(),
+            issued.issuedAt(), issued.expiresAt()),
+        accessTokenTtl);
+
+    return new LoginResult(issued.token(), "Bearer", issued.expiresInSeconds(), null, views);
+  }
+
+  public void logout(String accessToken) {
+    ParsedToken parsed = decodeAndValidateToken(accessToken);
+    sessionStore.revoke(parsed.jti());
+  }
+
+  public CurrentUserResult currentUser(String accessToken) throws SQLException {
+    ParsedToken parsed = decodeAndValidateToken(accessToken);
+    Instant now = clock.instant();
+    AuthSession session = sessionStore.find(parsed.jti())
+        .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED));
+    if (session.userId() != parsed.userId()
+        || session.tenantId() != parsed.tenantId()
+        || session.membershipId() != parsed.membershipId()
+        || (session.expiresAt() != null && !session.expiresAt().isAfter(now))) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+
+    AuthRepository.UserRecord user = authRepository.findUserById(parsed.userId())
+        .filter(u -> "ACTIVE".equals(u.status()))
+        .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
+
+    List<AuthRepository.MembershipRecord> memberships = authRepository.findActiveMembershipsByUserId(user.userId());
+    AuthRepository.MembershipRecord activeMembership = memberships.stream()
+        .filter(m -> m.membershipId() == parsed.membershipId() && m.tenantId() == parsed.tenantId())
+        .findFirst()
+        .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
+
+    List<Long> tenantIds = memberships.stream().map(AuthRepository.MembershipRecord::tenantId).distinct().toList();
+    Map<Long, TenantDirectoryItem> directory = tenantDirectoryClient.batchQuery(tenantIds);
+    List<MembershipView> views = buildMembershipViews(memberships, directory, activeMembership.tenantId());
+    List<String> permissions = authRepository.findEffectivePermissions(
+        activeMembership.tenantId(), activeMembership.membershipId());
+
+    String displayName = (activeMembership.displayName() != null && !activeMembership.displayName().isBlank())
+        ? activeMembership.displayName()
+        : user.username();
+    return new CurrentUserResult(
+        user.userId(), user.username(), displayName, null, null, null, permissions, views);
+  }
+
+  private AuthRepository.MembershipRecord selectMembership(
+      List<AuthRepository.MembershipRecord> memberships,
+      Map<Long, TenantDirectoryItem> directory,
+      String requestedTenantCode) {
+    if (requestedTenantCode != null && !requestedTenantCode.isBlank()) {
+      String code = requestedTenantCode.trim();
+      for (AuthRepository.MembershipRecord m : memberships) {
+        TenantDirectoryItem item = directory.get(m.tenantId());
+        if (item != null && code.equals(item.tenantCode()) && "ACTIVE".equals(item.status())) {
+          return m;
+        }
+      }
+      throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+    }
+    for (AuthRepository.MembershipRecord m : memberships) {
+      TenantDirectoryItem item = directory.get(m.tenantId());
+      if (item != null && "ACTIVE".equals(item.status())) {
+        return m;
+      }
+    }
+    throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+  }
+
+  private List<MembershipView> buildMembershipViews(
+      List<AuthRepository.MembershipRecord> memberships,
+      Map<Long, TenantDirectoryItem> directory,
+      long activeTenantId) throws SQLException {
+    List<MembershipView> views = new ArrayList<>(memberships.size());
+    for (AuthRepository.MembershipRecord m : memberships) {
+      TenantDirectoryItem item = directory.get(m.tenantId());
+      if (item == null) {
+        continue;
+      }
+      List<RoleView> roles = authRepository.findActiveRolesByMembership(m.tenantId(), m.membershipId())
+          .stream()
+          .map(r -> new RoleView(r.roleId(), r.roleCode(), r.roleName(), r.status()))
+          .toList();
+      views.add(new MembershipView(
+          m.tenantId(),
+          item.tenantCode(),
+          item.tenantName(),
+          normalizeMembershipStatus(item.status()),
+          roles,
+          m.tenantId() == activeTenantId
+      ));
+    }
+    if (views.isEmpty()) {
+      throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+    }
+    return List.copyOf(views);
+  }
+
+  private static String normalizeMembershipStatus(String tenantStatus) {
+    if ("ACTIVE".equals(tenantStatus)) {
+      return "ACTIVE";
+    }
+    if ("SUSPENDED".equals(tenantStatus)) {
+      return "SUSPENDED";
+    }
+    return "DISABLED";
+  }
+
+  private record ParsedToken(long userId, long tenantId, long membershipId, String jti) {
+  }
+
+  private ParsedToken decodeAndValidateToken(String accessToken) {
+    if (accessToken == null || accessToken.isBlank()) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    Jwt jwt;
+    try {
+      jwt = jwtDecoder.decode(accessToken);
+    } catch (JwtException ex) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    if (jwt == null || !REQUIRED_ALG.equals(jwt.getHeaders().get("alg"))) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    Map<String, Object> claims = jwt.getClaims();
+    if (claims == null) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    Object rawIssuer = claims.get("iss");
+    if (!(rawIssuer instanceof String || rawIssuer instanceof URL)
+        || !expectedIssuer.equals(rawIssuer.toString())) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    if (!hasExpectedAudience(claims.get("aud"), expectedAudience)) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    Instant now = clock.instant();
+    Instant exp = jwt.getExpiresAt();
+    if (exp == null || !exp.isAfter(now)) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    Object rawJti = claims.get("jti");
+    if (!(rawJti instanceof String jti) || jti.isBlank()) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    long userId = parsePositiveId(claims.get("sub"));
+    long tenantId = parsePositiveId(claims.get("tenantId"));
+    long membershipId = parsePositiveId(claims.get("membershipId"));
+    return new ParsedToken(userId, tenantId, membershipId, jti);
+  }
+
+  private static boolean hasExpectedAudience(Object rawAud, String expectedAudience) {
+    if (rawAud instanceof String single) {
+      return expectedAudience.equals(single);
+    }
+    if (rawAud instanceof Collection<?> list) {
+      for (Object item : list) {
+        if (item instanceof String text && expectedAudience.equals(text)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static long parsePositiveId(Object raw) {
+    if (raw instanceof Long n && n > 0) {
+      return n;
+    }
+    if (raw instanceof Integer n && n > 0) {
+      return n.longValue();
+    }
+    if (raw instanceof String s && s.matches("[1-9][0-9]*")) {
+      return Long.parseLong(s);
+    }
+    throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+  }
+}
