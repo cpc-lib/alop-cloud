@@ -1,0 +1,66 @@
+import React, { useState } from 'react';
+import { logout, type LoginResponse, type MembershipView } from './api/auth';
+import { getAuthToken, setSession } from './api/client';
+import { AgreementConsole } from './features/agreement/AgreementConsole';
+import { AssetDashboard } from './features/asset/AssetDashboard';
+import { LoginPage } from './features/iam/LoginPage';
+
+export const App: React.FC = () => {
+  const [token, setToken] = useState<string | null>(getAuthToken());
+  const [memberships, setMemberships] = useState<MembershipView[]>([]);
+  const [activeTenantId, setActiveTenantId] = useState<number | null>(null);
+  const [tab, setTab] = useState<'asset' | 'agreement'>('asset');
+
+  const handleLoginSuccess = (res: LoginResponse) => {
+    setToken(res.token);
+    setMemberships(res.memberships);
+    const active = res.memberships.find((m) => m.isDefault) ?? res.memberships[0];
+    if (active) {
+      setActiveTenantId(active.tenantId);
+      setSession(res.token, active.tenantId);
+    }
+  };
+
+  const handleSwitchTenant = (tenantId: number) => {
+    setActiveTenantId(tenantId);
+    if (token) setSession(token, tenantId);
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    setToken(null);
+    setMemberships([]);
+    setActiveTenantId(null);
+  };
+
+  if (!token) {
+    return <LoginPage onSuccess={handleLoginSuccess} />;
+  }
+
+  return (
+    <div style={{ fontFamily: 'system-ui, sans-serif' }}>
+      <header style={{ display: 'flex', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid #e5e7eb' }}>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+          <strong>ALOP Cloud V7.0</strong>
+          <button onClick={() => setTab('asset')}>Assets</button>
+          <button onClick={() => setTab('agreement')}>Reservations & Agreements</button>
+        </div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {memberships.length > 0 && (
+            <select value={activeTenantId ?? ''} onChange={(e) => handleSwitchTenant(Number(e.target.value))}>
+              {memberships.map((m) => (
+                <option key={m.tenantId} value={m.tenantId}>
+                  {m.tenantName} ({m.tenantCode})
+                </option>
+              ))}
+            </select>
+          )}
+          <button onClick={handleLogout}>Logout</button>
+        </div>
+      </header>
+      <main>{tab === 'asset' ? <AssetDashboard /> : <AgreementConsole />}</main>
+    </div>
+  );
+};
+
+export default App;
