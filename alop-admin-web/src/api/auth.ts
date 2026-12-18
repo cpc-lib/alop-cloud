@@ -40,6 +40,15 @@ export async function fetchCurrentUser(): Promise<CurrentUserView> {
   return apiRequest<CurrentUserView>('/api/admin/v1/auth/me', { method: 'GET' });
 }
 
+export async function switchTenant(tenantId: number): Promise<LoginResponse> {
+  const data = await apiRequest<LoginResponse>('/api/admin/v1/auth/switch-tenant', {
+    method: 'POST',
+    body: JSON.stringify({ tenantId }),
+  });
+  setSession(data.token, tenantId);
+  return data;
+}
+
 export async function logout(): Promise<void> {
   try {
     await apiRequest<void>('/api/admin/v1/auth/logout', { method: 'POST' });

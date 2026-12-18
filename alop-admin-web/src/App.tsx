@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { logout, type LoginResponse, type MembershipView } from '@/api/auth';
+import { fetchCurrentUser, logout, switchTenant, type LoginResponse, type MembershipView } from '@/api/auth';
 import { getAuthToken, getSelectedTenantId, setSession } from '@/api/client';
 import { AgreementConsole } from '@/features/agreement/AgreementConsole';
 import { AssetDashboard } from '@/features/asset/AssetDashboard';
@@ -12,9 +12,19 @@ import { PermissionProvider } from '@/permissions/PermissionProvider';
 
 export const App: React.FC = () => {
   const [token, setToken] = useState<string | null>(getAuthToken());
-  const [memberships, setMemberships] = useState<MembershipView[]>([]);
+  const [memberships, setMemberships] = useState<MembershipView[]>(() => {
+    const saved = getAuthToken();
+    return saved ? [] : [];
+  });
   const [activeTenantId, setActiveTenantId] = useState<number | null>(getSelectedTenantId());
   const [tab, setTab] = useState<'asset' | 'agreement' | 'finance' | 'org' | 'rbac' | 'ops'>('asset');
+
+  React.useEffect(() => {
+    if (!token || memberships.length > 0) return;
+    fetchCurrentUser()
+      .then((u) => setMemberships(u.memberships ?? []))
+      .catch(() => {});
+  }, [token, memberships.length]);
 
   const handleLoginSuccess = (res: LoginResponse) => {
     setToken(res.token);
@@ -26,9 +36,11 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSwitchTenant = (tenantId: number) => {
+  const handleSwitchTenant = async (tenantId: number) => {
+    const res = await switchTenant(tenantId);
+    setToken(res.token);
+    setMemberships(res.memberships);
     setActiveTenantId(tenantId);
-    if (token) setSession(token, tenantId);
   };
 
   const handleLogout = async () => {

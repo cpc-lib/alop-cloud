@@ -143,6 +143,50 @@ public class AuthService {
     Map<Long, TenantDirectoryItem> directory = tenantDirectoryClient.batchQuery(tenantIds);
 
     AuthRepository.MembershipRecord selected = selectMembership(memberships, directory, requestedTenantCode);
+    return issueSessionForMembership(user, selected, memberships, directory);
+  }
+
+  public LoginResult switchTenant(String accessToken, long targetTenantId) throws SQLException {
+    if (targetTenantId <= 0) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    ParsedToken parsed = decodeAndValidateToken(accessToken);
+    Instant now = clock.instant();
+    AuthSession currentSession = sessionStore.find(parsed.jti())
+        .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED));
+    if (currentSession.userId() != parsed.userId()
+        || currentSession.tenantId() != parsed.tenantId()
+        || currentSession.membershipId() != parsed.membershipId()
+        || (currentSession.expiresAt() != null && !currentSession.expiresAt().isAfter(now))) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+
+    AuthRepository.UserRecord user = authRepository.findUserById(parsed.userId())
+        .filter(u -> "ACTIVE".equals(u.status()))
+        .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
+    List<AuthRepository.MembershipRecord> memberships = authRepository.findActiveMembershipsByUserId(user.userId());
+    AuthRepository.MembershipRecord target = memberships.stream()
+        .filter(m -> m.tenantId() == targetTenantId)
+        .findFirst()
+        .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
+
+    List<Long> tenantIds = memberships.stream().map(AuthRepository.MembershipRecord::tenantId).distinct().toList();
+    Map<Long, TenantDirectoryItem> directory = tenantDirectoryClient.batchQuery(tenantIds);
+    TenantDirectoryItem targetDir = directory.get(targetTenantId);
+    if (targetDir == null || !"ACTIVE".equals(targetDir.status())) {
+      throw new BusinessException(CommonErrors.TENANT_DISABLED);
+    }
+
+    LoginResult result = issueSessionForMembership(user, target, memberships, directory);
+    sessionStore.revoke(currentSession.sessionId());
+    return result;
+  }
+
+  private LoginResult issueSessionForMembership(
+      AuthRepository.UserRecord user,
+      AuthRepository.MembershipRecord selected,
+      List<AuthRepository.MembershipRecord> memberships,
+      Map<Long, TenantDirectoryItem> directory) throws SQLException {
     List<MembershipView> views = buildMembershipViews(memberships, directory, selected.tenantId());
     List<String> permissions = authRepository.findEffectivePermissions(selected.tenantId(), selected.membershipId());
     boolean isTenantAdmin = views.stream()

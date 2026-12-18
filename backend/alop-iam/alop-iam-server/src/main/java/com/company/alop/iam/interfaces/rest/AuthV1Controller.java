@@ -38,6 +38,9 @@ public class AuthV1Controller {
   public record LoginRequest(String account, String password, String captchaToken, String tenantCode) {
   }
 
+  public record SwitchTenantRequest(long tenantId) {
+  }
+
   @PostMapping("/login")
   public ResponseEntity<Map<String, Object>> login(
       @RequestBody(required = false) LoginRequest request,
@@ -74,6 +77,29 @@ public class AuthV1Controller {
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (RuntimeException ex) {
+      return error(HttpStatus.SERVICE_UNAVAILABLE, "IAM_UNAVAILABLE", "IAM dependency unavailable", tid);
+    }
+  }
+
+  @PostMapping("/switch-tenant")
+  public ResponseEntity<Map<String, Object>> switchTenant(
+      @RequestHeader HttpHeaders headers,
+      @RequestBody(required = false) SwitchTenantRequest request,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    String token = extractSingleBearerToken(headers);
+    if (token == null) {
+      return error(HttpStatus.UNAUTHORIZED, CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "Unauthorized", tid);
+    }
+    if (request == null || request.tenantId() <= 0) {
+      return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "tenantId must be positive", tid);
+    }
+    try {
+      AuthService.LoginResult result = authService.switchTenant(token, request.tenantId());
+      return ResponseEntity.ok(envelope("0", "success", tid, result));
+    } catch (BusinessException ex) {
+      return mapBusinessException(ex, tid);
+    } catch (SQLException | RuntimeException ex) {
       return error(HttpStatus.SERVICE_UNAVAILABLE, "IAM_UNAVAILABLE", "IAM dependency unavailable", tid);
     }
   }

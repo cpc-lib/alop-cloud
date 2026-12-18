@@ -55,10 +55,15 @@ class AuthServiceTest {
       st.execute("CREATE TABLE iam_signing_key (kid VARCHAR(64) PRIMARY KEY, algorithm VARCHAR(16) NOT NULL, public_key_pem TEXT NOT NULL, private_key_ciphertext TEXT NOT NULL, status VARCHAR(16) NOT NULL, created_at TIMESTAMP NOT NULL, activated_at TIMESTAMP NULL, retired_at TIMESTAMP NULL, version INT NOT NULL DEFAULT 0)");
       st.execute("INSERT INTO platform_user VALUES (1001, 'alice', '" + hash + "', 'ACTIVE')");
       st.execute("INSERT INTO tenant_user_membership VALUES (5001, 2001, 1001, 'Alice Ops', 'ACTIVE')");
+      st.execute("INSERT INTO tenant_user_membership VALUES (5002, 2002, 1001, 'Alice Beta', 'ACTIVE')");
       st.execute("INSERT INTO role VALUES (3001, 2001, 'TENANT_ADMIN', 'Tenant Admin', 'ACTIVE')");
+      st.execute("INSERT INTO role VALUES (3002, 2002, 'VIEWER', 'Viewer', 'ACTIVE')");
       st.execute("INSERT INTO permission VALUES (4001, 'iam:user:read', 'Read Users', 'iam')");
+      st.execute("INSERT INTO permission VALUES (4002, 'asset:view', 'View Assets', 'asset')");
       st.execute("INSERT INTO role_permission VALUES (3001, 4001)");
+      st.execute("INSERT INTO role_permission VALUES (3002, 4002)");
       st.execute("INSERT INTO user_role VALUES (2001, 5001, 3001)");
+      st.execute("INSERT INTO user_role VALUES (2002, 5002, 3002)");
     }
 
     byte[] masterKey = new byte[32];
@@ -81,7 +86,8 @@ class AuthServiceTest {
       @Override public void revoke(String id) { sessions.remove(id); }
     };
     TenantDirectoryClient dirClient = ids -> Map.of(
-        2001L, new TenantDirectoryItem(2001L, "acme", "Acme Corp", "ACTIVE"));
+        2001L, new TenantDirectoryItem(2001L, "acme", "Acme Corp", "ACTIVE"),
+        2002L, new TenantDirectoryItem(2002L, "beta", "Beta Corp", "ACTIVE"));
 
     AuthService service = new AuthService(
         new JdbcAuthRepository(ds),
@@ -132,12 +138,29 @@ class AuthServiceTest {
     assertEquals("alice", meJson.path("data").path("username").asText());
     assertEquals("iam:user:read", meJson.path("data").path("permissions").get(0).asText());
 
-    // 4. /auth/logout -> 200, then /auth/me immediately 401
+    // 4. /auth/switch-tenant -> issues tenant 2002 token, revokes old token, swaps permissions
+    MvcResult switchRes = mvc.perform(post("/api/admin/v1/auth/switch-tenant")
+            .contentType(MediaType.APPLICATION_JSON)
+            .header("Authorization", "Bearer " + token)
+            .content("{\"tenantId\":2002}"))
+        .andExpect(status().isOk())
+        .andReturn();
+    String switchedToken = mapper.readTree(switchRes.getResponse().getContentAsString()).path("data").path("token").asText();
+    // Old token immediately revoked
+    mvc.perform(get("/api/admin/v1/auth/me").header("Authorization", "Bearer " + token))
+        .andExpect(status().isUnauthorized());
+    // New token returns Beta permissions
+    MvcResult switchedMe = mvc.perform(get("/api/admin/v1/auth/me").header("Authorization", "Bearer " + switchedToken))
+        .andExpect(status().isOk())
+        .andReturn();
+    assertEquals("asset:view", mapper.readTree(switchedMe.getResponse().getContentAsString()).path("data").path("permissions").get(0).asText());
+
+    // 5. /auth/logout -> 200, then /auth/me immediately 401
     mvc.perform(post("/api/admin/v1/auth/logout")
-            .header("Authorization", "Bearer " + token))
+            .header("Authorization", "Bearer " + switchedToken))
         .andExpect(status().isOk());
     mvc.perform(get("/api/admin/v1/auth/me")
-            .header("Authorization", "Bearer " + token))
+            .header("Authorization", "Bearer " + switchedToken))
         .andExpect(status().isUnauthorized());
   }
 }

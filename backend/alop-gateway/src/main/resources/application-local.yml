@@ -96,3 +96,7 @@ spring:
           uri: http://alop-integration:48120
           predicates:
             - Path=/api/admin/v1/integration/**
+        - id: alop-infra
+          uri: http://alop-infra:48103
+          predicates:
+            - Path=/api/admin/v1/infra/**

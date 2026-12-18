@@ -88,6 +88,10 @@ spring:
           uri: lb://alop-integration
           predicates:
             - Path=/api/admin/v1/integration/**
+        - id: alop-infra
+          uri: lb://alop-infra
+          predicates:
+            - Path=/api/admin/v1/infra/**
 server:
   port: 48080
 alop:

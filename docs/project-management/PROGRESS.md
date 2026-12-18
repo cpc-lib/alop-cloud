@@ -22,34 +22,21 @@
 - [x] Milestones / Release Plan
 - [x] Docker base skeleton
 
-## Not Yet Implemented
+## Not Yet Implemented (Remaining Spec Gaps)
 
-- [ ] Tenant / IAM production code
-- [ ] Asset / Reservation business logic
-- [ ] CRM
-- [ ] Agreement / Workflow
-- [ ] Billing / Utility / Tax
-- [ ] Payment / Refund
-- [ ] Finance / Deposit / Reconciliation
-- [ ] Invoice
-- [ ] AP / Owner Settlement
-- [ ] Operations / Notification / Search
-- [ ] React production pages
-- [ ] UniApp production pages
-- [ ] Full Outbox / Inbox / Saga
-- [ ] Production observability
-- [ ] Sharding / performance / security hardening
-- [ ] Production Release
+- [ ] `spec/alop-v7.0/04-openapi/*.yaml` 全量 156 契约端点剩余对齐（详见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)：当前精确匹配 40/156、另有 50 个扩展/简化路径控制器端点；C 端 `app-portal.yaml` 24 个端点、水电停车/退款/应付/票据扩展与 `notification.yaml` 其余端点待逐域补齐）
+- [ ] UniApp (`alop-miniapp`) 面向 C 端门户 `app-portal.yaml` 生产联调
+- [ ] 生产级全链路可观测性告警与分库分表/全量多服务容器编排上线发布（未声明整体生产就绪）
 
 ## Current Truth
 
 ```text
 SPEC                     READY
-ARCHITECTURE              READY
-PROJECT SKELETON          READY
-BUSINESS IMPLEMENTATION   IN PROGRESS (TASK-004 Tenant v2 Provisioning Saga verified; other domains not started)
-FRONTEND IMPLEMENTATION   SKELETON ONLY
-PRODUCTION                NOT READY
+ARCHITECTURE             READY
+PROJECT SKELETON         READY (21/21 servers + Gateway implemented; 0 placeholder servers remaining)
+BUSINESS IMPLEMENTATION  CORE DOMAINS IMPLEMENTED & TESTED (406 unit tests + 47 Docker IT + 8-container Chrome E2E PASS; 40/156 exact OpenAPI path parity)
+FRONTEND IMPLEMENTATION  ADMIN WEB MVP BUILT & E2E VERIFIED (all @/ aliases, RBAC button guards; UniApp aligned to Auth V1)
+PRODUCTION               NOT READY
 ```
 
 ## TASK-004: Tenant v2 Provisioning Saga (2026-12-17)
@@ -131,4 +118,9 @@ PRODUCTION                NOT READY
 - [x] `alop-billing-server` 计费账单核心（`BillingService`：可追溯 `bill_item.calculation_trace` 生成与无 `FOR UPDATE` 乐观锁出账 `DRAFT -> ISSUED`，单测 PASS）
 - [x] `alop-payment-server` 支付核心（`PaymentService`：幂等创建支付单、回调验签日志 `payment_callback_log`、幂等 `payment_transaction` 与乐观锁状态流转，单测 PASS）
 - [x] `alop-finance-server` 财务核销与总账核心（`FinanceAllocationService`：同事务强一致双乐观锁核销 `collection_record` + `receivable` + `payment_allocation` + 借贷平衡 `accounting_entry`/`accounting_line`，单测 PASS）
-- [ ] 后续业务域（Invoice、AP、OwnerSettlement、Tax、Notification、前后端联调页面与整体 V7.0 生产就绪）尚未完成
+- [x] Invoice、AP、OwnerSettlement、Tax、Notification、Operations、Search、File、Workflow、Integration、Infra 全部 21 个服务端核心领域、`@Configuration` 装配与 REST 控制器闭环
+- [x] 跨服务业务闭环 Saga（`BusinessClosureSagaIT` 5 阶段真实 MySQL + RabbitMQ）及千并发预约压测/回调/核销/开票配额 Docker IT（47/47 PASS）
+- [x] 下游统一鉴权/权限闭环：`alop-spring-boot-starter-security`（独立 RS256 JWT + 防伪头清洗）+ `alop-spring-boot-starter-datascope`（`@RequirePermission` + 5 模 `DataScopeSqlBuilder`）+ 前端 `PermissionGuard` 按钮级联动
+- [x] 全仓 100% 零 `SELECT ... FOR UPDATE` 悲观锁改造（含 `JdbcOutboxStore` 乐观租约抢占与早期 M0 基线清理）
+- [x] Docker Compose 8 容器本地联调栈（`MySQL + Redis + RabbitMQ + Tenant + IAM + Asset + Gateway + Nginx Web`）+ 无头 Chrome 真实点击登录/创建提交资产/切换租户权限显隐实测 PASS
+- [ ] 全量 OpenAPI 156 契约端点剩余 116 项逐域补齐（见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)）与整体 V7.0 生产发布就绪尚未完成

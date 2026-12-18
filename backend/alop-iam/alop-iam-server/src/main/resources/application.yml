@@ -21,6 +21,7 @@ alop:
         - /api/admin/v1/auth/login
         - /api/admin/v1/auth/logout
         - /api/admin/v1/auth/me
+        - /api/admin/v1/auth/switch-tenant
     auth:
       key-encryption-key: ${ALOP_IAM_KEY_ENCRYPTION_KEY:}
       access-token-ttl: ${ALOP_IAM_ACCESS_TOKEN_TTL:30m}

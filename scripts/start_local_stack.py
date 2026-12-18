@@ -134,10 +134,12 @@ USE alop_iam;
 
 INSERT IGNORE INTO platform_user (id, username, password_hash, status)
 VALUES (1001, 'alice', '{PASS_BCRYPT_DEMO}', 'ACTIVE');
-INSERT IGNORE INTO tenant_user_membership (id, tenant_id, user_id, display_name, status, version)
-VALUES (5001, 100, 1001, 'Alice Operations', 'ACTIVE', 0);
-INSERT IGNORE INTO role (id, tenant_id, role_code, role_name, status, risk_level)
-VALUES (3001, 100, 'TENANT_ADMIN', 'Tenant Administrator', 'ACTIVE', 1);
+INSERT IGNORE INTO tenant_user_membership (id, tenant_id, user_id, display_name, status, version) VALUES
+  (5001, 100, 1001, 'Alice Operations', 'ACTIVE', 0),
+  (5002, 101, 1001, 'Alice Viewer', 'ACTIVE', 0);
+INSERT IGNORE INTO role (id, tenant_id, role_code, role_name, status, risk_level) VALUES
+  (3001, 100, 'TENANT_ADMIN', 'Tenant Administrator', 'ACTIVE', 1),
+  (3002, 101, 'ASSET_VIEWER', 'Asset Viewer', 'ACTIVE', 1);
 INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code) VALUES
   (4001, 'asset:view', 'View Assets', 'asset'),
   (4002, 'asset:edit', 'Edit Assets', 'asset'),
@@ -152,9 +154,11 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4011, 'tenant:role:manage', 'Manage Tenant Roles', 'iam');
 INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4001), (3001, 4002), (3001, 4003), (3001, 4004), (3001, 4005),
-  (3001, 4006), (3001, 4007), (3001, 4008), (3001, 4009), (3001, 4010), (3001, 4011);
-INSERT IGNORE INTO user_role (tenant_id, membership_id, role_id)
-VALUES (100, 5001, 3001);
+  (3001, 4006), (3001, 4007), (3001, 4008), (3001, 4009), (3001, 4010), (3001, 4011),
+  (3002, 4001);
+INSERT IGNORE INTO user_role (tenant_id, membership_id, role_id) VALUES
+  (100, 5001, 3001),
+  (101, 5002, 3002);
 
 CREATE DATABASE IF NOT EXISTS alop_tenant CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE alop_tenant;
@@ -162,8 +166,9 @@ USE alop_tenant;
 
 INSERT IGNORE INTO tenant_package (id, package_code, package_name, status, capability_json)
 VALUES (1, 'ENTERPRISE', 'Enterprise Edition', 'ACTIVE', '{{"features":["asset_ledger","billing_core"]}}');
-INSERT IGNORE INTO tenant (id, tenant_create_request_id, tenant_code, tenant_name, tenant_type, status, package_id, version)
-VALUES (100, 'seed-req-100', 'acme', 'Acme Corp', 'ENTERPRISE', 'ACTIVE', 1, 0);
+INSERT IGNORE INTO tenant (id, tenant_create_request_id, tenant_code, tenant_name, tenant_type, status, package_id, version) VALUES
+  (100, 'seed-req-100', 'acme', 'Acme Corp', 'ENTERPRISE', 'ACTIVE', 1, 0),
+  (101, 'seed-req-101', 'beta', 'Beta Corp', 'ENTERPRISE', 'ACTIVE', 1, 0);
 
 CREATE DATABASE IF NOT EXISTS alop_asset CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE alop_asset;
@@ -251,6 +256,7 @@ def main() -> int:
     parser.add_argument("--prepare-only", action="store_true", help="Generate certs & init SQL without docker compose up")
     parser.add_argument("--skip-build", action="store_true", help="Skip Maven/Vite builds")
     parser.add_argument("--verify", action="store_true", help="Verify full HTTP login -> /me -> asset E2E after up")
+    parser.add_argument("--browser-e2e", action="store_true", help="Run real headless Chrome UI E2E against http://127.0.0.1:5173")
     parser.add_argument("--down", action="store_true", help="Tear down local compose stack and volumes")
     args = parser.parse_args()
 
@@ -267,8 +273,10 @@ def main() -> int:
         build_artifacts()
 
     run(["docker", "compose", "-p", PROJECT_NAME, "-f", str(COMPOSE_FILE), "up", "-d", "--force-recreate"])
-    if args.verify:
+    if args.verify or args.browser_e2e:
         wait_and_verify_e2e()
+    if args.browser_e2e:
+        run(["node", str(ROOT / "scripts" / "browser_e2e_cdp.mjs")])
     return 0
 
 
