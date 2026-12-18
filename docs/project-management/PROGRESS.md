@@ -109,3 +109,11 @@ PRODUCTION                NOT READY
 - [x] `alop-iam-server` Redis 实时会话与撤销（fail-closed `503`）、冻结 V1 `POST /api/admin/v1/auth/login`、`POST /api/admin/v1/auth/logout`、`GET /api/admin/v1/auth/me` 与 `JwtMembershipAuthenticator` 会话联动
 - [x] 真实 MySQL 8.4 + RabbitMQ 3.13 + Redis 7 Docker 集成验证（42/42 PASS，含登录、`/auth/me`、`/membership/verify`、登出即时撤销、密钥轮换/退役与 Redis 故障 fail-closed，容器零残留）
 - [ ] 后续路线（C: IAM 租户内 RBAC/Organization/ManagementTeam/DataScope/ResourceACL、D: P1 `alop-asset` 资产域、以及整体 V7.0 生产就绪）尚未完成
+
+## Workstream C: IAM Tenant RBAC & Organization / DataScope / ResourceACL (2026-12-18)
+
+详细实现证据见 [WORKSTREAM-C-RBAC-ORG-DATASCOPE.md](../development/implementation/WORKSTREAM-C-RBAC-ORG-DATASCOPE.md)。
+
+- [x] C1 `alop-iam-server` 租户内 RBAC（`JdbcTenantRbacRepository` + `TenantRbacService`：租户隔离用户/角色/权限树/成员管理、实时权限码校验、无 `FOR UPDATE` 乐观锁禁用，144/144 PASS）
+- [x] C2 `alop-organization-server` 组织树（`path`/`level_no` 物化路径）、管理团队与资源关联、`resource_acl`、`ownership_history` 及 `OrganizationDataScopeService` 行级数据权限评估引擎（`ALL`/`ORG_AND_SUB`/`ORG_ONLY`/`TEAM`/`SELF` + ACL）
+- [ ] 后续路线（D: P1 `alop-asset` 资产与资源层级及整体 V7.0 生产就绪）尚未完成
