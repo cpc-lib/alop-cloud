@@ -15,23 +15,31 @@ import com.company.alop.iam.infrastructure.integration.RedisAuthSessionStore;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcAuthRepository;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcIamSigningKeyRepository;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcTenantRbacRepository;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
+import javax.net.ssl.SSLParameters;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.ssl.SslBundle;
+import org.springframework.boot.ssl.SslBundles;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 
 /**
- * Spring Boot wiring for IAM DB-encrypted signing keys, Redis sessions, Auth V1, and Tenant RBAC.
+ * Spring Boot wiring for IAM DB-encrypted signing keys, Redis sessions, mTLS Tenant directory client,
+ * Auth V1, and Tenant RBAC.
  */
 @Configuration(proxyBeanMethods = false)
 public class IamAuthConfiguration {
+
+  private static final Duration MIN_TIMEOUT = Duration.ofMillis(1);
+  private static final Duration MAX_TIMEOUT = Duration.ofSeconds(5);
 
   @Bean
   AuthRepository authRepository(DataSource dataSource) {
@@ -77,12 +85,26 @@ public class IamAuthConfiguration {
   @ConditionalOnProperty(prefix = "alop.security.tenant", name = "base-url")
   TenantDirectoryClient tenantDirectoryClient(
       @Value("${alop.security.tenant.base-url}") String tenantBaseUrl,
-      @Value("${alop.security.tenant.directory-timeout:500ms}") Duration timeout) {
+      @Value("${alop.security.tenant.ssl-bundle:}") String sslBundleName,
+      @Value("${alop.security.tenant.directory-timeout:500ms}") Duration timeout,
+      SslBundles sslBundles) {
+    URI uri = validateHttpsBaseUrl(tenantBaseUrl);
+    if (sslBundleName == null || sslBundleName.isBlank()) {
+      throw new IllegalArgumentException("alop.security.tenant.ssl-bundle is required for mTLS");
+    }
+    if (timeout == null || timeout.compareTo(MIN_TIMEOUT) < 0 || timeout.compareTo(MAX_TIMEOUT) > 0) {
+      throw new IllegalArgumentException("alop.security.tenant.directory-timeout must be between 1ms and 5s");
+    }
+    SslBundle bundle = sslBundles.getBundle(sslBundleName.trim());
+    SSLParameters sslParams = new SSLParameters();
+    sslParams.setEndpointIdentificationAlgorithm("HTTPS");
     HttpClient client = HttpClient.newBuilder()
+        .sslContext(bundle.createSslContext())
+        .sslParameters(sslParams)
         .followRedirects(HttpClient.Redirect.NEVER)
         .connectTimeout(timeout)
         .build();
-    return new HttpTenantDirectoryClient(client, tenantBaseUrl, timeout);
+    return new HttpTenantDirectoryClient(client, uri.toString(), timeout);
   }
 
   @Bean
@@ -100,5 +122,22 @@ public class IamAuthConfiguration {
     return new AuthService(
         authRepository, tenantDirectoryClient, tokenIssuer, jwtDecoder, sessionStore,
         issuer, audience, accessTokenTtl, Clock.systemUTC());
+  }
+
+  static URI validateHttpsBaseUrl(String rawUrl) {
+    if (rawUrl == null || rawUrl.isBlank()) {
+      throw new IllegalArgumentException("alop.security.tenant.base-url must be an https URI");
+    }
+    URI uri = URI.create(rawUrl.trim());
+    if (!"https".equalsIgnoreCase(uri.getScheme())
+        || uri.getHost() == null || uri.getHost().isBlank()
+        || uri.getUserInfo() != null
+        || uri.getRawQuery() != null
+        || uri.getRawFragment() != null
+        || (uri.getRawPath() != null && !uri.getRawPath().isEmpty() && !"/".equals(uri.getRawPath()))) {
+      throw new IllegalArgumentException(
+          "alop.security.tenant.base-url must be an https root URI with host and no userInfo/query/fragment");
+    }
+    return uri;
   }
 }

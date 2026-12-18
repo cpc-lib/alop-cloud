@@ -95,11 +95,21 @@ class AuthServiceTest {
         Clock.systemUTC());
     MockMvc mvc = MockMvcBuilders.standaloneSetup(new AuthV1Controller(service)).build();
 
-    // 1. Wrong password -> 401
+    // 1. Wrong password & non-existent user -> 401; oversized input -> 400
     mvc.perform(post("/api/admin/v1/auth/login")
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"account\":\"alice\",\"password\":\"wrong\"}"))
         .andExpect(status().isUnauthorized());
+
+    mvc.perform(post("/api/admin/v1/auth/login")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"account\":\"ghost_user\",\"password\":\"Secret#2026\"}"))
+        .andExpect(status().isUnauthorized());
+
+    mvc.perform(post("/api/admin/v1/auth/login")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"account\":\"" + "a".repeat(129) + "\",\"password\":\"Secret#2026\"}"))
+        .andExpect(status().isBadRequest());
 
     // 2. Valid login -> 200 with RS256 token & memberships
     MvcResult loginRes = mvc.perform(post("/api/admin/v1/auth/login")

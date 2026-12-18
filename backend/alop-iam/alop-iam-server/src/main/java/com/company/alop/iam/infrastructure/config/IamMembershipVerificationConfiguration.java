@@ -1,10 +1,13 @@
 package com.company.alop.iam.infrastructure.config;
 
+import com.company.alop.iam.application.service.AuthSessionStore;
 import com.company.alop.iam.application.service.JwtMembershipAuthenticator;
 import com.company.alop.iam.application.service.MembershipVerificationService;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcMembershipAuthority;
 import java.time.Clock;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -22,14 +25,19 @@ public class IamMembershipVerificationConfiguration {
     JwtMembershipAuthenticator jwtMembershipAuthenticator(
             JwtDecoder jwtDecoder,
             JdbcMembershipAuthority authority,
-            IamJwtProperties properties) {
+            IamJwtProperties properties,
+            ObjectProvider<AuthSessionStore> sessionStoreProvider,
+            @Value("${alop.security.auth.require-session-jti:true}") boolean requireSessionJti) {
         properties.validate();
+        AuthSessionStore sessionStore = sessionStoreProvider.getIfAvailable();
         return new JwtMembershipAuthenticator(
                 jwtDecoder,
                 authority,
                 properties.getIssuer().trim(),
                 properties.getAudience().trim(),
-                Clock.systemUTC());
+                Clock.systemUTC(),
+                sessionStore,
+                sessionStore != null && requireSessionJti);
     }
 
     @Bean

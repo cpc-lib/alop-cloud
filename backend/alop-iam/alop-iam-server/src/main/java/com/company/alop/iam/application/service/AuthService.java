@@ -28,8 +28,6 @@ import org.springframework.security.oauth2.jwt.JwtException;
 public class AuthService {
 
   private static final String REQUIRED_ALG = "RS256";
-  private static final String DUMMY_BCRYPT_HASH =
-      "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi6e8x0i5wS5h3n1f1M6b6u5f5f5f5u";
 
   private final AuthRepository authRepository;
   private final TenantDirectoryClient tenantDirectoryClient;
@@ -37,6 +35,7 @@ public class AuthService {
   private final JwtDecoder jwtDecoder;
   private final AuthSessionStore sessionStore;
   private final PasswordEncoder passwordEncoder;
+  private final String dummyPasswordHash;
   private final String expectedIssuer;
   private final String expectedAudience;
   private final Duration accessTokenTtl;
@@ -73,9 +72,14 @@ public class AuthService {
     this.jwtDecoder = Objects.requireNonNull(jwtDecoder, "jwtDecoder must not be null");
     this.sessionStore = Objects.requireNonNull(sessionStore, "sessionStore must not be null");
     this.passwordEncoder = Objects.requireNonNull(passwordEncoder, "passwordEncoder must not be null");
+    this.dummyPasswordHash = this.passwordEncoder.encode("alop-dummy-timing-shield-" + UUID.randomUUID());
     this.expectedIssuer = Objects.requireNonNull(expectedIssuer, "expectedIssuer must not be null");
     this.expectedAudience = Objects.requireNonNull(expectedAudience, "expectedAudience must not be null");
     this.accessTokenTtl = Objects.requireNonNull(accessTokenTtl, "accessTokenTtl must not be null");
+    if (this.accessTokenTtl.compareTo(Duration.ofSeconds(60)) < 0
+        || this.accessTokenTtl.compareTo(Duration.ofHours(24)) > 0) {
+      throw new IllegalArgumentException("accessTokenTtl must be between 60s and 24h");
+    }
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
   }
 
@@ -120,7 +124,7 @@ public class AuthService {
     }
     Optional<AuthRepository.UserRecord> userOpt = authRepository.findUserByUsername(account.trim());
     if (userOpt.isEmpty()) {
-      passwordEncoder.matches(password, DUMMY_BCRYPT_HASH);
+      passwordEncoder.matches(password, dummyPasswordHash);
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
     AuthRepository.UserRecord user = userOpt.get();
@@ -283,9 +287,23 @@ public class AuthService {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
     Instant now = clock.instant();
-    Instant exp = jwt.getExpiresAt();
+    Instant exp = claims.containsKey("exp")
+        ? requiredInstant(claims.get("exp"))
+        : jwt.getExpiresAt();
     if (exp == null || !exp.isAfter(now)) {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    if (claims.containsKey("nbf")) {
+      Instant notBefore = requiredInstant(claims.get("nbf"));
+      if (notBefore.isAfter(now)) {
+        throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+      }
+    }
+    if (claims.containsKey("iat")) {
+      Instant issuedAt = requiredInstant(claims.get("iat"));
+      if (issuedAt.isAfter(now)) {
+        throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+      }
     }
     Object rawJti = claims.get("jti");
     if (!(rawJti instanceof String jti) || jti.isBlank()) {
@@ -295,6 +313,13 @@ public class AuthService {
     long tenantId = parsePositiveId(claims.get("tenantId"));
     long membershipId = parsePositiveId(claims.get("membershipId"));
     return new ParsedToken(userId, tenantId, membershipId, jti);
+  }
+
+  private static Instant requiredInstant(Object rawClaim) {
+    if (rawClaim instanceof Instant instant) {
+      return instant;
+    }
+    throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
   }
 
   private static boolean hasExpectedAudience(Object rawAud, String expectedAudience) {

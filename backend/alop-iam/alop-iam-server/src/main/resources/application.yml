@@ -12,6 +12,14 @@ alop:
       jwk-set-uri: ${ALOP_JWT_JWK_SET_URI}
       issuer: ${ALOP_JWT_ISSUER}
       audience: ${ALOP_JWT_AUDIENCE}
+    auth:
+      key-encryption-key: ${ALOP_IAM_KEY_ENCRYPTION_KEY:}
+      access-token-ttl: ${ALOP_IAM_ACCESS_TOKEN_TTL:30m}
+      require-session-jti: ${ALOP_IAM_REQUIRE_SESSION_JTI:true}
+    tenant:
+      base-url: ${ALOP_TENANT_BASE_URL:}
+      ssl-bundle: ${ALOP_TENANT_CLIENT_SSL_BUNDLE:}
+      directory-timeout: ${ALOP_TENANT_DIRECTORY_TIMEOUT:500ms}
   messaging:
     internal:
       service-name: alop-iam

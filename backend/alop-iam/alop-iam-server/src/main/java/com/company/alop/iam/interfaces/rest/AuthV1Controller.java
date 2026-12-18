@@ -44,8 +44,10 @@ public class AuthV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     if (request == null || request.account() == null || request.account().isBlank()
-        || request.password() == null || request.password().isEmpty()) {
-      return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "account and password are required", tid);
+        || request.account().length() > 128
+        || request.password() == null || request.password().isEmpty()
+        || request.password().length() > 256) {
+      return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "account and password are invalid", tid);
     }
     try {
       AuthService.LoginResult result = authService.login(request.account(), request.password(), request.tenantCode());
