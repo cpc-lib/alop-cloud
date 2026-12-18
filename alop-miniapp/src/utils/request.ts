@@ -4,12 +4,14 @@ import type { ApiResponse } from '@/types/api'
 
 export async function request<T>(options: UniApp.RequestOptions): Promise<T> {
   const token = getToken()
+  const tenantId = uni.getStorageSync('alop_tenant_id')
   const response = await uni.request({
     ...options,
     url: options.url.startsWith('http') ? options.url : `${API_BASE_URL}${options.url}`,
     header: {
       ...options.header,
-      ...(token ? { Authorization: `Bearer ${token}` } : {})
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(tenantId ? { 'X-Tenant-Id': String(tenantId) } : {})
     }
   })
 
@@ -18,7 +20,7 @@ export async function request<T>(options: UniApp.RequestOptions): Promise<T> {
     clearSessionAndLogin()
     throw new Error('登录已失效')
   }
-  if (response.statusCode < 200 || response.statusCode >= 300 || body.code !== 0) {
+  if (response.statusCode < 200 || response.statusCode >= 300 || String(body?.code) !== '0') {
     throw new Error(body?.message || '请求失败')
   }
   return body.data
