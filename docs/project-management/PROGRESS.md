@@ -123,4 +123,8 @@ PRODUCTION                NOT READY
 详细实现证据见 [WORKSTREAM-D-ASSET-HIERARCHY.md](../development/implementation/WORKSTREAM-D-ASSET-HIERARCHY.md)。
 
 - [x] `alop-asset-server` 资产 → 空间 → 资源单元层级（`JdbcAssetRepository` + `AssetHierarchyService`，零 `FOR UPDATE` 乐观锁 `DRAFT -> ACTIVE` 提交、整层/分间 `resource_conflict_group` 冲突组扩展、`renovation_order` 时间重叠可用性拦截与严格租户隔离，单测 PASS）
-- [ ] 后续业务域（`alop-asset` 其余子域：估值/商品/上架/维保/工单，以及 Reservation、CRM、Agreement、Billing、Payment、Finance、Invoice、AP、OwnerSettlement、前后端生产页面与整体 V7.0 生产就绪）尚未完成
+- [x] 公开 V1 REST 控制器补齐（`TenantRbacV1Controller`、`OrganizationV1Controller`、`AssetV1Controller`）
+- [x] `alop-reservation-server` 预约防重核心（`ReservationService`：零 `FOR UPDATE`，通过 `resource_schedule_guard` 规范排序乐观 CAS + `resource_occupancy` 时间重叠校验，支持冲突组互斥与取消释放重订，单测 PASS）
+- [x] `alop-crm-server` 客户域核心（`CrmCustomerService`：线索/客户创建、无 `FOR UPDATE` 乐观锁客户归属转移与 `customer_ownership_history` 审计，单测 PASS）
+- [x] `alop-agreement-server` 合同生命周期核心（`AgreementLifecycleService`：无 `FOR UPDATE` 乐观锁 `DRAFT -> SUBMITTED -> SIGNED -> TERMINATING -> CLOSED` 及幂等 `agreement_sign_process`，单测 PASS）
+- [ ] 后续业务域（Billing、Payment、Finance、Invoice、AP、OwnerSettlement、前后端生产页面与整体 V7.0 生产就绪）尚未完成
