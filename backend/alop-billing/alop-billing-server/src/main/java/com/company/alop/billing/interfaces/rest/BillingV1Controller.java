@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
@@ -47,6 +48,15 @@ public class BillingV1Controller {
     return execute(traceId, () -> service.createDraftBill(
         actor.tenantId(), req.billNo(), req.agreementId(), req.customerId(),
         req.periodStart(), req.periodEnd(), req.dueDate(), req.items()));
+  }
+
+  @GetMapping("/{billId}")
+  public ResponseEntity<Map<String, Object>> getBill(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable long billId,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.findBill(actor.tenantId(), billId)
+        .orElseThrow(() -> new BusinessException(com.company.alop.framework.common.error.CommonErrors.TENANT_ACCESS_DENIED)));
   }
 
   @PostMapping("/{billId}/issue")

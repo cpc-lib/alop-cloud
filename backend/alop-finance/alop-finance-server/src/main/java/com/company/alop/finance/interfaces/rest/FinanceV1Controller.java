@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -19,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/admin/v1/finance")
+@RequestMapping("/api/admin/v1")
 public class FinanceV1Controller {
 
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
@@ -34,14 +35,16 @@ public class FinanceV1Controller {
       long collectionId, int collectionVersion, long receivableId, int receivableVersion,
       BigDecimal amount, String currency) {}
 
-  @PostMapping("/allocations")
+  @PostMapping({"/finance/allocations", "/collections/{collectionId}/allocations"})
   public ResponseEntity<Map<String, Object>> allocate(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable(required = false) Long collectionId,
       @RequestBody AllocateReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    long colId = collectionId != null ? collectionId : req.collectionId();
     try {
-      long allocId = service.allocateAndPostLedger(actor.tenantId(), req.collectionId(), req.collectionVersion(),
+      long allocId = service.allocateAndPostLedger(actor.tenantId(), colId, req.collectionVersion(),
           req.receivableId(), req.receivableVersion(), req.amount(), req.currency(), actor.userId());
       Map<String, Object> body = new LinkedHashMap<>();
       body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);

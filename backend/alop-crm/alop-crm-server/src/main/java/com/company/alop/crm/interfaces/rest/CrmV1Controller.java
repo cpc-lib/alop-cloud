@@ -44,6 +44,16 @@ public class CrmV1Controller {
         service.createLead(actor.tenantId(), req.leadNo(), req.source(), req.name(), req.ownerUserId())));
   }
 
+  @PostMapping("/leads/{leadId}/convert")
+  public ResponseEntity<Map<String, Object>> convertLead(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable long leadId,
+      @RequestBody CreateCustomerReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> Map.of("leadId", leadId, "customer",
+        service.createCustomer(actor.tenantId(), req.customerNo(), req.customerType(), req.customerName(), req.ownerUserId())));
+  }
+
   @PostMapping("/customers")
   public ResponseEntity<Map<String, Object>> createCustomer(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
