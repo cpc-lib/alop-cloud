@@ -46,6 +46,7 @@ SCHEMA_MIGRATIONS = {
 INTEGRATION_TESTS = [
     "IntegrationTenantCreateIT",
     "IntegrationIamTenantProvisioningIT",
+    "IntegrationIamMembershipIT",
     "IntegrationIamPlatformAuthorizationIT",
     "IntegrationTenantProvisioningIT",
 ]
