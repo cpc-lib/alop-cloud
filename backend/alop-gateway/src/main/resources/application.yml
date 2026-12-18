@@ -1,6 +1,81 @@
 spring:
   application:
     name: alop-gateway
+  cloud:
+    gateway:
+      routes:
+        - id: alop-iam-auth-public
+          uri: lb://alop-iam
+          predicates:
+            - Path=/api/admin/v1/auth/**,/.well-known/jwks.json
+        - id: alop-iam-rbac
+          uri: lb://alop-iam
+          predicates:
+            - Path=/api/admin/v1/users/**,/api/admin/v1/roles/**,/api/admin/v1/permissions/**,/api/admin/v1/tenants/*/memberships/**
+        - id: alop-tenant-platform
+          uri: lb://alop-tenant
+          predicates:
+            - Path=/api/platform/v1/tenants/**,/api/platform/v2/tenants/**
+        - id: alop-organization
+          uri: lb://alop-organization
+          predicates:
+            - Path=/api/admin/v1/organizations/**,/api/admin/v1/management-teams/**,/api/admin/v1/resource-acls/**,/api/admin/v1/data-scope/**
+        - id: alop-asset
+          uri: lb://alop-asset
+          predicates:
+            - Path=/api/admin/v1/assets/**,/api/admin/v1/resources/**,/api/admin/v1/conflict-groups/**,/api/admin/v1/renovations/**
+        - id: alop-reservation
+          uri: lb://alop-reservation
+          predicates:
+            - Path=/api/admin/v1/reservations/**
+        - id: alop-crm
+          uri: lb://alop-crm
+          predicates:
+            - Path=/api/admin/v1/leads/**,/api/admin/v1/customers/**
+        - id: alop-agreement
+          uri: lb://alop-agreement
+          predicates:
+            - Path=/api/admin/v1/agreements/**
+        - id: alop-billing
+          uri: lb://alop-billing
+          predicates:
+            - Path=/api/admin/v1/bills/**
+        - id: alop-payment
+          uri: lb://alop-payment
+          predicates:
+            - Path=/api/admin/v1/payments/**
+        - id: alop-finance
+          uri: lb://alop-finance
+          predicates:
+            - Path=/api/admin/v1/finance/**,/api/admin/v1/collections/**
+        - id: alop-invoice
+          uri: lb://alop-invoice
+          predicates:
+            - Path=/api/admin/v1/invoices/**,/api/admin/v1/invoice-applications/**
+        - id: alop-ap
+          uri: lb://alop-ap
+          predicates:
+            - Path=/api/admin/v1/ap/**
+        - id: alop-owner-settlement
+          uri: lb://alop-owner-settlement
+          predicates:
+            - Path=/api/admin/v1/owner-settlements/**
+        - id: alop-tax
+          uri: lb://alop-tax
+          predicates:
+            - Path=/api/admin/v1/tax/**
+        - id: alop-notification
+          uri: lb://alop-notification
+          predicates:
+            - Path=/api/admin/v1/notifications/**
+        - id: alop-operations
+          uri: lb://alop-operations
+          predicates:
+            - Path=/api/admin/v1/work-orders/**
+        - id: alop-search
+          uri: lb://alop-search
+          predicates:
+            - Path=/api/admin/v1/search/**
 server:
   port: 48080
 alop:
@@ -15,7 +90,9 @@ alop:
       ssl-bundle: ${ALOP_IAM_CLIENT_SSL_BUNDLE:}
       verify-timeout: ${ALOP_IAM_VERIFY_TIMEOUT:500ms}
       max-in-flight: ${ALOP_IAM_VERIFY_MAX_IN_FLIGHT:128}
-      public-paths: []
+      public-paths:
+        - /api/admin/v1/auth/login
+        - /.well-known/jwks.json
     tenant:
       base-url: ${ALOP_TENANT_BASE_URL:}
       ssl-bundle: ${ALOP_TENANT_CLIENT_SSL_BUNDLE:}
