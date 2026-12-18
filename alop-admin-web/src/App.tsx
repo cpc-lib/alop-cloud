@@ -3,13 +3,14 @@ import { logout, type LoginResponse, type MembershipView } from '@/api/auth';
 import { getAuthToken, setSession } from '@/api/client';
 import { AgreementConsole } from '@/features/agreement/AgreementConsole';
 import { AssetDashboard } from '@/features/asset/AssetDashboard';
+import { FinanceConsole } from '@/features/finance/FinanceConsole';
 import { LoginPage } from '@/features/iam/LoginPage';
 
 export const App: React.FC = () => {
   const [token, setToken] = useState<string | null>(getAuthToken());
   const [memberships, setMemberships] = useState<MembershipView[]>([]);
   const [activeTenantId, setActiveTenantId] = useState<number | null>(null);
-  const [tab, setTab] = useState<'asset' | 'agreement'>('asset');
+  const [tab, setTab] = useState<'asset' | 'agreement' | 'finance'>('asset');
 
   const handleLoginSuccess = (res: LoginResponse) => {
     setToken(res.token);
@@ -44,6 +45,7 @@ export const App: React.FC = () => {
           <strong>ALOP Cloud V7.0</strong>
           <button onClick={() => setTab('asset')}>Assets</button>
           <button onClick={() => setTab('agreement')}>Reservations & Agreements</button>
+          <button onClick={() => setTab('finance')}>Billing & Finance</button>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           {memberships.length > 0 && (
@@ -58,7 +60,9 @@ export const App: React.FC = () => {
           <button onClick={handleLogout}>Logout</button>
         </div>
       </header>
-      <main>{tab === 'asset' ? <AssetDashboard /> : <AgreementConsole />}</main>
+      <main>
+        {tab === 'asset' ? <AssetDashboard /> : tab === 'agreement' ? <AgreementConsole /> : <FinanceConsole />}
+      </main>
     </div>
   );
 };

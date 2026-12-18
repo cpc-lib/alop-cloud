@@ -1,0 +1,78 @@
+package com.company.alop.invoice.interfaces.rest;
+
+import com.company.alop.framework.common.error.BusinessException;
+import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.invoice.application.service.InvoiceService;
+import java.math.BigDecimal;
+import java.sql.SQLException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/admin/v1/invoices")
+public class InvoiceV1Controller {
+
+  public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
+
+  private final InvoiceService service;
+
+  public InvoiceV1Controller(InvoiceService service) {
+    this.service = Objects.requireNonNull(service, "service must not be null");
+  }
+
+  public record ApplyInvoiceReq(
+      String applicationNo, long customerId, String invoiceType, String title, BigDecimal requestedAmount) {}
+
+  @PostMapping("/applications")
+  public ResponseEntity<Map<String, Object>> apply(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody ApplyInvoiceReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> Map.of("applicationId",
+        service.createApplication(actor.tenantId(), req.applicationNo(), req.customerId(),
+            req.invoiceType(), req.title(), req.requestedAmount())));
+  }
+
+  @PostMapping("/{invoiceId}/red-flush")
+  public ResponseEntity<Map<String, Object>> redFlush(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable long invoiceId,
+      @RequestParam(defaultValue = "0") int version,
+      @RequestParam String redInvoiceNo,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> Map.of("redInvoiceId",
+        service.redFlushInvoice(actor.tenantId(), invoiceId, version, redInvoiceNo)));
+  }
+
+  @FunctionalInterface
+  private interface SqlAction<T> { T run() throws SQLException; }
+
+  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+    String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    try {
+      Object data = action.run();
+      Map<String, Object> body = new LinkedHashMap<>();
+      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
+      if (data != null) body.put("data", data);
+      return ResponseEntity.ok(body);
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+    } catch (SQLException | RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(Map.of("code", "INVOICE_UNAVAILABLE", "message", "Invoice dependency unavailable", "traceId", tid));
+    }
+  }
+}
