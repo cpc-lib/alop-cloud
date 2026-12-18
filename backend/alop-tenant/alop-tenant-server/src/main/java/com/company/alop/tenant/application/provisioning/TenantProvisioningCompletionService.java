@@ -13,6 +13,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -112,7 +113,20 @@ public final class TenantProvisioningCompletionService {
         }
 
         long expectedVersion = tenant.version();
-        provisioningRepository.initializeBaseline(db, tenant, policy.route(), features);
+        Savepoint baselineSavepoint = db.setSavepoint();
+        try {
+            provisioningRepository.initializeBaseline(db, tenant, policy.route(), features);
+        } catch (TenantBaselineConflictException conflict) {
+            if (conflict.getSuppressed().length > 0) {
+                throw new SQLException("Baseline cleanup failed after conflict", conflict);
+            }
+            db.rollback(baselineSavepoint);
+            db.releaseSavepoint(baselineSavepoint);
+            provisioningRepository.recordFailure(db, event.tenantId(), envelope.eventId(),
+                    event.traceId(), STATE_CONFLICT);
+            return;
+        }
+        db.releaseSavepoint(baselineSavepoint);
         tenant.provisionSucceeded();
         tenantRepository.updateLifecycle(db, tenant, expectedVersion);
         publishCreated(db, envelope, event, tenant);

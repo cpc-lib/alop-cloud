@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.tenant.application.error.TenantCreateErrors;
 import com.company.alop.tenant.application.security.PlatformActor;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -58,7 +59,8 @@ class IamPlatformAuthorizationClientTest {
 
     @ParameterizedTest
     @NullAndEmptySource
-    @ValueSource(strings = {"   ", "Basic abc", "Bearer", "Bearer   ", "Bearer a b"})
+    @ValueSource(strings = {"   ", "Basic abc", "Bearer", "Bearer   ", "Bearer a b",
+            "Bearer abc\u0000def", "Bearer abc\u007Fdef", "Bearer \u4ee4\u724c"})
     void rejectsMissingOrMalformedAuthorizationBeforeNetworkIo(String header) {
         AtomicInteger calls = new AtomicInteger();
         RestClient restClient = restClient((uri, method, headers, body) -> {
@@ -72,6 +74,57 @@ class IamPlatformAuthorizationClientTest {
 
         assertEquals(CommonErrors.TENANT_ACCESS_DENIED, failure.error());
         assertEquals(0, calls.get());
+    }
+
+    @Test
+    void rejectsOversizedBearerTokenBeforeNetworkIo() {
+        AtomicInteger calls = new AtomicInteger();
+        RestClient restClient = restClient((uri, method, headers, body) -> {
+            calls.incrementAndGet();
+            return response(HttpStatus.OK, "{\"userId\":42,\"permissionCode\":\"platform:tenant:create\"}");
+        });
+        IamPlatformAuthorizationClient client = new IamPlatformAuthorizationClient(restClient);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> client.authorize("Bearer " + "a".repeat(8193), "platform:tenant:create"));
+
+        assertEquals(CommonErrors.TENANT_ACCESS_DENIED, failure.error());
+        assertEquals(0, calls.get());
+    }
+
+    @Test
+    void doesNotReadBodyOn401Or403SoBrokenErrorStreamStillDenies() {
+        RestClient restClient = restClient((uri, method, headers, body) -> new ClientHttpResponse() {
+            @Override
+            public HttpStatusCode getStatusCode() {
+                return HttpStatus.FORBIDDEN;
+            }
+
+            @Override
+            public String getStatusText() {
+                return "Forbidden";
+            }
+
+            @Override
+            public void close() {
+            }
+
+            @Override
+            public InputStream getBody() throws IOException {
+                throw new IOException("broken error body stream");
+            }
+
+            @Override
+            public HttpHeaders getHeaders() {
+                return new HttpHeaders();
+            }
+        });
+        IamPlatformAuthorizationClient client = new IamPlatformAuthorizationClient(restClient);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> client.authorize("Bearer valid-token", "platform:tenant:create"));
+
+        assertEquals(CommonErrors.TENANT_ACCESS_DENIED, failure.error());
     }
 
     @ParameterizedTest
@@ -113,7 +166,7 @@ class IamPlatformAuthorizationClientTest {
         BusinessException failure = assertThrows(BusinessException.class,
                 () -> client.authorize("Bearer valid-token", "platform:tenant:create"));
 
-        assertEquals(CommonErrors.TENANT_CREATE_NOT_READY, failure.error());
+        assertEquals(TenantCreateErrors.TENANT_CREATE_NOT_READY, failure.error());
     }
 
     @Test

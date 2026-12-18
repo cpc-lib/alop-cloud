@@ -4,6 +4,7 @@ import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
 import com.company.alop.tenant.application.command.CreateTenantCommand;
+import com.company.alop.tenant.application.error.TenantCreateErrors;
 import com.company.alop.tenant.application.security.PlatformActor;
 import com.company.alop.tenant.application.security.PlatformAuthorizationPort;
 import com.company.alop.tenant.application.service.CreateTenantResult;
@@ -46,7 +47,7 @@ public final class TenantCreateV2Controller {
         try {
             command = toCommand(idempotencyKey, request);
         } catch (IllegalArgumentException invalid) {
-            return errorResponse(CommonErrors.TENANT_INVALID_REQUEST);
+            return errorResponse(TenantCreateErrors.TENANT_INVALID_REQUEST);
         }
 
         try {
@@ -59,14 +60,14 @@ public final class TenantCreateV2Controller {
                     .body(CreateTenantAcceptedResponse.from(result));
         } catch (BusinessException failure) {
             return errorResponse(failure.error());
-        } catch (SQLException failure) {
-            return errorResponse(CommonErrors.TENANT_CREATE_NOT_READY);
+        } catch (SQLException | RuntimeException failure) {
+            return errorResponse(TenantCreateErrors.TENANT_CREATE_NOT_READY);
         }
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<TenantCreateError> handleUnreadableBody() {
-        return errorResponse(CommonErrors.TENANT_INVALID_REQUEST);
+        return errorResponse(TenantCreateErrors.TENANT_INVALID_REQUEST);
     }
 
     private static CreateTenantCommand toCommand(String idempotencyKey, CreateTenantRequestV2 request) {

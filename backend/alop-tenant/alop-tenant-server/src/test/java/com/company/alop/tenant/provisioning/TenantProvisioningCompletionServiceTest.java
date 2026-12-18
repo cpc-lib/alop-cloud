@@ -222,6 +222,46 @@ class TenantProvisioningCompletionServiceTest {
     }
 
     @Test
+    void reusesMatchingPreExistingBaselineRowsIdempotentlyAndActivatesTenant() throws Exception {
+        f.sql("INSERT INTO tenant_quota (id, tenant_id) VALUES (9001, 42)");
+        f.sql("INSERT INTO tenant_feature (id, tenant_id, feature_key, enabled) VALUES (9002, 42, 'asset_ledger', 1)");
+        f.sql("INSERT INTO tenant_route (tenant_id, route_type, datasource_key, schema_name, region, "
+                + "storage_namespace, search_namespace, status, route_version) "
+                + "VALUES (42, 'SHARED_SCHEMA', 'ds-primary', NULL, 'cn-east-1', 't-shared-storage', "
+                + "'t-shared-search', 'ACTIVE', 0)");
+
+        f.process(f.completionService(f.configuredPolicy()), f.completedEvent());
+
+        assertEquals("ACTIVE", f.value("SELECT status FROM tenant WHERE id=42"));
+        assertEquals("1", f.value("SELECT version FROM tenant WHERE id=42"));
+        assertEquals(1, f.count("tenant_quota"));
+        assertEquals(2, f.count("tenant_feature"));
+        assertEquals(1, f.count("tenant_route"));
+        assertEquals(1, f.count("mq_outbox"));
+        assertEquals(0, f.count("integration_task"));
+    }
+
+    @Test
+    void conflictingPreExistingRouteRecordsStateConflictAndRollsBackNewBaselineRows() throws Exception {
+        f.sql("INSERT INTO tenant_route (tenant_id, route_type, datasource_key, schema_name, region, "
+                + "storage_namespace, search_namespace, status, route_version) "
+                + "VALUES (42, 'SHARED_SCHEMA', 'ds-other', NULL, 'cn-east-1', 't-shared-storage', "
+                + "'t-shared-search', 'ACTIVE', 0)");
+
+        f.process(f.completionService(f.configuredPolicy()), f.completedEvent());
+
+        assertEquals("CREATING", f.value("SELECT status FROM tenant WHERE id=42"));
+        assertEquals("0", f.value("SELECT version FROM tenant WHERE id=42"));
+        assertEquals(0, f.count("tenant_quota"));
+        assertEquals(0, f.count("tenant_feature"));
+        assertEquals("ds-other", f.value("SELECT datasource_key FROM tenant_route WHERE tenant_id=42"));
+        assertEquals(0, f.count("mq_outbox"));
+        assertEquals(1, f.count("integration_task"));
+        assertEquals(TenantProvisioningCompletionService.STATE_CONFLICT,
+                f.value("SELECT last_error_code FROM integration_task"));
+    }
+
+    @Test
     void outboxSqlFailureRollsBackBaselineAndTenantActivationAtomically() throws Exception {
         f.sql("ALTER TABLE mq_outbox ADD CONSTRAINT reject_outbox CHECK (id < 0)");
 

@@ -140,6 +140,51 @@ class TenantProvisioningConsumerTest {
     }
 
     @Test
+    void duplicateJsonKeysInRawDeliveryAreQuarantinedBeforeInbox() throws Exception {
+        var consumer = f.consumer(f.configuredPolicy());
+        String rawDuplicateJson = """
+                {
+                  "eventId":"iam-dup-key-1",
+                  "eventType":"iam.tenant.provisioning.completed.v1",
+                  "eventVersion":"1.0",
+                  "tenantId":"42",
+                  "aggregateType":"Tenant",
+                  "aggregateId":"42",
+                  "aggregateVersion":0,
+                  "traceId":"trace-42",
+                  "correlationId":"create-42",
+                  "occurredAt":"2026-10-27T00:00:00Z",
+                  "data":{
+                    "tenantId":"42",
+                    "adminUserId":7,
+                    "adminUserId":999,
+                    "membershipId":101,
+                    "adminRoleId":201,
+                    "tenantCreateRequestId":"create-42"
+                  }
+                }
+                """;
+        Delivery rawDelivery = new Delivery(
+                new com.rabbitmq.client.Envelope(21L, false, "alop.events", "iam.tenant.provisioning.completed.v1"),
+                new com.rabbitmq.client.AMQP.BasicProperties.Builder()
+                        .messageId("iam-dup-key-1")
+                        .type("iam.tenant.provisioning.completed.v1")
+                        .headers(java.util.Map.of(
+                                "eventId", "iam-dup-key-1",
+                                "eventType", "iam.tenant.provisioning.completed.v1",
+                                "eventVersion", "1.0",
+                                "tenantId", "42"))
+                        .build(),
+                rawDuplicateJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        assertFalse(consumer.handle(ackCheckingChannel(true), rawDelivery));
+        assertEquals(List.of("nack:false"), acks);
+        assertEquals(0, f.count("mq_inbox"));
+        assertEquals(0, f.count("mq_outbox"));
+        assertEquals("CREATING", f.value("SELECT status FROM tenant WHERE id=42"));
+    }
+
+    @Test
     void springAdapterPreservesBrokerIdentityAndSubscribesWithManualAck() throws Exception {
         var consumer = f.consumer(f.configuredPolicy());
         Delivery delivery = f.delivery(f.completedEvent());

@@ -390,6 +390,43 @@ class IntegrationTenantProvisioningIT {
     }
 
     @Test
+    void transientTenantOutboxFailureRollsBackRequeuesOverRabbitAndRecovers() throws Exception {
+        ResponseEntity<?> accepted = tenantController.create("idem-e2e-005", "Bearer valid-platform-jwt",
+                new CreateTenantRequestV2("acme-recover", "Acme Recover", "ENTERPRISE", "standard",
+                        7L, "request-e2e-005", "Asia/Shanghai", "CNY"));
+        long tenantId = assertInstanceOf(CreateTenantAcceptedResponse.class, accepted.getBody()).tenantId();
+
+        publishPendingOutbox(tenantSource, "tenant-publisher");
+        assertTrue(consumeOne(IAM_QUEUE, iamConsumer::handle));
+        publishPendingOutbox(iamSource, "iam-publisher");
+
+        exec(tenantSource, "CREATE TRIGGER fail_tenant_created_outbox BEFORE INSERT ON mq_outbox "
+                + "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected tenant outbox failure'");
+        try {
+            assertFalse(consumeOne(TENANT_QUEUE, tenantConsumer::handle));
+            assertEquals("CREATING", queryOne(tenantSource, "SELECT status FROM tenant WHERE id=" + tenantId));
+            assertEquals("0", queryOne(tenantSource, "SELECT version FROM tenant WHERE id=" + tenantId));
+            assertEquals("0", queryOne(tenantSource, "SELECT COUNT(*) FROM tenant_quota"));
+            assertEquals("0", queryOne(tenantSource, "SELECT COUNT(*) FROM tenant_feature"));
+            assertEquals("0", queryOne(tenantSource, "SELECT COUNT(*) FROM tenant_route"));
+            assertEquals("0", queryOne(tenantSource, "SELECT COUNT(*) FROM mq_inbox"));
+            assertEquals("0", queryOne(tenantSource, "SELECT COUNT(*) FROM mq_outbox WHERE event_type='tenant.tenant.created.v1'"));
+        } finally {
+            exec(tenantSource, "DROP TRIGGER fail_tenant_created_outbox");
+        }
+
+        // RabbitMQ requeued the completion delivery; consuming again activates the tenant atomically.
+        assertTrue(consumeOne(TENANT_QUEUE, tenantConsumer::handle));
+        assertEquals("ACTIVE", queryOne(tenantSource, "SELECT status FROM tenant WHERE id=" + tenantId));
+        assertEquals("1", queryOne(tenantSource, "SELECT version FROM tenant WHERE id=" + tenantId));
+        assertEquals("1", queryOne(tenantSource, "SELECT COUNT(*) FROM tenant_quota WHERE tenant_id=" + tenantId));
+        assertEquals("2", queryOne(tenantSource, "SELECT COUNT(*) FROM tenant_feature WHERE tenant_id=" + tenantId));
+        assertEquals("1", queryOne(tenantSource, "SELECT COUNT(*) FROM tenant_route WHERE tenant_id=" + tenantId));
+        assertEquals("PROCESSED", queryOne(tenantSource, "SELECT status FROM mq_inbox"));
+        assertEquals("1", queryOne(tenantSource, "SELECT COUNT(*) FROM mq_outbox WHERE event_type='tenant.tenant.created.v1'"));
+    }
+
+    @Test
     void poisonMessageRoutesToQuarantineQueueWithoutTouchingInbox() throws Exception {
         byte[] poison = "{\"not\":\"valid-envelope\"}".getBytes(StandardCharsets.UTF_8);
         rabbitChannel.basicPublish(EXCHANGE,

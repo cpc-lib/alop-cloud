@@ -4,6 +4,7 @@ import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
 import com.company.alop.framework.mq.RabbitInboxDeliveryHandler;
 import com.company.alop.tenant.application.provisioning.TenantProvisioningCompletionService;
+import com.company.alop.tenant.application.provisioning.TenantProvisioningEventParser;
 import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Delivery;
@@ -15,6 +16,7 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
 
 /** Trusted internal consumer for IAM provisioning outcomes. */
 public final class TenantProvisioningConsumer {
+    private final TenantProvisioningEventParser rawValidator = new TenantProvisioningEventParser();
     private final RabbitInboxDeliveryHandler handler;
     private final InternalEventContext.Provider provider;
     private final TenantProvisioningCompletionService service;
@@ -30,6 +32,12 @@ public final class TenantProvisioningConsumer {
     }
 
     public boolean handle(Channel channel, Delivery delivery) throws IOException {
+        try {
+            rawValidator.validateRawJson(delivery.getBody());
+        } catch (IllegalArgumentException invalid) {
+            channel.basicNack(delivery.getEnvelope().getDeliveryTag(), false, false);
+            return false;
+        }
         return handler.handleInternal(channel, delivery, TenantProvisioningCompletionService.SERVICE,
                 (db, event) -> provider.context(), service::handle);
     }

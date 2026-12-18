@@ -30,6 +30,20 @@ public final class TenantProvisioningEventParser {
             boolean valid) {
     }
 
+    public void validateRawJson(byte[] rawBody) {
+        if (rawBody == null || rawBody.length == 0) {
+            throw new IllegalArgumentException("Empty provisioning event body");
+        }
+        try {
+            JsonNode parsed = JSON.readTree(rawBody);
+            if (parsed == null || !parsed.isObject()) {
+                throw new IllegalArgumentException("Provisioning event must be a JSON object");
+            }
+        } catch (IOException invalid) {
+            throw new IllegalArgumentException("Invalid or duplicate-key provisioning event JSON", invalid);
+        }
+    }
+
     public Completed parseCompleted(RabbitEventEnvelope envelope) {
         JsonNode root = root(envelope);
         JsonNode data = root.path("data");

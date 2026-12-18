@@ -1,5 +1,6 @@
 package com.company.alop.tenant.infrastructure.persistence.repository;
 
+import com.company.alop.tenant.application.provisioning.TenantBaselineConflictException;
 import com.company.alop.tenant.application.provisioning.TenantProvisioningPolicy.Route;
 import com.company.alop.tenant.domain.tenant.Tenant;
 import java.sql.Connection;
@@ -19,7 +20,7 @@ public final class JdbcTenantProvisioningRepository {
         this.ids = Objects.requireNonNull(ids, "ids");
     }
 
-    /** Quota uses DDL defaults; only explicitly declared features and configured route are written. */
+    /** Quota uses DDL defaults; only explicitly declared features and configured route are written idempotently. */
     public void initializeBaseline(Connection db, Tenant tenant, Route route, List<String> features)
             throws SQLException {
         transaction(db);
@@ -27,39 +28,97 @@ public final class JdbcTenantProvisioningRepository {
         Objects.requireNonNull(route, "route");
         Objects.requireNonNull(features, "features");
 
-        try (PreparedStatement statement = db.prepareStatement(
-                "INSERT INTO tenant_quota (id, tenant_id) VALUES (?, ?)")) {
-            statement.setLong(1, ids.getAsLong());
-            statement.setLong(2, tenant.id());
-            statement.executeUpdate();
-        }
-        if (!features.isEmpty()) {
+        if (!rowExists(db, "SELECT 1 FROM tenant_quota WHERE tenant_id=? FOR UPDATE", tenant.id())) {
             try (PreparedStatement statement = db.prepareStatement(
-                    "INSERT INTO tenant_feature (id, tenant_id, feature_key, enabled) "
-                            + "VALUES (?, ?, ?, 1)")) {
-                for (String feature : features) {
+                    "INSERT INTO tenant_quota (id, tenant_id) VALUES (?, ?)")) {
+                statement.setLong(1, ids.getAsLong());
+                statement.setLong(2, tenant.id());
+                statement.executeUpdate();
+            }
+        }
+        for (String feature : features) {
+            Integer existingEnabled = findFeatureEnabled(db, tenant.id(), feature);
+            if (existingEnabled == null) {
+                try (PreparedStatement statement = db.prepareStatement(
+                        "INSERT INTO tenant_feature (id, tenant_id, feature_key, enabled) "
+                                + "VALUES (?, ?, ?, 1)")) {
                     statement.setLong(1, ids.getAsLong());
                     statement.setLong(2, tenant.id());
                     statement.setString(3, feature);
                     statement.executeUpdate();
                 }
+            } else if (existingEnabled != 1) {
+                try (PreparedStatement statement = db.prepareStatement(
+                        "UPDATE tenant_feature SET enabled=1 WHERE tenant_id=? AND feature_key=?")) {
+                    statement.setLong(1, tenant.id());
+                    statement.setString(2, feature);
+                    statement.executeUpdate();
+                }
             }
         }
+        Route existingRoute = findRouteForUpdate(db, tenant.id());
+        if (existingRoute == null) {
+            try (PreparedStatement statement = db.prepareStatement("""
+                    INSERT INTO tenant_route
+                      (tenant_id, route_type, datasource_key, schema_name, region, storage_namespace,
+                       search_namespace, status, route_version)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    """)) {
+                statement.setLong(1, tenant.id());
+                statement.setString(2, route.routeType());
+                statement.setString(3, route.datasourceKey());
+                statement.setString(4, route.schemaName());
+                statement.setString(5, route.region());
+                statement.setString(6, route.storageNamespace());
+                statement.setString(7, route.searchNamespace());
+                statement.setString(8, route.status());
+                statement.executeUpdate();
+            }
+        } else if (!existingRoute.equals(route)) {
+            throw new TenantBaselineConflictException("Pre-existing tenant_route conflicts with policy");
+        }
+    }
+
+    private static boolean rowExists(Connection db, String sql, long tenantId) throws SQLException {
+        try (PreparedStatement statement = db.prepareStatement(sql)) {
+            statement.setLong(1, tenantId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next();
+            }
+        }
+    }
+
+    private static Integer findFeatureEnabled(Connection db, long tenantId, String featureKey) throws SQLException {
+        try (PreparedStatement statement = db.prepareStatement(
+                "SELECT enabled FROM tenant_feature WHERE tenant_id=? AND feature_key=? FOR UPDATE")) {
+            statement.setLong(1, tenantId);
+            statement.setString(2, featureKey);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getInt(1) : null;
+            }
+        }
+    }
+
+    private static Route findRouteForUpdate(Connection db, long tenantId) throws SQLException {
         try (PreparedStatement statement = db.prepareStatement("""
-                INSERT INTO tenant_route
-                  (tenant_id, route_type, datasource_key, schema_name, region, storage_namespace,
-                   search_namespace, status, route_version)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+                SELECT route_type, datasource_key, schema_name, region, storage_namespace,
+                       search_namespace, status
+                  FROM tenant_route WHERE tenant_id=? FOR UPDATE
                 """)) {
-            statement.setLong(1, tenant.id());
-            statement.setString(2, route.routeType());
-            statement.setString(3, route.datasourceKey());
-            statement.setString(4, route.schemaName());
-            statement.setString(5, route.region());
-            statement.setString(6, route.storageNamespace());
-            statement.setString(7, route.searchNamespace());
-            statement.setString(8, route.status());
-            statement.executeUpdate();
+            statement.setLong(1, tenantId);
+            try (ResultSet result = statement.executeQuery()) {
+                if (!result.next()) {
+                    return null;
+                }
+                return new Route(
+                        result.getString("route_type"),
+                        result.getString("datasource_key"),
+                        result.getString("schema_name"),
+                        result.getString("region"),
+                        result.getString("storage_namespace"),
+                        result.getString("search_namespace"),
+                        result.getString("status"));
+            }
         }
     }
 

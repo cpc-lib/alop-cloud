@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.tenant.application.error.TenantCreateErrors;
 import com.company.alop.tenant.application.security.PlatformActor;
 import com.company.alop.tenant.application.security.PlatformAuthorizationPort;
 import com.company.alop.tenant.application.service.CreateTenantService;
@@ -21,7 +22,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.PostMapping;
 
 class TenantCreateV2ControllerTest {
@@ -163,7 +169,7 @@ class TenantCreateV2ControllerTest {
     @Test
     void iamTransportFailureReturns503BeforeAnyTenantWrite() throws Exception {
         TenantCreateV2Controller controller = new TenantCreateV2Controller((auth, perm) -> {
-            throw new BusinessException(CommonErrors.TENANT_CREATE_NOT_READY);
+            throw new BusinessException(TenantCreateErrors.TENANT_CREATE_NOT_READY);
         }, createTenantService);
 
         ResponseEntity<?> response = controller.create("idem-v2-006", "Bearer operator-jwt",
@@ -222,6 +228,64 @@ class TenantCreateV2ControllerTest {
         ResponseEntity<TenantCreateError> unreadable = controller.handleUnreadableBody();
         assertEquals(HttpStatus.BAD_REQUEST, unreadable.getStatusCode());
         assertEquals("TENANT_INVALID_REQUEST", unreadable.getBody().code());
+    }
+
+    @Test
+    void unexpectedPostValidationRuntimeFailureReturnsSafe503WithoutLeakingDetails() {
+        TenantCreateV2Controller controller = new TenantCreateV2Controller((auth, perm) -> {
+            throw new IllegalStateException("clock moved backwards: secret-internal-detail");
+        }, createTenantService);
+
+        ResponseEntity<?> response = controller.create("idem-v2-010", "Bearer operator-jwt",
+                validRequest("request-v2-010", "acme-runtime-fail", 7L, "Asia/Shanghai", "CNY"));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        TenantCreateError error = assertInstanceOf(TenantCreateError.class, response.getBody());
+        assertEquals("TENANT_CREATE_NOT_READY", error.code());
+        assertFalse(error.message().contains("secret-internal-detail"));
+        assertFalse(error.message().contains("clock"));
+    }
+
+    @Test
+    void mockMvcDispatchesHttp202AndMapsMalformedJsonTo400() throws Exception {
+        TenantCreateV2Controller controller = new TenantCreateV2Controller(
+                (auth, perm) -> new PlatformActor(9999L), createTenantService);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+
+        String body = """
+                {
+                  "tenantCode": "acme-mvc",
+                  "tenantName": "Acme MVC",
+                  "tenantType": "ENTERPRISE",
+                  "packageCode": "standard",
+                  "adminUserId": 7,
+                  "tenantCreateRequestId": "request-mvc-001",
+                  "timezone": "Asia/Tokyo",
+                  "currency": "USD"
+                }
+                """;
+        var acceptedResult = mockMvc.perform(MockMvcRequestBuilders.post("/api/platform/v2/tenants")
+                        .header("Idempotency-Key", "idem-mvc-001")
+                        .header("Authorization", "Bearer operator-jwt")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(MockMvcResultMatchers.status().isAccepted())
+                .andReturn();
+        var acceptedJson = f.json.readTree(acceptedResult.getResponse().getContentAsString());
+        assertTrue(acceptedJson.path("tenantId").asLong() > 0);
+        assertEquals("request-mvc-001", acceptedJson.path("tenantCreateRequestId").asText());
+        assertEquals("CREATING", acceptedJson.path("status").asText());
+        assertEquals(0L, acceptedJson.path("version").asLong());
+
+        var badResult = mockMvc.perform(MockMvcRequestBuilders.post("/api/platform/v2/tenants")
+                        .header("Idempotency-Key", "idem-mvc-002")
+                        .header("Authorization", "Bearer operator-jwt")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{malformed-json"))
+                .andExpect(MockMvcResultMatchers.status().isBadRequest())
+                .andReturn();
+        var badJson = f.json.readTree(badResult.getResponse().getContentAsString());
+        assertEquals("TENANT_INVALID_REQUEST", badJson.path("code").asText());
     }
 
     @Test
