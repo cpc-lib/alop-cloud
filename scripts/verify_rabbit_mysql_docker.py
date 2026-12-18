@@ -26,6 +26,7 @@ DEFAULT_RABBIT_CANDIDATES = ("rabbitmq:3.13-management-alpine", "rabbitmq:3.13-a
 SCHEMA_MIGRATIONS = {
     "alop_schema_it": [
         FLYWAY_ROOT / "iam" / "V1__init.sql",
+        FLYWAY_ROOT / "iam" / "V2__platform_authorization.sql",
         FLYWAY_ROOT / "tenant" / "V1__init.sql",
         FLYWAY_ROOT / "tenant" / "V2__tenant_create_request_id.sql",
         FLYWAY_ROOT / "integration" / "V1__init.sql",
@@ -37,6 +38,7 @@ SCHEMA_MIGRATIONS = {
     ],
     "alop_iam_it": [
         FLYWAY_ROOT / "iam" / "V1__init.sql",
+        FLYWAY_ROOT / "iam" / "V2__platform_authorization.sql",
         FLYWAY_ROOT / "integration" / "V1__init.sql",
     ],
 }
@@ -44,6 +46,7 @@ SCHEMA_MIGRATIONS = {
 INTEGRATION_TESTS = [
     "IntegrationTenantCreateIT",
     "IntegrationIamTenantProvisioningIT",
+    "IntegrationIamPlatformAuthorizationIT",
     "IntegrationTenantProvisioningIT",
 ]
 
