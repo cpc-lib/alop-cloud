@@ -22,12 +22,14 @@ FLYWAY_ROOT = ROOT / "spec" / "alop-v7.0" / "03-database" / "flyway"
 
 DEFAULT_MYSQL_CANDIDATES = ("mysql:8.4", "mysql:8.0")
 DEFAULT_RABBIT_CANDIDATES = ("rabbitmq:3.13-management-alpine", "rabbitmq:3.13-alpine")
+DEFAULT_REDIS_CANDIDATES = ("redis:7-alpine", "redis:7")
 
 SCHEMA_MIGRATIONS = {
     "alop_schema_it": [
         FLYWAY_ROOT / "iam" / "V1__init.sql",
         FLYWAY_ROOT / "iam" / "V2__platform_authorization.sql",
         FLYWAY_ROOT / "iam" / "V3__platform_tenant_lifecycle_permissions.sql",
+        FLYWAY_ROOT / "iam" / "V4__iam_signing_key.sql",
         FLYWAY_ROOT / "tenant" / "V1__init.sql",
         FLYWAY_ROOT / "tenant" / "V2__tenant_create_request_id.sql",
         FLYWAY_ROOT / "integration" / "V1__init.sql",
@@ -41,6 +43,7 @@ SCHEMA_MIGRATIONS = {
         FLYWAY_ROOT / "iam" / "V1__init.sql",
         FLYWAY_ROOT / "iam" / "V2__platform_authorization.sql",
         FLYWAY_ROOT / "iam" / "V3__platform_tenant_lifecycle_permissions.sql",
+        FLYWAY_ROOT / "iam" / "V4__iam_signing_key.sql",
         FLYWAY_ROOT / "integration" / "V1__init.sql",
     ],
 }
@@ -49,6 +52,7 @@ INTEGRATION_TESTS = [
     "IntegrationTenantCreateIT",
     "IntegrationIamTenantProvisioningIT",
     "IntegrationIamMembershipIT",
+    "IntegrationIamAuthAndJwksIT",
     "IntegrationIamPlatformAuthorizationIT",
     "IntegrationTenantLifecycleAndAdmissionIT",
     "IntegrationTenantProvisioningIT",
@@ -103,6 +107,20 @@ def wait_for_rabbit(container: str, port: int, timeout_seconds: int = 90) -> Non
                 pass
         time.sleep(1.5)
     raise RuntimeError(f"RabbitMQ container {container} did not become ready within {timeout_seconds}s")
+
+
+def wait_for_redis(container: str, port: int, timeout_seconds: int = 60) -> None:
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        probe = run(["docker", "exec", container, "redis-cli", "ping"], check=False)
+        if probe.returncode == 0 and "PONG" in probe.stdout:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=2):
+                    return
+            except OSError:
+                pass
+        time.sleep(1.0)
+    raise RuntimeError(f"Redis container {container} did not become ready within {timeout_seconds}s")
 
 
 def apply_migrations(mysql_container: str, password: str) -> None:
@@ -163,14 +181,16 @@ def main() -> int:
 
     mysql_image = resolve_image("ALOP_MYSQL_IMAGE", DEFAULT_MYSQL_CANDIDATES)
     rabbit_image = resolve_image("ALOP_RABBIT_IMAGE", DEFAULT_RABBIT_CANDIDATES)
+    redis_image = resolve_image("ALOP_REDIS_IMAGE", DEFAULT_REDIS_CANDIDATES)
 
     run_id = secrets.token_hex(4)
     mysql_container = f"alop-mysql-it-{run_id}"
     rabbit_container = f"alop-rabbit-it-{run_id}"
+    redis_container = f"alop-redis-it-{run_id}"
     mysql_password = f"AlopIt_{secrets.token_hex(8)}"
     rabbit_user = "alop_it"
     rabbit_password = f"AlopMq_{secrets.token_hex(8)}"
-    containers = [mysql_container, rabbit_container]
+    containers = [mysql_container, rabbit_container, redis_container]
 
     try:
         print(f"[START] {mysql_container} ({mysql_image})", flush=True)
@@ -192,11 +212,20 @@ def main() -> int:
             rabbit_image,
         ])
 
+        print(f"[START] {redis_container} ({redis_image})", flush=True)
+        run([
+            "docker", "run", "-d", "--name", redis_container,
+            "-p", "127.0.0.1::6379",
+            redis_image,
+        ])
+
         wait_for_mysql(mysql_container, mysql_password)
         mysql_port = mapped_port(mysql_container, "3306/tcp")
         rabbit_port = mapped_port(rabbit_container, "5672/tcp")
+        redis_port = mapped_port(redis_container, "6379/tcp")
         wait_for_rabbit(rabbit_container, rabbit_port)
-        print(f"[READY] MySQL 127.0.0.1:{mysql_port} | RabbitMQ 127.0.0.1:{rabbit_port}", flush=True)
+        wait_for_redis(redis_container, redis_port)
+        print(f"[READY] MySQL 127.0.0.1:{mysql_port} | RabbitMQ 127.0.0.1:{rabbit_port} | Redis 127.0.0.1:{redis_port}", flush=True)
 
         apply_migrations(mysql_container, mysql_password)
 
@@ -214,6 +243,8 @@ def main() -> int:
             f"-Dalop.rabbit.port={rabbit_port}",
             f"-Dalop.rabbit.username={rabbit_user}",
             f"-Dalop.rabbit.password={rabbit_password}",
+            "-Dalop.redis.host=127.0.0.1",
+            f"-Dalop.redis.port={redis_port}",
             "test", "-B",
         ]
         print("[MAVEN] Running integration tests:", ", ".join(INTEGRATION_TESTS), flush=True)
