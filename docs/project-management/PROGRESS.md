@@ -64,3 +64,14 @@ PRODUCTION                NOT READY
 - [x] `POST /api/platform/v2/tenants` 202 `CREATING` REST 边界、fail-closed HTTPS/mTLS 平台授权客户端、V2 增量迁移与 OpenAPI/注册表更新
 - [x] 真实 MySQL 8.4 + RabbitMQ 3.13 跨服务 Docker 集成验证（27/27 PASS，含重复投递、禁用管理员、路由缺失、瞬态故障重投恢复、Outbox 重试/死信任务与毒消息隔离，容器零残留）
 - [ ] 全系统业务域实现、前后端生产页面与整体生产发布就绪（未声明整体生产就绪）
+
+## TASK-003: IAM Platform Authorization (2026-12-18)
+
+详细实现证据见 [TASK-003-IAM-PLATFORM-AUTHORIZATION.md](../development/implementation/TASK-003-IAM-PLATFORM-AUTHORIZATION.md)。
+
+- [x] IAM V2 独立平台授权表迁移（`platform_role`、`platform_permission`、`platform_role_permission`、`platform_user_role`，无 `tenant_id`，无默认用户绑定）
+- [x] `iam-internal.yaml` 内部 mTLS 合约（`POST /internal/iam/v1/platform/authorize`）及 `DOMAIN-SPEC.md` / `API-CATALOG.yaml` / `TRACEABILITY-MATRIX.csv` 更新
+- [x] RS256 无租户 claim 平台 JWT 校验器与 5 表实时 ACTIVE 平台 RBAC JDBC 鉴权（禁止读取租户 membership/role 表，支持无 `iat` 合法 JWT，严格 HTTPS JWKS 与有界超时）
+- [x] `PlatformAuthorizationController` fail-closed 400/401/403/503 映射与 `server.ssl.client-auth: need` 启动强校验
+- [x] 真实 MySQL 8.4 + RS256 RSA 签名 JWT + Tenant v2 实时 HTTP 联调集成验证（32/32 PASS，含撤销立即生效、仅租户成员拒绝与冻结 V1 零变更）
+- [ ] TASK-003 其余范围（Organization 树、ManagementTeam、DataScope、Resource ACL 与公开角色管理接口）及后续业务域尚未实现
