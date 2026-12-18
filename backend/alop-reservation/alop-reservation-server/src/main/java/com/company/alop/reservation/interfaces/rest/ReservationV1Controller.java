@@ -55,8 +55,8 @@ public class ReservationV1Controller {
   @PostMapping("/{reservationId}/cancel")
   public ResponseEntity<Map<String, Object>> cancel(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long reservationId,
-      @RequestParam(defaultValue = "0") int version,
+      @PathVariable("reservationId") long reservationId,
+      @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.cancelReservation(actor.tenantId(), reservationId, version);

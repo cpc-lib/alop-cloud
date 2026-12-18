@@ -40,7 +40,7 @@ public class ApV1Controller {
   @PostMapping("/{payableId}/payout")
   public ResponseEntity<Map<String, Object>> payout(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long payableId,
+      @PathVariable("payableId") long payableId,
       @RequestBody PayoutReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();

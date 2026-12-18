@@ -37,8 +37,8 @@ public class OwnerSettlementV1Controller {
   @PostMapping("/{batchId}/approve")
   public ResponseEntity<Map<String, Object>> approve(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long batchId,
-      @RequestParam(defaultValue = "0") int version,
+      @PathVariable("batchId") long batchId,
+      @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {

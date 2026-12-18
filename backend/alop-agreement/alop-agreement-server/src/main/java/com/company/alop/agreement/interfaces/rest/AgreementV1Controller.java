@@ -58,8 +58,8 @@ public class AgreementV1Controller {
   @PostMapping("/{agreementId}/submit")
   public ResponseEntity<Map<String, Object>> submit(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long agreementId,
-      @RequestParam(defaultValue = "0") int version,
+      @PathVariable("agreementId") long agreementId,
+      @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.submit(actor.tenantId(), agreementId, version);
@@ -71,7 +71,7 @@ public class AgreementV1Controller {
   @PostMapping("/{agreementId}/sign")
   public ResponseEntity<Map<String, Object>> sign(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long agreementId,
+      @PathVariable("agreementId") long agreementId,
       @RequestBody SignAgreementReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
@@ -85,8 +85,8 @@ public class AgreementV1Controller {
   @PostMapping("/{agreementId}/terminate")
   public ResponseEntity<Map<String, Object>> terminate(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long agreementId,
-      @RequestParam(defaultValue = "0") int version,
+      @PathVariable("agreementId") long agreementId,
+      @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.requestTermination(actor.tenantId(), agreementId, version);
@@ -98,8 +98,8 @@ public class AgreementV1Controller {
   @PostMapping("/{agreementId}/close")
   public ResponseEntity<Map<String, Object>> close(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long agreementId,
-      @RequestParam(defaultValue = "0") int version,
+      @PathVariable("agreementId") long agreementId,
+      @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.close(actor.tenantId(), agreementId, version);

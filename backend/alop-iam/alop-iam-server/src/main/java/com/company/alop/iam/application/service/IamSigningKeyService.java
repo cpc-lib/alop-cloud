@@ -107,6 +107,23 @@ public class IamSigningKeyService {
   }
 
   /**
+   * Ensures at least one ACTIVE signing key exists (idempotent on duplicate kid race).
+   * Intended for explicit local/dev bootstrap opt-in only.
+   */
+  public void ensureActiveSigningKey(String fallbackKid) throws SQLException {
+    if (repository.findLatestActive().isPresent()) {
+      return;
+    }
+    try {
+      generateAndStoreActiveKey(fallbackKid);
+    } catch (SQLException ex) {
+      if (ex.getErrorCode() != 1062 || repository.findLatestActive().isEmpty()) {
+        throw ex;
+      }
+    }
+  }
+
+  /**
    * Exports public-only RFC 7517 JWK Set JSON map for ACTIVE and VERIFY_ONLY keys.
    */
   public Map<String, Object> exportPublicJwkSet() throws SQLException {

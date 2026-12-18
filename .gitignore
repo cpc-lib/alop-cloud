@@ -6,3 +6,5 @@ dist/
 *.log
 .env
 .DS_Store
+deployment/docker-compose/.generated/
+deployment/docker-compose/.local-certs/

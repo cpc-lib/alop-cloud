@@ -53,8 +53,8 @@ public class OperationsV1Controller {
   @PostMapping("/{workOrderId}/complete")
   public ResponseEntity<Map<String, Object>> complete(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long workOrderId,
-      @RequestParam long assigneeId,
+      @PathVariable("workOrderId") long workOrderId,
+      @RequestParam("assigneeId") long assigneeId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.assignAndComplete(actor.tenantId(), workOrderId, assigneeId);

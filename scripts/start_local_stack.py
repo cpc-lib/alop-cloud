@@ -1,0 +1,276 @@
+"""
+One-command local E2E Docker Compose bootstrapper + verifier:
+  1. Generates local CA + mTLS PKCS12 keystores/truststore via JDK keytool.
+  2. Builds MySQL multi-schema init.sql directly from spec/alop-v7.0/03-database/flyway/*.sql + seed user/tenant.
+  3. Builds 4 Spring Boot fat JARs + alop-admin-web dist/ (unless --skip-build).
+  4. Starts MySQL + Redis + RabbitMQ + Tenant + IAM + Asset + Gateway + alop-admin-web via Compose.
+  5. Verifies real HTTP E2E through Nginx/Gateway: /.well-known/jwks.json -> /login -> /me -> /assets -> /submit.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+COMPOSE_DIR = ROOT / "deployment" / "docker-compose"
+COMPOSE_FILE = COMPOSE_DIR / "docker-compose.local.yml"
+CERT_DIR = COMPOSE_DIR / ".local-certs"
+GEN_DIR = COMPOSE_DIR / ".generated"
+PROJECT_NAME = "alop-local-e2e"
+
+PASS_BCRYPT_DEMO = "$2a$10$IIoWhDB2aLZzeOYwUl3oleuebusrB4dYtAxaM1lFetZ4pSZc1k5gS"  # DemoPass#2026
+SAN_EXT = "SAN=DNS:alop-iam,DNS:alop-tenant,DNS:alop-gateway,DNS:alop-asset,DNS:localhost,IP:127.0.0.1"
+
+
+def run(cmd: list[str], cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess:
+    print("[RUN]", " ".join(cmd))
+    return subprocess.run(cmd, cwd=str(cwd or ROOT), check=check)
+
+
+def generate_certs() -> None:
+    if CERT_DIR.exists():
+        shutil.rmtree(CERT_DIR)
+    CERT_DIR.mkdir(parents=True, exist_ok=True)
+    pw = "changeit"
+
+    # 1. Local CA
+    run([
+        "keytool", "-genkeypair", "-alias", "alop-ca", "-keyalg", "RSA", "-keysize", "2048",
+        "-validity", "365", "-dname", "CN=alop-local-ca", "-ext", "bc:c",
+        "-keystore", str(CERT_DIR / "ca.p12"), "-storetype", "PKCS12",
+        "-storepass", pw, "-keypass", pw,
+    ])
+    run([
+        "keytool", "-exportcert", "-alias", "alop-ca", "-rfc",
+        "-keystore", str(CERT_DIR / "ca.p12"), "-storepass", pw,
+        "-file", str(CERT_DIR / "ca.crt"),
+    ])
+    # Truststore containing local CA
+    run([
+        "keytool", "-importcert", "-noprompt", "-alias", "alop-ca",
+        "-file", str(CERT_DIR / "ca.crt"),
+        "-keystore", str(CERT_DIR / "truststore.p12"), "-storetype", "PKCS12",
+        "-storepass", pw,
+    ])
+
+    def issue_signed_p12(alias: str, filename: str, cn: str, san: str | None) -> None:
+        ks = CERT_DIR / filename
+        csr = CERT_DIR / f"{alias}.csr"
+        crt = CERT_DIR / f"{alias}.crt"
+        run([
+            "keytool", "-genkeypair", "-alias", alias, "-keyalg", "RSA", "-keysize", "2048",
+            "-validity", "365", "-dname", f"CN={cn}",
+            "-keystore", str(ks), "-storetype", "PKCS12", "-storepass", pw, "-keypass", pw,
+        ])
+        run([
+            "keytool", "-certreq", "-alias", alias, "-keystore", str(ks), "-storepass", pw,
+            "-file", str(csr),
+        ])
+        sign_cmd = [
+            "keytool", "-gencert", "-infile", str(csr), "-outfile", str(crt), "-rfc",
+            "-keystore", str(CERT_DIR / "ca.p12"), "-storepass", pw, "-alias", "alop-ca",
+            "-validity", "365",
+        ]
+        if san:
+            sign_cmd.extend(["-ext", san])
+        run(sign_cmd)
+        run([
+            "keytool", "-importcert", "-noprompt", "-alias", "alop-ca",
+            "-file", str(CERT_DIR / "ca.crt"),
+            "-keystore", str(ks), "-storepass", pw,
+        ])
+        run([
+            "keytool", "-importcert", "-noprompt", "-alias", alias,
+            "-file", str(crt),
+            "-keystore", str(ks), "-storepass", pw,
+        ])
+        csr.unlink(missing_ok=True)
+        crt.unlink(missing_ok=True)
+
+    issue_signed_p12("iam-server", "iam-server.p12", "alop-iam", SAN_EXT)
+    issue_signed_p12("tenant-server", "tenant-server.p12", "alop-tenant", SAN_EXT)
+    issue_signed_p12("client", "client.p12", "alop-mtls-client", SAN_EXT)
+    print(f"[CERTS] Generated PKCS12 CA/mTLS stores under {CERT_DIR}")
+
+
+def generate_init_sql() -> None:
+    GEN_DIR.mkdir(parents=True, exist_ok=True)
+    flyway = ROOT / "spec" / "alop-v7.0" / "03-database" / "flyway"
+
+    def read_sqls(parts: list[Path]) -> str:
+        return "\n".join(p.read_text(encoding="utf-8") for p in parts)
+
+    iam_sql = read_sqls([
+        flyway / "iam" / "V1__init.sql",
+        flyway / "iam" / "V2__platform_authorization.sql",
+        flyway / "iam" / "V3__platform_tenant_lifecycle_permissions.sql",
+        flyway / "iam" / "V4__iam_signing_key.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
+    tenant_sql = read_sqls([
+        flyway / "tenant" / "V1__init.sql",
+        flyway / "tenant" / "V2__tenant_create_request_id.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
+    asset_sql = read_sqls([
+        flyway / "asset" / "V1__init.sql",
+        flyway / "asset" / "V2__utility_meter_and_parking.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
+
+    seed_sql = f"""
+CREATE DATABASE IF NOT EXISTS alop_iam CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_iam;
+{iam_sql}
+
+INSERT IGNORE INTO platform_user (id, username, password_hash, status)
+VALUES (1001, 'alice', '{PASS_BCRYPT_DEMO}', 'ACTIVE');
+INSERT IGNORE INTO tenant_user_membership (id, tenant_id, user_id, display_name, status, version)
+VALUES (5001, 100, 1001, 'Alice Operations', 'ACTIVE', 0);
+INSERT IGNORE INTO role (id, tenant_id, role_code, role_name, status, risk_level)
+VALUES (3001, 100, 'TENANT_ADMIN', 'Tenant Administrator', 'ACTIVE', 1);
+INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code) VALUES
+  (4001, 'asset:view', 'View Assets', 'asset'),
+  (4002, 'asset:edit', 'Edit Assets', 'asset'),
+  (4003, 'asset:approve', 'Approve Assets', 'asset'),
+  (4004, 'reservation:create', 'Create Reservation', 'asset'),
+  (4005, 'reservation:confirm', 'Confirm Reservation', 'asset'),
+  (4006, 'agreement:create', 'Create Agreement', 'agreement'),
+  (4007, 'billing:property-fee:manage', 'Manage Billing', 'billing'),
+  (4008, 'tax:rule:view', 'View Tax Rules', 'tax'),
+  (4009, 'organization:team:manage', 'Manage Org & Teams', 'organization'),
+  (4010, 'tenant:user:manage', 'Manage Tenant Users', 'iam'),
+  (4011, 'tenant:role:manage', 'Manage Tenant Roles', 'iam');
+INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
+  (3001, 4001), (3001, 4002), (3001, 4003), (3001, 4004), (3001, 4005),
+  (3001, 4006), (3001, 4007), (3001, 4008), (3001, 4009), (3001, 4010), (3001, 4011);
+INSERT IGNORE INTO user_role (tenant_id, membership_id, role_id)
+VALUES (100, 5001, 3001);
+
+CREATE DATABASE IF NOT EXISTS alop_tenant CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_tenant;
+{tenant_sql}
+
+INSERT IGNORE INTO tenant_package (id, package_code, package_name, status, capability_json)
+VALUES (1, 'ENTERPRISE', 'Enterprise Edition', 'ACTIVE', '{{"features":["asset_ledger","billing_core"]}}');
+INSERT IGNORE INTO tenant (id, tenant_create_request_id, tenant_code, tenant_name, tenant_type, status, package_id, version)
+VALUES (100, 'seed-req-100', 'acme', 'Acme Corp', 'ENTERPRISE', 'ACTIVE', 1, 0);
+
+CREATE DATABASE IF NOT EXISTS alop_asset CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_asset;
+{asset_sql}
+"""
+    (GEN_DIR / "init.sql").write_text(seed_sql, encoding="utf-8")
+    print(f"[SQL] Built multi-schema init.sql under {GEN_DIR / 'init.sql'}")
+
+
+def build_artifacts() -> None:
+    mvn_exe = "mvn.cmd" if os.name == "nt" else "mvn"
+    npm_exe = "npm.cmd" if os.name == "nt" else "npm"
+    run([
+        mvn_exe, "-f", "backend/pom.xml",
+        "-pl", "alop-gateway,alop-iam/alop-iam-server,alop-tenant/alop-tenant-server,alop-asset/alop-asset-server",
+        "-am", "package", "-DskipTests", "-B",
+    ])
+    run([npm_exe, "run", "build"], cwd=ROOT / "alop-admin-web")
+
+
+def http_json(url: str, method: str = "GET", payload: dict | None = None, headers: dict | None = None) -> tuple[int, dict]:
+    req_headers = {"Content-Type": "application/json"}
+    if headers:
+        req_headers.update(headers)
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read().decode("utf-8"))
+
+
+def wait_and_verify_e2e(base_url: str = "http://127.0.0.1:5173") -> None:
+    deadline = time.time() + 120
+    last_err = None
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{base_url}/", timeout=3) as r:
+                if r.status == 200:
+                    code, jwks = http_json(f"{base_url}/.well-known/jwks.json")
+                    if code == 200 and jwks.get("keys"):
+                        break
+        except Exception as ex:  # noqa: BLE001
+            last_err = ex
+        time.sleep(2)
+    else:
+        raise RuntimeError(f"Local stack did not become ready in time: {last_err}")
+
+    # 1. Login (alice / DemoPass#2026) through Nginx -> Gateway -> IAM
+    code, login = http_json(f"{base_url}/api/admin/v1/auth/login", method="POST",
+                            payload={"account": "alice", "password": "DemoPass#2026"})
+    assert code == 200 and login.get("code") == "0", f"Login failed: {code} {login}"
+    token = login["data"]["token"]
+    tenant_id = login["data"]["memberships"][0]["tenantId"]
+    assert tenant_id == 100
+
+    # 2. Fetch /me -> triggers Gateway parallel mTLS IAM + Tenant admission
+    auth_headers = {"Authorization": f"Bearer {token}", "X-Tenant-Id": str(tenant_id)}
+    code, me = http_json(f"{base_url}/api/admin/v1/auth/me", headers=auth_headers)
+    assert code == 200 and "asset:edit" in me["data"]["permissions"], f"/me failed: {code} {me}"
+
+    # 3. Create Draft Asset -> hits Gateway + DownstreamTenantJwtFilter + PermissionDataScopeInterceptor + MySQL
+    asset_code = f"E2E-{int(time.time())}"
+    code, created = http_json(f"{base_url}/api/admin/v1/assets", method="POST", headers=auth_headers,
+                              payload={
+                                  "assetCode": asset_code,
+                                  "assetName": "Docker E2E Tower",
+                                  "assetType": "OFFICE",
+                                  "ownershipType": "OWNED",
+                                  "operationMode": "SELF_OPERATED",
+                              })
+    assert code == 200 and created["data"]["status"] == "DRAFT", f"Create asset failed: {code} {created}"
+    asset_id = created["data"]["id"]
+
+    # 4. Submit Asset (DRAFT -> ACTIVE via optimistic CAS, permission 'asset:approve')
+    code, submitted = http_json(f"{base_url}/api/admin/v1/assets/{asset_id}/submit?version=0",
+                                method="POST", headers=auth_headers)
+    assert code == 200 and submitted["data"]["status"] == "ACTIVE", f"Submit asset failed: {code} {submitted}"
+    print(f"[E2E PASS] UI={base_url} tenantId={tenant_id} assetId={asset_id} ({asset_code}) status=ACTIVE")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--prepare-only", action="store_true", help="Generate certs & init SQL without docker compose up")
+    parser.add_argument("--skip-build", action="store_true", help="Skip Maven/Vite builds")
+    parser.add_argument("--verify", action="store_true", help="Verify full HTTP login -> /me -> asset E2E after up")
+    parser.add_argument("--down", action="store_true", help="Tear down local compose stack and volumes")
+    args = parser.parse_args()
+
+    if args.down:
+        run(["docker", "compose", "-p", PROJECT_NAME, "-f", str(COMPOSE_FILE), "down", "-v"], check=False)
+        return 0
+
+    generate_certs()
+    generate_init_sql()
+    if args.prepare_only:
+        return 0
+
+    if not args.skip_build:
+        build_artifacts()
+
+    run(["docker", "compose", "-p", PROJECT_NAME, "-f", str(COMPOSE_FILE), "up", "-d", "--force-recreate"])
+    if args.verify:
+        wait_and_verify_e2e()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

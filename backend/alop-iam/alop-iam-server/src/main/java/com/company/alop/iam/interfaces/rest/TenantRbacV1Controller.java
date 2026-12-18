@@ -54,10 +54,10 @@ public class TenantRbacV1Controller {
   @GetMapping("/users")
   public ResponseEntity<Map<String, Object>> listUsers(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @RequestParam(required = false) String keyword,
-      @RequestParam(required = false) String status,
-      @RequestParam(defaultValue = "1") int pageNo,
-      @RequestParam(defaultValue = "20") int pageSize,
+      @RequestParam(value = "keyword", required = false) String keyword,
+      @RequestParam(value = "status", required = false) String status,
+      @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+      @RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.listUsers(actor, keyword, status, pageNo, pageSize));
   }
@@ -77,7 +77,7 @@ public class TenantRbacV1Controller {
   @GetMapping("/users/{userId}")
   public ResponseEntity<Map<String, Object>> getUser(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long userId,
+      @PathVariable("userId") long userId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.getUser(actor, userId));
   }
@@ -86,7 +86,7 @@ public class TenantRbacV1Controller {
   @PutMapping("/users/{userId}")
   public ResponseEntity<Map<String, Object>> updateUser(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long userId,
+      @PathVariable("userId") long userId,
       @RequestBody UpdateUserReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
@@ -99,7 +99,7 @@ public class TenantRbacV1Controller {
   @PostMapping("/users/{userId}/disable")
   public ResponseEntity<Map<String, Object>> disableUser(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long userId,
+      @PathVariable("userId") long userId,
       @RequestBody DisableUserReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
@@ -130,7 +130,7 @@ public class TenantRbacV1Controller {
   @PutMapping("/roles/{roleId}")
   public ResponseEntity<Map<String, Object>> updateRole(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long roleId,
+      @PathVariable("roleId") long roleId,
       @RequestBody UpdateRoleReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
@@ -151,7 +151,7 @@ public class TenantRbacV1Controller {
   @PostMapping("/tenants/{tenantId}/memberships")
   public ResponseEntity<Map<String, Object>> addMembership(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long tenantId,
+      @PathVariable("tenantId") long tenantId,
       @RequestBody AddMembershipReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> Map.of("membershipId",
@@ -162,8 +162,8 @@ public class TenantRbacV1Controller {
   @DeleteMapping("/tenants/{tenantId}/memberships/{membershipId}")
   public ResponseEntity<Map<String, Object>> removeMembership(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long tenantId,
-      @PathVariable long membershipId,
+      @PathVariable("tenantId") long tenantId,
+      @PathVariable("membershipId") long membershipId,
       @RequestBody RemoveMembershipReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {

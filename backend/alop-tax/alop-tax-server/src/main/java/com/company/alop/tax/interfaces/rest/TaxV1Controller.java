@@ -38,9 +38,9 @@ public class TaxV1Controller {
   @GetMapping("/effective-rate")
   public ResponseEntity<Map<String, Object>> effectiveRate(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @RequestParam String jurisdictionCode,
-      @RequestParam String taxCategoryCode,
-      @RequestParam(required = false) Instant asOf,
+      @RequestParam("jurisdictionCode") String jurisdictionCode,
+      @RequestParam("taxCategoryCode") String taxCategoryCode,
+      @RequestParam(value = "asOf", required = false) Instant asOf,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {

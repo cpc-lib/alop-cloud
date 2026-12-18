@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { logout, type LoginResponse, type MembershipView } from '@/api/auth';
-import { getAuthToken, setSession } from '@/api/client';
+import { getAuthToken, getSelectedTenantId, setSession } from '@/api/client';
 import { AgreementConsole } from '@/features/agreement/AgreementConsole';
 import { AssetDashboard } from '@/features/asset/AssetDashboard';
 import { FinanceConsole } from '@/features/finance/FinanceConsole';
@@ -13,7 +13,7 @@ import { PermissionProvider } from '@/permissions/PermissionProvider';
 export const App: React.FC = () => {
   const [token, setToken] = useState<string | null>(getAuthToken());
   const [memberships, setMemberships] = useState<MembershipView[]>([]);
-  const [activeTenantId, setActiveTenantId] = useState<number | null>(null);
+  const [activeTenantId, setActiveTenantId] = useState<number | null>(getSelectedTenantId());
   const [tab, setTab] = useState<'asset' | 'agreement' | 'finance' | 'org' | 'rbac' | 'ops'>('asset');
 
   const handleLoginSuccess = (res: LoginResponse) => {

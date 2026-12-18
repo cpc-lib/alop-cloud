@@ -65,7 +65,7 @@ public class PaymentV1Controller {
   @GetMapping("/{paymentNo}")
   public ResponseEntity<Map<String, Object>> getByNo(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable String paymentNo,
+      @PathVariable("paymentNo") String paymentNo,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {

@@ -53,9 +53,9 @@ public class InvoiceV1Controller {
   @PostMapping("/invoices/{invoiceId}/red-flush")
   public ResponseEntity<Map<String, Object>> redFlush(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long invoiceId,
-      @RequestParam(defaultValue = "0") int version,
-      @RequestParam String redInvoiceNo,
+      @PathVariable("invoiceId") long invoiceId,
+      @RequestParam(value = "version", defaultValue = "0") int version,
+      @RequestParam("redInvoiceNo") String redInvoiceNo,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> Map.of("redInvoiceId",
         service.redFlushInvoice(actor.tenantId(), invoiceId, version, redInvoiceNo)));

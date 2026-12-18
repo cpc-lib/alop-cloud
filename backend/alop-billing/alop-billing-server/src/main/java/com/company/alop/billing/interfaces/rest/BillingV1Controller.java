@@ -58,7 +58,7 @@ public class BillingV1Controller {
   @GetMapping("/{billId}")
   public ResponseEntity<Map<String, Object>> getBill(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long billId,
+      @PathVariable("billId") long billId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.findBill(actor.tenantId(), billId)
         .orElseThrow(() -> new BusinessException(com.company.alop.framework.common.error.CommonErrors.TENANT_ACCESS_DENIED)));
@@ -68,8 +68,8 @@ public class BillingV1Controller {
   @PostMapping("/{billId}/issue")
   public ResponseEntity<Map<String, Object>> issue(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long billId,
-      @RequestParam(defaultValue = "0") int version,
+      @PathVariable("billId") long billId,
+      @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.issueBill(actor.tenantId(), billId, version);

@@ -33,8 +33,8 @@ public class SearchV1Controller {
   @GetMapping
   public ResponseEntity<Map<String, Object>> search(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @RequestParam(required = false) String docType,
-      @RequestParam(required = false) String q,
+      @RequestParam(value = "docType", required = false) String docType,
+      @RequestParam(value = "q", required = false) String q,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     Map<String, Object> body = new LinkedHashMap<>();

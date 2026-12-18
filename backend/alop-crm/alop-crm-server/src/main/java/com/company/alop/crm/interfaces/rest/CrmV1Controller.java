@@ -52,7 +52,7 @@ public class CrmV1Controller {
   @PostMapping("/leads/{leadId}/convert")
   public ResponseEntity<Map<String, Object>> convertLead(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long leadId,
+      @PathVariable("leadId") long leadId,
       @RequestBody CreateCustomerReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> Map.of("leadId", leadId, "customer",
@@ -73,7 +73,7 @@ public class CrmV1Controller {
   @GetMapping("/customers/{customerId}")
   public ResponseEntity<Map<String, Object>> getCustomer(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long customerId,
+      @PathVariable("customerId") long customerId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.findCustomer(actor.tenantId(), customerId)
         .orElseThrow(() -> new BusinessException(com.company.alop.framework.common.error.CommonErrors.TENANT_ACCESS_DENIED)));
@@ -83,7 +83,7 @@ public class CrmV1Controller {
   @PostMapping("/customers/{customerId}/transfer-owner")
   public ResponseEntity<Map<String, Object>> transferOwner(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long customerId,
+      @PathVariable("customerId") long customerId,
       @RequestBody TransferOwnerReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {

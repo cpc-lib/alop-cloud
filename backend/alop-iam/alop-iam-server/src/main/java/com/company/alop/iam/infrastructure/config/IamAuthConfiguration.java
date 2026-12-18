@@ -22,7 +22,9 @@ import java.time.Duration;
 import javax.net.ssl.SSLParameters;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.SslBundles;
@@ -69,14 +71,22 @@ public class IamAuthConfiguration {
   }
 
   @Bean
-  @ConditionalOnBean(AesGcmPrivateKeyCipher.class)
+  @ConditionalOnProperty(prefix = "alop.security.auth", name = "key-encryption-key")
   IamSigningKeyService iamSigningKeyService(
       IamSigningKeyRepository repository, AesGcmPrivateKeyCipher cipher) {
     return new IamSigningKeyService(repository, cipher);
   }
 
   @Bean
-  @ConditionalOnBean(StringRedisTemplate.class)
+  @ConditionalOnProperty(prefix = "alop.security.auth", name = "bootstrap-signing-key-if-empty", havingValue = "true")
+  ApplicationRunner iamSigningKeyBootstrapRunner(IamSigningKeyService signingKeyService) {
+    return args -> signingKeyService.ensureActiveSigningKey("local-rs256-k1");
+  }
+
+  @Bean
+  @ConditionalOnMissingBean(AuthSessionStore.class)
+  @ConditionalOnClass(StringRedisTemplate.class)
+  @ConditionalOnProperty(prefix = "alop.security.auth", name = "key-encryption-key")
   AuthSessionStore authSessionStore(StringRedisTemplate redisTemplate) {
     return new RedisAuthSessionStore(redisTemplate);
   }
@@ -108,7 +118,7 @@ public class IamAuthConfiguration {
   }
 
   @Bean
-  @ConditionalOnBean({IamSigningKeyService.class, TenantDirectoryClient.class, AuthSessionStore.class, JwtDecoder.class})
+  @ConditionalOnProperty(prefix = "alop.security.auth", name = "key-encryption-key")
   AuthService authService(
       AuthRepository authRepository,
       TenantDirectoryClient tenantDirectoryClient,

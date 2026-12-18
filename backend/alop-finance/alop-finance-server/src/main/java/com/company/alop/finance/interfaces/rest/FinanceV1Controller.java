@@ -42,7 +42,7 @@ public class FinanceV1Controller {
   @PostMapping({"/finance/allocations", "/collections/{collectionId}/allocations"})
   public ResponseEntity<Map<String, Object>> allocate(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable(required = false) Long collectionId,
+      @PathVariable(value = "collectionId", required = false) Long collectionId,
       @RequestBody AllocateReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();

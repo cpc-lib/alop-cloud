@@ -64,8 +64,8 @@ public class AssetV1Controller {
   @PostMapping("/assets/{assetId}/submit")
   public ResponseEntity<Map<String, Object>> submitAsset(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long assetId,
-      @RequestParam(defaultValue = "0") int version,
+      @PathVariable("assetId") long assetId,
+      @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.submitAsset(actor.tenantId(), assetId, version, actor.userId());
@@ -88,9 +88,9 @@ public class AssetV1Controller {
   @GetMapping("/resources/{resourceId}/availability")
   public ResponseEntity<Map<String, Object>> checkAvailability(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long resourceId,
-      @RequestParam Instant startTime,
-      @RequestParam Instant endTime,
+      @PathVariable("resourceId") long resourceId,
+      @RequestParam("startTime") Instant startTime,
+      @RequestParam("endTime") Instant endTime,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.checkAvailability(actor.tenantId(), resourceId, startTime, endTime));
   }
@@ -99,7 +99,7 @@ public class AssetV1Controller {
   @PostMapping("/assets/{assetId}/spaces")
   public ResponseEntity<Map<String, Object>> createSpace(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @PathVariable long assetId,
+      @PathVariable("assetId") long assetId,
       @RequestBody CreateSpaceReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.createSpace(
