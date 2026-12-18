@@ -98,3 +98,14 @@ PRODUCTION                NOT READY
 - [x] `alop-gateway` 并行 mTLS 租户状态准入与真实 mTLS 握手验证（`Mono.zip` 并行核验 IAM Membership 与 Tenant `ACTIVE` 状态、确定性 IAM 优先防探测顺序、精确 `bypass-paths`、零 `Authorization` 透传、500ms 超时与 128 有界并发及 `doOnTerminate`+`doFinally` 原子释放、`GatewayTenantMtlsHandshakeTest` 临时 `keytool` 正/反双向 TLS 验证，仓库零证书残留）
 - [x] 真实 MySQL 8.4 + RS256 RSA 签名 JWT 集成验证（`IntegrationTenantLifecycleAndAdmissionIT` 5/5，含 `CyclicBarrier(2)` 确定性 `OPTIMISTIC_LOCK_CONFLICT` 并发竞态、真实 MySQL Outbox 失败原子回滚、租户 A/B 隔离与 `iam/V3` 迁移，Docker 集成套件总计 41/41 PASS，容器零残留）
 - [ ] TASK-002 其余范围（套餐/配额/特性/配置/路由/品牌/支持会话管理 API、到期自动过期调度、跨服务注销就绪检查适配器、`finalizeTermination` 触发入口、单端口 `:48100` 按路径 X.509 主体隔离）及后续路线（B: IAM 登录/签发/JWKS、C: 租户 RBAC/组织/数据权限、D: 资产域与整体 V7.0 生产就绪）尚未完成
+
+## Workstream B: IAM Login, DB-Encrypted RS256 Keys, JWKS & Redis Sessions (2026-12-18)
+
+详细实现证据见 [WORKSTREAM-B-IAM-AUTH-JWKS.md](../development/implementation/WORKSTREAM-B-IAM-AUTH-JWKS.md)。
+
+- [x] `iam/V4__iam_signing_key.sql` 增量迁移与 `tenant-internal.yaml` 内部批量目录查询契约（`POST /internal/tenant/v1/directory/batch-query`），保持冻结 V1 DDL、`iam.yaml`、`tenant.yaml`、`permissions.yaml` 零变更
+- [x] `alop-tenant-server` 无锁批量目录查询端点 `POST /internal/tenant/v1/directory/batch-query`（严格零跨库读）
+- [x] `alop-iam-server` 数据库 AES-256-GCM 加密 RSA 密钥对管理（零 `FOR UPDATE` 乐观锁轮换 `ACTIVE -> VERIFY_ONLY -> RETIRED`）与公开只读 `GET /.well-known/jwks.json`
+- [x] `alop-iam-server` Redis 实时会话与撤销（fail-closed `503`）、冻结 V1 `POST /api/admin/v1/auth/login`、`POST /api/admin/v1/auth/logout`、`GET /api/admin/v1/auth/me` 与 `JwtMembershipAuthenticator` 会话联动
+- [x] 真实 MySQL 8.4 + RabbitMQ 3.13 + Redis 7 Docker 集成验证（42/42 PASS，含登录、`/auth/me`、`/membership/verify`、登出即时撤销、密钥轮换/退役与 Redis 故障 fail-closed，容器零残留）
+- [ ] 后续路线（C: IAM 租户内 RBAC/Organization/ManagementTeam/DataScope/ResourceACL、D: P1 `alop-asset` 资产域、以及整体 V7.0 生产就绪）尚未完成
