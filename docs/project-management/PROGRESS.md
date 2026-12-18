@@ -75,3 +75,15 @@ PRODUCTION                NOT READY
 - [x] `PlatformAuthorizationController` fail-closed 400/401/403/503 映射与 `server.ssl.client-auth: need` 启动强校验
 - [x] 真实 MySQL 8.4 + RS256 RSA 签名 JWT + Tenant v2 实时 HTTP 联调集成验证（32/32 PASS，含撤销立即生效、仅租户成员拒绝与冻结 V1 零变更）
 - [ ] TASK-003 其余范围（Organization 树、ManagementTeam、DataScope、Resource ACL 与公开角色管理接口）及后续业务域尚未实现
+
+
+## TASK-001: JWT/IAM/Gateway Membership Verification Bridge + mTLS Evidence (2026-12-18)
+
+详细实现证据见 [TASK-001-IAM-GATEWAY-BRIDGE.md](../development/implementation/TASK-001-IAM-GATEWAY-BRIDGE.md)。
+
+- [x] 接受 ADR-002 内部 Membership 核验契约（`POST /internal/iam/v1/membership/verify`，`iam-internal.yaml` 错误响应 schema、`API-CATALOG.yaml` 与 `TRACEABILITY-MATRIX.csv` `IAM-GATEWAY-AUTH-001`），保持冻结 V1 DDL 与公开 `iam.yaml`/`tenant.yaml` 零变更
+- [x] `alop-iam-server` 实时 Membership 核验端点（独立 RS256 验签、实时 `platform_user` + `tenant_user_membership` `ACTIVE` JDBC 查询、零正向缓存、共享 `IamJwtConfiguration` 256KB JWKS 上限与禁重定向、`server.ssl.client-auth: need`）
+- [x] `alop-gateway` 失败闭环过滤器与 mTLS 客户端（全路由防伪造身份头与属性清理、精确公开路径白名单、本地 RS256 防线、默认 500ms 超时与 128 有界并发、零重试、`@Qualifier("iamMembershipWebClient")` 隔离、`HTTPS` 主机名校验与禁重定向）
+- [x] 可重复真实 mTLS 握手验证（`GatewayIamMtlsHandshakeTest` 使用临时 JDK `keytool` CA/server/`CN=alop-gateway` 客户端证书对抗 `needClientAuth=true`，验证合法客户端成功与无客户端证书 fail-closed 503，仓库无证书残留）
+- [x] 真实 MySQL 8.4 + RS256 RSA 签名 JWT 集成验证（`IntegrationIamMembershipIT` 4/4，Docker 集成套件总计 36/36 PASS，容器零残留）
+- [ ] TASK-001 其余范围（登录/刷新/JWKS 签发轮换、单端口多内部端点按路径 X.509 主体隔离、可观测性指标追踪、`SPEC-GAP-TASK-001-002` 最终关闭）、`TASK-002` 租户生命周期联动与整体 V7.0 生产就绪尚未完成
