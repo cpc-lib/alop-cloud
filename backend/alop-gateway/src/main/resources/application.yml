@@ -3,3 +3,16 @@ spring:
     name: alop-gateway
 server:
   port: 48080
+alop:
+  security:
+    jwt:
+      jwk-set-uri: ${ALOP_GATEWAY_JWK_SET_URI:}
+      issuer: ${ALOP_GATEWAY_JWT_ISSUER:}
+      audience: ${ALOP_GATEWAY_JWT_AUDIENCE:}
+      jwk-timeout: ${ALOP_GATEWAY_JWK_TIMEOUT:3s}
+    iam:
+      base-url: ${ALOP_IAM_BASE_URL:}
+      ssl-bundle: ${ALOP_IAM_CLIENT_SSL_BUNDLE:}
+      verify-timeout: ${ALOP_IAM_VERIFY_TIMEOUT:500ms}
+      max-in-flight: ${ALOP_IAM_VERIFY_MAX_IN_FLIGHT:128}
+      public-paths: []

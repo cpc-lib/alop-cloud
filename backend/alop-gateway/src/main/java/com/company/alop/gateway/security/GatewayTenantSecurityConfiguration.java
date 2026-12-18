@@ -1,0 +1,141 @@
+package com.company.alop.gateway.security;
+
+import java.net.http.HttpClient;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.ssl.SslBundle;
+import org.springframework.boot.ssl.SslBundles;
+import org.springframework.boot.ssl.SslOptions;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.convert.converter.Converter;
+import org.springframework.http.client.reactive.JdkClientHttpConnector;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.MappedJwtClaimSetConverter;
+import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
+import org.springframework.web.reactive.function.client.WebClient;
+
+/**
+ * Fail-fast Gateway security wiring for local RS256 JWT verification and
+ * mTLS-authenticated live membership verification against IAM.
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties({GatewayJwtProperties.class, IamMembershipClientProperties.class})
+public class GatewayTenantSecurityConfiguration {
+    private static final int MAX_JWKS_BYTES = 256 * 1024;
+    private static final int MAX_VERIFY_RESPONSE_BYTES = 16 * 1024;
+
+    @Bean
+    @ConditionalOnMissingBean(ReactiveJwtDecoder.class)
+    ReactiveJwtDecoder gatewayJwtDecoder(GatewayJwtProperties properties) {
+        properties.validate();
+        HttpClient jwkHttpClient = HttpClient.newBuilder()
+                .connectTimeout(properties.getJwkTimeout())
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
+        JdkClientHttpConnector connector = new JdkClientHttpConnector(jwkHttpClient);
+        connector.setReadTimeout(properties.getJwkTimeout());
+        WebClient jwkWebClient = WebClient.builder()
+                .clientConnector(connector)
+                .codecs(c -> c.defaultCodecs().maxInMemorySize(MAX_JWKS_BYTES))
+                .build();
+
+        NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder
+                .withJwkSetUri(properties.getJwkSetUri().trim())
+                .jwsAlgorithm(SignatureAlgorithm.RS256)
+                .webClient(jwkWebClient)
+                .build();
+        decoder.setJwtValidator(new JwtTimestampValidator(Duration.ZERO));
+        decoder.setClaimSetConverter(claimSetConverter());
+        return decoder;
+    }
+
+    @Bean
+    WebClient iamMembershipWebClient(IamMembershipClientProperties properties, SslBundles sslBundles) {
+        properties.validate();
+        if (sslBundles == null) {
+            throw new IllegalStateException("SslBundles is required for IAM mTLS verification");
+        }
+        SslBundle bundle = sslBundles.getBundle(properties.getSslBundle().trim());
+        SSLContext sslContext = bundle.createSslContext();
+        if (sslContext == null) {
+            throw new IllegalStateException("SSLContext is required for IAM mTLS bundle");
+        }
+        SSLParameters sslParameters = sslContext.getDefaultSSLParameters();
+        sslParameters.setEndpointIdentificationAlgorithm("HTTPS");
+        SslOptions options = bundle.getOptions();
+        if (options != null && options.isSpecified()) {
+            if (options.getCiphers() != null) {
+                sslParameters.setCipherSuites(options.getCiphers());
+            }
+            if (options.getEnabledProtocols() != null) {
+                sslParameters.setProtocols(options.getEnabledProtocols());
+            }
+        }
+        HttpClient httpClient = HttpClient.newBuilder()
+                .sslContext(sslContext)
+                .sslParameters(sslParameters)
+                .connectTimeout(properties.getVerifyTimeout())
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
+        JdkClientHttpConnector connector = new JdkClientHttpConnector(httpClient);
+        connector.setReadTimeout(properties.getVerifyTimeout());
+        return WebClient.builder()
+                .baseUrl(properties.getBaseUrl().toString())
+                .clientConnector(connector)
+                .codecs(c -> c.defaultCodecs().maxInMemorySize(MAX_VERIFY_RESPONSE_BYTES))
+                .build();
+    }
+
+    @Bean
+    GatewayMembershipAuthority gatewayMembershipAuthority(WebClient iamMembershipWebClient,
+            IamMembershipClientProperties properties) {
+        properties.validate();
+        return new IamMembershipAuthorityClient(
+                iamMembershipWebClient, properties.getVerifyTimeout(), properties.getMaxInFlight());
+    }
+
+    @Bean
+    GatewayAuthRoutePolicy gatewayAuthRoutePolicy(IamMembershipClientProperties properties) {
+        return new GatewayAuthRoutePolicy(properties.getPublicPaths());
+    }
+
+    @Bean
+    GatewayJwtTenantFilter gatewayJwtTenantFilter(ReactiveJwtDecoder gatewayJwtDecoder,
+            GatewayMembershipAuthority gatewayMembershipAuthority,
+            GatewayJwtProperties jwtProperties,
+            GatewayAuthRoutePolicy routePolicy) {
+        jwtProperties.validate();
+        return new GatewayJwtTenantFilter(
+                gatewayJwtDecoder,
+                gatewayMembershipAuthority,
+                jwtProperties.getIssuer().trim(),
+                jwtProperties.getAudience().trim(),
+                Clock.systemUTC(),
+                routePolicy);
+    }
+
+    /**
+     * Prevents Spring Security's default MappedJwtClaimSetConverter from synthesizing
+     * a future {@code iat = exp - 1s} when a valid RFC 7519 JWT omits {@code iat}.
+     */
+    public static Converter<Map<String, Object>, Map<String, Object>> claimSetConverter() {
+        MappedJwtClaimSetConverter delegate = MappedJwtClaimSetConverter.withDefaults(Map.of());
+        return rawClaims -> {
+            boolean hadIat = rawClaims != null && rawClaims.get("iat") != null;
+            Map<String, Object> converted = new LinkedHashMap<>(delegate.convert(rawClaims));
+            if (!hadIat) {
+                converted.remove("iat");
+            }
+            return converted;
+        };
+    }
+}
