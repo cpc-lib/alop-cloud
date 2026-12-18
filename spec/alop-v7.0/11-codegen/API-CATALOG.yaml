@@ -720,6 +720,22 @@ operations:
   tenantScoped: false
   hasRequestBody: true
   summary: Open a time-boxed platform support session into a tenant
+- file: 04-openapi/iam-internal.yaml
+  method: POST
+  path: /internal/iam/v1/membership/verify
+  operationId: verifyMembershipForGateway
+  command: false
+  tenantScoped: false
+  hasRequestBody: false
+  summary: Verify live IAM membership for Gateway admission
+- file: 04-openapi/iam-internal.yaml
+  method: POST
+  path: /internal/iam/v1/platform/authorize
+  operationId: authorizePlatformPermission
+  command: false
+  tenantScoped: false
+  hasRequestBody: true
+  summary: Authorize an active platform user for a platform permission
 - file: 04-openapi/invoice.yaml
   method: POST
   path: /api/admin/v1/invoice-applications

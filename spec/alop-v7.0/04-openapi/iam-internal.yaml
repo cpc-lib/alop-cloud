@@ -1,0 +1,146 @@
+openapi: 3.0.3
+info:
+  title: ALOP IAM Internal API
+  version: 7.0.0
+  description: Internal mTLS service-to-service IAM membership verification and platform authorization.
+servers:
+  - url: /
+paths:
+  /internal/iam/v1/membership/verify:
+    post:
+      operationId: verifyMembershipForGateway
+      security:
+        - gatewayMtls: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/SelectedTenantId'
+      responses:
+        '200':
+          description: Active membership identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipVerificationResponse'
+        '401':
+          description: Invalid access token
+        '403':
+          description: Membership or tenant mismatch
+        '503':
+          description: IAM dependency unavailable
+  /internal/iam/v1/platform/authorize:
+    post:
+      operationId: authorizePlatformPermission
+      summary: Authorize an active platform user for a platform permission
+      security:
+        - platformServiceMtls: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlatformAuthorizationRequest'
+      responses:
+        '200':
+          description: Active platform authorization
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformAuthorizationResponse'
+        '400':
+          description: Invalid authorization request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformAuthorizationError'
+        '401':
+          description: Invalid platform access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformAuthorizationError'
+        '403':
+          description: Platform permission denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformAuthorizationError'
+        '503':
+          description: IAM dependency unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformAuthorizationError'
+components:
+  securitySchemes:
+    gatewayMtls:
+      type: mutualTLS
+    platformServiceMtls:
+      type: mutualTLS
+  parameters:
+    Authorization:
+      name: Authorization
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: '^Bearer .+$'
+    SelectedTenantId:
+      name: X-Selected-Tenant-Id
+      in: header
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+  schemas:
+    MembershipVerificationResponse:
+      type: object
+      required:
+        - userId
+        - tenantId
+        - membershipId
+      properties:
+        userId:
+          type: integer
+          format: int64
+          minimum: 1
+        tenantId:
+          type: integer
+          format: int64
+          minimum: 1
+        membershipId:
+          type: integer
+          format: int64
+          minimum: 1
+    PlatformAuthorizationRequest:
+      type: object
+      required:
+        - permissionCode
+      properties:
+        permissionCode:
+          type: string
+          minLength: 1
+          maxLength: 128
+    PlatformAuthorizationResponse:
+      type: object
+      required:
+        - userId
+        - permissionCode
+      properties:
+        userId:
+          type: integer
+          format: int64
+          minimum: 1
+        permissionCode:
+          type: string
+          minLength: 1
+          maxLength: 128
+    PlatformAuthorizationError:
+      type: object
+      required:
+        - code
+      properties:
+        code:
+          type: string

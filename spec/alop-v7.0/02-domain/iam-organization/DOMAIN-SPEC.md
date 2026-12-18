@@ -6,11 +6,17 @@
 ## 2. Aggregate Roots
 - `UserMembership`
 - `Role`
+- `PlatformRole`
+- `PlatformPermission`
 - `OrganizationUnit`
 - `ManagementTeam`
 
 ## 3. Owned Tables
 - `platform_user`
+- `platform_role`
+- `platform_permission`
+- `platform_role_permission`
+- `platform_user_role`
 - `tenant_user_membership`
 - `role`
 - `permission`
@@ -51,7 +57,11 @@
 - `role belongs to tenant`
 - `tenant membership required before role assignment`
 - `resource ACL never grants cross-tenant access`
-- `platform support access requires SupportSession`
+- `platform authorization never requires tenant_user_membership`
+- `platform user must be ACTIVE`
+- `platform role, permission, role-permission link, and user-role assignment must be ACTIVE/present`
+- `platform scope never uses tenant_id=0 as an identity substitute`
+- `platform support access still requires SupportSession`
 
 ## 9. Transaction / Locking
 - `optimistic version for role/team updates`
