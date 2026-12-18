@@ -50,7 +50,7 @@
 - `package capability AND tenant feature determines feature availability`
 
 ## 9. Transaction / Locking
-- `tenant row FOR UPDATE for lifecycle transitions`
+- `optimistic CAS (id + expected status + expected version) without SELECT FOR UPDATE for lifecycle transitions`
 
 ## 10. Idempotency
 - `CreateTenant requestId`

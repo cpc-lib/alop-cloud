@@ -1,0 +1,85 @@
+openapi: 3.0.3
+info:
+  title: ALOP Tenant Internal API
+  version: 7.0.0
+  description: Internal mTLS service-to-service live tenant admission verification for API Gateway.
+servers:
+  - url: /
+paths:
+  /internal/tenant/v1/admission/verify:
+    post:
+      operationId: verifyTenantAdmissionForGateway
+      summary: Verify live tenant ACTIVE lifecycle admission for Gateway
+      security:
+        - gatewayMtls: []
+      parameters:
+        - $ref: '#/components/parameters/SelectedTenantId'
+      responses:
+        '200':
+          description: Tenant is ACTIVE and accepts business traffic
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantAdmissionResponse'
+        '400':
+          description: Missing or invalid selected tenant header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantAdmissionError'
+        '403':
+          description: Tenant is not ACTIVE and cannot accept business traffic
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantAdmissionError'
+        '404':
+          description: Tenant does not exist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantAdmissionError'
+        '503':
+          description: Tenant dependency unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantAdmissionError'
+components:
+  securitySchemes:
+    gatewayMtls:
+      type: mutualTLS
+  parameters:
+    SelectedTenantId:
+      name: X-Selected-Tenant-Id
+      in: header
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+  schemas:
+    TenantAdmissionResponse:
+      type: object
+      required:
+        - tenantId
+        - status
+        - acceptsBusinessTraffic
+      properties:
+        tenantId:
+          type: integer
+          format: int64
+          minimum: 1
+        status:
+          type: string
+          enum:
+            - ACTIVE
+        acceptsBusinessTraffic:
+          type: boolean
+    TenantAdmissionError:
+      type: object
+      required:
+        - code
+      properties:
+        code:
+          type: string

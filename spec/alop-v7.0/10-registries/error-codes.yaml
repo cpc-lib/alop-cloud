@@ -75,6 +75,14 @@ tenant:
     http: 409
     retryable: false
     message: 租户套餐能力配置不合法
+  TENANT_NOT_FOUND:
+    http: 404
+    retryable: false
+    message: 租户不存在
+  TENANT_UNAVAILABLE:
+    http: 503
+    retryable: true
+    message: 租户服务或其依赖暂不可用
 asset:
   RESOURCE_NOT_FOUND:
     http: 404

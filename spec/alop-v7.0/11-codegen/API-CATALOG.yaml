@@ -1168,6 +1168,14 @@ operations:
   tenantScoped: false
   hasRequestBody: true
   summary: Create tenant asynchronously (v2 provisioning Saga)
+- file: 04-openapi/tenant-internal.yaml
+  method: POST
+  path: /internal/tenant/v1/admission/verify
+  operationId: verifyTenantAdmissionForGateway
+  command: false
+  tenantScoped: false
+  hasRequestBody: false
+  summary: Verify live tenant ACTIVE lifecycle admission for Gateway
 - file: 04-openapi/utility-parking.yaml
   method: POST
   path: /api/admin/v1/utility-meters

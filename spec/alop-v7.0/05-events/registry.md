@@ -51,6 +51,10 @@ Canonical source: `05-events/event-registry.yaml`. This document is the derived 
 | tax.rule.published.v1 | alop-tax | alop-billing, alop-invoice | tax-rule-published-v1.schema.json |
 | tenant.provisioning.requested.v1 | alop-tenant | alop-iam | tenant-provisioning-requested-v1.schema.json |
 | tenant.tenant.created.v1 | alop-tenant | (none registered) | tenant-created-v1.schema.json |
+| tenant.tenant.resumed.v1 | alop-tenant | (none registered) | tenant-resumed-v1.schema.json |
+| tenant.tenant.suspended.v1 | alop-tenant | (none registered) | tenant-suspended-v1.schema.json |
+| tenant.tenant.terminated.v1 | alop-tenant | (none registered) | tenant-terminated-v1.schema.json |
+| tenant.tenant.terminating.v1 | alop-tenant | (none registered) | tenant-terminating-v1.schema.json |
 
 Notes:
 - `alop-reservation` is the standalone reservation service (ADR-023); it owns `asset.reservation.*` events.
@@ -165,9 +169,10 @@ DOMAIN-SPECs describe produced events in PascalCase. The canonical cross-service
 | reservation | ReservationConverted | - |
 | tax | TaxRulePublished | tax.rule.published.v1 |
 | tenant | TenantCreated | tenant.tenant.created.v1 |
-| tenant | TenantSuspended | - |
-| tenant | TenantResumed | - |
-| tenant | TenantTerminated | - |
+| tenant | TenantSuspended | tenant.tenant.suspended.v1 |
+| tenant | TenantResumed | tenant.tenant.resumed.v1 |
+| tenant | TenantTerminating | tenant.tenant.terminating.v1 |
+| tenant | TenantTerminated | tenant.tenant.terminated.v1 |
 | tenant | TenantRouteChanged | - |
 
 Retired V6 names (must not be used in new contracts): `payment.payment.refunded.v1` -> use `payment.refund.succeeded.v1`; `notification-delivery-result-v1.schema` (schema filename used as eventType) -> use `notification.delivery.sent/failed/bounced.v1`.

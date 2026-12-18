@@ -4,7 +4,7 @@
 version: '7.0'
 source: 05-events/event-registry.yaml
 generatedBy: scripts/generate_event_matrix.py
-eventCount: 47
+eventCount: 51
 events:
 - eventType: agreement.agreement.closed.v1
   producer: alop-agreement
@@ -230,6 +230,18 @@ events:
 - eventType: tenant.tenant.created.v1
   producer: alop-tenant
   consumers: []
+- eventType: tenant.tenant.suspended.v1
+  producer: alop-tenant
+  consumers: []
+- eventType: tenant.tenant.resumed.v1
+  producer: alop-tenant
+  consumers: []
+- eventType: tenant.tenant.terminating.v1
+  producer: alop-tenant
+  consumers: []
+- eventType: tenant.tenant.terminated.v1
+  producer: alop-tenant
+  consumers: []
 byProducer:
   alop-agreement:
   - agreement.agreement.closed.v1
@@ -289,6 +301,10 @@ byProducer:
   alop-tenant:
   - tenant.provisioning.requested.v1
   - tenant.tenant.created.v1
+  - tenant.tenant.suspended.v1
+  - tenant.tenant.resumed.v1
+  - tenant.tenant.terminating.v1
+  - tenant.tenant.terminated.v1
   alop-iam:
   - iam.tenant.provisioning.completed.v1
   - iam.tenant.provisioning.failed.v1

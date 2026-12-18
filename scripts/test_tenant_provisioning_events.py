@@ -106,6 +106,46 @@ CONTRACTS = {
             "currency": "USD",
         },
     },
+    "tenant.tenant.suspended.v1": {
+        "data": {
+            "tenantId": "1001",
+            "tenantCode": "acme",
+            "previousStatus": "ACTIVE",
+            "currentStatus": "SUSPENDED",
+            "actorUserId": 42,
+            "reason": "Compliance suspension",
+        },
+    },
+    "tenant.tenant.resumed.v1": {
+        "data": {
+            "tenantId": "1001",
+            "tenantCode": "acme",
+            "previousStatus": "SUSPENDED",
+            "currentStatus": "ACTIVE",
+            "actorUserId": 42,
+            "reason": "Compliance cleared",
+        },
+    },
+    "tenant.tenant.terminating.v1": {
+        "data": {
+            "tenantId": "1001",
+            "tenantCode": "acme",
+            "previousStatus": "SUSPENDED",
+            "currentStatus": "TERMINATING",
+            "actorUserId": 42,
+            "reason": "Customer requested offboarding",
+        },
+    },
+    "tenant.tenant.terminated.v1": {
+        "data": {
+            "tenantId": "1001",
+            "tenantCode": "acme",
+            "previousStatus": "TERMINATING",
+            "currentStatus": "TERMINATED",
+            "actorUserId": 42,
+            "reason": "All closure checks verified",
+        },
+    },
 }
 
 
@@ -142,7 +182,7 @@ class TenantProvisioningEventContractTest(unittest.TestCase):
         supported = {
             "$schema", "$id", "title", "type", "const", "enum", "required",
             "properties", "additionalProperties", "pattern", "minLength",
-            "format", "minimum",
+            "maxLength", "format", "minimum",
         }
         self.assertFalse(schema.keys() - supported, "unsupported contract keyword")
         if "const" in schema:
@@ -170,6 +210,8 @@ class TenantProvisioningEventContractTest(unittest.TestCase):
                 self.assertIsNotNone(re.search(schema["pattern"], value))
             if "minLength" in schema:
                 self.assertGreaterEqual(len(value), schema["minLength"])
+            if "maxLength" in schema:
+                self.assertLessEqual(len(value), schema["maxLength"])
             if "format" in schema:
                 self.assertEqual("date-time", schema["format"])
                 self.assertRegex(
@@ -219,6 +261,19 @@ class TenantProvisioningEventContractTest(unittest.TestCase):
         event = valid_envelope(event_type)
         event["data"]["unexpected"] = "not-part-of-contract"
         self.assert_invalid(event_type, event)
+
+    def test_lifecycle_event_rejects_oversized_reason_missing_actor_and_extra_property(self):
+        oversized = valid_envelope("tenant.tenant.suspended.v1")
+        oversized["data"]["reason"] = "x" * 513
+        self.assert_invalid("tenant.tenant.suspended.v1", oversized)
+
+        missing_actor = valid_envelope("tenant.tenant.resumed.v1")
+        del missing_actor["data"]["actorUserId"]
+        self.assert_invalid("tenant.tenant.resumed.v1", missing_actor)
+
+        extra = valid_envelope("tenant.tenant.terminating.v1")
+        extra["data"]["extra"] = True
+        self.assert_invalid("tenant.tenant.terminating.v1", extra)
 
     def test_registry_contains_contract_metadata_and_schema_paths(self):
         registry = load_event_yaml(REGISTRY_PATH)

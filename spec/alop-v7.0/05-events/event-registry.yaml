@@ -412,3 +412,31 @@ events:
   schema: 05-events/schemas/tenant-created-v1.schema.json
   delivery: at-least-once
   consumerIdempotency: Inbox
+- eventType: tenant.tenant.suspended.v1
+  version: '1.0'
+  producer: alop-tenant
+  consumers: []
+  schema: 05-events/schemas/tenant-suspended-v1.schema.json
+  delivery: at-least-once
+  consumerIdempotency: Inbox
+- eventType: tenant.tenant.resumed.v1
+  version: '1.0'
+  producer: alop-tenant
+  consumers: []
+  schema: 05-events/schemas/tenant-resumed-v1.schema.json
+  delivery: at-least-once
+  consumerIdempotency: Inbox
+- eventType: tenant.tenant.terminating.v1
+  version: '1.0'
+  producer: alop-tenant
+  consumers: []
+  schema: 05-events/schemas/tenant-terminating-v1.schema.json
+  delivery: at-least-once
+  consumerIdempotency: Inbox
+- eventType: tenant.tenant.terminated.v1
+  version: '1.0'
+  producer: alop-tenant
+  consumers: []
+  schema: 05-events/schemas/tenant-terminated-v1.schema.json
+  delivery: at-least-once
+  consumerIdempotency: Inbox
