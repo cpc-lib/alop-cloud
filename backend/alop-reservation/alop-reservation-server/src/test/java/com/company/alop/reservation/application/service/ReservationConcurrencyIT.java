@@ -29,7 +29,7 @@ import org.junit.jupiter.api.Test;
 class ReservationConcurrencyIT {
 
   @Test
-  void allowsStrictlyOneBookingUnder100ConcurrentCompetingRequests() throws Exception {
+  void allowsStrictlyOneBookingUnder1000ConcurrentCompetingRequests() throws Exception {
     String jdbcUrl = System.getProperty("alop.mysql.jdbcUrl");
     String password = System.getProperty("alop.mysql.password");
     Assumptions.assumeTrue(jdbcUrl != null && !jdbcUrl.isBlank(), "Requires Docker MySQL system properties");
@@ -52,7 +52,7 @@ class ReservationConcurrencyIT {
     Instant end = Instant.parse("2026-12-25T00:00:00Z");
     Instant expire = Instant.parse("2026-12-19T00:00:00Z");
 
-    int threads = 100;
+    int threads = 1000;
     ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
     CountDownLatch ready = new CountDownLatch(threads);
     CountDownLatch go = new CountDownLatch(1);
@@ -85,7 +85,7 @@ class ReservationConcurrencyIT {
     }
     pool.shutdown();
 
-    assertEquals(1, succeeded.get(), "Exactly 1 of 100 concurrent overlapping reservations must succeed");
+    assertEquals(1, succeeded.get(), "Exactly 1 of 1000 concurrent overlapping reservations must succeed");
     assertEquals(threads - 1, rejected.get());
 
     try (Connection conn = ds.getConnection();

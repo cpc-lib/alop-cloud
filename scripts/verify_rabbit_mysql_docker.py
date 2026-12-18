@@ -70,6 +70,7 @@ INTEGRATION_TESTS = [
     "PaymentCallbackConcurrencyIT",
     "FinanceAllocationConcurrencyIT",
     "BusinessClosureSagaIT",
+    "InvoiceQuotaConcurrencyIT",
 ]
 
 
@@ -215,6 +216,7 @@ def main() -> int:
             mysql_image,
             "--character-set-server=utf8mb4",
             "--collation-server=utf8mb4_0900_ai_ci",
+            "--max-connections=1500",
         ])
 
         print(f"[START] {rabbit_container} ({rabbit_image})", flush=True)
