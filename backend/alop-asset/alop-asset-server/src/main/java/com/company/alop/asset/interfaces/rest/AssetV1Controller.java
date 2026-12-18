@@ -42,6 +42,9 @@ public class AssetV1Controller {
   public record CreateResourceReq(long assetId, Long spaceId, String resourceCode, String resourceName,
                                   String resourceType, BigDecimal area, Integer capacity,
                                   boolean rentable, boolean sellable) {}
+  public record CreateSpaceReq(Long parentSpaceId, String spaceCode, String spaceName, String spaceType) {}
+  public record CreateConflictGroupReq(String groupCode, String groupType, String name) {}
+  public record ScheduleRenovationReq(String renovationNo, long resourceUnitId, Instant startTime, Instant endTime, String reason) {}
 
   @PostMapping("/assets")
   public ResponseEntity<Map<String, Object>> createAsset(
@@ -83,6 +86,35 @@ public class AssetV1Controller {
       @RequestParam Instant endTime,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.checkAvailability(actor.tenantId(), resourceId, startTime, endTime));
+  }
+
+  @PostMapping("/assets/{assetId}/spaces")
+  public ResponseEntity<Map<String, Object>> createSpace(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable long assetId,
+      @RequestBody CreateSpaceReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.createSpace(
+        actor.tenantId(), assetId, req.parentSpaceId(), req.spaceCode(), req.spaceName(), req.spaceType()));
+  }
+
+  @PostMapping("/conflict-groups")
+  public ResponseEntity<Map<String, Object>> createConflictGroup(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody CreateConflictGroupReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> Map.of("groupId",
+        service.createConflictGroup(actor.tenantId(), req.groupCode(), req.groupType(), req.name())));
+  }
+
+  @PostMapping("/renovations")
+  public ResponseEntity<Map<String, Object>> scheduleRenovation(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody ScheduleRenovationReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> Map.of("renovationId",
+        service.scheduleRenovation(actor.tenantId(), req.renovationNo(), req.resourceUnitId(),
+            req.startTime(), req.endTime(), req.reason())));
   }
 
   @FunctionalInterface

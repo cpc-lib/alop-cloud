@@ -11,6 +11,8 @@ import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -32,6 +34,47 @@ public class PaymentV1Controller {
 
   public record CreatePaymentReq(
       String paymentNo, long customerId, String channel, String currency, BigDecimal amount, String idempotencyKey) {}
+  public record CallbackReq(
+      String paymentNo, String channel, String channelTradeNo, BigDecimal amount,
+      String currency, boolean signatureValid, String bodyHash) {}
+
+  @PostMapping("/callback")
+  public ResponseEntity<Map<String, Object>> callback(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody CallbackReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    try {
+      String res = service.processCallback(actor.tenantId(), req.paymentNo(), req.channel(),
+          req.channelTradeNo(), req.amount(), req.currency(), req.signatureValid(), req.bodyHash());
+      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", Map.of("result", res)));
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+    } catch (SQLException | RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(Map.of("code", "PAYMENT_UNAVAILABLE", "message", "Payment dependency unavailable", "traceId", tid));
+    }
+  }
+
+  @GetMapping("/{paymentNo}")
+  public ResponseEntity<Map<String, Object>> getByNo(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable String paymentNo,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    try {
+      Object data = service.findByPaymentNo(actor.tenantId(), paymentNo)
+          .orElseThrow(() -> new BusinessException(com.company.alop.framework.common.error.CommonErrors.TENANT_ACCESS_DENIED));
+      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", data));
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+    } catch (SQLException | RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(Map.of("code", "PAYMENT_UNAVAILABLE", "message", "Payment dependency unavailable", "traceId", tid));
+    }
+  }
 
   @PostMapping
   public ResponseEntity<Map<String, Object>> create(

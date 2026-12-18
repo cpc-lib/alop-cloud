@@ -32,11 +32,17 @@ SCHEMA_MIGRATIONS = {
         FLYWAY_ROOT / "iam" / "V4__iam_signing_key.sql",
         FLYWAY_ROOT / "tenant" / "V1__init.sql",
         FLYWAY_ROOT / "tenant" / "V2__tenant_create_request_id.sql",
+        FLYWAY_ROOT / "reservation" / "V1__init.sql",
+        FLYWAY_ROOT / "payment" / "V1__init.sql",
+        FLYWAY_ROOT / "finance" / "V1__init.sql",
         FLYWAY_ROOT / "integration" / "V1__init.sql",
     ],
     "alop_tenant_it": [
         FLYWAY_ROOT / "tenant" / "V1__init.sql",
         FLYWAY_ROOT / "tenant" / "V2__tenant_create_request_id.sql",
+        FLYWAY_ROOT / "reservation" / "V1__init.sql",
+        FLYWAY_ROOT / "payment" / "V1__init.sql",
+        FLYWAY_ROOT / "finance" / "V1__init.sql",
         FLYWAY_ROOT / "integration" / "V1__init.sql",
     ],
     "alop_iam_it": [
@@ -56,6 +62,9 @@ INTEGRATION_TESTS = [
     "IntegrationIamPlatformAuthorizationIT",
     "IntegrationTenantLifecycleAndAdmissionIT",
     "IntegrationTenantProvisioningIT",
+    "ReservationConcurrencyIT",
+    "PaymentCallbackConcurrencyIT",
+    "FinanceAllocationConcurrencyIT",
 ]
 
 
@@ -232,7 +241,7 @@ def main() -> int:
         jdbc_params = "useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
         mvn_args = [
             mvn, "-f", "backend/pom.xml",
-            "-pl", "alop-framework/alop-test-support", "-am",
+            "-pl", "alop-framework/alop-test-support,alop-reservation/alop-reservation-server,alop-payment/alop-payment-server,alop-finance/alop-finance-server", "-am",
             f"-Dtest={','.join(INTEGRATION_TESTS)}",
             "-Dsurefire.failIfNoSpecifiedTests=false",
             f"-Dalop.mysql.jdbcUrl=jdbc:mysql://127.0.0.1:{mysql_port}/alop_schema_it?{jdbc_params}",
