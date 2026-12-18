@@ -47,7 +47,20 @@
 SPEC                     READY
 ARCHITECTURE              READY
 PROJECT SKELETON          READY
-BUSINESS IMPLEMENTATION   NOT STARTED
+BUSINESS IMPLEMENTATION   IN PROGRESS (TASK-004 Tenant v2 Provisioning Saga verified; other domains not started)
 FRONTEND IMPLEMENTATION   SKELETON ONLY
 PRODUCTION                NOT READY
 ```
+
+## TASK-004: Tenant v2 Provisioning Saga (2026-12-17)
+
+详细实现证据见 [TASK-004-TENANT-PROVISIONING.md](../development/implementation/TASK-004-TENANT-PROVISIONING.md)。
+
+- [x] 可信内部事件执行上下文（`InternalEventContext` + Outbox/Inbox/Rabbit 内部消费链路）
+- [x] V7.0 租户创建与初始化事件合约与 JSON Schema 注册（`tenant.provisioning.requested.v1`、`iam.tenant.provisioning.completed.v1`、`iam.tenant.provisioning.failed.v1`、`tenant.tenant.created.v1`）
+- [x] Tenant v2 本地事务创建（幂等记录 + `CREATING` 租户 + 请求 Outbox 同事务提交与重放）
+- [x] IAM 租户管理员幂等初始化（仅绑定既有 `ACTIVE` `platform_user`，`TENANT_ADMIN` 严格绑定 3 项批准权限，冲突转人工 `integration_task`）
+- [x] Tenant 基础初始化策略与完成 Saga（`tenant_quota`、`tenant_feature`、`tenant_route`、`CREATING -> ACTIVE` 与 `tenant.tenant.created.v1` 同事务提交）
+- [x] `POST /api/platform/v2/tenants` 202 `CREATING` REST 边界、fail-closed HTTPS/mTLS 平台授权客户端、V2 增量迁移与 OpenAPI/注册表更新
+- [x] 真实 MySQL 8.4 + RabbitMQ 3.13 跨服务 Docker 集成验证（27/27 PASS，含重复投递、禁用管理员、路由缺失、瞬态故障重投恢复、Outbox 重试/死信任务与毒消息隔离，容器零残留）
+- [ ] 全系统业务域实现、前后端生产页面与整体生产发布就绪（未声明整体生产就绪）
