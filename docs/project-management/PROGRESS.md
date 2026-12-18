@@ -117,3 +117,10 @@ PRODUCTION                NOT READY
 - [x] C1 `alop-iam-server` 租户内 RBAC（`JdbcTenantRbacRepository` + `TenantRbacService`：租户隔离用户/角色/权限树/成员管理、实时权限码校验、无 `FOR UPDATE` 乐观锁禁用，144/144 PASS）
 - [x] C2 `alop-organization-server` 组织树（`path`/`level_no` 物化路径）、管理团队与资源关联、`resource_acl`、`ownership_history` 及 `OrganizationDataScopeService` 行级数据权限评估引擎（`ALL`/`ORG_AND_SUB`/`ORG_ONLY`/`TEAM`/`SELF` + ACL）
 - [ ] 后续路线（D: P1 `alop-asset` 资产与资源层级及整体 V7.0 生产就绪）尚未完成
+
+## Workstream D: P1 Asset & Resource Hierarchy (2026-12-18)
+
+详细实现证据见 [WORKSTREAM-D-ASSET-HIERARCHY.md](../development/implementation/WORKSTREAM-D-ASSET-HIERARCHY.md)。
+
+- [x] `alop-asset-server` 资产 → 空间 → 资源单元层级（`JdbcAssetRepository` + `AssetHierarchyService`，零 `FOR UPDATE` 乐观锁 `DRAFT -> ACTIVE` 提交、整层/分间 `resource_conflict_group` 冲突组扩展、`renovation_order` 时间重叠可用性拦截与严格租户隔离，单测 PASS）
+- [ ] 后续业务域（`alop-asset` 其余子域：估值/商品/上架/维保/工单，以及 Reservation、CRM、Agreement、Billing、Payment、Finance、Invoice、AP、OwnerSettlement、前后端生产页面与整体 V7.0 生产就绪）尚未完成
