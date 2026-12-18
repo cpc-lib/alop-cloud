@@ -1144,6 +1144,14 @@ operations:
   tenantScoped: false
   hasRequestBody: true
   summary: Terminate tenant
+- file: 04-openapi/tenant-v2.yaml
+  method: POST
+  path: /api/platform/v2/tenants
+  operationId: postTenantsV2
+  command: true
+  tenantScoped: false
+  hasRequestBody: true
+  summary: Create tenant asynchronously (v2 provisioning Saga)
 - file: 04-openapi/utility-parking.yaml
   method: POST
   path: /api/admin/v1/utility-meters

@@ -1,0 +1,164 @@
+openapi: 3.0.3
+info:
+  title: ALOP Tenant API v2
+  version: 7.0.0
+  description: >-
+    Tenant v2 asynchronous provisioning create endpoint. Returns 202 Accepted with
+    CREATING status once the local tenant, idempotency guard, and Outbox provisioning
+    request commit together. Final ACTIVE state is reached asynchronously via the
+    IAM/Tenant provisioning Saga and observed through Tenant query capabilities once
+    available.
+servers:
+- url: /
+paths:
+  /api/platform/v2/tenants:
+    post:
+      summary: Create tenant asynchronously (v2 provisioning Saga)
+      description: >-
+        Validates request fields, enforces platform:tenant:create authorization via IAM,
+        persists a CREATING tenant with platform-scoped idempotency, and enqueues
+        tenant.provisioning.requested.v1 in the same transaction. Replaying the same
+        Idempotency-Key with the same request returns the identical 202 payload.
+      operationId: postTenantsV2
+      x-alop-tenant-scoped: false
+      x-alop-command: true
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 128
+      - in: header
+        name: Authorization
+        required: true
+        description: Platform operator Bearer JWT validated by IAM platform authorization.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTenantRequestV2'
+      responses:
+        '202':
+          description: Tenant creation accepted; provisioning runs asynchronously and status starts as CREATING
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateTenantAcceptedResponse'
+        '400':
+          description: Validation/domain request error (TENANT_INVALID_REQUEST)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantCreateError'
+        '403':
+          description: Platform authorization denied (TENANT_ACCESS_DENIED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantCreateError'
+        '404':
+          description: Active tenant package not found (TENANT_PACKAGE_NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantCreateError'
+        '409':
+          description: Idempotency key conflict (IDEMPOTENCY_KEY_CONFLICT) or duplicate tenant identity (TENANT_CREATE_REQUEST_CONFLICT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantCreateError'
+        '503':
+          description: Authorization or persistence dependency unavailable before local commit (TENANT_CREATE_NOT_READY)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantCreateError'
+components:
+  schemas:
+    CreateTenantRequestV2:
+      type: object
+      required:
+      - tenantCode
+      - tenantName
+      - tenantType
+      - packageCode
+      - adminUserId
+      - tenantCreateRequestId
+      properties:
+        tenantCode:
+          type: string
+          minLength: 1
+          maxLength: 64
+        tenantName:
+          type: string
+          minLength: 1
+          maxLength: 128
+        tenantType:
+          type: string
+          minLength: 1
+          maxLength: 32
+        packageCode:
+          type: string
+          minLength: 1
+          maxLength: 64
+        adminUserId:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Existing ACTIVE IAM platform_user ID to bind as initial TENANT_ADMIN.
+        tenantCreateRequestId:
+          type: string
+          minLength: 8
+          maxLength: 128
+        timezone:
+          type: string
+          default: Asia/Shanghai
+          description: Valid IANA timezone identifier.
+        currency:
+          type: string
+          default: CNY
+          pattern: '^[A-Za-z]{3}$'
+          description: Three-letter ISO currency code normalized to uppercase.
+    CreateTenantAcceptedResponse:
+      type: object
+      required:
+      - tenantId
+      - tenantCreateRequestId
+      - status
+      - version
+      properties:
+        tenantId:
+          type: integer
+          format: int64
+          minimum: 1
+        tenantCreateRequestId:
+          type: string
+          minLength: 8
+          maxLength: 128
+        status:
+          type: string
+          enum:
+          - CREATING
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+    TenantCreateError:
+      type: object
+      required:
+      - code
+      - message
+      - retryable
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        retryable:
+          type: boolean

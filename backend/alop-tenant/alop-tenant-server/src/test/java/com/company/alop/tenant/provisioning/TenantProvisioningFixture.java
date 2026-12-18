@@ -102,7 +102,7 @@ public final class TenantProvisioningFixture implements AutoCloseable {
                 provider, completionService(policy), "alop-tenant.tenant-provisioning");
     }
 
-    /** Translates H2 unique-violation SQLState 23505 to MySQL vendor error 1062 for Inbox deduplication tests. */
+    /** Translates H2 MySQL-mode differences (SQLState 23505 -> 1062, DATE_ADD, JSON parameter binding) for unit tests. */
     public DataSource mysqlCompatibleDataSource() {
         return new DelegatingDataSource(dataSource) {
             @Override
@@ -111,17 +111,41 @@ public final class TenantProvisioningFixture implements AutoCloseable {
                 return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(),
                         new Class<?>[] {Connection.class}, (proxy, method, args) -> {
                             try {
-                                Object result = method.invoke(raw, args);
+                                Object[] effectiveArgs = args;
+                                boolean isIdempotencyComplete = false;
+                                if ("prepareStatement".equals(method.getName())
+                                        && args != null && args.length > 0 && args[0] instanceof String sql) {
+                                    String rewritten = sql.replace(
+                                            "DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 3650 DAY)",
+                                            "DATEADD('DAY', 3650, UTC_TIMESTAMP(3))");
+                                    isIdempotencyComplete = rewritten.contains("UPDATE idempotency_record")
+                                            && rewritten.contains("response_body=?");
+                                    if (!rewritten.equals(sql)) {
+                                        effectiveArgs = args.clone();
+                                        effectiveArgs[0] = rewritten;
+                                    }
+                                }
+                                Object result = method.invoke(raw, effectiveArgs);
+                                final boolean jsonParamAt3 = isIdempotencyComplete;
                                 if ("prepareStatement".equals(method.getName()) && result instanceof PreparedStatement stmt) {
                                     return Proxy.newProxyInstance(getClass().getClassLoader(),
                                             new Class<?>[] {PreparedStatement.class}, (p, op, params) -> {
                                                 try {
+                                                    if (jsonParamAt3 && "setString".equals(op.getName())
+                                                            && params != null && params.length == 2
+                                                            && Integer.valueOf(3).equals(params[0])
+                                                            && params[1] instanceof String jsonText) {
+                                                        stmt.setBytes(3, jsonText.getBytes(StandardCharsets.UTF_8));
+                                                        return null;
+                                                    }
                                                     return op.invoke(stmt, params);
                                                 } catch (InvocationTargetException failure) {
                                                     Throwable cause = failure.getCause();
                                                     if (cause instanceof SQLException sql
                                                             && "23505".equals(sql.getSQLState())) {
-                                                        throw new SQLException(sql.getMessage(), "23000", 1062, sql);
+                                                        String lower = sql.getMessage() == null
+                                                                ? "" : sql.getMessage().toLowerCase(java.util.Locale.ROOT);
+                                                        throw new SQLException(lower, "23000", 1062, sql);
                                                     }
                                                     throw cause;
                                                 }

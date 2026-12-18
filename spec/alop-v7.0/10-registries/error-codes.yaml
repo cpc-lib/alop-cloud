@@ -15,6 +15,66 @@ tenant:
     http: 409
     retryable: false
     message: 租户配额已用尽
+  TENANT_INVALID_REQUEST:
+    http: 400
+    retryable: false
+    message: 租户创建请求参数不合法
+  TENANT_INVALID_STATE:
+    http: 409
+    retryable: false
+    message: 租户当前状态不允许该操作
+  TENANT_TERMINATION_BLOCKED:
+    http: 409
+    retryable: false
+    message: 租户尚未满足注销条件
+  TENANT_PACKAGE_NOT_FOUND:
+    http: 404
+    retryable: false
+    message: 租户套餐不存在或不可用
+  TENANT_CREATE_REQUEST_CONFLICT:
+    http: 409
+    retryable: false
+    message: 租户创建请求标识已被使用
+  TENANT_CREATE_NOT_READY:
+    http: 503
+    retryable: true
+    message: 租户创建前置依赖暂不可用
+  TENANT_ADMIN_USER_UNAVAILABLE:
+    http: 409
+    retryable: false
+    message: 租户管理员账号不可用
+  TENANT_ADMIN_MEMBERSHIP_CONFLICT:
+    http: 409
+    retryable: false
+    message: 租户成员关系状态冲突
+  TENANT_ADMIN_ROLE_CONFLICT:
+    http: 409
+    retryable: false
+    message: 租户管理员角色权限集合冲突
+  TENANT_ADMIN_PERMISSION_UNAVAILABLE:
+    http: 503
+    retryable: false
+    message: 租户管理员必需权限定义缺失
+  TENANT_PROVISIONING_INVALID_EVENT:
+    http: 400
+    retryable: false
+    message: 租户初始化事件合约不合法
+  TENANT_PROVISIONING_TENANT_NOT_FOUND:
+    http: 404
+    retryable: false
+    message: 待初始化租户不存在
+  TENANT_PROVISIONING_STATE_CONFLICT:
+    http: 409
+    retryable: false
+    message: 租户初始化状态或请求标识不匹配
+  TENANT_PROVISIONING_ROUTE_UNAVAILABLE:
+    http: 503
+    retryable: false
+    message: 租户路由初始化策略未配置
+  TENANT_PACKAGE_CAPABILITY_INVALID:
+    http: 409
+    retryable: false
+    message: 租户套餐能力配置不合法
 asset:
   RESOURCE_NOT_FOUND:
     http: 404
