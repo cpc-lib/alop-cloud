@@ -1,0 +1,48 @@
+package com.company.alop.tenant.infrastructure.config;
+
+import com.company.alop.framework.common.messaging.InternalEventContext;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
+import com.company.alop.tenant.application.port.TenantLifecycleEventPublisher;
+import com.company.alop.tenant.application.port.TenantLifecycleRepository;
+import com.company.alop.tenant.application.port.TenantTerminationReadinessPort;
+import com.company.alop.tenant.application.service.TenantLifecycleService;
+import com.company.alop.tenant.infrastructure.messaging.JdbcTenantLifecycleEventPublisher;
+import com.company.alop.tenant.infrastructure.persistence.repository.JdbcTenantLifecycleRepository;
+import com.company.alop.tenant.infrastructure.security.FailClosedTenantTerminationReadinessChecker;
+import java.util.function.LongSupplier;
+import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/** Spring wiring for zero-FOR-UPDATE optimistic-CAS Tenant lifecycle operations. */
+@Configuration(proxyBeanMethods = false)
+public class TenantLifecycleConfiguration {
+    @Bean
+    TenantLifecycleRepository tenantLifecycleRepository() {
+        return new JdbcTenantLifecycleRepository();
+    }
+
+    @Bean
+    TenantLifecycleEventPublisher tenantLifecycleEventPublisher(
+            JdbcOutboxStore outboxStore,
+            @Qualifier("tenantEventIdGenerator") LongSupplier eventIdGenerator,
+            InternalEventContext.Provider contextProvider) {
+        return new JdbcTenantLifecycleEventPublisher(outboxStore, eventIdGenerator, contextProvider);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(TenantTerminationReadinessPort.class)
+    TenantTerminationReadinessPort tenantTerminationReadinessPort() {
+        return new FailClosedTenantTerminationReadinessChecker();
+    }
+
+    @Bean
+    TenantLifecycleService tenantLifecycleService(DataSource dataSource,
+            TenantLifecycleRepository repository,
+            TenantLifecycleEventPublisher eventPublisher,
+            TenantTerminationReadinessPort readinessPort) {
+        return new TenantLifecycleService(dataSource, repository, eventPublisher, readinessPort);
+    }
+}
