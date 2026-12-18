@@ -41,6 +41,35 @@
       <scope>test</scope>
     </dependency>
     <dependency>
+      <groupId>com.company.alop</groupId>
+      <artifactId>alop-reservation-server</artifactId>
+      <version>${revision}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.company.alop</groupId>
+      <artifactId>alop-agreement-server</artifactId>
+      <version>${revision}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.company.alop</groupId>
+      <artifactId>alop-billing-server</artifactId>
+      <version>${revision}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.company.alop</groupId>
+      <artifactId>alop-payment-server</artifactId>
+      <version>${revision}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.rabbitmq</groupId>
+      <artifactId>amqp-client</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>com.alibaba.cloud</groupId>
       <artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
     </dependency>

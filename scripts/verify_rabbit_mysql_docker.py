@@ -33,6 +33,8 @@ SCHEMA_MIGRATIONS = {
         FLYWAY_ROOT / "tenant" / "V1__init.sql",
         FLYWAY_ROOT / "tenant" / "V2__tenant_create_request_id.sql",
         FLYWAY_ROOT / "reservation" / "V1__init.sql",
+        FLYWAY_ROOT / "agreement" / "V1__init.sql",
+        FLYWAY_ROOT / "billing" / "V1__init.sql",
         FLYWAY_ROOT / "payment" / "V1__init.sql",
         FLYWAY_ROOT / "finance" / "V1__init.sql",
         FLYWAY_ROOT / "integration" / "V1__init.sql",
@@ -41,6 +43,8 @@ SCHEMA_MIGRATIONS = {
         FLYWAY_ROOT / "tenant" / "V1__init.sql",
         FLYWAY_ROOT / "tenant" / "V2__tenant_create_request_id.sql",
         FLYWAY_ROOT / "reservation" / "V1__init.sql",
+        FLYWAY_ROOT / "agreement" / "V1__init.sql",
+        FLYWAY_ROOT / "billing" / "V1__init.sql",
         FLYWAY_ROOT / "payment" / "V1__init.sql",
         FLYWAY_ROOT / "finance" / "V1__init.sql",
         FLYWAY_ROOT / "integration" / "V1__init.sql",
@@ -65,6 +69,7 @@ INTEGRATION_TESTS = [
     "ReservationConcurrencyIT",
     "PaymentCallbackConcurrencyIT",
     "FinanceAllocationConcurrencyIT",
+    "BusinessClosureSagaIT",
 ]
 
 
