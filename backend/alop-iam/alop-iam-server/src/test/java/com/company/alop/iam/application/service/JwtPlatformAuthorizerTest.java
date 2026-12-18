@@ -4,9 +4,21 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.iam.infrastructure.config.IamPlatformAuthorizationConfiguration;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPrivateKey;
+import java.security.interfaces.RSAPublicKey;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,9 +27,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 
 class JwtPlatformAuthorizerTest {
     private static final Instant NOW = Instant.parse("2026-10-26T12:00:00Z");
@@ -111,6 +126,85 @@ class JwtPlatformAuthorizerTest {
     void rejectsPermissionDenied() {
         JwtPlatformAuthorizer authorizer = authorizerWithDeniedAuthority();
         assertErrorCode(authorizer, "signed-token", "platform:tenant:create", "TENANT_ACCESS_DENIED");
+    }
+
+    @Test
+    void acceptsRealRs256JwtWithoutIatClaimWhenDecodedByConfiguredNimbusDecoder() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair pair = generator.generateKeyPair();
+        Instant now = Instant.now();
+        JWTClaimsSet claims = new JWTClaimsSet.Builder()
+                .subject("42")
+                .issuer(ISSUER)
+                .audience(AUDIENCE)
+                .notBeforeTime(Date.from(now.minusSeconds(10)))
+                .expirationTime(Date.from(now.plusSeconds(300)))
+                .build();
+        SignedJWT signed = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256), claims);
+        signed.sign(new RSASSASigner((RSAPrivateKey) pair.getPrivate()));
+
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey((RSAPublicKey) pair.getPublic())
+                .signatureAlgorithm(SignatureAlgorithm.RS256)
+                .build();
+        decoder.setJwtValidator(new JwtTimestampValidator(Duration.ZERO));
+        decoder.setClaimSetConverter(IamPlatformAuthorizationConfiguration.claimSetConverter());
+
+        JwtPlatformAuthorizer authorizer = new JwtPlatformAuthorizer(
+                decoder, (userId, permission) -> assertEquals(42L, userId),
+                ISSUER, AUDIENCE, Clock.systemUTC());
+
+        assertEquals(new PlatformAuthorizationDecision(42L, "platform:tenant:create"),
+                authorizer.authorize(signed.serialize(), "platform:tenant:create"));
+    }
+
+    @Test
+    void rejectsMalformedOrCoercedRawClaimsAs401InsteadOfThrowingIllegalArgumentException() {
+        // Null aud value in claims map (would trigger Assert.notNull in ClaimAccessor.getAudience).
+        Map<String, Object> nullAud = validRawClaims();
+        nullAud.put("aud", null);
+        assertErrorCode(authorizerWithRawClaims(nullAud), "t", "platform:tenant:create", "TENANT_CONTEXT_REQUIRED");
+
+        // Non-string element in aud collection (must not be accepted via Object.toString coercion).
+        Map<String, Object> nonStringAud = validRawClaims();
+        nonStringAud.put("aud", List.of(new Object() {
+            @Override
+            public String toString() {
+                return AUDIENCE;
+            }
+        }));
+        assertErrorCode(authorizerWithRawClaims(nonStringAud), "t", "platform:tenant:create", "TENANT_CONTEXT_REQUIRED");
+
+        // Non-string sub claim (numeric 42 instead of string "42").
+        Map<String, Object> numericSub = validRawClaims();
+        numericSub.put("sub", 42L);
+        assertErrorCode(authorizerWithRawClaims(numericSub), "t", "platform:tenant:create", "TENANT_CONTEXT_REQUIRED");
+
+        // Null or non-Instant nbf claim in claims map.
+        Map<String, Object> badNbf = validRawClaims();
+        badNbf.put("nbf", "not-an-instant");
+        assertErrorCode(authorizerWithRawClaims(badNbf), "t", "platform:tenant:create", "TENANT_CONTEXT_REQUIRED");
+
+        Map<String, Object> nullNbf = validRawClaims();
+        nullNbf.put("nbf", null);
+        assertErrorCode(authorizerWithRawClaims(nullNbf), "t", "platform:tenant:create", "TENANT_CONTEXT_REQUIRED");
+    }
+
+    private static Map<String, Object> validRawClaims() {
+        Map<String, Object> claims = new HashMap<>();
+        claims.put("sub", "42");
+        claims.put("iss", ISSUER);
+        claims.put("aud", List.of(AUDIENCE));
+        claims.put("iat", NOW.minusSeconds(20));
+        claims.put("nbf", NOW.minusSeconds(10));
+        claims.put("exp", NOW.plusSeconds(300));
+        return claims;
+    }
+
+    private static JwtPlatformAuthorizer authorizerWithRawClaims(Map<String, Object> rawClaims) {
+        Jwt jwt = new Jwt("signed-token", NOW.minusSeconds(20), NOW.plusSeconds(300),
+                Map.of("alg", "RS256", "typ", "JWT"), rawClaims);
+        return new JwtPlatformAuthorizer(token -> jwt, (u, p) -> { }, ISSUER, AUDIENCE, fixedClock());
     }
 
     private static Clock fixedClock() {

@@ -9,6 +9,7 @@ import com.company.alop.iam.api.dto.PlatformAuthorizationError;
 import com.company.alop.iam.api.dto.PlatformAuthorizationRequest;
 import com.company.alop.iam.api.dto.PlatformAuthorizationResponse;
 import com.company.alop.iam.application.service.JwtPlatformAuthorizer;
+import com.company.alop.iam.infrastructure.config.IamPlatformAuthorizationConfiguration;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcPlatformAuthorizationAuthority;
 import com.company.alop.iam.interfaces.internal.PlatformAuthorizationController;
 import com.company.alop.tenant.application.service.CreateTenantService;
@@ -108,6 +109,7 @@ class IntegrationIamPlatformAuthorizationIT {
                 .signatureAlgorithm(SignatureAlgorithm.RS256)
                 .build();
         decoder.setJwtValidator(new JwtTimestampValidator(Duration.ZERO));
+        decoder.setClaimSetConverter(IamPlatformAuthorizationConfiguration.claimSetConverter());
 
         JdbcPlatformAuthorizationAuthority authority = new JdbcPlatformAuthorizationAuthority(source);
         JwtPlatformAuthorizer authorizer = new JwtPlatformAuthorizer(

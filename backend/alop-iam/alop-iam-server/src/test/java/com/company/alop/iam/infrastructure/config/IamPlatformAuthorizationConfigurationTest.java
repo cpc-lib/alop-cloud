@@ -35,6 +35,45 @@ class IamPlatformAuthorizationConfigurationTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "http://iam.internal:8080/.well-known/jwks.json",
+            "file:///etc/jwks.json",
+            "https:///missing-host",
+            "https://user:pass@iam.internal/.well-known/jwks.json",
+            "https://iam.internal/.well-known/jwks.json#frag",
+            "not a uri",
+            " ",
+            "${ALOP_JWT_JWK_SET_URI}"
+    })
+    void rejectsPlaintextOrInvalidJwkSetUriAtStartup(String invalidUri) {
+        Map<String, Object> props = new HashMap<>(validProps());
+        props.put("alop.security.jwt.jwk-set-uri", invalidUri);
+
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", props));
+            context.registerBean(DataSource.class,
+                    (java.util.function.Supplier<DataSource>) DriverManagerDataSource::new);
+            context.register(IamPlatformAuthorizationConfiguration.class);
+            assertThrows(BeansException.class, context::refresh);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0ms", "50ms", "11s"})
+    void rejectsUnboundedOrOutOfRangeJwkTimeoutAtStartup(String invalidTimeout) {
+        Map<String, Object> props = new HashMap<>(validProps());
+        props.put("alop.security.jwt.jwk-timeout", invalidTimeout);
+
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", props));
+            context.registerBean(DataSource.class,
+                    (java.util.function.Supplier<DataSource>) DriverManagerDataSource::new);
+            context.register(IamPlatformAuthorizationConfiguration.class);
+            assertThrows(BeansException.class, context::refresh);
+        }
+    }
+
     @Test
     void wiresDecoderAuthorityServiceAndControllerWhenConfigured() {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
