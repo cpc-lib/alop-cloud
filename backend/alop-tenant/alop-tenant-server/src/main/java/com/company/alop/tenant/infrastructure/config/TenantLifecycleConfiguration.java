@@ -3,12 +3,14 @@ package com.company.alop.tenant.infrastructure.config;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import com.company.alop.tenant.application.port.TenantAdmissionRepository;
+import com.company.alop.tenant.application.port.TenantDirectoryRepository;
 import com.company.alop.tenant.application.port.TenantLifecycleEventPublisher;
 import com.company.alop.tenant.application.port.TenantLifecycleRepository;
 import com.company.alop.tenant.application.port.TenantTerminationReadinessPort;
 import com.company.alop.tenant.application.service.TenantLifecycleService;
 import com.company.alop.tenant.infrastructure.messaging.JdbcTenantLifecycleEventPublisher;
 import com.company.alop.tenant.infrastructure.persistence.repository.JdbcTenantAdmissionRepository;
+import com.company.alop.tenant.infrastructure.persistence.repository.JdbcTenantDirectoryRepository;
 import com.company.alop.tenant.infrastructure.persistence.repository.JdbcTenantLifecycleRepository;
 import com.company.alop.tenant.infrastructure.security.FailClosedTenantTerminationReadinessChecker;
 import java.util.function.LongSupplier;
@@ -51,5 +53,10 @@ public class TenantLifecycleConfiguration {
     @Bean
     TenantAdmissionRepository tenantAdmissionRepository(DataSource dataSource) {
         return new JdbcTenantAdmissionRepository(dataSource);
+    }
+
+    @Bean
+    TenantDirectoryRepository tenantDirectoryRepository(DataSource dataSource) {
+        return new JdbcTenantDirectoryRepository(dataSource);
     }
 }
