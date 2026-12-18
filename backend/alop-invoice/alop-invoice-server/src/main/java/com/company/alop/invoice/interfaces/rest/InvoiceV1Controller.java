@@ -2,6 +2,8 @@ package com.company.alop.invoice.interfaces.rest;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import com.company.alop.invoice.application.service.InvoiceService;
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "INVOICE")
 @RequestMapping("/api/admin/v1")
 public class InvoiceV1Controller {
 
@@ -35,6 +38,7 @@ public class InvoiceV1Controller {
   public record ApplyInvoiceReq(
       String applicationNo, long customerId, String invoiceType, String title, BigDecimal requestedAmount) {}
 
+  @RequirePermission("invoice:apply")
   @PostMapping({"/invoices/applications", "/invoice-applications"})
   public ResponseEntity<Map<String, Object>> apply(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -45,6 +49,7 @@ public class InvoiceV1Controller {
             req.invoiceType(), req.title(), req.requestedAmount())));
   }
 
+  @RequirePermission("invoice:red-flush")
   @PostMapping("/invoices/{invoiceId}/red-flush")
   public ResponseEntity<Map<String, Object>> redFlush(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

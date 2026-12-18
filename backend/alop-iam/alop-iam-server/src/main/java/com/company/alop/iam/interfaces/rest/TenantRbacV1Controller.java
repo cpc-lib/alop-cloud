@@ -2,6 +2,8 @@ package com.company.alop.iam.interfaces.rest;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import com.company.alop.iam.application.service.TenantRbacService;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
@@ -28,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/admin/v1")
+@DataScope(resourceType = "IAM")
 public class TenantRbacV1Controller {
 
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
@@ -47,6 +50,7 @@ public class TenantRbacV1Controller {
   public record AddMembershipReq(long userId, List<Long> roleIds, Long organizationUnitId) {}
   public record RemoveMembershipReq(String reason, Long transferToUserId, Integer version) {}
 
+  @RequirePermission("tenant:user:manage")
   @GetMapping("/users")
   public ResponseEntity<Map<String, Object>> listUsers(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -58,6 +62,7 @@ public class TenantRbacV1Controller {
     return execute(traceId, () -> service.listUsers(actor, keyword, status, pageNo, pageSize));
   }
 
+  @RequirePermission("tenant:user:manage")
   @PostMapping("/users")
   public ResponseEntity<Map<String, Object>> createUser(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -68,6 +73,7 @@ public class TenantRbacV1Controller {
             req.roleIds(), req.organizationUnitId())));
   }
 
+  @RequirePermission("tenant:user:manage")
   @GetMapping("/users/{userId}")
   public ResponseEntity<Map<String, Object>> getUser(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -76,6 +82,7 @@ public class TenantRbacV1Controller {
     return execute(traceId, () -> service.getUser(actor, userId));
   }
 
+  @RequirePermission("tenant:user:manage")
   @PutMapping("/users/{userId}")
   public ResponseEntity<Map<String, Object>> updateUser(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -88,6 +95,7 @@ public class TenantRbacV1Controller {
     });
   }
 
+  @RequirePermission("tenant:user:manage")
   @PostMapping("/users/{userId}/disable")
   public ResponseEntity<Map<String, Object>> disableUser(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -100,6 +108,7 @@ public class TenantRbacV1Controller {
     });
   }
 
+  @RequirePermission("tenant:role:manage")
   @GetMapping("/roles")
   public ResponseEntity<Map<String, Object>> listRoles(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -107,6 +116,7 @@ public class TenantRbacV1Controller {
     return execute(traceId, () -> service.listRoles(actor));
   }
 
+  @RequirePermission("tenant:role:manage")
   @PostMapping("/roles")
   public ResponseEntity<Map<String, Object>> createRole(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -116,6 +126,7 @@ public class TenantRbacV1Controller {
         service.createRole(actor, req.roleCode(), req.roleName(), req.permissionIds())));
   }
 
+  @RequirePermission("tenant:role:manage")
   @PutMapping("/roles/{roleId}")
   public ResponseEntity<Map<String, Object>> updateRole(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -128,6 +139,7 @@ public class TenantRbacV1Controller {
     });
   }
 
+  @RequirePermission("tenant:role:manage")
   @GetMapping("/permissions")
   public ResponseEntity<Map<String, Object>> getPermissions(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -135,6 +147,7 @@ public class TenantRbacV1Controller {
     return execute(traceId, () -> service.getPermissionTree(actor));
   }
 
+  @RequirePermission("tenant:user:manage")
   @PostMapping("/tenants/{tenantId}/memberships")
   public ResponseEntity<Map<String, Object>> addMembership(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -145,6 +158,7 @@ public class TenantRbacV1Controller {
         service.addTenantMembership(actor, tenantId, req.userId(), req.organizationUnitId(), req.roleIds())));
   }
 
+  @RequirePermission("tenant:user:manage")
   @DeleteMapping("/tenants/{tenantId}/memberships/{membershipId}")
   public ResponseEntity<Map<String, Object>> removeMembership(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

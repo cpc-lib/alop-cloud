@@ -144,10 +144,17 @@ public class AuthService {
 
     AuthRepository.MembershipRecord selected = selectMembership(memberships, directory, requestedTenantCode);
     List<MembershipView> views = buildMembershipViews(memberships, directory, selected.tenantId());
+    List<String> permissions = authRepository.findEffectivePermissions(selected.tenantId(), selected.membershipId());
+    boolean isTenantAdmin = views.stream()
+        .filter(v -> v.tenantId() == selected.tenantId())
+        .flatMap(v -> v.roles().stream())
+        .anyMatch(r -> "TENANT_ADMIN".equals(r.roleCode()));
+    String dataScope = isTenantAdmin ? "ALL" : "SELF";
 
     String sessionId = UUID.randomUUID().toString();
     JwtTokenIssuer.IssuedToken issued = tokenIssuer.issue(
-        user.userId(), selected.tenantId(), selected.membershipId(), sessionId, accessTokenTtl);
+        user.userId(), selected.tenantId(), selected.membershipId(), sessionId, accessTokenTtl,
+        permissions, dataScope, null);
     sessionStore.save(
         new AuthSession(sessionId, user.userId(), selected.tenantId(), selected.membershipId(),
             issued.issuedAt(), issued.expiresAt()),

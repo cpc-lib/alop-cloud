@@ -1,6 +1,8 @@
 package com.company.alop.tax.interfaces.rest;
 
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import com.company.alop.tax.application.service.TaxRuleService;
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -20,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "TAX")
 @RequestMapping("/api/admin/v1/tax/rules")
 public class TaxV1Controller {
 
@@ -31,6 +34,7 @@ public class TaxV1Controller {
     this.service = Objects.requireNonNull(service, "service must not be null");
   }
 
+  @RequirePermission("tax:rule:view")
   @GetMapping("/effective-rate")
   public ResponseEntity<Map<String, Object>> effectiveRate(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

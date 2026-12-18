@@ -3,6 +3,8 @@ package com.company.alop.agreement.interfaces.rest;
 import com.company.alop.agreement.application.service.AgreementLifecycleService;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -22,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "AGREEMENT")
 @RequestMapping("/api/admin/v1/agreements")
 public class AgreementV1Controller {
 
@@ -39,6 +42,7 @@ public class AgreementV1Controller {
       BigDecimal totalAmount, BigDecimal depositAmount) {}
   public record SignAgreementReq(int version, String requestId) {}
 
+  @RequirePermission("agreement:create")
   @PostMapping
   public ResponseEntity<Map<String, Object>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -50,6 +54,7 @@ public class AgreementV1Controller {
         req.currency(), req.totalAmount(), req.depositAmount()));
   }
 
+  @RequirePermission("agreement:approve")
   @PostMapping("/{agreementId}/submit")
   public ResponseEntity<Map<String, Object>> submit(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -62,6 +67,7 @@ public class AgreementV1Controller {
     });
   }
 
+  @RequirePermission("agreement:sign")
   @PostMapping("/{agreementId}/sign")
   public ResponseEntity<Map<String, Object>> sign(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -75,6 +81,7 @@ public class AgreementV1Controller {
     });
   }
 
+  @RequirePermission("agreement:terminate")
   @PostMapping("/{agreementId}/terminate")
   public ResponseEntity<Map<String, Object>> terminate(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -87,6 +94,7 @@ public class AgreementV1Controller {
     });
   }
 
+  @RequirePermission("agreement:terminate")
   @PostMapping("/{agreementId}/close")
   public ResponseEntity<Map<String, Object>> close(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

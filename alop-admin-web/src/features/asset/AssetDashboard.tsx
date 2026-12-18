@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { assetApi } from '@/api/business';
+import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 export const AssetDashboard: React.FC = () => {
   const [assetCode, setAssetCode] = useState('BLDG-01');
@@ -27,7 +28,9 @@ export const AssetDashboard: React.FC = () => {
       <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
         <input value={assetCode} onChange={(e) => setAssetCode(e.target.value)} placeholder="Asset Code" />
         <input value={assetName} onChange={(e) => setAssetName(e.target.value)} placeholder="Asset Name" />
-        <button onClick={handleCreate}>Create Draft Asset</button>
+        <PermissionGuard code="asset:edit">
+          <button onClick={handleCreate}>Create Draft Asset</button>
+        </PermissionGuard>
       </div>
       {result && <pre style={{ background: '#f8fafc', padding: 12 }}>{result}</pre>}
     </section>

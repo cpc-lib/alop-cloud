@@ -2,6 +2,8 @@ package com.company.alop.operations.interfaces.rest;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import com.company.alop.operations.application.service.OperationsWorkOrderService;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "WORK_ORDER")
 @RequestMapping("/api/admin/v1/work-orders")
 public class OperationsV1Controller {
 
@@ -35,6 +38,7 @@ public class OperationsV1Controller {
   public record CreateWorkOrderReq(
       String workOrderNo, String type, Long resourceUnitId, String priority, Instant slaDueAt, String description) {}
 
+  @RequirePermission("asset:edit")
   @PostMapping
   public ResponseEntity<Map<String, Object>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -45,6 +49,7 @@ public class OperationsV1Controller {
             req.resourceUnitId(), req.priority(), req.slaDueAt(), req.description())));
   }
 
+  @RequirePermission("asset:edit")
   @PostMapping("/{workOrderId}/complete")
   public ResponseEntity<Map<String, Object>> complete(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

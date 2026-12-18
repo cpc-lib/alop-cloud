@@ -3,6 +3,8 @@ package com.company.alop.crm.interfaces.rest;
 import com.company.alop.crm.application.service.CrmCustomerService;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -20,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "CUSTOMER")
 @RequestMapping("/api/admin/v1")
 public class CrmV1Controller {
 
@@ -35,6 +38,7 @@ public class CrmV1Controller {
   public record CreateCustomerReq(String customerNo, String customerType, String customerName, Long ownerUserId) {}
   public record TransferOwnerReq(int version, long newOwnerId, String reason) {}
 
+  @RequirePermission("crm:lead:manage")
   @PostMapping("/leads")
   public ResponseEntity<Map<String, Object>> createLead(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -44,6 +48,7 @@ public class CrmV1Controller {
         service.createLead(actor.tenantId(), req.leadNo(), req.source(), req.name(), req.ownerUserId())));
   }
 
+  @RequirePermission("crm:lead:manage")
   @PostMapping("/leads/{leadId}/convert")
   public ResponseEntity<Map<String, Object>> convertLead(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -54,6 +59,7 @@ public class CrmV1Controller {
         service.createCustomer(actor.tenantId(), req.customerNo(), req.customerType(), req.customerName(), req.ownerUserId())));
   }
 
+  @RequirePermission("crm:customer:edit")
   @PostMapping("/customers")
   public ResponseEntity<Map<String, Object>> createCustomer(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -63,6 +69,7 @@ public class CrmV1Controller {
         actor.tenantId(), req.customerNo(), req.customerType(), req.customerName(), req.ownerUserId()));
   }
 
+  @RequirePermission("crm:customer:view")
   @GetMapping("/customers/{customerId}")
   public ResponseEntity<Map<String, Object>> getCustomer(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -72,6 +79,7 @@ public class CrmV1Controller {
         .orElseThrow(() -> new BusinessException(com.company.alop.framework.common.error.CommonErrors.TENANT_ACCESS_DENIED)));
   }
 
+  @RequirePermission("crm:customer:edit")
   @PostMapping("/customers/{customerId}/transfer-owner")
   public ResponseEntity<Map<String, Object>> transferOwner(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

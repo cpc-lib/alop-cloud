@@ -2,6 +2,8 @@ package com.company.alop.reservation.interfaces.rest;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import com.company.alop.reservation.application.service.ReservationService;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -22,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "RESERVATION")
 @RequestMapping("/api/admin/v1/reservations")
 public class ReservationV1Controller {
 
@@ -37,6 +40,7 @@ public class ReservationV1Controller {
       String reservationNo, long customerId, long quotationVersionId,
       Instant holdExpireAt, List<ReservationService.ReservationItemCmd> items) {}
 
+  @RequirePermission("reservation:create")
   @PostMapping
   public ResponseEntity<Map<String, Object>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -47,6 +51,7 @@ public class ReservationV1Controller {
         req.quotationVersionId(), req.holdExpireAt(), req.items()));
   }
 
+  @RequirePermission("reservation:confirm")
   @PostMapping("/{reservationId}/cancel")
   public ResponseEntity<Map<String, Object>> cancel(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

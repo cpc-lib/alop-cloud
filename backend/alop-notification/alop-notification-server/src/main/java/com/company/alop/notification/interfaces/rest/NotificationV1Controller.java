@@ -1,6 +1,8 @@
 package com.company.alop.notification.interfaces.rest;
 
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import com.company.alop.notification.application.service.NotificationDispatchService;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "NOTIFICATION")
 @RequestMapping("/api/admin/v1/notifications")
 public class NotificationV1Controller {
 
@@ -32,6 +35,7 @@ public class NotificationV1Controller {
       String messageNo, String category, String businessType, long businessId,
       String ruleCode, String triggerKey, String recipientRefType, String dedupKey) {}
 
+  @RequirePermission("notification:delivery:retry")
   @PostMapping("/enqueue")
   public ResponseEntity<Map<String, Object>> enqueue(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

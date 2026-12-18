@@ -8,6 +8,7 @@ import { LoginPage } from '@/features/iam/LoginPage';
 import { RbacConsole } from '@/features/iam/RbacConsole';
 import { OperationsConsole } from '@/features/operations/OperationsConsole';
 import { OrganizationConsole } from '@/features/organization/OrganizationConsole';
+import { PermissionProvider } from '@/permissions/PermissionProvider';
 
 export const App: React.FC = () => {
   const [token, setToken] = useState<string | null>(getAuthToken());
@@ -42,7 +43,8 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div style={{ fontFamily: 'system-ui, sans-serif' }}>
+    <PermissionProvider token={token} tenantId={activeTenantId}>
+      <div style={{ fontFamily: 'system-ui, sans-serif' }}>
       <header style={{ display: 'flex', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid #e5e7eb' }}>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
           <strong>ALOP Cloud V7.0</strong>
@@ -75,6 +77,7 @@ export const App: React.FC = () => {
         {tab === 'ops' && <OperationsConsole />}
       </main>
     </div>
+    </PermissionProvider>
   );
 };
 

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { iamRbacApi } from '@/api/iam';
+import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 export const RbacConsole: React.FC = () => {
   const [roleCode, setRoleCode] = useState('OPS_MANAGER');
@@ -34,11 +35,17 @@ export const RbacConsole: React.FC = () => {
     <section style={{ padding: 16 }}>
       <h3>IAM Users, Roles & Permission Tree</h3>
       <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-        <button onClick={handleLoadUsers}>List Users</button>
-        <button onClick={handleLoadPermissions}>Load Permission Tree</button>
+        <PermissionGuard code="tenant:user:manage">
+          <button onClick={handleLoadUsers}>List Users</button>
+        </PermissionGuard>
+        <PermissionGuard code="tenant:role:manage">
+          <button onClick={handleLoadPermissions}>Load Permission Tree</button>
+        </PermissionGuard>
         <input value={roleCode} onChange={(e) => setRoleCode(e.target.value)} placeholder="Role Code" />
         <input value={roleName} onChange={(e) => setRoleName(e.target.value)} placeholder="Role Name" />
-        <button onClick={handleCreateRole}>Create Role</button>
+        <PermissionGuard code="tenant:role:manage">
+          <button onClick={handleCreateRole}>Create Role</button>
+        </PermissionGuard>
       </div>
       {output && <pre style={{ background: '#f8fafc', padding: 12 }}>{output}</pre>}
     </section>

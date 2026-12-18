@@ -3,6 +3,8 @@ package com.company.alop.billing.interfaces.rest;
 import com.company.alop.billing.application.service.BillingService;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -24,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "BILL")
 @RequestMapping("/api/admin/v1/bills")
 public class BillingV1Controller {
 
@@ -40,6 +43,7 @@ public class BillingV1Controller {
       Instant periodStart, Instant periodEnd, LocalDate dueDate,
       List<BillingService.BillItemCmd> items) {}
 
+  @RequirePermission("billing:property-fee:manage")
   @PostMapping
   public ResponseEntity<Map<String, Object>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -50,6 +54,7 @@ public class BillingV1Controller {
         req.periodStart(), req.periodEnd(), req.dueDate(), req.items()));
   }
 
+  @RequirePermission("finance:receivable:view")
   @GetMapping("/{billId}")
   public ResponseEntity<Map<String, Object>> getBill(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -59,6 +64,7 @@ public class BillingV1Controller {
         .orElseThrow(() -> new BusinessException(com.company.alop.framework.common.error.CommonErrors.TENANT_ACCESS_DENIED)));
   }
 
+  @RequirePermission("billing:property-fee:manage")
   @PostMapping("/{billId}/issue")
   public ResponseEntity<Map<String, Object>> issue(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

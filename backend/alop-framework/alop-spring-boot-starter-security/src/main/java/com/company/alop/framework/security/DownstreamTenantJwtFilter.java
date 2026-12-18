@@ -42,6 +42,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class DownstreamTenantJwtFilter extends OncePerRequestFilter implements Ordered {
 
   public static final String TENANT_CONTEXT_ATTRIBUTE = "alop.tenantContext";
+  public static final String PERMISSIONS_ATTRIBUTE = "alop.permissions";
+  public static final String DATA_SCOPE_ATTRIBUTE = "alop.dataScope";
+  public static final String ORG_ID_ATTRIBUTE = "alop.orgId";
   public static final String TENANT_ID_HEADER = "X-Tenant-Id";
   private static final String REQUIRED_ALG = "RS256";
   private static final int MAX_TOKEN_LENGTH = 8192;
@@ -94,8 +97,11 @@ public class DownstreamTenantJwtFilter extends OncePerRequestFilter implements O
   protected void doFilterInternal(
       HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
       throws ServletException, IOException {
-    // Always scrub spoofable identity headers and pre-existing TenantContext attribute.
+    // Always scrub spoofable identity headers and pre-existing security attributes.
     request.removeAttribute(TENANT_CONTEXT_ATTRIBUTE);
+    request.removeAttribute(PERMISSIONS_ATTRIBUTE);
+    request.removeAttribute(DATA_SCOPE_ATTRIBUTE);
+    request.removeAttribute(ORG_ID_ATTRIBUTE);
     TenantContextHolder.clear();
     HttpServletRequest scrubbedRequest = new ScrubbedIdentityRequestWrapper(request);
 
@@ -110,9 +116,9 @@ public class DownstreamTenantJwtFilter extends OncePerRequestFilter implements O
       return;
     }
 
-    TenantContext context;
+    VerifiedPrincipal principal;
     try {
-      context = authenticate(scrubbedRequest);
+      principal = authenticate(scrubbedRequest);
     } catch (BusinessException ex) {
       writeError(response, ex.error().httpStatus(), ex.error().code(), ex.getMessage(), scrubbedRequest);
       return;
@@ -122,13 +128,23 @@ public class DownstreamTenantJwtFilter extends OncePerRequestFilter implements O
       return;
     }
 
-    scrubbedRequest.setAttribute(TENANT_CONTEXT_ATTRIBUTE, context);
-    TenantContextHolder.set(context);
+    scrubbedRequest.setAttribute(TENANT_CONTEXT_ATTRIBUTE, principal.context());
+    scrubbedRequest.setAttribute(PERMISSIONS_ATTRIBUTE, principal.permissions());
+    if (principal.dataScope() != null) {
+      scrubbedRequest.setAttribute(DATA_SCOPE_ATTRIBUTE, principal.dataScope());
+    }
+    if (principal.orgId() != null) {
+      scrubbedRequest.setAttribute(ORG_ID_ATTRIBUTE, principal.orgId());
+    }
+    TenantContextHolder.set(principal.context());
     try {
       filterChain.doFilter(scrubbedRequest, response);
     } finally {
       TenantContextHolder.clear();
       scrubbedRequest.removeAttribute(TENANT_CONTEXT_ATTRIBUTE);
+      scrubbedRequest.removeAttribute(PERMISSIONS_ATTRIBUTE);
+      scrubbedRequest.removeAttribute(DATA_SCOPE_ATTRIBUTE);
+      scrubbedRequest.removeAttribute(ORG_ID_ATTRIBUTE);
     }
   }
 
@@ -146,7 +162,10 @@ public class DownstreamTenantJwtFilter extends OncePerRequestFilter implements O
     return !exactPublicPaths.contains(appPath);
   }
 
-  private TenantContext authenticate(HttpServletRequest request) {
+  private record VerifiedPrincipal(TenantContext context, Set<String> permissions, String dataScope, Long orgId) {
+  }
+
+  private VerifiedPrincipal authenticate(HttpServletRequest request) {
     String token = extractSingleBearerToken(request);
     long selectedTenantId = extractSinglePositiveTenantId(request);
 
@@ -198,7 +217,40 @@ public class DownstreamTenantJwtFilter extends OncePerRequestFilter implements O
     if (tokenTenantId != selectedTenantId) {
       throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
     }
-    return new TenantContext(selectedTenantId, membershipId, userId);
+    Set<String> permissions = extractStringSet(claims.get("permissions"));
+    String dataScope = (claims.get("dataScope") instanceof String ds && !ds.isBlank()) ? ds.trim() : null;
+    Long orgId = extractOptionalPositiveId(claims.get("orgId"));
+    return new VerifiedPrincipal(new TenantContext(selectedTenantId, membershipId, userId), permissions, dataScope, orgId);
+  }
+
+  private static Set<String> extractStringSet(Object raw) {
+    if (!(raw instanceof Collection<?> col)) {
+      return Set.of();
+    }
+    Set<String> set = new LinkedHashSet<>();
+    for (Object item : col) {
+      if (item instanceof String s && !s.isBlank()) {
+        set.add(s.trim());
+      }
+    }
+    return Set.copyOf(set);
+  }
+
+  private static Long extractOptionalPositiveId(Object raw) {
+    if (raw instanceof Long number && number > 0) {
+      return number;
+    }
+    if (raw instanceof Integer number && number > 0) {
+      return number.longValue();
+    }
+    if (raw instanceof String text && text.matches("[1-9][0-9]*")) {
+      try {
+        return Long.parseLong(text);
+      } catch (NumberFormatException ignored) {
+        return null;
+      }
+    }
+    return null;
   }
 
   private static String extractSingleBearerToken(HttpServletRequest request) {

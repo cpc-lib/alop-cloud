@@ -3,6 +3,8 @@ package com.company.alop.asset.interfaces.rest;
 import com.company.alop.asset.application.service.AssetHierarchyService;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -27,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/admin/v1")
+@DataScope(resourceType = "ASSET")
 public class AssetV1Controller {
 
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
@@ -46,6 +49,7 @@ public class AssetV1Controller {
   public record CreateConflictGroupReq(String groupCode, String groupType, String name) {}
   public record ScheduleRenovationReq(String renovationNo, long resourceUnitId, Instant startTime, Instant endTime, String reason) {}
 
+  @RequirePermission("asset:edit")
   @PostMapping("/assets")
   public ResponseEntity<Map<String, Object>> createAsset(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -56,6 +60,7 @@ public class AssetV1Controller {
         req.assetType(), req.ownershipType(), req.operationMode(), req.managementTeamId()));
   }
 
+  @RequirePermission("asset:approve")
   @PostMapping("/assets/{assetId}/submit")
   public ResponseEntity<Map<String, Object>> submitAsset(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -68,6 +73,7 @@ public class AssetV1Controller {
     });
   }
 
+  @RequirePermission("asset:edit")
   @PostMapping("/resources")
   public ResponseEntity<Map<String, Object>> createResource(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -78,6 +84,7 @@ public class AssetV1Controller {
         req.resourceType(), req.area(), req.capacity(), req.rentable(), req.sellable()));
   }
 
+  @RequirePermission("asset:view")
   @GetMapping("/resources/{resourceId}/availability")
   public ResponseEntity<Map<String, Object>> checkAvailability(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -88,6 +95,7 @@ public class AssetV1Controller {
     return execute(traceId, () -> service.checkAvailability(actor.tenantId(), resourceId, startTime, endTime));
   }
 
+  @RequirePermission("asset:edit")
   @PostMapping("/assets/{assetId}/spaces")
   public ResponseEntity<Map<String, Object>> createSpace(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -98,6 +106,7 @@ public class AssetV1Controller {
         actor.tenantId(), assetId, req.parentSpaceId(), req.spaceCode(), req.spaceName(), req.spaceType()));
   }
 
+  @RequirePermission("asset:edit")
   @PostMapping("/conflict-groups")
   public ResponseEntity<Map<String, Object>> createConflictGroup(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -107,6 +116,7 @@ public class AssetV1Controller {
         service.createConflictGroup(actor.tenantId(), req.groupCode(), req.groupType(), req.name())));
   }
 
+  @RequirePermission("asset:edit")
   @PostMapping("/renovations")
   public ResponseEntity<Map<String, Object>> scheduleRenovation(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

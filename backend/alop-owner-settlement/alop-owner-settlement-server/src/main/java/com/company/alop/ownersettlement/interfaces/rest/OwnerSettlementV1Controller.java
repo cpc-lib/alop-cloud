@@ -2,6 +2,8 @@ package com.company.alop.ownersettlement.interfaces.rest;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import com.company.alop.ownersettlement.application.service.OwnerSettlementService;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
@@ -19,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "OWNER_SETTLEMENT")
 @RequestMapping("/api/admin/v1/owner-settlements")
 public class OwnerSettlementV1Controller {
 
@@ -30,6 +33,7 @@ public class OwnerSettlementV1Controller {
     this.service = Objects.requireNonNull(service, "service must not be null");
   }
 
+  @RequirePermission("owner:settlement:approve")
   @PostMapping("/{batchId}/approve")
   public ResponseEntity<Map<String, Object>> approve(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

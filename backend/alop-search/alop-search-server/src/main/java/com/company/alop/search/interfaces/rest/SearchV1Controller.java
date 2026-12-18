@@ -1,6 +1,8 @@
 package com.company.alop.search.interfaces.rest;
 
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import com.company.alop.search.application.service.TenantSearchIndexService;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "SEARCH")
 @RequestMapping("/api/admin/v1/search")
 public class SearchV1Controller {
 
@@ -26,6 +29,7 @@ public class SearchV1Controller {
     this.service = Objects.requireNonNull(service, "service must not be null");
   }
 
+  @RequirePermission("asset:view")
   @GetMapping
   public ResponseEntity<Map<String, Object>> search(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

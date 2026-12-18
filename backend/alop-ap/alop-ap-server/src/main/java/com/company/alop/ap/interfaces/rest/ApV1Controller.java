@@ -3,6 +3,8 @@ package com.company.alop.ap.interfaces.rest;
 import com.company.alop.ap.application.service.ApPayableService;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
@@ -20,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "AP")
 @RequestMapping("/api/admin/v1/ap/payables")
 public class ApV1Controller {
 
@@ -33,6 +36,7 @@ public class ApV1Controller {
 
   public record PayoutReq(int version, BigDecimal payoutAmount) {}
 
+  @RequirePermission("ap:payout:execute")
   @PostMapping("/{payableId}/payout")
   public ResponseEntity<Map<String, Object>> payout(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

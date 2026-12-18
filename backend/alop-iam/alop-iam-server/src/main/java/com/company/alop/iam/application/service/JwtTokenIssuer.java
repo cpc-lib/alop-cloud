@@ -41,10 +41,23 @@ public class JwtTokenIssuer {
 
   public IssuedToken issue(long userId, long tenantId, long membershipId, String sessionId, Duration ttl)
       throws SQLException {
+    return issue(userId, tenantId, membershipId, sessionId, ttl, java.util.List.of(), null, null);
+  }
+
+  public IssuedToken issue(
+      long userId,
+      long tenantId,
+      long membershipId,
+      String sessionId,
+      Duration ttl,
+      java.util.Collection<String> permissions,
+      String dataScope,
+      Long orgId)
+      throws SQLException {
     IamSigningKeyService.ActiveSigningKey activeKey = signingKeyService.loadActiveSigningKey();
     Instant now = clock.instant();
     Instant exp = now.plus(ttl);
-    JWTClaimsSet claims = new JWTClaimsSet.Builder()
+    JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder()
         .issuer(issuer)
         .audience(audience)
         .subject(Long.toString(userId))
@@ -52,8 +65,17 @@ public class JwtTokenIssuer {
         .issueTime(Date.from(now))
         .expirationTime(Date.from(exp))
         .claim("tenantId", tenantId)
-        .claim("membershipId", membershipId)
-        .build();
+        .claim("membershipId", membershipId);
+    if (permissions != null && !permissions.isEmpty()) {
+      builder.claim("permissions", java.util.List.copyOf(permissions));
+    }
+    if (dataScope != null && !dataScope.isBlank()) {
+      builder.claim("dataScope", dataScope.trim());
+    }
+    if (orgId != null && orgId > 0) {
+      builder.claim("orgId", orgId);
+    }
+    JWTClaimsSet claims = builder.build();
     JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.RS256)
         .keyID(activeKey.kid())
         .build();

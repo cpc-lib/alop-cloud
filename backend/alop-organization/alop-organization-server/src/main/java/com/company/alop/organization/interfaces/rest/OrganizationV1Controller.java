@@ -2,6 +2,8 @@ package com.company.alop.organization.interfaces.rest;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import com.company.alop.organization.application.service.OrganizationDataScopeService;
 import com.company.alop.organization.domain.policy.DataScopeType;
 import java.sql.SQLException;
@@ -25,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/admin/v1")
+@DataScope(resourceType = "ORGANIZATION")
 public class OrganizationV1Controller {
 
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
@@ -42,6 +45,7 @@ public class OrganizationV1Controller {
   public record EvaluateScopeReq(Long userOrgId, DataScopeType dataScope, String resourceType,
                                  long resourceId, Long resourceOrgId, String permissionCode) {}
 
+  @RequirePermission("organization:team:manage")
   @PostMapping("/organizations")
   public ResponseEntity<Map<String, Object>> createOrg(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -51,6 +55,7 @@ public class OrganizationV1Controller {
         actor.tenantId(), req.parentId(), req.orgCode(), req.orgName(), req.orgType()));
   }
 
+  @RequirePermission("organization:team:manage")
   @GetMapping("/organizations")
   public ResponseEntity<Map<String, Object>> listOrgs(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -58,6 +63,7 @@ public class OrganizationV1Controller {
     return execute(traceId, () -> service.listOrganizationTree(actor.tenantId()));
   }
 
+  @RequirePermission("organization:team:manage")
   @PostMapping("/management-teams")
   public ResponseEntity<Map<String, Object>> createTeam(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -67,6 +73,7 @@ public class OrganizationV1Controller {
         service.createManagementTeam(actor.tenantId(), req.teamCode(), req.teamName())));
   }
 
+  @RequirePermission("organization:team:manage")
   @PostMapping("/resource-acls")
   public ResponseEntity<Map<String, Object>> grantAcl(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -78,6 +85,7 @@ public class OrganizationV1Controller {
             req.effectiveFrom() != null ? req.effectiveFrom() : Instant.now(), req.effectiveTo())));
   }
 
+  @RequirePermission("organization:team:manage")
   @PostMapping("/data-scope/evaluate")
   public ResponseEntity<Map<String, Object>> evaluateScope(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

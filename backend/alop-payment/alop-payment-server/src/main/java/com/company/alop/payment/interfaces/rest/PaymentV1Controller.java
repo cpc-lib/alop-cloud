@@ -2,6 +2,8 @@ package com.company.alop.payment.interfaces.rest;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import com.company.alop.payment.application.service.PaymentService;
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "PAYMENT")
 @RequestMapping("/api/admin/v1/payments")
 public class PaymentV1Controller {
 
@@ -38,6 +41,7 @@ public class PaymentV1Controller {
       String paymentNo, String channel, String channelTradeNo, BigDecimal amount,
       String currency, boolean signatureValid, String bodyHash) {}
 
+  @RequirePermission("payment:query-provider")
   @PostMapping("/callback")
   public ResponseEntity<Map<String, Object>> callback(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -57,6 +61,7 @@ public class PaymentV1Controller {
     }
   }
 
+  @RequirePermission("payment:view")
   @GetMapping("/{paymentNo}")
   public ResponseEntity<Map<String, Object>> getByNo(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -76,6 +81,7 @@ public class PaymentV1Controller {
     }
   }
 
+  @RequirePermission("payment:create")
   @PostMapping
   public ResponseEntity<Map<String, Object>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

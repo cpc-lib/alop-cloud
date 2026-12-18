@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.company.alop.asset.application.service.AssetHierarchyService;
 import com.company.alop.asset.infrastructure.persistence.repository.JdbcAssetRepository;
+import com.company.alop.framework.datascope.DataScopeContextHolder;
+import com.company.alop.framework.datascope.PermissionDataScopeInterceptor;
 import com.company.alop.framework.security.AlopDownstreamSecurityAutoConfiguration;
 import com.company.alop.framework.security.DownstreamTenantJwtFilter;
 import com.company.alop.framework.security.TenantContextHolder;
@@ -80,7 +82,10 @@ class AssetSecurityChainTest {
     AssetV1Controller controller = new AssetV1Controller(service);
     DownstreamTenantJwtFilter filter = new DownstreamTenantJwtFilter(
         decoder, ISSUER, AUDIENCE, "/api/admin/", List.of(), Clock.systemUTC());
-    MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).addFilters(filter).build();
+    MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
+        .addFilters(filter)
+        .addInterceptors(new PermissionDataScopeInterceptor())
+        .build();
 
     Instant now = Instant.now();
     SignedJWT signed = new SignedJWT(
@@ -88,11 +93,27 @@ class AssetSecurityChainTest {
         new JWTClaimsSet.Builder()
             .issuer(ISSUER).audience(AUDIENCE).subject("1001")
             .claim("tenantId", 100L).claim("membershipId", 42L)
+            .claim("permissions", List.of("asset:edit"))
+            .claim("dataScope", "ORG_AND_SUB")
+            .claim("orgId", 77L)
             .issueTime(Date.from(now.minusSeconds(5)))
             .expirationTime(Date.from(now.plusSeconds(300)))
             .build());
     signed.sign(new RSASSASigner(privateKey));
     String token = signed.serialize();
+
+    SignedJWT readOnlySigned = new SignedJWT(
+        new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("asset-k1").build(),
+        new JWTClaimsSet.Builder()
+            .issuer(ISSUER).audience(AUDIENCE).subject("1002")
+            .claim("tenantId", 100L).claim("membershipId", 43L)
+            .claim("permissions", List.of("asset:view"))
+            .claim("dataScope", "SELF")
+            .issueTime(Date.from(now.minusSeconds(5)))
+            .expirationTime(Date.from(now.plusSeconds(300)))
+            .build());
+    readOnlySigned.sign(new RSASSASigner(privateKey));
+    String readOnlyToken = readOnlySigned.serialize();
 
     String payload = """
         {"assetCode":"TOWER-SEC","assetName":"Security Tower","assetType":"OFFICE",
@@ -142,5 +163,16 @@ class AssetSecurityChainTest {
         .andExpect(status().isForbidden())
         .andReturn();
     assertEquals("TENANT_ACCESS_DENIED", mapper.readTree(r403.getResponse().getContentAsString()).path("code").asText());
+
+    // 4. Valid tenant JWT lacking required 'asset:edit' permission -> 403 TENANT_ACCESS_DENIED
+    MvcResult rbac403 = mvc.perform(post("/api/admin/v1/assets")
+            .contentType(MediaType.APPLICATION_JSON)
+            .header("Authorization", "Bearer " + readOnlyToken)
+            .header("X-Tenant-Id", "100")
+            .content(payload))
+        .andExpect(status().isForbidden())
+        .andReturn();
+    assertEquals("TENANT_ACCESS_DENIED", mapper.readTree(rbac403.getResponse().getContentAsString()).path("code").asText());
+    assertTrue(DataScopeContextHolder.get().isEmpty());
   }
 }

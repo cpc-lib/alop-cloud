@@ -3,6 +3,8 @@ package com.company.alop.finance.interfaces.rest;
 import com.company.alop.finance.application.service.FinanceAllocationService;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScope;
+import com.company.alop.framework.datascope.RequirePermission;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
@@ -20,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@DataScope(resourceType = "FINANCE")
 @RequestMapping("/api/admin/v1")
 public class FinanceV1Controller {
 
@@ -35,6 +38,7 @@ public class FinanceV1Controller {
       long collectionId, int collectionVersion, long receivableId, int receivableVersion,
       BigDecimal amount, String currency) {}
 
+  @RequirePermission("finance:manual-collection")
   @PostMapping({"/finance/allocations", "/collections/{collectionId}/allocations"})
   public ResponseEntity<Map<String, Object>> allocate(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,

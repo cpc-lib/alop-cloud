@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { agreementApi, reservationApi } from '@/api/business';
+import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 export const AgreementConsole: React.FC = () => {
   const [reservationId, setReservationId] = useState('1001');
@@ -41,8 +42,12 @@ export const AgreementConsole: React.FC = () => {
       <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
         <input value={reservationId} onChange={(e) => setReservationId(e.target.value)} placeholder="Reservation ID" />
         <input value={agreementNo} onChange={(e) => setAgreementNo(e.target.value)} placeholder="Agreement No" />
-        <button onClick={handleCreateAgreement}>Create Draft Agreement</button>
-        <button onClick={handleCancelReservation}>Cancel Reservation</button>
+        <PermissionGuard code="agreement:create">
+          <button onClick={handleCreateAgreement}>Create Draft Agreement</button>
+        </PermissionGuard>
+        <PermissionGuard code="reservation:confirm">
+          <button onClick={handleCancelReservation}>Cancel Reservation</button>
+        </PermissionGuard>
       </div>
       {output && <pre style={{ background: '#f8fafc', padding: 12 }}>{output}</pre>}
     </section>

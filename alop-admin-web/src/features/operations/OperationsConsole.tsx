@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { operationsApi } from '@/api/operations';
+import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 export const OperationsConsole: React.FC = () => {
   const [query, setQuery] = useState('');
@@ -34,9 +35,13 @@ export const OperationsConsole: React.FC = () => {
       <h3>Operations Work Orders & Tenant Search</h3>
       <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search keyword" />
-        <button onClick={handleSearch}>Search</button>
+        <PermissionGuard code="asset:view">
+          <button onClick={handleSearch}>Search</button>
+        </PermissionGuard>
         <input value={workOrderNo} onChange={(e) => setWorkOrderNo(e.target.value)} placeholder="Work Order No" />
-        <button onClick={handleCreateWorkOrder}>Create Work Order</button>
+        <PermissionGuard code="asset:edit">
+          <button onClick={handleCreateWorkOrder}>Create Work Order</button>
+        </PermissionGuard>
       </div>
       {output && <pre style={{ background: '#f8fafc', padding: 12 }}>{output}</pre>}
     </section>

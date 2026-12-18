@@ -58,5 +58,10 @@
       <artifactId>alop-spring-boot-starter-security</artifactId>
       <version>${revision}</version>
     </dependency>
+    <dependency>
+      <groupId>com.company.alop</groupId>
+      <artifactId>alop-spring-boot-starter-datascope</artifactId>
+      <version>${revision}</version>
+    </dependency>
   </dependencies>
 </project>

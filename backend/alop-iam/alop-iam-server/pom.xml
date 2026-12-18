@@ -85,5 +85,10 @@
       <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
+    <dependency>
+      <groupId>com.company.alop</groupId>
+      <artifactId>alop-spring-boot-starter-datascope</artifactId>
+      <version>${revision}</version>
+    </dependency>
   </dependencies>
 </project>
