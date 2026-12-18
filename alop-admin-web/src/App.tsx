@@ -5,12 +5,14 @@ import { AgreementConsole } from '@/features/agreement/AgreementConsole';
 import { AssetDashboard } from '@/features/asset/AssetDashboard';
 import { FinanceConsole } from '@/features/finance/FinanceConsole';
 import { LoginPage } from '@/features/iam/LoginPage';
+import { OperationsConsole } from '@/features/operations/OperationsConsole';
+import { OrganizationConsole } from '@/features/organization/OrganizationConsole';
 
 export const App: React.FC = () => {
   const [token, setToken] = useState<string | null>(getAuthToken());
   const [memberships, setMemberships] = useState<MembershipView[]>([]);
   const [activeTenantId, setActiveTenantId] = useState<number | null>(null);
-  const [tab, setTab] = useState<'asset' | 'agreement' | 'finance'>('asset');
+  const [tab, setTab] = useState<'asset' | 'agreement' | 'finance' | 'org' | 'ops'>('asset');
 
   const handleLoginSuccess = (res: LoginResponse) => {
     setToken(res.token);
@@ -46,6 +48,8 @@ export const App: React.FC = () => {
           <button onClick={() => setTab('asset')}>Assets</button>
           <button onClick={() => setTab('agreement')}>Reservations & Agreements</button>
           <button onClick={() => setTab('finance')}>Billing & Finance</button>
+          <button onClick={() => setTab('org')}>Organization</button>
+          <button onClick={() => setTab('ops')}>Operations & Search</button>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           {memberships.length > 0 && (
@@ -61,7 +65,11 @@ export const App: React.FC = () => {
         </div>
       </header>
       <main>
-        {tab === 'asset' ? <AssetDashboard /> : tab === 'agreement' ? <AgreementConsole /> : <FinanceConsole />}
+        {tab === 'asset' && <AssetDashboard />}
+        {tab === 'agreement' && <AgreementConsole />}
+        {tab === 'finance' && <FinanceConsole />}
+        {tab === 'org' && <OrganizationConsole />}
+        {tab === 'ops' && <OperationsConsole />}
       </main>
     </div>
   );
