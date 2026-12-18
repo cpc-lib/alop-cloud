@@ -95,6 +95,8 @@ public final class TenantLifecycleService {
             long actorUserId, String normalizedReason, String traceId) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
             boolean previousAutoCommit = connection.getAutoCommit();
+            boolean committed = false;
+            boolean rolledBack = false;
             connection.setAutoCommit(false);
             try {
                 repository.compareAndUpdateLifecycle(
@@ -102,30 +104,49 @@ public final class TenantLifecycleService {
                 eventPublisher.publish(
                         connection, updatedTenant, expectedStatus, actorUserId, normalizedReason, traceId);
                 connection.commit();
-            } catch (SQLException | RuntimeException failure) {
-                rollbackQuietly(connection, failure);
+                committed = true;
+            } catch (SQLException | RuntimeException | Error failure) {
+                rolledBack = rollbackQuietly(connection, failure);
                 throw failure;
             } finally {
-                restoreAutoCommitQuietly(connection, previousAutoCommit);
+                if (committed || rolledBack) {
+                    restoreAutoCommitQuietly(connection, previousAutoCommit);
+                }
             }
         }
     }
 
     public static String validateReason(String reason) {
-        if (reason == null) {
+        if (reason == null || reason.length() > MAX_REASON_LENGTH) {
             throw new BusinessException(TenantCreateErrors.TENANT_INVALID_REQUEST);
         }
-        String trimmed = reason.trim();
-        if (trimmed.isEmpty() || trimmed.length() > MAX_REASON_LENGTH) {
-            throw new BusinessException(TenantCreateErrors.TENANT_INVALID_REQUEST);
-        }
-        for (int i = 0; i < trimmed.length(); i++) {
-            char ch = trimmed.charAt(i);
+        for (int i = 0; i < reason.length(); i++) {
+            char ch = reason.charAt(i);
             if (ch < 0x20 || ch == 0x7F) {
                 throw new BusinessException(TenantCreateErrors.TENANT_INVALID_REQUEST);
             }
         }
-        return trimmed;
+        String normalized = stripUnicodeSpaces(reason);
+        if (normalized.isEmpty()) {
+            throw new BusinessException(TenantCreateErrors.TENANT_INVALID_REQUEST);
+        }
+        return normalized;
+    }
+
+    private static String stripUnicodeSpaces(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && isUnicodeBlank(value.charAt(start))) {
+            start++;
+        }
+        while (end > start && isUnicodeBlank(value.charAt(end - 1))) {
+            end--;
+        }
+        return value.substring(start, end);
+    }
+
+    private static boolean isUnicodeBlank(char ch) {
+        return Character.isWhitespace(ch) || Character.isSpaceChar(ch);
     }
 
     private static String validateInputs(long tenantId, long actorUserId, String reason, String traceId) {
@@ -135,11 +156,13 @@ public final class TenantLifecycleService {
         return validateReason(reason);
     }
 
-    private static void rollbackQuietly(Connection connection, Throwable primary) {
+    private static boolean rollbackQuietly(Connection connection, Throwable primary) {
         try {
             connection.rollback();
+            return true;
         } catch (SQLException rollbackError) {
             primary.addSuppressed(rollbackError);
+            return false;
         }
     }
 

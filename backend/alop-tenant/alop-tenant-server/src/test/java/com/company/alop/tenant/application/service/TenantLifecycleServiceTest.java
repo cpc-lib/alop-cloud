@@ -65,29 +65,23 @@ class TenantLifecycleServiceTest {
         assertEquals("7001", f.value("SELECT updated_by FROM tenant WHERE id=42"));
         assertEquals(1, f.count("mq_outbox"));
         JsonNode suspEvt = latestOutboxPayload();
-        assertEquals("tenant.tenant.suspended.v1", suspEvt.path("eventType").asText());
-        assertEquals(2L, suspEvt.path("aggregateVersion").asLong());
-        assertEquals("ACTIVE", suspEvt.path("data").path("previousStatus").asText());
-        assertEquals("SUSPENDED", suspEvt.path("data").path("currentStatus").asText());
-        assertEquals(7001L, suspEvt.path("data").path("actorUserId").asLong());
-        assertEquals("Compliance review", suspEvt.path("data").path("reason").asText());
+        assertCompleteLifecycleEnvelope(suspEvt, "tenant.tenant.suspended.v1", 42L, "acme-42",
+                2L, "ACTIVE", "SUSPENDED", 7001L, "Compliance review", "trace-susp-1");
 
         TenantLifecycleResult resumed = service.resume(42L, 7002L, "Review passed", "trace-res-1");
         assertEquals(TenantStatus.ACTIVE, resumed.status());
         assertEquals(3L, resumed.version());
         assertEquals("7002", f.value("SELECT updated_by FROM tenant WHERE id=42"));
         JsonNode resEvt = latestOutboxPayload();
-        assertEquals("tenant.tenant.resumed.v1", resEvt.path("eventType").asText());
-        assertEquals("SUSPENDED", resEvt.path("data").path("previousStatus").asText());
-        assertEquals("ACTIVE", resEvt.path("data").path("currentStatus").asText());
+        assertCompleteLifecycleEnvelope(resEvt, "tenant.tenant.resumed.v1", 42L, "acme-42",
+                3L, "SUSPENDED", "ACTIVE", 7002L, "Review passed", "trace-res-1");
 
         TenantLifecycleResult terminating = service.requestTermination(42L, 7003L, "Offboarding", "trace-term-1");
         assertEquals(TenantStatus.TERMINATING, terminating.status());
         assertEquals(4L, terminating.version());
         JsonNode termReqEvt = latestOutboxPayload();
-        assertEquals("tenant.tenant.terminating.v1", termReqEvt.path("eventType").asText());
-        assertEquals("ACTIVE", termReqEvt.path("data").path("previousStatus").asText());
-        assertEquals("TERMINATING", termReqEvt.path("data").path("currentStatus").asText());
+        assertCompleteLifecycleEnvelope(termReqEvt, "tenant.tenant.terminating.v1", 42L, "acme-42",
+                4L, "ACTIVE", "TERMINATING", 7003L, "Offboarding", "trace-term-1");
 
         TenantLifecycleResult terminated = service.finalizeTermination(42L, 7004L, "Closures verified", "trace-fin-1");
         assertEquals(TenantStatus.TERMINATED, terminated.status());
@@ -95,9 +89,32 @@ class TenantLifecycleServiceTest {
         assertEquals("TERMINATED", f.value("SELECT status FROM tenant WHERE id=42"));
         assertEquals(4, f.count("mq_outbox"));
         JsonNode finEvt = latestOutboxPayload();
-        assertEquals("tenant.tenant.terminated.v1", finEvt.path("eventType").asText());
-        assertEquals("TERMINATING", finEvt.path("data").path("previousStatus").asText());
-        assertEquals("TERMINATED", finEvt.path("data").path("currentStatus").asText());
+        assertCompleteLifecycleEnvelope(finEvt, "tenant.tenant.terminated.v1", 42L, "acme-42",
+                5L, "TERMINATING", "TERMINATED", 7004L, "Closures verified", "trace-fin-1");
+    }
+
+    private static void assertCompleteLifecycleEnvelope(JsonNode root, String eventType, long tenantId,
+            String tenantCode, long aggregateVersion, String previousStatus, String currentStatus,
+            long actorUserId, String reason, String traceId) {
+        assertEquals(11, root.size(), "Envelope must have exactly 11 root fields: " + root);
+        assertFalse(root.path("eventId").asText().isBlank());
+        assertEquals(eventType, root.path("eventType").asText());
+        assertEquals("1.0", root.path("eventVersion").asText());
+        assertEquals("Tenant", root.path("aggregateType").asText());
+        assertEquals(Long.toString(tenantId), root.path("aggregateId").asText());
+        assertEquals(aggregateVersion, root.path("aggregateVersion").asLong());
+        assertEquals(Long.toString(tenantId), root.path("tenantId").asText());
+        assertEquals(traceId, root.path("traceId").asText());
+        assertEquals(traceId, root.path("correlationId").asText());
+        assertFalse(root.path("occurredAt").asText().isBlank());
+        JsonNode data = root.path("data");
+        assertEquals(6, data.size(), "Data must have exactly 6 fields: " + data);
+        assertEquals(Long.toString(tenantId), data.path("tenantId").asText());
+        assertEquals(tenantCode, data.path("tenantCode").asText());
+        assertEquals(previousStatus, data.path("previousStatus").asText());
+        assertEquals(currentStatus, data.path("currentStatus").asText());
+        assertEquals(actorUserId, data.path("actorUserId").asLong());
+        assertEquals(reason, data.path("reason").asText());
     }
 
     private JsonNode latestOutboxPayload() throws Exception {
@@ -191,6 +208,70 @@ class TenantLifecycleServiceTest {
                 () -> service.suspend(42L, 7001L, "Should roll back", "trace-rb-1"));
         assertEquals("ACTIVE", f.value("SELECT status FROM tenant WHERE id=42"));
         assertEquals("1", f.value("SELECT version FROM tenant WHERE id=42"));
+        assertEquals(0, f.count("mq_outbox"));
+
+        // Non-Exception Error thrown after CAS UPDATE must also roll back rather than implicitly commit on setAutoCommit(true).
+        TenantLifecycleEventPublisher errorPublisher = (conn, tenant, prev, actor, reason, traceId) -> {
+            throw new AssertionError("simulated fatal error after CAS update");
+        };
+        TenantLifecycleService errorService = new TenantLifecycleService(
+                f.mysqlCompatibleDataSource(), repository, errorPublisher, new FailClosedTenantTerminationReadinessChecker());
+        assertThrows(AssertionError.class,
+                () -> errorService.suspend(42L, 7001L, "Must rollback on Error", "trace-err-1"));
+        assertEquals("ACTIVE", f.value("SELECT status FROM tenant WHERE id=42"));
+        assertEquals("1", f.value("SELECT version FROM tenant WHERE id=42"));
+        assertEquals(0, f.count("mq_outbox"));
+    }
+
+    @Test
+    void supportsRequestTerminationFromSuspendedAndExpiredAndShortCircuitsReadinessWhenNotTerminating() throws Exception {
+        AtomicBoolean readinessCalled = new AtomicBoolean(false);
+        TenantLifecycleService service = new TenantLifecycleService(
+                f.mysqlCompatibleDataSource(), repository, publisher,
+                id -> {
+                    readinessCalled.set(true);
+                    return TenantTerminationReadiness.ready();
+                });
+
+        // finalizeTermination when ACTIVE must reject with TENANT_INVALID_STATE without calling readinessPort.
+        BusinessException wrongState = assertThrows(BusinessException.class,
+                () -> service.finalizeTermination(42L, 7001L, "Not terminating", "trace-sc-1"));
+        assertEquals(CommonErrors.TENANT_INVALID_STATE, wrongState.error());
+        assertFalse(readinessCalled.get());
+
+        // requestTermination allowed from SUSPENDED.
+        f.sql("UPDATE tenant SET status='SUSPENDED', version=2 WHERE id=42");
+        TenantLifecycleResult fromSuspended = service.requestTermination(42L, 7001L, "Close suspended", "trace-ts-1");
+        assertEquals(TenantStatus.TERMINATING, fromSuspended.status());
+        assertEquals(3L, fromSuspended.version());
+
+        // requestTermination allowed from EXPIRED.
+        f.sql("UPDATE tenant SET status='EXPIRED', version=5 WHERE id=42");
+        TenantLifecycleResult fromExpired = service.requestTermination(42L, 7001L, "Close expired", "trace-te-1");
+        assertEquals(TenantStatus.TERMINATING, fromExpired.status());
+        assertEquals(6L, fromExpired.version());
+    }
+
+    @Test
+    void rejectsBoundaryControlCharsUnicodeWhitespaceOnlyAndOversizedPaddedReasons() throws Exception {
+        TenantLifecycleService service = new TenantLifecycleService(
+                f.mysqlCompatibleDataSource(), repository, publisher, new FailClosedTenantTerminationReadinessChecker());
+
+        for (String badReason : new String[] {
+                "\nAudit hold",
+                "Audit hold\r\n",
+                "\u0000Audit hold",
+                "Audit hold\u0007",
+                "\u3000",
+                "\u00A0\u3000",
+                " ".repeat(600) + "ok"
+        }) {
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> service.suspend(42L, 7001L, badReason, "trace-bad-reason"),
+                    "Expected rejection for reason: [" + badReason + "]");
+            assertEquals(TenantCreateErrors.TENANT_INVALID_REQUEST, ex.error());
+        }
+        assertEquals("ACTIVE", f.value("SELECT status FROM tenant WHERE id=42"));
         assertEquals(0, f.count("mq_outbox"));
     }
 

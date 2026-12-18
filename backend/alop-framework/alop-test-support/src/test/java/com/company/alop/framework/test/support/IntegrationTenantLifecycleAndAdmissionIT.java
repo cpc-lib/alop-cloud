@@ -12,7 +12,10 @@ import com.company.alop.iam.application.service.JwtPlatformAuthorizer;
 import com.company.alop.iam.infrastructure.config.IamJwtConfiguration;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcPlatformAuthorizationAuthority;
 import com.company.alop.iam.interfaces.internal.PlatformAuthorizationController;
+import com.company.alop.tenant.application.port.TenantLifecycleRepository;
 import com.company.alop.tenant.application.service.TenantLifecycleService;
+import com.company.alop.tenant.domain.tenant.Tenant;
+import com.company.alop.tenant.domain.tenant.TenantStatus;
 import com.company.alop.tenant.infrastructure.messaging.JdbcTenantLifecycleEventPublisher;
 import com.company.alop.tenant.infrastructure.persistence.repository.JdbcTenantAdmissionRepository;
 import com.company.alop.tenant.infrastructure.persistence.repository.JdbcTenantLifecycleRepository;
@@ -50,7 +53,8 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
+import java.util.Optional;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -83,10 +87,13 @@ class IntegrationTenantLifecycleAndAdmissionIT {
     private static MysqlDataSource source;
     private static RSAPrivateKey signingKey;
     private static HttpServer internalIamServer;
+    private static ExecutorService iamServerPool;
     private static HttpServer internalTenantAdmissionServer;
     private static HttpClient httpClient;
     private static URI admissionUri;
     private static AnnotationConfigApplicationContext tenantCtx;
+    private static InternalEventContext.Provider eventContextProvider;
+    private static RestClient iamRestClient;
     private static TenantLifecycleService lifecycleService;
     private static TenantLifecycleV1Controller lifecycleController;
 
@@ -136,7 +143,9 @@ class IntegrationTenantLifecycleAndAdmissionIT {
                 new JwtPlatformAuthorizer(decoder, new JdbcPlatformAuthorizationAuthority(source),
                         ISSUER, AUDIENCE, Clock.systemUTC()));
 
+        iamServerPool = Executors.newFixedThreadPool(4);
         internalIamServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        internalIamServer.setExecutor(iamServerPool);
         internalIamServer.createContext("/internal/iam/v1/platform/authorize", exchange -> {
             String auth = exchange.getRequestHeaders().getFirst("Authorization");
             byte[] reqBytes = exchange.getRequestBody().readAllBytes();
@@ -176,15 +185,15 @@ class IntegrationTenantLifecycleAndAdmissionIT {
                 Map.of("alop.messaging.internal.service-name", "alop-tenant")));
         tenantCtx.register(InternalEventContextAutoConfiguration.class);
         tenantCtx.refresh();
-        InternalEventContext.Provider provider = tenantCtx.getBean(InternalEventContext.Provider.class);
+        eventContextProvider = tenantCtx.getBean(InternalEventContext.Provider.class);
 
         AtomicLong eventIds = new AtomicLong(70000L);
         lifecycleService = new TenantLifecycleService(
                 source,
                 new JdbcTenantLifecycleRepository(),
-                new JdbcTenantLifecycleEventPublisher(new JdbcOutboxStore(), eventIds::incrementAndGet, provider),
+                new JdbcTenantLifecycleEventPublisher(new JdbcOutboxStore(), eventIds::incrementAndGet, eventContextProvider),
                 new FailClosedTenantTerminationReadinessChecker());
-        RestClient iamRestClient = RestClient.builder()
+        iamRestClient = RestClient.builder()
                 .baseUrl("http://127.0.0.1:" + internalIamServer.getAddress().getPort())
                 .build();
         lifecycleController = new TenantLifecycleV1Controller(
@@ -195,6 +204,9 @@ class IntegrationTenantLifecycleAndAdmissionIT {
     static void close() {
         if (internalIamServer != null) {
             internalIamServer.stop(0);
+        }
+        if (iamServerPool != null) {
+            iamServerPool.shutdownNow();
         }
         if (internalTenantAdmissionServer != null) {
             internalTenantAdmissionServer.stop(0);
@@ -271,47 +283,96 @@ class IntegrationTenantLifecycleAndAdmissionIT {
         assertEquals(CommonErrors.TENANT_TERMINATION_BLOCKED, blocked.error());
         assertEquals("TERMINATING", queryOne("SELECT status FROM tenant WHERE id=100"));
         assertEquals("3", queryOne("SELECT COUNT(*) FROM mq_outbox WHERE tenant_id=100"));
+        assertEquals("tenant.tenant.terminating.v1",
+                queryOne("SELECT event_type FROM mq_outbox WHERE tenant_id=100 ORDER BY id DESC LIMIT 1"));
+        assertEquals("4",
+                queryOne("SELECT aggregate_version FROM mq_outbox WHERE tenant_id=100 ORDER BY id DESC LIMIT 1"));
+        JsonNode latestPayload = JSON.readTree(
+                queryOne("SELECT payload FROM mq_outbox WHERE tenant_id=100 ORDER BY id DESC LIMIT 1"));
+        assertEquals("tenant.tenant.terminating.v1", latestPayload.path("eventType").asText());
+        assertEquals("ACTIVE", latestPayload.path("data").path("previousStatus").asText());
+        assertEquals("TERMINATING", latestPayload.path("data").path("currentStatus").asText());
+        assertEquals(42L, latestPayload.path("data").path("actorUserId").asLong());
+        assertEquals("Tenant offboarding", latestPayload.path("data").path("reason").asText());
     }
 
     @Test
-    void concurrentOptimisticCasTransitionsCommitExactlyOnceWithoutSelectForUpdate() throws Exception {
+    void concurrentOptimisticCasTransitionsCommitExactlyOnceAndProveMysqlOptimisticLockConflict() throws Exception {
         String opJwt = signJwt("42");
-        CountDownLatch ready = new CountDownLatch(2);
-        CountDownLatch start = new CountDownLatch(1);
+        JdbcTenantLifecycleRepository realRepo = new JdbcTenantLifecycleRepository();
+        CyclicBarrier afterSnapshotRead = new CyclicBarrier(2);
+        TenantLifecycleRepository barrierRepo = new TenantLifecycleRepository() {
+            @Override
+            public Optional<Tenant> findById(Connection connection, long tenantId) throws SQLException {
+                Optional<Tenant> snapshot = realRepo.findById(connection, tenantId);
+                try {
+                    // Force both threads to read (ACTIVE, version=1) before either enters Phase 2 CAS UPDATE.
+                    afterSnapshotRead.await(5, TimeUnit.SECONDS);
+                } catch (Exception broken) {
+                    throw new SQLException("Concurrent snapshot barrier failed", broken);
+                }
+                return snapshot;
+            }
+
+            @Override
+            public void compareAndUpdateLifecycle(Connection connection, Tenant tenant,
+                    TenantStatus expectedStatus, long expectedVersion, long updatedBy) throws SQLException {
+                realRepo.compareAndUpdateLifecycle(connection, tenant, expectedStatus, expectedVersion, updatedBy);
+            }
+        };
+        TenantLifecycleService racyService = new TenantLifecycleService(
+                source,
+                barrierRepo,
+                new JdbcTenantLifecycleEventPublisher(new JdbcOutboxStore(), new AtomicLong(75000L)::incrementAndGet, eventContextProvider),
+                new FailClosedTenantTerminationReadinessChecker());
+        TenantLifecycleV1Controller racyController = new TenantLifecycleV1Controller(
+                new IamPlatformAuthorizationClient(iamRestClient), racyService);
+
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            Future<ResponseEntity<TenantLifecycleApiResponse>> f1 = pool.submit(() -> {
-                ready.countDown();
-                start.await(5, TimeUnit.SECONDS);
-                return lifecycleController.suspend(100L, "Bearer " + opJwt, new ReasonRequest("Concurrent suspend"));
-            });
-            Future<ResponseEntity<TenantLifecycleApiResponse>> f2 = pool.submit(() -> {
-                ready.countDown();
-                start.await(5, TimeUnit.SECONDS);
-                return lifecycleController.terminate(100L, "Bearer " + opJwt, new ReasonRequest("Concurrent terminate"));
-            });
-            assertTrue(ready.await(5, TimeUnit.SECONDS));
-            start.countDown();
+            Future<ResponseEntity<TenantLifecycleApiResponse>> f1 = pool.submit(() ->
+                    racyController.suspend(100L, "Bearer " + opJwt, new ReasonRequest("Concurrent suspend")));
+            Future<ResponseEntity<TenantLifecycleApiResponse>> f2 = pool.submit(() ->
+                    racyController.terminate(100L, "Bearer " + opJwt, new ReasonRequest("Concurrent terminate")));
 
             List<ResponseEntity<TenantLifecycleApiResponse>> responses = new ArrayList<>();
             responses.add(f1.get(10, TimeUnit.SECONDS));
             responses.add(f2.get(10, TimeUnit.SECONDS));
 
-            long okCount = responses.stream().filter(r -> r.getStatusCode() == HttpStatus.OK).count();
-            long conflictCount = responses.stream().filter(r -> r.getStatusCode() == HttpStatus.CONFLICT).count();
-            assertEquals(1, okCount, "Exactly one concurrent transition must succeed");
-            assertEquals(1, conflictCount, "The losing concurrent transition must fail with 409 conflict");
-
-            String losingCode = responses.stream()
+            ResponseEntity<TenantLifecycleApiResponse> winner = responses.stream()
+                    .filter(r -> r.getStatusCode() == HttpStatus.OK)
+                    .findFirst().orElseThrow(() -> new AssertionError("Expected exactly 1 OK, got " + responses));
+            ResponseEntity<TenantLifecycleApiResponse> loser = responses.stream()
                     .filter(r -> r.getStatusCode() == HttpStatus.CONFLICT)
-                    .findFirst().orElseThrow().getBody().code();
-            assertTrue("OPTIMISTIC_LOCK_CONFLICT".equals(losingCode) || "TENANT_INVALID_STATE".equals(losingCode),
-                    "Unexpected conflict code: " + losingCode);
+                    .findFirst().orElseThrow(() -> new AssertionError("Expected exactly 1 CONFLICT, got " + responses));
+
+            assertEquals("OPTIMISTIC_LOCK_CONFLICT", loser.getBody().code());
             assertEquals("2", queryOne("SELECT version FROM tenant WHERE id=100"));
+            assertEquals(winner.getBody().data().status(), queryOne("SELECT status FROM tenant WHERE id=100"));
             assertEquals("1", queryOne("SELECT COUNT(*) FROM mq_outbox WHERE tenant_id=100"));
+            JsonNode outboxJson = JSON.readTree(queryOne("SELECT payload FROM mq_outbox WHERE tenant_id=100"));
+            assertEquals(winner.getBody().data().status(), outboxJson.path("data").path("currentStatus").asText());
+            assertEquals(2L, outboxJson.path("aggregateVersion").asLong());
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void outboxFailureRollsBackTenantUpdateAtomicallyInRealMySql() throws Exception {
+        TenantLifecycleService failingOutboxService = new TenantLifecycleService(
+                source,
+                new JdbcTenantLifecycleRepository(),
+                (conn, tenant, prev, actor, reason, traceId) -> {
+                    throw new SQLException("simulated mysql outbox failure");
+                },
+                new FailClosedTenantTerminationReadinessChecker());
+
+        assertThrows(SQLException.class,
+                () -> failingOutboxService.suspend(100L, 42L, "Should roll back in MySQL", "trace-mysql-rb"));
+        assertEquals("ACTIVE", queryOne("SELECT status FROM tenant WHERE id=100"));
+        assertEquals("1", queryOne("SELECT version FROM tenant WHERE id=100"));
+        assertEquals("0", queryOne("SELECT COUNT(*) FROM mq_outbox WHERE tenant_id=100"));
     }
 
     @Test

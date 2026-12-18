@@ -153,4 +153,79 @@ class TenantLifecycleV1ControllerTest {
         assertEquals(HttpStatus.CONFLICT, badState.getStatusCode());
         assertEquals("TENANT_INVALID_STATE", badState.getBody().code());
     }
+
+    @Test
+    void handlesPathTypeMismatchInvalidActorOptimisticConflictSqlAndUnexpectedRuntimeErrors() throws Exception {
+        // 1. Path variable type mismatch (/tenants/abc/suspend & int64 overflow) via MockMvc -> 400 ApiResponse.
+        AtomicInteger iamCalls = new AtomicInteger();
+        TenantLifecycleV1Controller ctrl = new TenantLifecycleV1Controller((auth, perm) -> {
+            iamCalls.incrementAndGet();
+            return new PlatformActor(7001L);
+        }, lifecycleService);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(ctrl).build();
+        for (String badPath : new String[] {
+                "/api/platform/v1/tenants/abc/suspend",
+                "/api/platform/v1/tenants/99999999999999999999999/suspend"
+        }) {
+            var res = mockMvc.perform(MockMvcRequestBuilders.post(badPath)
+                            .header("Authorization", "Bearer secret-jwt")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"reason\":\"ok\"}"))
+                    .andExpect(MockMvcResultMatchers.status().isBadRequest())
+                    .andReturn();
+            JsonNode json = JSON.readTree(res.getResponse().getContentAsString());
+            assertEquals("TENANT_INVALID_REQUEST", json.path("code").asText());
+            assertFalse(json.path("traceId").asText().isBlank());
+            assertFalse(res.getResponse().getContentAsString().contains("secret-jwt"));
+        }
+        assertEquals(0, iamCalls.get());
+
+        // 2. Null actor from authorization port -> 403 TENANT_ACCESS_DENIED.
+        TenantLifecycleV1Controller nullActorCtrl = new TenantLifecycleV1Controller((auth, perm) -> null, lifecycleService);
+        ResponseEntity<TenantLifecycleApiResponse> nullActorResp =
+                nullActorCtrl.suspend(42L, "Bearer secret-jwt", new ReasonRequest("ok"));
+        assertEquals(HttpStatus.FORBIDDEN, nullActorResp.getStatusCode());
+        assertEquals("TENANT_ACCESS_DENIED", nullActorResp.getBody().code());
+
+        // 3. OPTIMISTIC_LOCK_CONFLICT -> 409, SQLException / unexpected RuntimeException -> 503 without leak.
+        TenantLifecycleV1Controller conflictCtrl = new TenantLifecycleV1Controller((auth, perm) -> {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }, lifecycleService);
+        assertEquals(HttpStatus.CONFLICT,
+                conflictCtrl.suspend(42L, "Bearer secret-jwt", new ReasonRequest("ok")).getStatusCode());
+
+        TenantLifecycleV1Controller runtimeCtrl = new TenantLifecycleV1Controller((auth, perm) -> {
+            throw new IllegalStateException("jdbc-password-secret");
+        }, lifecycleService);
+        ResponseEntity<TenantLifecycleApiResponse> rtResp =
+                runtimeCtrl.suspend(42L, "Bearer secret-jwt", new ReasonRequest("ok"));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, rtResp.getStatusCode());
+        assertEquals("TENANT_UNAVAILABLE", rtResp.getBody().code());
+        assertFalse(rtResp.getBody().toString().contains("jdbc-password-secret"));
+        assertFalse(rtResp.getBody().toString().contains("secret-jwt"));
+
+        javax.sql.DataSource brokenDataSource = new org.springframework.jdbc.datasource.AbstractDataSource() {
+            @Override
+            public java.sql.Connection getConnection() throws java.sql.SQLException {
+                throw new java.sql.SQLException("SELECT secret_table failed");
+            }
+
+            @Override
+            public java.sql.Connection getConnection(String username, String password) throws java.sql.SQLException {
+                throw new java.sql.SQLException("SELECT secret_table failed");
+            }
+        };
+        TenantLifecycleService sqlFailingService = new TenantLifecycleService(
+                brokenDataSource,
+                new JdbcTenantLifecycleRepository(),
+                new JdbcTenantLifecycleEventPublisher(f.outboxStore, new AtomicLong(8500L)::incrementAndGet, f.provider),
+                new FailClosedTenantTerminationReadinessChecker());
+        TenantLifecycleV1Controller sqlCtrl = new TenantLifecycleV1Controller(
+                (auth, perm) -> new PlatformActor(7001L), sqlFailingService);
+        ResponseEntity<TenantLifecycleApiResponse> sqlResp =
+                sqlCtrl.suspend(42L, "Bearer secret-jwt", new ReasonRequest("ok"));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, sqlResp.getStatusCode());
+        assertEquals("TENANT_UNAVAILABLE", sqlResp.getBody().code());
+        assertFalse(sqlResp.getBody().toString().contains("secret_table"));
+    }
 }
