@@ -127,4 +127,8 @@ PRODUCTION                NOT READY
 - [x] `alop-reservation-server` 预约防重核心（`ReservationService`：零 `FOR UPDATE`，通过 `resource_schedule_guard` 规范排序乐观 CAS + `resource_occupancy` 时间重叠校验，支持冲突组互斥与取消释放重订，单测 PASS）
 - [x] `alop-crm-server` 客户域核心（`CrmCustomerService`：线索/客户创建、无 `FOR UPDATE` 乐观锁客户归属转移与 `customer_ownership_history` 审计，单测 PASS）
 - [x] `alop-agreement-server` 合同生命周期核心（`AgreementLifecycleService`：无 `FOR UPDATE` 乐观锁 `DRAFT -> SUBMITTED -> SIGNED -> TERMINATING -> CLOSED` 及幂等 `agreement_sign_process`，单测 PASS）
-- [ ] 后续业务域（Billing、Payment、Finance、Invoice、AP、OwnerSettlement、前后端生产页面与整体 V7.0 生产就绪）尚未完成
+- [x] 公开 V1 REST 控制器补齐（`ReservationV1Controller`、`CrmV1Controller`、`AgreementV1Controller`）
+- [x] `alop-billing-server` 计费账单核心（`BillingService`：可追溯 `bill_item.calculation_trace` 生成与无 `FOR UPDATE` 乐观锁出账 `DRAFT -> ISSUED`，单测 PASS）
+- [x] `alop-payment-server` 支付核心（`PaymentService`：幂等创建支付单、回调验签日志 `payment_callback_log`、幂等 `payment_transaction` 与乐观锁状态流转，单测 PASS）
+- [x] `alop-finance-server` 财务核销与总账核心（`FinanceAllocationService`：同事务强一致双乐观锁核销 `collection_record` + `receivable` + `payment_allocation` + 借贷平衡 `accounting_entry`/`accounting_line`，单测 PASS）
+- [ ] 后续业务域（Invoice、AP、OwnerSettlement、Tax、Notification、前后端联调页面与整体 V7.0 生产就绪）尚未完成

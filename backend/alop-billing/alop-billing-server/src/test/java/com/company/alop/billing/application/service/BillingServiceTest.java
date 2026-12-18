@@ -1,0 +1,42 @@
+package com.company.alop.billing.application.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.company.alop.framework.common.error.BusinessException;
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.Test;
+
+class BillingServiceTest {
+
+  @Test
+  void createsTraceableBillAndIssuesWithOptimisticCas() throws Exception {
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:bill_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("CREATE TABLE bill (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, bill_no VARCHAR(64) NOT NULL, agreement_id BIGINT NOT NULL, customer_id BIGINT NOT NULL, period_start TIMESTAMP NOT NULL, period_end TIMESTAMP NOT NULL, original_amount DECIMAL(18,2) NOT NULL, adjustment_amount DECIMAL(18,2) NOT NULL DEFAULT 0, payable_amount DECIMAL(18,2) NOT NULL, due_date DATE NOT NULL, status VARCHAR(32) NOT NULL, issued_at TIMESTAMP NULL, version INT NOT NULL DEFAULT 0)");
+      st.execute("CREATE TABLE bill_item (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, bill_id BIGINT NOT NULL, charge_type VARCHAR(32) NOT NULL, description VARCHAR(512), quantity DECIMAL(20,6) NOT NULL, unit_price DECIMAL(20,8) NOT NULL, original_amount DECIMAL(18,2) NOT NULL, discount_amount DECIMAL(18,2) NOT NULL DEFAULT 0, final_amount DECIMAL(18,2) NOT NULL, source_rule_id BIGINT NOT NULL, calculation_trace VARCHAR(1024) NOT NULL)");
+    }
+
+    BillingService service = new BillingService(ds, new AtomicLong(100L)::incrementAndGet, Clock.systemUTC());
+    BillingService.BillRecord bill = service.createDraftBill(
+        10L, "BILL-202612-001", 200L, 300L,
+        Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-31T23:59:59Z"),
+        LocalDate.of(2026, 12, 10),
+        List.of(new BillingService.BillItemCmd("RENT", "Dec Rent", new BigDecimal("1"), new BigDecimal("10000.00"),
+            new BigDecimal("500.00"), 1L, "{\"formula\":\"1*10000-500\"}")));
+    assertEquals(new BigDecimal("9500.00"), bill.payableAmount());
+    assertThrows(BusinessException.class, () -> service.issueBill(10L, bill.id(), 99));
+    service.issueBill(10L, bill.id(), 0);
+    assertEquals("ISSUED", service.findBill(10L, bill.id()).orElseThrow().status());
+  }
+}
