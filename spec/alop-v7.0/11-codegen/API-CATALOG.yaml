@@ -1240,3 +1240,11 @@ operations:
   tenantScoped: true
   hasRequestBody: true
   summary: Bind customer vehicle to leased parking space
+- file: 04-openapi/tenant-internal.yaml
+  method: POST
+  path: /internal/tenant/v1/directory/batch-query
+  operationId: batchQueryTenantDirectoryForIam
+  command: false
+  tenantScoped: false
+  hasRequestBody: true
+  summary: Batch query tenant code, name, and status for IAM login and current-user views

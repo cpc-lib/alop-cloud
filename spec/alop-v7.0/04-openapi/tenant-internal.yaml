@@ -45,9 +45,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TenantAdmissionError'
+  /internal/tenant/v1/directory/batch-query:
+    post:
+      operationId: batchQueryTenantDirectoryForIam
+      summary: Batch query tenant code, name, and status for IAM login and current-user views
+      security:
+        - iamMtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantDirectoryBatchQueryRequest'
+      responses:
+        '200':
+          description: Matching tenant directory metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantDirectoryBatchQueryResponse'
+        '400':
+          description: Invalid tenantIds payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantAdmissionError'
+        '503':
+          description: Tenant dependency unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantAdmissionError'
 components:
   securitySchemes:
     gatewayMtls:
+      type: mutualTLS
+    iamMtls:
       type: mutualTLS
   parameters:
     SelectedTenantId:
@@ -83,3 +116,43 @@ components:
       properties:
         code:
           type: string
+    TenantDirectoryBatchQueryRequest:
+      type: object
+      required:
+        - tenantIds
+      properties:
+        tenantIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+    TenantDirectoryItem:
+      type: object
+      required:
+        - tenantId
+        - tenantCode
+        - tenantName
+        - status
+      properties:
+        tenantId:
+          type: integer
+          format: int64
+          minimum: 1
+        tenantCode:
+          type: string
+        tenantName:
+          type: string
+        status:
+          type: string
+    TenantDirectoryBatchQueryResponse:
+      type: object
+      required:
+        - tenants
+      properties:
+        tenants:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantDirectoryItem'
