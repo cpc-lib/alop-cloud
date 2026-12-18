@@ -28,7 +28,9 @@ class GatewayStartupSecurityTest {
             "alop.security.jwt.issuer",
             "alop.security.jwt.audience",
             "alop.security.iam.base-url",
-            "alop.security.iam.ssl-bundle"
+            "alop.security.iam.ssl-bundle",
+            "alop.security.tenant.base-url",
+            "alop.security.tenant.ssl-bundle"
     })
     void missingRequiredSecurityPropertyFailsStartupWithSpecificCause(String missingKey) throws Exception {
         Map<String, Object> props = new HashMap<>(validProps());
@@ -40,11 +42,16 @@ class GatewayStartupSecurityTest {
     }
 
     @Test
-    void rejectsPlaintextHttpForJwksAndIamBaseUrlAndUnregisteredSslBundleAndWildcardPublicPaths() throws Exception {
+    void rejectsPlaintextHttpForJwksIamAndTenantBaseUrlsAndUnregisteredSslBundlesAndWildcardPaths() throws Exception {
         Map<String, Object> httpIam = new HashMap<>(validProps());
         httpIam.put("alop.security.iam.base-url", "http://iam.internal:8080");
         BeansException iamFailure = assertStartupFailsWithBundle(httpIam, validRegistry());
         assertTrue(rootCauseChainContains(iamFailure, "alop.security.iam.base-url"));
+
+        Map<String, Object> httpTenant = new HashMap<>(validProps());
+        httpTenant.put("alop.security.tenant.base-url", "http://tenant.internal:8080");
+        BeansException tenantFailure = assertStartupFailsWithBundle(httpTenant, validRegistry());
+        assertTrue(rootCauseChainContains(tenantFailure, "alop.security.tenant.base-url"));
 
         Map<String, Object> httpJwks = new HashMap<>(validProps());
         httpJwks.put("alop.security.jwt.jwk-set-uri", "http://iam.internal:8080/.well-known/jwks.json");
@@ -55,9 +62,15 @@ class GatewayStartupSecurityTest {
         assertThrows(IllegalArgumentException.class, () -> new GatewayAuthRoutePolicy(List.of("/api/../health")));
         assertThrows(IllegalArgumentException.class, () -> new GatewayAuthRoutePolicy(List.of("relative/path")));
 
-        // Unregistered SSL bundle fails startup fail-closed even when all properties are valid.
-        BeansException bundleFailure = assertStartupFailsWithBundle(validProps(), new DefaultSslBundleRegistry());
-        assertTrue(rootCauseChainContains(bundleFailure, "gateway-iam-client"));
+        // Unregistered IAM SSL bundle fails startup fail-closed.
+        BeansException iamBundleFailure = assertStartupFailsWithBundle(validProps(), new DefaultSslBundleRegistry());
+        assertTrue(rootCauseChainContains(iamBundleFailure, "gateway-iam-client"));
+
+        // Registered IAM bundle but missing Tenant SSL bundle fails startup fail-closed.
+        DefaultSslBundleRegistry iamOnly = new DefaultSslBundleRegistry();
+        iamOnly.registerBundle("gateway-iam-client", dummyBundle());
+        BeansException tenantBundleFailure = assertStartupFailsWithBundle(validProps(), iamOnly);
+        assertTrue(rootCauseChainContains(tenantBundleFailure, "gateway-tenant-client"));
     }
 
     @Test
@@ -72,7 +85,7 @@ class GatewayStartupSecurityTest {
     }
 
     @Test
-    void wiresAllSecurityBeansWhenHttpsAndSslBundleConfiguredEvenWithAnotherWebClientBean() throws Exception {
+    void wiresAllSecurityBeansWhenHttpsAndSslBundlesConfiguredEvenWithAnotherWebClientBean() throws Exception {
         DefaultSslBundleRegistry registry = validRegistry();
 
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
@@ -83,16 +96,22 @@ class GatewayStartupSecurityTest {
             context.refresh();
 
             assertNotNull(context.getBean(GatewayMembershipAuthority.class));
-            assertNotNull(context.getBean(GatewayAuthRoutePolicy.class));
+            assertNotNull(context.getBean(GatewayTenantAdmissionAuthority.class));
             assertNotNull(context.getBean(GatewayJwtTenantFilter.class));
-            assertEquals(2, context.getBeansOfType(WebClient.class).size());
+            assertEquals(3, context.getBeansOfType(WebClient.class).size());
         }
     }
 
     private static DefaultSslBundleRegistry validRegistry() throws Exception {
         DefaultSslBundleRegistry registry = new DefaultSslBundleRegistry();
+        registry.registerBundle("gateway-iam-client", dummyBundle());
+        registry.registerBundle("gateway-tenant-client", dummyBundle());
+        return registry;
+    }
+
+    private static SslBundle dummyBundle() throws Exception {
         SSLContext defaultCtx = SSLContext.getDefault();
-        registry.registerBundle("gateway-iam-client", new SslBundle() {
+        return new SslBundle() {
             @Override public SslStoreBundle getStores() { return SslStoreBundle.NONE; }
             @Override public SslBundleKey getKey() { return SslBundleKey.NONE; }
             @Override public SslOptions getOptions() { return SslOptions.NONE; }
@@ -101,8 +120,7 @@ class GatewayStartupSecurityTest {
                 return SslManagerBundle.from(SslStoreBundle.NONE, SslBundleKey.NONE);
             }
             @Override public SSLContext createSslContext() { return defaultCtx; }
-        });
-        return registry;
+        };
     }
 
     private static BeansException assertStartupFailsWithBundle(Map<String, Object> props, SslBundles registry) {
@@ -126,13 +144,17 @@ class GatewayStartupSecurityTest {
     }
 
     private static Map<String, Object> validProps() {
-        return Map.of(
-                "alop.security.jwt.jwk-set-uri", "https://iam.internal:8443/.well-known/jwks.json",
-                "alop.security.jwt.issuer", "https://iam.alop.internal",
-                "alop.security.jwt.audience", "alop-api",
-                "alop.security.iam.base-url", "https://iam.internal:8443",
-                "alop.security.iam.ssl-bundle", "gateway-iam-client",
-                "alop.security.iam.verify-timeout", "500ms",
-                "alop.security.iam.max-in-flight", "128");
+        return Map.ofEntries(
+                Map.entry("alop.security.jwt.jwk-set-uri", "https://iam.internal:8443/.well-known/jwks.json"),
+                Map.entry("alop.security.jwt.issuer", "https://iam.alop.internal"),
+                Map.entry("alop.security.jwt.audience", "alop-api"),
+                Map.entry("alop.security.iam.base-url", "https://iam.internal:8443"),
+                Map.entry("alop.security.iam.ssl-bundle", "gateway-iam-client"),
+                Map.entry("alop.security.iam.verify-timeout", "500ms"),
+                Map.entry("alop.security.iam.max-in-flight", "128"),
+                Map.entry("alop.security.tenant.base-url", "https://tenant.internal:8443"),
+                Map.entry("alop.security.tenant.ssl-bundle", "gateway-tenant-client"),
+                Map.entry("alop.security.tenant.verify-timeout", "500ms"),
+                Map.entry("alop.security.tenant.max-in-flight", "128"));
     }
 }

@@ -78,6 +78,7 @@ public final class IamMembershipAuthorityClient implements GatewayMembershipAuth
                         .timeout(timeout)
                         .map(body -> toTenantContext(body, expectedUserId, selectedTenantId, expectedMembershipId))
                         .onErrorMap(IamMembershipAuthorityClient::mapFailure)
+                        .doOnTerminate(() -> releasePermit(released))
                         .doFinally(ignored -> releasePermit(released));
             } catch (RuntimeException syncFailure) {
                 releasePermit(released);

@@ -31,7 +31,8 @@ import reactor.core.publisher.Mono;
 /**
  * Fail-closed Gateway admission filter.
  * Sanitizes spoofable identity headers before any routing, verifies RS256 JWTs locally,
- * delegates live membership verification to IAM, and attaches minimal {@link TenantContext}
+ * executes live IAM membership and Tenant ACTIVE admission checks in parallel with
+ * deterministic IAM-first precedence, and attaches minimal {@link TenantContext}
  * exclusively as an exchange attribute.
  */
 public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
@@ -45,19 +46,24 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
 
     private final ReactiveJwtDecoder jwtDecoder;
     private final GatewayMembershipAuthority membershipAuthority;
+    private final GatewayTenantAdmissionAuthority tenantAdmissionAuthority;
     private final String expectedIssuer;
     private final String expectedAudience;
     private final Clock clock;
     private final GatewayAuthRoutePolicy routePolicy;
+    private final GatewayAuthRoutePolicy tenantBypassPolicy;
 
     public GatewayJwtTenantFilter(ReactiveJwtDecoder jwtDecoder,
             GatewayMembershipAuthority membershipAuthority,
+            GatewayTenantAdmissionAuthority tenantAdmissionAuthority,
             String expectedIssuer,
             String expectedAudience,
             Clock clock,
-            GatewayAuthRoutePolicy routePolicy) {
+            GatewayAuthRoutePolicy routePolicy,
+            GatewayAuthRoutePolicy tenantBypassPolicy) {
         this.jwtDecoder = Objects.requireNonNull(jwtDecoder, "jwtDecoder");
         this.membershipAuthority = Objects.requireNonNull(membershipAuthority, "membershipAuthority");
+        this.tenantAdmissionAuthority = Objects.requireNonNull(tenantAdmissionAuthority, "tenantAdmissionAuthority");
         if (expectedIssuer == null || expectedIssuer.isBlank()) {
             throw new IllegalArgumentException("expectedIssuer is required");
         }
@@ -68,6 +74,7 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
         this.expectedAudience = expectedAudience;
         this.clock = Objects.requireNonNull(clock, "clock");
         this.routePolicy = Objects.requireNonNull(routePolicy, "routePolicy");
+        this.tenantBypassPolicy = Objects.requireNonNull(tenantBypassPolicy, "tenantBypassPolicy");
     }
 
     @Override
@@ -80,7 +87,8 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
         ServerWebExchange sanitizedExchange = sanitizeExchange(exchange);
         String rawPath = sanitizedExchange.getRequest().getURI().getRawPath();
         String appPath = sanitizedExchange.getRequest().getPath().pathWithinApplication().value();
-        if (rawPath != null && rawPath.equals(appPath) && routePolicy.isPublic(rawPath)) {
+        boolean normalizedMatch = rawPath != null && rawPath.equals(appPath);
+        if (normalizedMatch && routePolicy.isPublic(rawPath)) {
             return chain.filter(sanitizedExchange);
         }
 
@@ -90,9 +98,8 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
             return writeJsonError(sanitizedExchange, HttpStatus.UNAUTHORIZED, CommonErrors.TENANT_CONTEXT_REQUIRED.code());
         }
 
-        return authenticateAndVerify(token, selectedTenantId)
-                .map(AuthOutcome::admitted)
-                .onErrorResume(error -> Mono.just(AuthOutcome.rejected(error)))
+        boolean bypassTenantAdmission = normalizedMatch && tenantBypassPolicy.isPublic(rawPath);
+        return authenticateAndVerify(token, selectedTenantId, bypassTenantAdmission)
                 .flatMap(outcome -> {
                     if (outcome.tenantContext() != null) {
                         sanitizedExchange.getAttributes().put(TENANT_CONTEXT_ATTRIBUTE, outcome.tenantContext());
@@ -102,22 +109,55 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
                 });
     }
 
-    private Mono<TenantContext> authenticateAndVerify(String token, long selectedTenantId) {
+    private Mono<AuthOutcome> authenticateAndVerify(String token, long selectedTenantId, boolean bypassTenantAdmission) {
         return Mono.defer(() -> jwtDecoder.decode(token))
                 .switchIfEmpty(Mono.error(new GatewayMembershipAuthenticationException()))
                 .flatMap(jwt -> {
                     VerifiedClaims claims = validateJwtClaims(jwt, selectedTenantId);
-                    return membershipAuthority.verify(jwt, selectedTenantId)
-                            .switchIfEmpty(Mono.error(new GatewayIamUnavailableException()))
-                            .map(verified -> {
-                                if (verified.userId() != claims.userId()
-                                        || verified.tenantId() != selectedTenantId
-                                        || verified.membershipId() != claims.membershipId()) {
-                                    throw new GatewayIamUnavailableException();
-                                }
-                                return verified;
-                            });
-                });
+                    Mono<AuthOutcome> iamOutcome = verifyIamOutcome(jwt, selectedTenantId, claims);
+                    if (bypassTenantAdmission) {
+                        return iamOutcome;
+                    }
+                    Mono<TenantOutcome> tenantOutcome = verifyTenantOutcome(selectedTenantId);
+                    return Mono.zip(iamOutcome, tenantOutcome)
+                            .map(tuple -> resolveParallelOutcome(tuple.getT1(), tuple.getT2()));
+                })
+                .onErrorResume(error -> Mono.just(AuthOutcome.rejected(error)));
+    }
+
+    private Mono<AuthOutcome> verifyIamOutcome(Jwt jwt, long selectedTenantId, VerifiedClaims claims) {
+        return Mono.defer(() -> membershipAuthority.verify(jwt, selectedTenantId))
+                .switchIfEmpty(Mono.error(new GatewayIamUnavailableException()))
+                .map(verified -> {
+                    if (verified.userId() != claims.userId()
+                            || verified.tenantId() != selectedTenantId
+                            || verified.membershipId() != claims.membershipId()) {
+                        throw new GatewayIamUnavailableException();
+                    }
+                    return AuthOutcome.admitted(verified);
+                })
+                .onErrorResume(error -> Mono.just(AuthOutcome.rejected(error)));
+    }
+
+    private Mono<TenantOutcome> verifyTenantOutcome(long selectedTenantId) {
+        return Mono.defer(() -> tenantAdmissionAuthority.verifyActive(selectedTenantId))
+                .thenReturn(TenantOutcome.active())
+                .onErrorResume(error -> Mono.just(TenantOutcome.rejected(error)));
+    }
+
+    /**
+     * Deterministic security precedence: IAM authentication/membership errors (401/403/503)
+     * always take precedence over Tenant lifecycle status errors (403 TENANT_DISABLED / 503),
+     * preventing unauthorized callers from probing whether a tenant is suspended or terminated.
+     */
+    private static AuthOutcome resolveParallelOutcome(AuthOutcome iamOutcome, TenantOutcome tenantOutcome) {
+        if (iamOutcome.tenantContext() == null) {
+            return iamOutcome;
+        }
+        if (tenantOutcome.error() != null) {
+            return AuthOutcome.rejected(tenantOutcome.error());
+        }
+        return iamOutcome;
     }
 
     private VerifiedClaims validateJwtClaims(Jwt jwt, long selectedTenantId) {
@@ -240,6 +280,9 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
                     HttpStatusCode.valueOf(business.error().httpStatus()),
                     business.error().code());
         }
+        if (error instanceof GatewayTenantUnavailableException) {
+            return writeJsonError(exchange, HttpStatus.SERVICE_UNAVAILABLE, "TENANT_UNAVAILABLE");
+        }
         return writeJsonError(exchange, HttpStatus.SERVICE_UNAVAILABLE, "IAM_UNAVAILABLE");
     }
 
@@ -319,6 +362,16 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
 
         static AuthOutcome rejected(Throwable error) {
             return new AuthOutcome(null, error);
+        }
+    }
+
+    private record TenantOutcome(Throwable error) {
+        static TenantOutcome active() {
+            return new TenantOutcome(null);
+        }
+
+        static TenantOutcome rejected(Throwable error) {
+            return new TenantOutcome(error);
         }
     }
 }

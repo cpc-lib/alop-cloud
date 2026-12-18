@@ -16,3 +16,9 @@ alop:
       verify-timeout: ${ALOP_IAM_VERIFY_TIMEOUT:500ms}
       max-in-flight: ${ALOP_IAM_VERIFY_MAX_IN_FLIGHT:128}
       public-paths: []
+    tenant:
+      base-url: ${ALOP_TENANT_BASE_URL:}
+      ssl-bundle: ${ALOP_TENANT_CLIENT_SSL_BUNDLE:}
+      verify-timeout: ${ALOP_TENANT_VERIFY_TIMEOUT:500ms}
+      max-in-flight: ${ALOP_TENANT_VERIFY_MAX_IN_FLIGHT:128}
+      bypass-paths: []

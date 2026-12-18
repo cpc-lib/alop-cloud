@@ -1,5 +1,6 @@
 package com.company.alop.gateway.security;
 
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
@@ -25,11 +26,16 @@ import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.web.reactive.function.client.WebClient;
 
 /**
- * Fail-fast Gateway security wiring for local RS256 JWT verification and
- * mTLS-authenticated live membership verification against IAM.
+ * Fail-fast Gateway security wiring for local RS256 JWT verification,
+ * mTLS live membership verification against IAM, and parallel mTLS live Tenant ACTIVE
+ * admission verification against alop-tenant.
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({GatewayJwtProperties.class, IamMembershipClientProperties.class})
+@EnableConfigurationProperties({
+        GatewayJwtProperties.class,
+        IamMembershipClientProperties.class,
+        TenantAdmissionClientProperties.class
+})
 public class GatewayTenantSecurityConfiguration {
     private static final int MAX_JWKS_BYTES = 256 * 1024;
     private static final int MAX_VERIFY_RESPONSE_BYTES = 16 * 1024;
@@ -63,13 +69,76 @@ public class GatewayTenantSecurityConfiguration {
     @Qualifier("iamMembershipWebClient")
     WebClient iamMembershipWebClient(IamMembershipClientProperties properties, SslBundles sslBundles) {
         properties.validate();
+        return buildMtlsWebClient(
+                properties.getBaseUrl(), properties.getSslBundle(), properties.getVerifyTimeout(), sslBundles);
+    }
+
+    @Bean("tenantAdmissionWebClient")
+    @Qualifier("tenantAdmissionWebClient")
+    WebClient tenantAdmissionWebClient(TenantAdmissionClientProperties properties, SslBundles sslBundles) {
+        properties.validate();
+        return buildMtlsWebClient(
+                properties.getBaseUrl(), properties.getSslBundle(), properties.getVerifyTimeout(), sslBundles);
+    }
+
+    @Bean
+    GatewayMembershipAuthority gatewayMembershipAuthority(
+            @Qualifier("iamMembershipWebClient") WebClient iamMembershipWebClient,
+            IamMembershipClientProperties properties) {
+        properties.validate();
+        return new IamMembershipAuthorityClient(
+                iamMembershipWebClient, properties.getVerifyTimeout(), properties.getMaxInFlight());
+    }
+
+    @Bean
+    GatewayTenantAdmissionAuthority gatewayTenantAdmissionAuthority(
+            @Qualifier("tenantAdmissionWebClient") WebClient tenantAdmissionWebClient,
+            TenantAdmissionClientProperties properties) {
+        properties.validate();
+        return new TenantAdmissionClient(
+                tenantAdmissionWebClient, properties.getVerifyTimeout(), properties.getMaxInFlight());
+    }
+
+    @Bean("publicRoutePolicy")
+    @Qualifier("publicRoutePolicy")
+    GatewayAuthRoutePolicy gatewayAuthRoutePolicy(IamMembershipClientProperties properties) {
+        return new GatewayAuthRoutePolicy(properties.getPublicPaths());
+    }
+
+    @Bean("tenantBypassRoutePolicy")
+    @Qualifier("tenantBypassRoutePolicy")
+    GatewayAuthRoutePolicy tenantBypassRoutePolicy(TenantAdmissionClientProperties properties) {
+        return new GatewayAuthRoutePolicy(properties.getBypassPaths());
+    }
+
+    @Bean
+    GatewayJwtTenantFilter gatewayJwtTenantFilter(ReactiveJwtDecoder gatewayJwtDecoder,
+            GatewayMembershipAuthority gatewayMembershipAuthority,
+            GatewayTenantAdmissionAuthority gatewayTenantAdmissionAuthority,
+            GatewayJwtProperties jwtProperties,
+            @Qualifier("publicRoutePolicy") GatewayAuthRoutePolicy routePolicy,
+            @Qualifier("tenantBypassRoutePolicy") GatewayAuthRoutePolicy tenantBypassPolicy) {
+        jwtProperties.validate();
+        return new GatewayJwtTenantFilter(
+                gatewayJwtDecoder,
+                gatewayMembershipAuthority,
+                gatewayTenantAdmissionAuthority,
+                jwtProperties.getIssuer().trim(),
+                jwtProperties.getAudience().trim(),
+                Clock.systemUTC(),
+                routePolicy,
+                tenantBypassPolicy);
+    }
+
+    private static WebClient buildMtlsWebClient(URI baseUrl, String sslBundleName,
+            Duration timeout, SslBundles sslBundles) {
         if (sslBundles == null) {
-            throw new IllegalStateException("SslBundles is required for IAM mTLS verification");
+            throw new IllegalStateException("SslBundles is required for internal mTLS verification");
         }
-        SslBundle bundle = sslBundles.getBundle(properties.getSslBundle().trim());
+        SslBundle bundle = sslBundles.getBundle(sslBundleName.trim());
         SSLContext sslContext = bundle.createSslContext();
         if (sslContext == null) {
-            throw new IllegalStateException("SSLContext is required for IAM mTLS bundle");
+            throw new IllegalStateException("SSLContext is required for mTLS bundle " + sslBundleName);
         }
         SSLParameters sslParameters = sslContext.getDefaultSSLParameters();
         sslParameters.setEndpointIdentificationAlgorithm("HTTPS");
@@ -85,45 +154,16 @@ public class GatewayTenantSecurityConfiguration {
         HttpClient httpClient = HttpClient.newBuilder()
                 .sslContext(sslContext)
                 .sslParameters(sslParameters)
-                .connectTimeout(properties.getVerifyTimeout())
+                .connectTimeout(timeout)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         JdkClientHttpConnector connector = new JdkClientHttpConnector(httpClient);
-        connector.setReadTimeout(properties.getVerifyTimeout());
+        connector.setReadTimeout(timeout);
         return WebClient.builder()
-                .baseUrl(properties.getBaseUrl().toString())
+                .baseUrl(baseUrl.toString())
                 .clientConnector(connector)
                 .codecs(c -> c.defaultCodecs().maxInMemorySize(MAX_VERIFY_RESPONSE_BYTES))
                 .build();
-    }
-
-    @Bean
-    GatewayMembershipAuthority gatewayMembershipAuthority(
-            @Qualifier("iamMembershipWebClient") WebClient iamMembershipWebClient,
-            IamMembershipClientProperties properties) {
-        properties.validate();
-        return new IamMembershipAuthorityClient(
-                iamMembershipWebClient, properties.getVerifyTimeout(), properties.getMaxInFlight());
-    }
-
-    @Bean
-    GatewayAuthRoutePolicy gatewayAuthRoutePolicy(IamMembershipClientProperties properties) {
-        return new GatewayAuthRoutePolicy(properties.getPublicPaths());
-    }
-
-    @Bean
-    GatewayJwtTenantFilter gatewayJwtTenantFilter(ReactiveJwtDecoder gatewayJwtDecoder,
-            GatewayMembershipAuthority gatewayMembershipAuthority,
-            GatewayJwtProperties jwtProperties,
-            GatewayAuthRoutePolicy routePolicy) {
-        jwtProperties.validate();
-        return new GatewayJwtTenantFilter(
-                gatewayJwtDecoder,
-                gatewayMembershipAuthority,
-                jwtProperties.getIssuer().trim(),
-                jwtProperties.getAudience().trim(),
-                Clock.systemUTC(),
-                routePolicy);
     }
 
     /**
