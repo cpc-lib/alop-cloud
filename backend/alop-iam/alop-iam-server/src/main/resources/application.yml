@@ -3,7 +3,14 @@ spring:
     name: alop-iam
 server:
   port: 48101
+  ssl:
+    client-auth: need
 alop:
+  security:
+    jwt:
+      jwk-set-uri: ${ALOP_JWT_JWK_SET_URI}
+      issuer: ${ALOP_JWT_ISSUER}
+      audience: ${ALOP_JWT_AUDIENCE}
   messaging:
     internal:
       service-name: alop-iam
