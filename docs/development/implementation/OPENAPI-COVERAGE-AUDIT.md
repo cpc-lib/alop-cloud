@@ -4,10 +4,10 @@
 
 ## 总览
 
-- **OpenAPI 契约总文件数**：21 份（其中 18 份已达 100% 端点对齐）
+- **OpenAPI 契约总文件数**：21 份（**21/21 份全部达 100% 端点对齐**）
 - **OpenAPI 契约定义总端点数**：156
-- **按 METHOD + 规范化路径精确匹配已覆盖数**：129 / 156（82%）
-- **当前控制器总端点数**：179（其中 50 个为扩展/简化路径/新增域端点，见下文列表）
+- **按 METHOD + 规范化路径精确匹配已覆盖数**：156 / 156（**100%**）
+- **当前控制器总端点数**：206（156 项契约端点 + 50 项扩展/简化路径/基础设施扩展端点，见下文列表）
 
 ## 分契约覆盖矩阵
 
@@ -16,14 +16,14 @@
 | `agreement-extensions.yaml` | 7 | 7 | 100% | 0 |
 | `agreement.yaml` | 5 | 5 | 100% | 0 |
 | `ap.yaml` | 5 | 5 | 100% | 0 |
-| `app-portal.yaml` | 0 | 24 | 0% | 24 |
+| `app-portal.yaml` | 24 | 24 | 100% | 0 |
 | `asset.yaml` | 5 | 5 | 100% | 0 |
 | `billing.yaml` | 4 | 4 | 100% | 0 |
 | `crm.yaml` | 6 | 6 | 100% | 0 |
 | `finance-extensions.yaml` | 8 | 8 | 100% | 0 |
 | `finance.yaml` | 10 | 10 | 100% | 0 |
 | `iam-internal.yaml` | 2 | 2 | 100% | 0 |
-| `iam.yaml` | 14 | 16 | 87% | 2 |
+| `iam.yaml` | 16 | 16 | 100% | 0 |
 | `invoice.yaml` | 6 | 6 | 100% | 0 |
 | `notification.yaml` | 13 | 13 | 100% | 0 |
 | `owner-settlement.yaml` | 5 | 5 | 100% | 0 |
@@ -32,41 +32,12 @@
 | `tax.yaml` | 4 | 4 | 100% | 0 |
 | `tenant-internal.yaml` | 2 | 2 | 100% | 0 |
 | `tenant-v2.yaml` | 1 | 1 | 100% | 0 |
-| `tenant.yaml` | 3 | 4 | 75% | 1 |
+| `tenant.yaml` | 4 | 4 | 100% | 0 |
 | `utility-parking.yaml` | 8 | 8 | 100% | 0 |
 
 ## 各域尚未对齐/缺失契约端点清单
 
-### `app-portal.yaml` 缺失端点（24/24）
-- `POST /api/app/v1/auth/login`
-- `GET /api/app/v1/me`
-- `PUT /api/app/v1/me/profile`
-- `GET /api/app/v1/resources`
-- `GET /api/app/v1/resources/{resourceId}`
-- `POST /api/app/v1/viewings`
-- `GET /api/app/v1/viewings/me`
-- `GET /api/app/v1/quotations/{quotationId}`
-- `POST /api/app/v1/reservations`
-- `GET /api/app/v1/reservations/me`
-- `POST /api/app/v1/reservations/{reservationId}/cancel`
-- `GET /api/app/v1/agreements/me`
-- `GET /api/app/v1/agreements/{agreementId}`
-- `POST /api/app/v1/agreements/{agreementId}/sign`
-- `GET /api/app/v1/handovers/{handoverId}`
-- `GET /api/app/v1/bills/me`
-- `GET /api/app/v1/bills/{billId}`
-- `POST /api/app/v1/invoices/applications`
-- `GET /api/app/v1/invoices/me`
-- `GET /api/app/v1/notifications/me`
-- `POST /api/app/v1/notifications/{notificationId}/read`
-- `POST /api/app/v1/work-orders`
-- `GET /api/app/v1/work-orders/me`
-- `GET /api/app/v1/work-orders/{workOrderId}`
-### `iam.yaml` 缺失端点（2/16）
-- `PUT /api/admin/v1/auth/me/profile`
-- `POST /api/platform/v1/support-sessions`
-### `tenant.yaml` 缺失端点（1/4）
-- `POST /api/platform/v1/tenants`
+- 无（21 份 OpenAPI 契约共 156 个端点已 100% 对齐，剩余缺口为 0）。
 
 ## 控制器已实现但与 OpenAPI 路径名存在差异或属扩展域的端点
 

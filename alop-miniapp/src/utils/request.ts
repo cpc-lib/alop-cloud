@@ -5,10 +5,15 @@ import type { ApiResponse } from '@/types/api'
 export async function request<T>(options: UniApp.RequestOptions): Promise<T> {
   const token = getToken()
   const tenantId = uni.getStorageSync('alop_tenant_id')
+  const method = (options.method || 'GET').toUpperCase()
+  const isCommand = method === 'POST' || method === 'PUT' || method === 'DELETE'
+  const idemKey = `app-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+
   const response = await uni.request({
     ...options,
     url: options.url.startsWith('http') ? options.url : `${API_BASE_URL}${options.url}`,
     header: {
+      ...(isCommand ? { 'Idempotency-Key': idemKey } : {}),
       ...options.header,
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(tenantId ? { 'X-Tenant-Id': String(tenantId) } : {})

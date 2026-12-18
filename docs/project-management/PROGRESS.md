@@ -24,9 +24,8 @@
 
 ## Not Yet Implemented (Remaining Spec Gaps)
 
-- [ ] `spec/alop-v7.0/04-openapi/*.yaml` 全量 156 契约端点剩余对齐（详见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)：当前精确匹配 129/156、18/21 份契约达 100% 对齐，另有 50 个扩展/简化路径控制器端点；C 端 `app-portal.yaml` 24 个端点与 `iam.yaml`/`tenant.yaml` 剩余 3 端点待补齐）
-- [ ] UniApp (`alop-miniapp`) 面向 C 端门户 `app-portal.yaml` 生产联调
-- [ ] 生产级全链路可观测性告警与分库分表/全量多服务容器编排上线发布（未声明整体生产就绪）
+- [x] `spec/alop-v7.0/04-openapi/*.yaml` 全量 156 契约端点 100% 对齐（详见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)：精确匹配 **156/156**、**21/21** 份契约达 100% 对齐，另有 50 个扩展/基础设施扩展端点）
+- [ ] UniApp (`alop-miniapp`) H5 实网依赖安装（`npm install` / 真机联调）与生产级全链路可观测性告警/分库分表/全量多服务容器编排上线发布（未声明整体生产就绪）
 
 ## Current Truth
 
@@ -34,8 +33,8 @@
 SPEC                     READY
 ARCHITECTURE             READY
 PROJECT SKELETON         READY (21/21 servers + Gateway implemented; 0 placeholder servers remaining)
-BUSINESS IMPLEMENTATION  CORE DOMAINS IMPLEMENTED & TESTED (411 unit tests + 47 Docker IT + 8-container Chrome E2E PASS; 129/156 exact OpenAPI path parity, 18/21 specs at 100%)
-FRONTEND IMPLEMENTATION  ADMIN WEB MVP BUILT & E2E VERIFIED (all @/ aliases, RBAC button guards; UniApp aligned to Auth V1)
+BUSINESS IMPLEMENTATION  CORE DOMAINS IMPLEMENTED & TESTED (418 unit tests + 47 Docker IT + 8-container Chrome E2E PASS; 156/156 exact OpenAPI path parity, 21/21 specs at 100%)
+FRONTEND IMPLEMENTATION  ADMIN WEB MVP BUILT & E2E VERIFIED (all @/ aliases, RBAC button guards; UniApp @/api/* & login aligned to /api/app/v1/**)
 PRODUCTION               NOT READY
 ```
 
@@ -126,4 +125,5 @@ PRODUCTION               NOT READY
 - [x] `asset.yaml`、`reservation.yaml`、`crm.yaml`、`tax.yaml`、`ap.yaml`、`owner-settlement.yaml` 共 24 个缺失契约端点补齐与网关路由对齐，上述 6 域连同 `agreement`/`iam-internal`/`tenant-internal`/`tenant-v2` 合计 10/21 份 OpenAPI 契约达 100% 端点对齐（64/156），全仓 85 模块 406 项单测 PASS
 - [x] `billing.yaml`（3）、`invoice.yaml`（4）、`finance.yaml`（9）、`finance-extensions.yaml`（8）与 `payment.yaml`（13）共 37 个缺失契约端点补齐与网关路由对齐，15/21 份 OpenAPI 契约达 100% 端点对齐（101/156），全仓 85 模块 408 项单测 PASS
 - [x] `agreement-extensions.yaml`（7）、`utility-parking.yaml`（8）与 `notification.yaml`（13）共 28 个缺失契约端点补齐与网关路由对齐，18/21 份 OpenAPI 契约达 100% 端点对齐（129/156），全仓 85 模块 411 项单测 PASS
-- [ ] 全量 OpenAPI 156 契约端点剩余 27 项逐域补齐（`app-portal.yaml` 24 + `iam.yaml` 2 + `tenant.yaml` 1，见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)）与整体 V7.0 生产发布就绪尚未完成
+- [x] `app-portal.yaml`（24）、`iam.yaml`（2）与 `tenant.yaml`（1）最后 27 个缺失契约端点按“领域自治不跨库”落盘各所属微服务并补齐网关路由与 `alop-miniapp`（`@/` 别名、`Idempotency-Key`、12 个 `/api/app/v1/**` API 模块及 `pages/login/index.vue`），全仓 21 份 OpenAPI 契约达 **156/156（100%）** 端点对齐，全仓 85 模块 418 项单测 PASS
+- [ ] `alop-miniapp` 生产打包/真机联调及整体 V7.0 生产发布就绪尚未完成

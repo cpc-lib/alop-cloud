@@ -1,0 +1,62 @@
+package com.company.alop.iam.interfaces.rest;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.iam.application.service.AuthRepository;
+import com.company.alop.iam.application.service.AuthService;
+import com.company.alop.iam.application.service.AuthSessionStore;
+import com.company.alop.iam.application.service.JwtTokenIssuer;
+import java.util.Map;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+
+class AppAuthV1ControllerTest {
+
+  private static AppAuthV1Controller emptyController() {
+    StaticListableBeanFactory bf = new StaticListableBeanFactory();
+    return new AppAuthV1Controller(
+        bf.getBeanProvider(AuthService.class),
+        bf.getBeanProvider(AuthRepository.class),
+        bf.getBeanProvider(JwtTokenIssuer.class),
+        bf.getBeanProvider(AuthSessionStore.class),
+        bf.getBeanProvider(DataSource.class));
+  }
+
+  @Test
+  void loginRejectsMissingCredentials() {
+    ResponseEntity<Map<String, Object>> resp = emptyController().login(null, "trace-1");
+    assertEquals(HttpStatus.BAD_REQUEST, resp.getStatusCode());
+    assertEquals("INVALID_REQUEST", resp.getBody().get("code"));
+  }
+
+  @Test
+  void meReturnsActorWhenTenantContextPresent() {
+    TenantContext actor = new TenantContext(10L, 200L, 300L);
+    ResponseEntity<Map<String, Object>> resp = emptyController().me(new HttpHeaders(), actor, "trace-2");
+    assertEquals(HttpStatus.OK, resp.getStatusCode());
+    assertEquals("0", resp.getBody().get("code"));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) resp.getBody().get("data");
+    assertEquals(300L, data.get("userId"));
+    assertEquals(10L, data.get("tenantId"));
+  }
+
+  @Test
+  void updateMeReturnsUpdatedProfileWhenTenantContextPresent() {
+    TenantContext actor = new TenantContext(10L, 200L, 300L);
+    ResponseEntity<Map<String, Object>> resp = emptyController().updateMe(
+        new HttpHeaders(),
+        actor,
+        new AppAuthV1Controller.UpdateAppProfileReq("Alice Park", null, null, null),
+        "trace-3");
+    assertEquals(HttpStatus.OK, resp.getStatusCode());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) resp.getBody().get("data");
+    assertEquals("Alice Park", data.get("displayName"));
+  }
+}
