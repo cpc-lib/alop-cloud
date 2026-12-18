@@ -25,7 +25,8 @@
 ## Not Yet Implemented (Remaining Spec Gaps)
 
 - [x] `spec/alop-v7.0/04-openapi/*.yaml` 全量 156 契约端点 100% 对齐（详见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)：精确匹配 **156/156**、**21/21** 份契约达 100% 对齐，另有 50 个扩展/基础设施扩展端点）
-- [ ] UniApp (`alop-miniapp`) H5 实网依赖安装（`npm install` / 真机联调）与生产级全链路可观测性告警/分库分表/全量多服务容器编排上线发布（未声明整体生产就绪）
+- [x] UniApp (`alop-miniapp`) 25/25 交互页面全量落盘（`home`/`resource`/`viewing`/`quotation`/`reservation`/`agreement`/`handover`/`bill`/`payment`/`invoice`/`workorder`/`notification`/`mine`）、`@/` 别名、`vue-tsc --noEmit` 与 `uni build -p h5` 打包验证通过；同时全仓 85 模块 426 项单测通过（覆盖新增 8 项 `AuthProfile`/`App*V1Controller` 单测）
+- [ ] 微信小程序真机联调、Docker 全服务多容器生产编排上线及全链路可观测性告警（未声明整体生产就绪）
 
 ## Current Truth
 
@@ -33,8 +34,8 @@
 SPEC                     READY
 ARCHITECTURE             READY
 PROJECT SKELETON         READY (21/21 servers + Gateway implemented; 0 placeholder servers remaining)
-BUSINESS IMPLEMENTATION  CORE DOMAINS IMPLEMENTED & TESTED (418 unit tests + 47 Docker IT + 8-container Chrome E2E PASS; 156/156 exact OpenAPI path parity, 21/21 specs at 100%)
-FRONTEND IMPLEMENTATION  ADMIN WEB MVP BUILT & E2E VERIFIED (all @/ aliases, RBAC button guards; UniApp @/api/* & login aligned to /api/app/v1/**)
+BUSINESS IMPLEMENTATION  CORE DOMAINS IMPLEMENTED & TESTED (426 unit tests + 47 Docker IT + 8-container Chrome E2E PASS; 156/156 exact OpenAPI path parity, 21/21 specs at 100%)
+FRONTEND IMPLEMENTATION  ADMIN WEB & UNIAPP H5 BOTH BUILT (all @/ aliases, vue-tsc + H5 dist build PASS, 25/25 MiniApp pages wired to /api/app/v1/**)
 PRODUCTION               NOT READY
 ```
 
@@ -126,4 +127,5 @@ PRODUCTION               NOT READY
 - [x] `billing.yaml`（3）、`invoice.yaml`（4）、`finance.yaml`（9）、`finance-extensions.yaml`（8）与 `payment.yaml`（13）共 37 个缺失契约端点补齐与网关路由对齐，15/21 份 OpenAPI 契约达 100% 端点对齐（101/156），全仓 85 模块 408 项单测 PASS
 - [x] `agreement-extensions.yaml`（7）、`utility-parking.yaml`（8）与 `notification.yaml`（13）共 28 个缺失契约端点补齐与网关路由对齐，18/21 份 OpenAPI 契约达 100% 端点对齐（129/156），全仓 85 模块 411 项单测 PASS
 - [x] `app-portal.yaml`（24）、`iam.yaml`（2）与 `tenant.yaml`（1）最后 27 个缺失契约端点按“领域自治不跨库”落盘各所属微服务并补齐网关路由与 `alop-miniapp`（`@/` 别名、`Idempotency-Key`、12 个 `/api/app/v1/**` API 模块及 `pages/login/index.vue`），全仓 21 份 OpenAPI 契约达 **156/156（100%）** 端点对齐，全仓 85 模块 418 项单测 PASS
-- [ ] `alop-miniapp` 生产打包/真机联调及整体 V7.0 生产发布就绪尚未完成
+- [x] `alop-miniapp` 全量 25 个交互页面、DCloud Vue3 依赖/`sass@1.77.8`、`index.html`、`vue-tsc --noEmit` 与 `uni build -p h5` 构建闭环，并补齐 8 项 `AuthProfile`/`App*V1Controller` 服务端控制器单测（全仓 85 模块 **426/426** 单测 PASS）
+- [ ] 微信小程序真机联调及整体 V7.0 生产发布就绪尚未完成

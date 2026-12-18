@@ -1,0 +1,49 @@
+package com.company.alop.notification.interfaces.rest;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.sql.Connection;
+import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+
+class AppNotificationV1ControllerTest {
+
+  @Test
+  void listsNotificationsAndMarksReadScopedByTenant() throws Exception {
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:app_noti_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("CREATE TABLE notification_message ("
+          + "id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, message_no VARCHAR(64) NOT NULL, "
+          + "category VARCHAR(32) NOT NULL, business_type VARCHAR(64) NOT NULL, business_id BIGINT NOT NULL, "
+          + "rule_code VARCHAR(64) NOT NULL, status VARCHAR(32) NOT NULL, completed_at TIMESTAMP NULL, "
+          + "created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
+      st.execute("INSERT INTO notification_message VALUES "
+          + "(901, 10, 'NM-901', 'TRANSACTIONAL', 'BILL', 100, 'BILL_DUE', 'SENT', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+    }
+
+    AppNotificationV1Controller controller = new AppNotificationV1Controller(ds);
+
+    ResponseEntity<Map<String, Object>> unreadBefore = controller.listMyNotifications(null, 10L, true, "t1");
+    assertEquals(HttpStatus.OK, unreadBefore.getStatusCode());
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> listBefore = (List<Map<String, Object>>) unreadBefore.getBody().get("data");
+    assertEquals(1, listBefore.size());
+
+    ResponseEntity<Map<String, Object>> readResp = controller.markRead(null, 10L, 901L, "t2");
+    assertEquals(HttpStatus.OK, readResp.getStatusCode());
+
+    ResponseEntity<Map<String, Object>> unreadAfter = controller.listMyNotifications(null, 10L, true, "t3");
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> listAfter = (List<Map<String, Object>>) unreadAfter.getBody().get("data");
+    assertEquals(0, listAfter.size());
+
+    assertEquals(HttpStatus.NOT_FOUND, controller.markRead(null, 20L, 901L, "t4").getStatusCode());
+  }
+}

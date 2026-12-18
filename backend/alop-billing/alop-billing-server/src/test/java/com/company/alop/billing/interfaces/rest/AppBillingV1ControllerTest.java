@@ -1,0 +1,51 @@
+package com.company.alop.billing.interfaces.rest;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.company.alop.billing.application.service.BillingService;
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+
+class AppBillingV1ControllerTest {
+
+  @Test
+  void listsMyBillsAndGetsTenantScopedDetail() throws Exception {
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:app_bill_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("CREATE TABLE bill (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, bill_no VARCHAR(64) NOT NULL, agreement_id BIGINT NOT NULL, customer_id BIGINT NOT NULL, period_start TIMESTAMP NOT NULL, period_end TIMESTAMP NOT NULL, original_amount DECIMAL(18,2) NOT NULL, adjustment_amount DECIMAL(18,2) NOT NULL DEFAULT 0, payable_amount DECIMAL(18,2) NOT NULL, due_date DATE NOT NULL, status VARCHAR(32) NOT NULL, issued_at TIMESTAMP NULL, version INT NOT NULL DEFAULT 0)");
+      st.execute("CREATE TABLE bill_item (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, bill_id BIGINT NOT NULL, charge_type VARCHAR(32) NOT NULL, description VARCHAR(512), quantity DECIMAL(20,6) NOT NULL, unit_price DECIMAL(20,8) NOT NULL, original_amount DECIMAL(18,2) NOT NULL, discount_amount DECIMAL(18,2) NOT NULL DEFAULT 0, final_amount DECIMAL(18,2) NOT NULL, source_rule_id BIGINT NOT NULL, calculation_trace VARCHAR(1024) NOT NULL)");
+    }
+
+    BillingService service = new BillingService(ds, new AtomicLong(100L)::incrementAndGet, Clock.systemUTC());
+    BillingService.BillRecord bill = service.createDraftBill(
+        10L, "BILL-APP-01", 200L, 300L,
+        Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-31T23:59:59Z"),
+        LocalDate.of(2026, 12, 10),
+        List.of(new BillingService.BillItemCmd("RENT", "Rent", new BigDecimal("1"), new BigDecimal("5000.00"),
+            BigDecimal.ZERO, 1L, "{\"formula\":\"1*5000\"}")));
+
+    AppBillingV1Controller controller = new AppBillingV1Controller(service, ds);
+
+    ResponseEntity<Map<String, Object>> listResp = controller.listMyBills(null, 10L, null, "t1");
+    assertEquals(HttpStatus.OK, listResp.getStatusCode());
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> items = (List<Map<String, Object>>) listResp.getBody().get("data");
+    assertEquals(1, items.size());
+
+    assertEquals(HttpStatus.OK, controller.getMyBill(null, 10L, bill.id(), "t2").getStatusCode());
+    assertEquals(HttpStatus.NOT_FOUND, controller.getMyBill(null, 20L, bill.id(), "t3").getStatusCode());
+  }
+}

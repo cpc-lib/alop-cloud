@@ -1,5 +1,5 @@
 export interface ApiResponse<T> {
-  code: number
+  code: string | number
   message: string
   data: T
   traceId?: string
