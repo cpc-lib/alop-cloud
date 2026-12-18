@@ -4,16 +4,16 @@
 
 ## 总览
 
-- **OpenAPI 契约总文件数**：21 份（其中 15 份已达 100% 端点对齐）
+- **OpenAPI 契约总文件数**：21 份（其中 18 份已达 100% 端点对齐）
 - **OpenAPI 契约定义总端点数**：156
-- **按 METHOD + 规范化路径精确匹配已覆盖数**：101 / 156（64%）
-- **当前控制器总端点数**：151（其中 50 个为扩展/简化路径/新增域端点，见下文列表）
+- **按 METHOD + 规范化路径精确匹配已覆盖数**：129 / 156（82%）
+- **当前控制器总端点数**：179（其中 50 个为扩展/简化路径/新增域端点，见下文列表）
 
 ## 分契约覆盖矩阵
 
 | OpenAPI 契约 | 已匹配 | 契约总数 | 覆盖率 | 未匹配缺口 |
 |---|---:|---:|---:|---:|
-| `agreement-extensions.yaml` | 0 | 7 | 0% | 7 |
+| `agreement-extensions.yaml` | 7 | 7 | 100% | 0 |
 | `agreement.yaml` | 5 | 5 | 100% | 0 |
 | `ap.yaml` | 5 | 5 | 100% | 0 |
 | `app-portal.yaml` | 0 | 24 | 0% | 24 |
@@ -25,7 +25,7 @@
 | `iam-internal.yaml` | 2 | 2 | 100% | 0 |
 | `iam.yaml` | 14 | 16 | 87% | 2 |
 | `invoice.yaml` | 6 | 6 | 100% | 0 |
-| `notification.yaml` | 0 | 13 | 0% | 13 |
+| `notification.yaml` | 13 | 13 | 100% | 0 |
 | `owner-settlement.yaml` | 5 | 5 | 100% | 0 |
 | `payment.yaml` | 13 | 13 | 100% | 0 |
 | `reservation.yaml` | 8 | 8 | 100% | 0 |
@@ -33,18 +33,10 @@
 | `tenant-internal.yaml` | 2 | 2 | 100% | 0 |
 | `tenant-v2.yaml` | 1 | 1 | 100% | 0 |
 | `tenant.yaml` | 3 | 4 | 75% | 1 |
-| `utility-parking.yaml` | 0 | 8 | 0% | 8 |
+| `utility-parking.yaml` | 8 | 8 | 100% | 0 |
 
 ## 各域尚未对齐/缺失契约端点清单
 
-### `agreement-extensions.yaml` 缺失端点（7/7）
-- `GET /api/admin/v1/agreements/{agreementId}/parties`
-- `POST /api/admin/v1/agreements/{agreementId}/parties`
-- `GET /api/admin/v1/agreements/{agreementId}/party-changes`
-- `DELETE /api/admin/v1/agreements/{agreementId}/parties/{partyId}`
-- `GET /api/admin/v1/resource-transfers`
-- `POST /api/admin/v1/resource-transfers`
-- `POST /api/admin/v1/resource-transfers/{transferId}/submit`
 ### `app-portal.yaml` 缺失端点（24/24）
 - `POST /api/app/v1/auth/login`
 - `GET /api/app/v1/me`
@@ -73,31 +65,8 @@
 ### `iam.yaml` 缺失端点（2/16）
 - `PUT /api/admin/v1/auth/me/profile`
 - `POST /api/platform/v1/support-sessions`
-### `notification.yaml` 缺失端点（13/13）
-- `GET /api/admin/v1/notification-rules`
-- `POST /api/admin/v1/notification-rules`
-- `POST /api/admin/v1/notification-templates`
-- `POST /api/admin/v1/notification-templates/{templateCode}/preview`
-- `GET /api/admin/v1/notification-provider-configs`
-- `POST /api/admin/v1/notification-provider-configs`
-- `GET /api/admin/v1/notification-deliveries`
-- `POST /api/admin/v1/notification-deliveries/{deliveryId}/retry`
-- `GET /api/admin/v1/notification-preferences/{subjectType}/{subjectId}`
-- `PUT /api/admin/v1/notification-preferences/{subjectType}/{subjectId}`
-- `POST /internal/v1/notifications`
-- `POST /callbacks/notification/sms/{providerCode}`
-- `POST /callbacks/notification/email/{providerCode}`
 ### `tenant.yaml` 缺失端点（1/4）
 - `POST /api/platform/v1/tenants`
-### `utility-parking.yaml` 缺失端点（8/8）
-- `POST /api/admin/v1/utility-meters`
-- `POST /api/admin/v1/utility-meters/{meterId}/bindings`
-- `POST /api/admin/v1/utility-meters/{meterId}/readings`
-- `POST /api/admin/v1/utility-readings/{readingId}/verify`
-- `POST /api/admin/v1/utility-readings/{readingId}/correct`
-- `POST /api/admin/v1/utility-tariffs`
-- `PUT /api/admin/v1/resources/{resourceId}/parking-profile`
-- `POST /api/admin/v1/agreements/{agreementId}/parking-vehicle-bindings`
 
 ## 控制器已实现但与 OpenAPI 路径名存在差异或属扩展域的端点
 

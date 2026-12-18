@@ -11,6 +11,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -62,6 +63,14 @@ public class BillingService {
   public record PropertyFeePreviewResult(
       long agreementId, long ruleId, LocalDate periodStart, LocalDate periodEnd,
       long days, BigDecimal unitPrice, BigDecimal quantity, BigDecimal previewAmount) {}
+
+  public record TariffTierCmd(String tierCode, BigDecimal upperBound, BigDecimal unitPrice) {}
+
+  public record TouRateCmd(String periodCode, BigDecimal unitPrice) {}
+
+  public record UtilityTariffPlanView(
+      long id, long tenantId, String tariffCode, String utilityType, String pricingMode,
+      String currency, String unitCode, int versionNo, String status) {}
 
   public BillRecord createDraftBill(
       long tenantId, String billNo, long agreementId, long customerId,
@@ -330,6 +339,101 @@ public class BillingService {
             .divide(BigDecimal.valueOf(30), 2, RoundingMode.HALF_UP);
         return new PropertyFeePreviewResult(agreementId, ruleId, periodStart, periodEnd, days, unitPrice, quantity, preview);
       }
+    }
+  }
+
+  public UtilityTariffPlanView createUtilityTariffPlan(
+      long tenantId, String tariffPlanCode, String chargeType, String tariffMode, String currency,
+      BigDecimal flatUnitPrice, List<TariffTierCmd> tiers, List<TouRateCmd> timeOfUseRates,
+      Instant effectiveFrom, Instant effectiveTo) throws SQLException {
+    if (tariffPlanCode == null || tariffPlanCode.isBlank() || chargeType == null || tariffMode == null || currency == null) {
+      throw new IllegalArgumentException("tariffPlanCode, chargeType, tariffMode, currency are required");
+    }
+    Instant now = clock.instant();
+    Instant effFrom = effectiveFrom != null ? effectiveFrom : now;
+    String code = tariffPlanCode.trim();
+    String utilityType = chargeType.trim().toUpperCase();
+    String pricingMode = tariffMode.trim().toUpperCase();
+    String unitCode = utilityType.contains("WATER") ? "M3" : "KWH";
+    long planId = idGenerator.getAsLong();
+
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      try {
+        int nextVer = 1;
+        try (PreparedStatement maxPs = conn.prepareStatement(
+            "SELECT COALESCE(MAX(version_no), 0) + 1 FROM utility_tariff_plan WHERE tenant_id = ? AND tariff_code = ?")) {
+          maxPs.setLong(1, tenantId);
+          maxPs.setString(2, code);
+          try (ResultSet rs = maxPs.executeQuery()) {
+            if (rs.next()) nextVer = rs.getInt(1);
+          }
+        }
+        try (PreparedStatement ins = conn.prepareStatement(
+            "INSERT INTO utility_tariff_plan (id, tenant_id, tariff_code, tariff_name, utility_type, "
+                + "pricing_mode, currency, unit_code, version_no, effective_from, effective_to, status, created_at, updated_at) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)")) {
+          ins.setLong(1, planId);
+          ins.setLong(2, tenantId);
+          ins.setString(3, code);
+          ins.setString(4, code);
+          ins.setString(5, utilityType);
+          ins.setString(6, pricingMode);
+          ins.setString(7, currency.trim().toUpperCase());
+          ins.setString(8, unitCode);
+          ins.setInt(9, nextVer);
+          ins.setTimestamp(10, Timestamp.from(effFrom));
+          ins.setTimestamp(11, effectiveTo == null ? null : Timestamp.from(effectiveTo));
+          ins.setTimestamp(12, Timestamp.from(now));
+          ins.setTimestamp(13, Timestamp.from(now));
+          ins.executeUpdate();
+        }
+        if ("TIERED".equals(pricingMode) && tiers != null) {
+          BigDecimal prevBound = BigDecimal.ZERO;
+          int idx = 1;
+          for (TariffTierCmd tier : tiers) {
+            insertTier(conn, tenantId, planId, idx++, prevBound, tier.upperBound(), null, tier.unitPrice());
+            prevBound = tier.upperBound() != null ? tier.upperBound() : prevBound;
+          }
+        } else if ("TIME_OF_USE".equals(pricingMode) && timeOfUseRates != null) {
+          int idx = 1;
+          for (TouRateCmd rate : timeOfUseRates) {
+            insertTier(conn, tenantId, planId, idx++, BigDecimal.ZERO, null, rate.periodCode(), rate.unitPrice());
+          }
+        } else if (flatUnitPrice != null) {
+          insertTier(conn, tenantId, planId, 1, BigDecimal.ZERO, null, "FLAT", flatUnitPrice);
+        }
+        conn.commit();
+        committed = true;
+        return new UtilityTariffPlanView(
+            planId, tenantId, code, utilityType, pricingMode,
+            currency.trim().toUpperCase(), unitCode, nextVer, "ACTIVE");
+      } catch (SQLException | RuntimeException | Error ex) {
+        try { conn.rollback(); } catch (SQLException ignored) {}
+        throw ex;
+      } finally {
+        if (committed) conn.setAutoCommit(prev);
+      }
+    }
+  }
+
+  private void insertTier(
+      Connection conn, long tenantId, long planId, int tierNo, BigDecimal from,
+      BigDecimal to, String bucket, BigDecimal unitPrice) throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(
+        "INSERT INTO utility_tariff_tier (id, tenant_id, tariff_plan_id, tier_no, threshold_from, "
+            + "threshold_to, time_bucket, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
+      ps.setLong(1, idGenerator.getAsLong());
+      ps.setLong(2, tenantId);
+      ps.setLong(3, planId);
+      ps.setInt(4, tierNo);
+      ps.setBigDecimal(5, from);
+      if (to == null) ps.setNull(6, Types.DECIMAL); else ps.setBigDecimal(6, to);
+      ps.setString(7, bucket);
+      ps.setBigDecimal(8, unitPrice);
+      ps.executeUpdate();
     }
   }
 }

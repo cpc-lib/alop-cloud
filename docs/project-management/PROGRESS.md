@@ -24,7 +24,7 @@
 
 ## Not Yet Implemented (Remaining Spec Gaps)
 
-- [ ] `spec/alop-v7.0/04-openapi/*.yaml` 全量 156 契约端点剩余对齐（详见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)：当前精确匹配 101/156、15/21 份契约达 100% 对齐，另有 50 个扩展/简化路径控制器端点；C 端 `app-portal.yaml` 24 个端点、`notification.yaml` 13、`utility-parking.yaml` 8、`agreement-extensions.yaml` 7 与 `iam.yaml`/`tenant.yaml` 剩余 3 端点待逐域补齐）
+- [ ] `spec/alop-v7.0/04-openapi/*.yaml` 全量 156 契约端点剩余对齐（详见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)：当前精确匹配 129/156、18/21 份契约达 100% 对齐，另有 50 个扩展/简化路径控制器端点；C 端 `app-portal.yaml` 24 个端点与 `iam.yaml`/`tenant.yaml` 剩余 3 端点待补齐）
 - [ ] UniApp (`alop-miniapp`) 面向 C 端门户 `app-portal.yaml` 生产联调
 - [ ] 生产级全链路可观测性告警与分库分表/全量多服务容器编排上线发布（未声明整体生产就绪）
 
@@ -34,7 +34,7 @@
 SPEC                     READY
 ARCHITECTURE             READY
 PROJECT SKELETON         READY (21/21 servers + Gateway implemented; 0 placeholder servers remaining)
-BUSINESS IMPLEMENTATION  CORE DOMAINS IMPLEMENTED & TESTED (408 unit tests + 47 Docker IT + 8-container Chrome E2E PASS; 101/156 exact OpenAPI path parity, 15/21 specs at 100%)
+BUSINESS IMPLEMENTATION  CORE DOMAINS IMPLEMENTED & TESTED (411 unit tests + 47 Docker IT + 8-container Chrome E2E PASS; 129/156 exact OpenAPI path parity, 18/21 specs at 100%)
 FRONTEND IMPLEMENTATION  ADMIN WEB MVP BUILT & E2E VERIFIED (all @/ aliases, RBAC button guards; UniApp aligned to Auth V1)
 PRODUCTION               NOT READY
 ```
@@ -125,4 +125,5 @@ PRODUCTION               NOT READY
 - [x] Docker Compose 8 容器本地联调栈（`MySQL + Redis + RabbitMQ + Tenant + IAM + Asset + Gateway + Nginx Web`）+ 无头 Chrome 真实点击登录/创建提交资产/切换租户权限显隐实测 PASS
 - [x] `asset.yaml`、`reservation.yaml`、`crm.yaml`、`tax.yaml`、`ap.yaml`、`owner-settlement.yaml` 共 24 个缺失契约端点补齐与网关路由对齐，上述 6 域连同 `agreement`/`iam-internal`/`tenant-internal`/`tenant-v2` 合计 10/21 份 OpenAPI 契约达 100% 端点对齐（64/156），全仓 85 模块 406 项单测 PASS
 - [x] `billing.yaml`（3）、`invoice.yaml`（4）、`finance.yaml`（9）、`finance-extensions.yaml`（8）与 `payment.yaml`（13）共 37 个缺失契约端点补齐与网关路由对齐，15/21 份 OpenAPI 契约达 100% 端点对齐（101/156），全仓 85 模块 408 项单测 PASS
-- [ ] 全量 OpenAPI 156 契约端点剩余 55 项逐域补齐（见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)）与整体 V7.0 生产发布就绪尚未完成
+- [x] `agreement-extensions.yaml`（7）、`utility-parking.yaml`（8）与 `notification.yaml`（13）共 28 个缺失契约端点补齐与网关路由对齐，18/21 份 OpenAPI 契约达 100% 端点对齐（129/156），全仓 85 模块 411 项单测 PASS
+- [ ] 全量 OpenAPI 156 契约端点剩余 27 项逐域补齐（`app-portal.yaml` 24 + `iam.yaml` 2 + `tenant.yaml` 1，见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)）与整体 V7.0 生产发布就绪尚未完成

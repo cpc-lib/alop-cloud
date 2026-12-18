@@ -23,7 +23,7 @@ spring:
         - id: alop-asset
           uri: lb://alop-asset
           predicates:
-            - Path=/api/admin/v1/assets/**,/api/admin/v1/resources/**,/api/admin/v1/parking-spaces/**,/api/admin/v1/conflict-groups/**,/api/admin/v1/renovations/**
+            - Path=/api/admin/v1/assets/**,/api/admin/v1/resources/**,/api/admin/v1/parking-spaces/**,/api/admin/v1/conflict-groups/**,/api/admin/v1/renovations/**,/api/admin/v1/utility-meters/**,/api/admin/v1/utility-readings/**
         - id: alop-reservation
           uri: lb://alop-reservation
           predicates:
@@ -35,11 +35,11 @@ spring:
         - id: alop-agreement
           uri: lb://alop-agreement
           predicates:
-            - Path=/api/admin/v1/agreements/**
+            - Path=/api/admin/v1/agreements/**,/api/admin/v1/resource-transfers/**
         - id: alop-billing
           uri: lb://alop-billing
           predicates:
-            - Path=/api/admin/v1/bills/**,/api/admin/v1/billing/**
+            - Path=/api/admin/v1/bills/**,/api/admin/v1/billing/**,/api/admin/v1/utility-tariffs/**
         - id: alop-payment
           uri: lb://alop-payment
           predicates:
@@ -67,7 +67,7 @@ spring:
         - id: alop-notification
           uri: lb://alop-notification
           predicates:
-            - Path=/api/admin/v1/notifications/**
+            - Path=/api/admin/v1/notifications/**,/api/admin/v1/notification-rules/**,/api/admin/v1/notification-templates/**,/api/admin/v1/notification-provider-configs/**,/api/admin/v1/notification-deliveries/**,/api/admin/v1/notification-preferences/**,/callbacks/notification/**
         - id: alop-operations
           uri: lb://alop-operations
           predicates:
@@ -110,6 +110,7 @@ alop:
         - /api/admin/v1/auth/login
         - /.well-known/jwks.json
         - /api/callback/v1/**
+        - /callbacks/notification/**
     tenant:
       base-url: ${ALOP_TENANT_BASE_URL:}
       ssl-bundle: ${ALOP_TENANT_CLIENT_SSL_BUNDLE:}
