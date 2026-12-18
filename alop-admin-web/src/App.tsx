@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { logout, type LoginResponse, type MembershipView } from './api/auth';
-import { getAuthToken, setSession } from './api/client';
-import { AgreementConsole } from './features/agreement/AgreementConsole';
-import { AssetDashboard } from './features/asset/AssetDashboard';
-import { LoginPage } from './features/iam/LoginPage';
+import { logout, type LoginResponse, type MembershipView } from '@/api/auth';
+import { getAuthToken, setSession } from '@/api/client';
+import { AgreementConsole } from '@/features/agreement/AgreementConsole';
+import { AssetDashboard } from '@/features/asset/AssetDashboard';
+import { LoginPage } from '@/features/iam/LoginPage';
 
 export const App: React.FC = () => {
   const [token, setToken] = useState<string | null>(getAuthToken());

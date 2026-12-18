@@ -1,4 +1,4 @@
-import { apiRequest, clearSession, setSession } from './client';
+import { apiRequest, clearSession, setSession } from '@/api/client';
 
 export interface MembershipView {
   tenantId: number;

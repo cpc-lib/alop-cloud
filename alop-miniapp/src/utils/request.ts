@@ -1,5 +1,5 @@
 import { API_BASE_URL } from '@/config/env'
-import { getToken } from './token'
+import { getToken } from '@/utils/token'
 import type { ApiResponse } from '@/types/api'
 
 export async function request<T>(options: UniApp.RequestOptions): Promise<T> {

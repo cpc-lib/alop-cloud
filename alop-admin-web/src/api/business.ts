@@ -1,4 +1,4 @@
-import { apiRequest } from './client';
+import { apiRequest } from '@/api/client';
 
 export const assetApi = {
   createAsset: (payload: Record<string, unknown>) =>

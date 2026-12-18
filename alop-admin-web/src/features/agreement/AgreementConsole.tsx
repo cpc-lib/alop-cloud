@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { agreementApi, reservationApi } from '../../api/business';
+import { agreementApi, reservationApi } from '@/api/business';
 
 export const AgreementConsole: React.FC = () => {
   const [reservationId, setReservationId] = useState('1001');

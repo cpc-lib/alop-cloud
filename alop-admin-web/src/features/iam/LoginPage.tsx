@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { login, type LoginResponse } from '../../api/auth';
+import { login, type LoginResponse } from '@/api/auth';
 
 export interface LoginPageProps {
   onSuccess: (res: LoginResponse) => void;

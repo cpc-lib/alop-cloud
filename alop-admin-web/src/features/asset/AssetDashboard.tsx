@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { assetApi } from '../../api/business';
+import { assetApi } from '@/api/business';
 
 export const AssetDashboard: React.FC = () => {
   const [assetCode, setAssetCode] = useState('BLDG-01');
