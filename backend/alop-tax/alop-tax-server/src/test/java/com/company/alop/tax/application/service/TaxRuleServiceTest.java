@@ -32,5 +32,18 @@ class TaxRuleServiceTest {
         service.resolveEffectiveRate(10L, "CN", "RENT_VAT", Instant.parse("2026-03-15T00:00:00Z")).orElseThrow()));
     assertEquals(0, new BigDecimal("0.09").compareTo(
         service.resolveEffectiveRate(10L, "CN", "RENT_VAT", Instant.parse("2026-12-18T00:00:00Z")).orElseThrow()));
+
+    TaxRuleService.TaxRuleRecord draft = service.createDraftRule(
+        10L, "CN", "SERVICE_VAT", "TAX_EXCLUSIVE", new BigDecimal("0.06000000"),
+        Instant.parse("2026-01-01T00:00:00Z"), null);
+    assertEquals("DRAFT", draft.status());
+    TaxRuleService.TaxRuleRecord published = service.publishDraftRule(10L, draft.id(), draft.versionNo());
+    assertEquals("ACTIVE", published.status());
+    assertEquals(3, service.listRules(10L, null, null).size());
+    TaxRuleService.TaxCalculationResult calc = service.calculateTax(
+        10L, "CN", "SERVICE_VAT", Instant.parse("2026-12-18T00:00:00Z"),
+        new BigDecimal("1000.00"), "CNY", "NET");
+    assertEquals(new BigDecimal("60.00"), calc.taxAmount());
+    assertEquals(new BigDecimal("1060.00"), calc.grossAmount());
   }
 }

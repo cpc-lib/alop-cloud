@@ -5,8 +5,11 @@ import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.framework.datascope.DataScope;
 import com.company.alop.framework.datascope.RequirePermission;
+import java.math.BigDecimal;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -37,6 +40,13 @@ public class CrmV1Controller {
   public record CreateLeadReq(String leadNo, String source, String name, Long ownerUserId) {}
   public record CreateCustomerReq(String customerNo, String customerType, String customerName, Long ownerUserId) {}
   public record TransferOwnerReq(int version, long newOwnerId, String reason) {}
+  public record CreateOpportunityReq(
+      String opportunityNo, long customerId, String opportunityType,
+      Instant expectedStart, Instant expectedEnd, Long ownerUserId) {}
+  public record CreateQuotationReq(
+      String quotationNo, long customerId, long opportunityId, Instant validUntil,
+      String currency, BigDecimal discountAmount, BigDecimal depositAmount,
+      Integer billingCycleMonths, List<CrmCustomerService.QuotationItemCmd> items) {}
 
   @RequirePermission("crm:lead:manage")
   @PostMapping("/leads")
@@ -90,6 +100,49 @@ public class CrmV1Controller {
       service.transferCustomerOwnership(actor.tenantId(), customerId, req.version(), req.newOwnerId(), req.reason(), actor.userId());
       return Map.of("customerId", customerId, "newOwnerId", req.newOwnerId());
     });
+  }
+
+  @RequirePermission("crm:customer:edit")
+  @PostMapping("/opportunities")
+  public ResponseEntity<Map<String, Object>> createOpportunity(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody CreateOpportunityReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.createOpportunity(
+        actor.tenantId(), req.opportunityNo(), req.customerId(), req.opportunityType(),
+        req.expectedStart(), req.expectedEnd(), req.ownerUserId()));
+  }
+
+  @RequirePermission("crm:quotation:create")
+  @PostMapping("/quotations")
+  public ResponseEntity<Map<String, Object>> createQuotation(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody CreateQuotationReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.createQuotation(
+        actor.tenantId(), req.quotationNo(), req.customerId(), req.opportunityId(),
+        req.validUntil(), req.currency(), req.discountAmount(), req.depositAmount(),
+        req.billingCycleMonths(), actor.userId(), req.items()));
+  }
+
+  @RequirePermission("crm:quotation:create")
+  @PostMapping("/quotations/{quotationId}/versions/{versionNo}/send")
+  public ResponseEntity<Map<String, Object>> sendQuotation(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("quotationId") long quotationId,
+      @PathVariable("versionNo") int versionNo,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.sendQuotationVersion(actor.tenantId(), quotationId, versionNo));
+  }
+
+  @RequirePermission("crm:quotation:approve")
+  @PostMapping("/quotations/{quotationId}/versions/{versionNo}/accept")
+  public ResponseEntity<Map<String, Object>> acceptQuotation(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("quotationId") long quotationId,
+      @PathVariable("versionNo") int versionNo,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.acceptQuotationVersion(actor.tenantId(), quotationId, versionNo));
   }
 
   @FunctionalInterface

@@ -54,5 +54,18 @@ class ReservationServiceTest {
         10L, "RES-003", 502L, 602L, expire,
         List.of(new ReservationService.ReservationItemCmd(100L, 700L, start, end, new BigDecimal("20000.00"), Set.of(101L))));
     assertEquals("HELD", r2.status());
+
+    // 4. Confirm -> Commit -> Release + List/Detail/Expire lifecycle
+    assertEquals(2L, service.listReservations(10L, null, null, 1, 20).total());
+    assertEquals(1, service.findReservation(10L, r2.reservationId()).orElseThrow().items().size());
+    assertEquals("CONFIRMED", service.confirmReservation(10L, r2.reservationId(), 9001L, 0).status());
+    assertEquals("COMMITTED", service.commitReservation(10L, r2.reservationId(), 8001L, "req-commit-1", 1).status());
+    assertEquals("COMMITTED", service.commitReservation(10L, r2.reservationId(), 8001L, "req-commit-1", 1).status());
+    assertEquals("RELEASED", service.releaseReservation(10L, r2.reservationId(), "agreement rollback", 2).status());
+
+    ReservationService.ReservationResult r3 = service.createReservation(
+        10L, "RES-004", 503L, 603L, expire,
+        List.of(new ReservationService.ReservationItemCmd(101L, 701L, start, end, new BigDecimal("5000.00"), Set.of())));
+    assertEquals("EXPIRED", service.expireReservation(10L, r3.reservationId(), "job-expire-1", 0).status());
   }
 }

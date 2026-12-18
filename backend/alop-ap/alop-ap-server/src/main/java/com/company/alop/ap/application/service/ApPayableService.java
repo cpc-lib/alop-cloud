@@ -2,6 +2,7 @@ package com.company.alop.ap.application.service;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.common.error.ErrorDefinition;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Date;
@@ -12,6 +13,8 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
@@ -25,6 +28,28 @@ public class ApPayableService {
   private final DataSource dataSource;
   private final LongSupplier idGenerator;
   private final Clock clock;
+
+  public static final ErrorDefinition AP_NOT_FOUND =
+      new ErrorDefinition("AP_RESOURCE_NOT_FOUND", 404, false, "AP resource not found");
+
+  public record SupplierView(
+      long id, long tenantId, String supplierNo, String supplierName, String supplierType,
+      String taxNo, String bankName, String status, int version) {}
+
+  public record PayableView(
+      long id, long tenantId, String payableNo, long supplierId, String sourceType, long sourceId,
+      String currency, BigDecimal payableAmount, BigDecimal paidAmount, BigDecimal outstandingAmount,
+      LocalDate dueDate, String status, int version) {}
+
+  public record PaymentRequestItemCmd(long payableId, BigDecimal amount) {}
+
+  public record PaymentRequestView(
+      long id, long tenantId, String requestNo, long supplierId,
+      String currency, BigDecimal requestedAmount, String status, int version) {}
+
+  public record PayoutOrderView(
+      String payoutNo, long paymentRequestId, long supplierId,
+      String currency, BigDecimal amount, String status, Instant succeededAt) {}
 
   public ApPayableService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
@@ -93,6 +118,284 @@ public class ApPayableService {
       ps.setLong(2, payableId);
       try (ResultSet rs = ps.executeQuery()) {
         return rs.next() ? rs.getBigDecimal("outstanding_amount") : null;
+      }
+    }
+  }
+
+  public List<SupplierView> listSuppliers(long tenantId) throws SQLException {
+    List<SupplierView> items = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT id, tenant_id, supplier_no, supplier_name, supplier_type, tax_no, bank_name, status, version "
+                 + "FROM supplier WHERE tenant_id = ? ORDER BY id DESC")) {
+      ps.setLong(1, tenantId);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          items.add(new SupplierView(
+              rs.getLong("id"), rs.getLong("tenant_id"), rs.getString("supplier_no"),
+              rs.getString("supplier_name"), rs.getString("supplier_type"),
+              rs.getString("tax_no"), rs.getString("bank_name"),
+              rs.getString("status"), rs.getInt("version")));
+        }
+      }
+    }
+    return items;
+  }
+
+  public SupplierView createSupplier(
+      long tenantId, String supplierNo, String supplierName, String supplierType,
+      String taxNo, String bankName, String bankAccountToken) throws SQLException {
+    if (supplierName == null || supplierName.isBlank() || supplierType == null || supplierType.isBlank()) {
+      throw new IllegalArgumentException("supplierName and supplierType must not be blank");
+    }
+    long id = idGenerator.getAsLong();
+    String resolvedNo = (supplierNo == null || supplierNo.isBlank()) ? "SUP-" + id : supplierNo.trim();
+    Instant now = clock.instant();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "INSERT INTO supplier (id, tenant_id, supplier_no, supplier_name, supplier_type, tax_no, "
+                 + "bank_name, bank_account_ciphertext, status, version, created_at, updated_at) "
+                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, ?, ?)")) {
+      ps.setLong(1, id);
+      ps.setLong(2, tenantId);
+      ps.setString(3, resolvedNo);
+      ps.setString(4, supplierName.trim());
+      ps.setString(5, supplierType.trim());
+      ps.setString(6, taxNo);
+      ps.setString(7, bankName);
+      ps.setString(8, bankAccountToken);
+      ps.setTimestamp(9, Timestamp.from(now));
+      ps.setTimestamp(10, Timestamp.from(now));
+      ps.executeUpdate();
+    }
+    return new SupplierView(id, tenantId, resolvedNo, supplierName.trim(), supplierType.trim(),
+        taxNo, bankName, "ACTIVE", 0);
+  }
+
+  public List<PayableView> listPayables(long tenantId, Long supplierId, String status) throws SQLException {
+    StringBuilder sql = new StringBuilder(
+        "SELECT id, tenant_id, payable_no, supplier_id, source_type, source_id, currency, "
+            + "payable_amount, paid_amount, outstanding_amount, due_date, status, version "
+            + "FROM payable WHERE tenant_id = ?");
+    List<Object> params = new ArrayList<>();
+    params.add(tenantId);
+    if (supplierId != null) {
+      sql.append(" AND supplier_id = ?");
+      params.add(supplierId);
+    }
+    if (status != null && !status.isBlank()) {
+      sql.append(" AND status = ?");
+      params.add(status.trim());
+    }
+    sql.append(" ORDER BY id DESC");
+    List<PayableView> items = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+      for (int i = 0; i < params.size(); i++) {
+        ps.setObject(i + 1, params.get(i));
+      }
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          items.add(new PayableView(
+              rs.getLong("id"), rs.getLong("tenant_id"), rs.getString("payable_no"),
+              rs.getLong("supplier_id"), rs.getString("source_type"), rs.getLong("source_id"),
+              rs.getString("currency"), rs.getBigDecimal("payable_amount"),
+              rs.getBigDecimal("paid_amount"), rs.getBigDecimal("outstanding_amount"),
+              rs.getDate("due_date").toLocalDate(), rs.getString("status"), rs.getInt("version")));
+        }
+      }
+    }
+    return items;
+  }
+
+  public PaymentRequestView createPaymentRequest(
+      long tenantId, String currency, List<PaymentRequestItemCmd> items) throws SQLException {
+    if (currency == null || currency.isBlank() || items == null || items.isEmpty()) {
+      throw new IllegalArgumentException("currency and items must not be empty");
+    }
+    String resolvedCurrency = currency.trim().toUpperCase();
+    Instant now = clock.instant();
+    long requestId = idGenerator.getAsLong();
+    String requestNo = "APR-" + requestId;
+
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      try {
+        Long supplierId = null;
+        BigDecimal total = BigDecimal.ZERO;
+        for (PaymentRequestItemCmd item : items) {
+          if (item.amount() == null || item.amount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("payment item amount must be positive");
+          }
+          try (PreparedStatement sel = conn.prepareStatement(
+              "SELECT supplier_id, outstanding_amount FROM payable WHERE tenant_id = ? AND id = ?")) {
+            sel.setLong(1, tenantId);
+            sel.setLong(2, item.payableId());
+            try (ResultSet rs = sel.executeQuery()) {
+              if (!rs.next()) {
+                throw new BusinessException(AP_NOT_FOUND);
+              }
+              long rowSupplier = rs.getLong("supplier_id");
+              if (supplierId == null) {
+                supplierId = rowSupplier;
+              } else if (supplierId != rowSupplier) {
+                throw new IllegalArgumentException("All payables in a payment request must share the same supplier");
+              }
+              if (rs.getBigDecimal("outstanding_amount").compareTo(item.amount()) < 0) {
+                throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+              }
+            }
+          }
+          total = total.add(item.amount());
+        }
+
+        try (PreparedStatement ps = conn.prepareStatement(
+            "INSERT INTO payment_request (id, tenant_id, request_no, supplier_id, currency, requested_amount, "
+                + "status, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'SUBMITTED', 0, ?, ?)")) {
+          ps.setLong(1, requestId);
+          ps.setLong(2, tenantId);
+          ps.setString(3, requestNo);
+          ps.setLong(4, supplierId);
+          ps.setString(5, resolvedCurrency);
+          ps.setBigDecimal(6, total);
+          ps.setTimestamp(7, Timestamp.from(now));
+          ps.setTimestamp(8, Timestamp.from(now));
+          ps.executeUpdate();
+        }
+        for (PaymentRequestItemCmd item : items) {
+          try (PreparedStatement ps = conn.prepareStatement(
+              "INSERT INTO payment_request_item (id, tenant_id, payment_request_id, payable_id, amount) "
+                  + "VALUES (?, ?, ?, ?, ?)")) {
+            ps.setLong(1, idGenerator.getAsLong());
+            ps.setLong(2, tenantId);
+            ps.setLong(3, requestId);
+            ps.setLong(4, item.payableId());
+            ps.setBigDecimal(5, item.amount());
+            ps.executeUpdate();
+          }
+        }
+        conn.commit();
+        committed = true;
+        return new PaymentRequestView(
+            requestId, tenantId, requestNo, supplierId, resolvedCurrency, total, "SUBMITTED", 0);
+      } catch (SQLException | RuntimeException | Error ex) {
+        try { conn.rollback(); } catch (SQLException ignored) {}
+        throw ex;
+      } finally {
+        if (committed) {
+          conn.setAutoCommit(prev);
+        }
+      }
+    }
+  }
+
+  public PayoutOrderView executePaymentRequest(long tenantId, long paymentRequestId) throws SQLException {
+    Instant now = clock.instant();
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      try {
+        String status = null;
+        int version = 0;
+        long supplierId = 0L;
+        String currency = null;
+        BigDecimal requestedAmount = null;
+        try (PreparedStatement sel = conn.prepareStatement(
+            "SELECT supplier_id, currency, requested_amount, status, version "
+                + "FROM payment_request WHERE tenant_id = ? AND id = ?")) {
+          sel.setLong(1, tenantId);
+          sel.setLong(2, paymentRequestId);
+          try (ResultSet rs = sel.executeQuery()) {
+            if (!rs.next()) {
+              throw new BusinessException(AP_NOT_FOUND);
+            }
+            supplierId = rs.getLong("supplier_id");
+            currency = rs.getString("currency");
+            requestedAmount = rs.getBigDecimal("requested_amount");
+            status = rs.getString("status");
+            version = rs.getInt("version");
+          }
+        }
+        if ("EXECUTED".equals(status)) {
+          conn.rollback();
+          return new PayoutOrderView(
+              "PAYOUT-" + paymentRequestId, paymentRequestId, supplierId, currency, requestedAmount, "SUCCESS", now);
+        }
+        if (!"SUBMITTED".equals(status) && !"APPROVED".equals(status)) {
+          conn.rollback();
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+
+        try (PreparedStatement upd = conn.prepareStatement(
+            "UPDATE payment_request SET status = 'EXECUTED', version = version + 1, updated_at = ? "
+                + "WHERE tenant_id = ? AND id = ? AND status IN ('SUBMITTED', 'APPROVED') AND version = ?")) {
+          upd.setTimestamp(1, Timestamp.from(now));
+          upd.setLong(2, tenantId);
+          upd.setLong(3, paymentRequestId);
+          upd.setInt(4, version);
+          if (upd.executeUpdate() != 1) {
+            conn.rollback();
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+        }
+
+        List<PaymentRequestItemCmd> items = new ArrayList<>();
+        try (PreparedStatement selItems = conn.prepareStatement(
+            "SELECT payable_id, amount FROM payment_request_item WHERE tenant_id = ? AND payment_request_id = ?")) {
+          selItems.setLong(1, tenantId);
+          selItems.setLong(2, paymentRequestId);
+          try (ResultSet rs = selItems.executeQuery()) {
+            while (rs.next()) {
+              items.add(new PaymentRequestItemCmd(rs.getLong("payable_id"), rs.getBigDecimal("amount")));
+            }
+          }
+        }
+        for (PaymentRequestItemCmd item : items) {
+          int payableVersion;
+          try (PreparedStatement selPay = conn.prepareStatement(
+              "SELECT version FROM payable WHERE tenant_id = ? AND id = ?")) {
+            selPay.setLong(1, tenantId);
+            selPay.setLong(2, item.payableId());
+            try (ResultSet rs = selPay.executeQuery()) {
+              if (!rs.next()) {
+                throw new BusinessException(AP_NOT_FOUND);
+              }
+              payableVersion = rs.getInt("version");
+            }
+          }
+          try (PreparedStatement payUpd = conn.prepareStatement(
+              "UPDATE payable SET paid_amount = paid_amount + ?, outstanding_amount = outstanding_amount - ?, "
+                  + "status = CASE WHEN outstanding_amount - ? = 0 THEN 'PAID' ELSE 'PARTIAL' END, "
+                  + "version = version + 1, updated_at = ? "
+                  + "WHERE tenant_id = ? AND id = ? AND version = ? AND outstanding_amount >= ?")) {
+            payUpd.setBigDecimal(1, item.amount());
+            payUpd.setBigDecimal(2, item.amount());
+            payUpd.setBigDecimal(3, item.amount());
+            payUpd.setTimestamp(4, Timestamp.from(now));
+            payUpd.setLong(5, tenantId);
+            payUpd.setLong(6, item.payableId());
+            payUpd.setInt(7, payableVersion);
+            payUpd.setBigDecimal(8, item.amount());
+            if (payUpd.executeUpdate() != 1) {
+              conn.rollback();
+              throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+            }
+          }
+        }
+        conn.commit();
+        committed = true;
+        return new PayoutOrderView(
+            "PAYOUT-" + paymentRequestId, paymentRequestId, supplierId, currency, requestedAmount, "SUCCESS", now);
+      } catch (SQLException | RuntimeException | Error ex) {
+        try { conn.rollback(); } catch (SQLException ignored) {}
+        throw ex;
+      } finally {
+        if (committed) {
+          conn.setAutoCommit(prev);
+        }
       }
     }
   }

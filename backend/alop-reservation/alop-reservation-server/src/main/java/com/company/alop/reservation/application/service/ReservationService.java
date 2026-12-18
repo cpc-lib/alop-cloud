@@ -2,6 +2,7 @@ package com.company.alop.reservation.application.service;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.common.error.ErrorDefinition;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -16,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicLong;
@@ -55,6 +57,39 @@ public class ReservationService {
 
   public record ReservationResult(long reservationId, String reservationNo, String status) {
   }
+
+  public record ReservationSummary(
+      long reservationId,
+      String reservationNo,
+      long customerId,
+      long quotationVersionId,
+      Instant holdExpireAt,
+      String status,
+      Long convertedAgreementId,
+      int version,
+      Instant createdAt,
+      Instant updatedAt
+  ) {
+  }
+
+  public record ReservationItemDetail(
+      long itemId,
+      long resourceUnitId,
+      long offeringId,
+      Instant startTime,
+      Instant endTime,
+      BigDecimal quotedPrice
+  ) {
+  }
+
+  public record ReservationDetail(ReservationSummary reservation, List<ReservationItemDetail> items) {
+  }
+
+  public record ReservationPage(List<ReservationSummary> items, long total, int pageNo, int pageSize) {
+  }
+
+  public static final ErrorDefinition RESERVATION_NOT_FOUND =
+      new ErrorDefinition("RESERVATION_NOT_FOUND", 404, false, "Reservation not found");
 
   public ReservationResult createReservation(
       long tenantId,
@@ -216,6 +251,271 @@ public class ReservationService {
         }
       }
     }
+  }
+
+  public ReservationPage listReservations(
+      long tenantId, Long customerId, String status, int pageNo, int pageSize) throws SQLException {
+    int safePageNo = Math.max(1, pageNo);
+    int safePageSize = Math.min(200, Math.max(1, pageSize));
+    int offset = (safePageNo - 1) * safePageSize;
+
+    StringBuilder where = new StringBuilder(" WHERE tenant_id = ?");
+    List<Object> params = new ArrayList<>();
+    params.add(tenantId);
+    if (customerId != null) {
+      where.append(" AND customer_id = ?");
+      params.add(customerId);
+    }
+    if (status != null && !status.isBlank()) {
+      where.append(" AND status = ?");
+      params.add(status.trim());
+    }
+
+    try (Connection conn = dataSource.getConnection()) {
+      long total = 0L;
+      try (PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM reservation" + where)) {
+        for (int i = 0; i < params.size(); i++) {
+          ps.setObject(i + 1, params.get(i));
+        }
+        try (ResultSet rs = ps.executeQuery()) {
+          if (rs.next()) {
+            total = rs.getLong(1);
+          }
+        }
+      }
+
+      List<ReservationSummary> items = new ArrayList<>();
+      String sql = "SELECT id, reservation_no, customer_id, quotation_version_id, hold_expire_at, "
+          + "status, converted_agreement_id, version, created_at, updated_at FROM reservation"
+          + where + " ORDER BY id DESC LIMIT ? OFFSET ?";
+      try (PreparedStatement ps = conn.prepareStatement(sql)) {
+        int idx = 1;
+        for (Object p : params) {
+          ps.setObject(idx++, p);
+        }
+        ps.setInt(idx++, safePageSize);
+        ps.setInt(idx, offset);
+        try (ResultSet rs = ps.executeQuery()) {
+          while (rs.next()) {
+            items.add(mapSummary(rs));
+          }
+        }
+      }
+      return new ReservationPage(items, total, safePageNo, safePageSize);
+    }
+  }
+
+  public Optional<ReservationDetail> findReservation(long tenantId, long reservationId) throws SQLException {
+    try (Connection conn = dataSource.getConnection()) {
+      ReservationSummary summary = querySummary(conn, tenantId, reservationId);
+      if (summary == null) {
+        return Optional.empty();
+      }
+      List<ReservationItemDetail> items = new ArrayList<>();
+      try (PreparedStatement ps = conn.prepareStatement(
+          "SELECT id, resource_unit_id, offering_id, start_time, end_time, quoted_price "
+              + "FROM reservation_item WHERE tenant_id = ? AND reservation_id = ? ORDER BY id")) {
+        ps.setLong(1, tenantId);
+        ps.setLong(2, reservationId);
+        try (ResultSet rs = ps.executeQuery()) {
+          while (rs.next()) {
+            items.add(new ReservationItemDetail(
+                rs.getLong("id"),
+                rs.getLong("resource_unit_id"),
+                rs.getLong("offering_id"),
+                rs.getTimestamp("start_time").toInstant(),
+                rs.getTimestamp("end_time").toInstant(),
+                rs.getBigDecimal("quoted_price")));
+          }
+        }
+      }
+      return Optional.of(new ReservationDetail(summary, items));
+    }
+  }
+
+  public ReservationResult confirmReservation(
+      long tenantId, long reservationId, Long paymentOrderId, Integer expectedVersion) throws SQLException {
+    return transitionReservation(
+        tenantId,
+        reservationId,
+        expectedVersion,
+        Set.of("HELD"),
+        "CONFIRMED",
+        null,
+        null);
+  }
+
+  public ReservationResult releaseReservation(
+      long tenantId, long reservationId, String reason, Integer expectedVersion) throws SQLException {
+    if (reason == null || reason.isBlank()) {
+      throw new IllegalArgumentException("reason must not be blank");
+    }
+    return transitionReservation(
+        tenantId,
+        reservationId,
+        expectedVersion,
+        Set.of("HELD", "CONFIRMED", "COMMITTED"),
+        "RELEASED",
+        null,
+        "RELEASED");
+  }
+
+  public ReservationResult commitReservation(
+      long tenantId, long reservationId, long agreementId, String requestId, Integer expectedVersion)
+      throws SQLException {
+    if (requestId == null || requestId.isBlank()) {
+      throw new IllegalArgumentException("requestId must not be blank");
+    }
+    try (Connection conn = dataSource.getConnection()) {
+      ReservationSummary existing = querySummary(conn, tenantId, reservationId);
+      if (existing == null) {
+        throw new BusinessException(RESERVATION_NOT_FOUND);
+      }
+      if ("COMMITTED".equals(existing.status()) && Objects.equals(existing.convertedAgreementId(), agreementId)) {
+        return new ReservationResult(existing.reservationId(), existing.reservationNo(), existing.status());
+      }
+    }
+    return transitionReservation(
+        tenantId,
+        reservationId,
+        expectedVersion,
+        Set.of("HELD", "CONFIRMED"),
+        "COMMITTED",
+        agreementId,
+        "OCCUPIED");
+  }
+
+  public ReservationResult expireReservation(
+      long tenantId, long reservationId, String requestId, Integer expectedVersion) throws SQLException {
+    if (requestId == null || requestId.isBlank()) {
+      throw new IllegalArgumentException("requestId must not be blank");
+    }
+    try (Connection conn = dataSource.getConnection()) {
+      ReservationSummary existing = querySummary(conn, tenantId, reservationId);
+      if (existing == null) {
+        throw new BusinessException(RESERVATION_NOT_FOUND);
+      }
+      if ("EXPIRED".equals(existing.status())) {
+        return new ReservationResult(existing.reservationId(), existing.reservationNo(), existing.status());
+      }
+    }
+    return transitionReservation(
+        tenantId,
+        reservationId,
+        expectedVersion,
+        Set.of("HELD"),
+        "EXPIRED",
+        null,
+        "RELEASED");
+  }
+
+  private ReservationResult transitionReservation(
+      long tenantId,
+      long reservationId,
+      Integer expectedVersion,
+      Set<String> allowedFromStatuses,
+      String targetStatus,
+      Long convertedAgreementId,
+      String occupancyTargetStatus) throws SQLException {
+    Instant now = clock.instant();
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      try {
+        ReservationSummary current = querySummary(conn, tenantId, reservationId);
+        if (current == null) {
+          conn.rollback();
+          throw new BusinessException(RESERVATION_NOT_FOUND);
+        }
+        if (!allowedFromStatuses.contains(current.status())) {
+          conn.rollback();
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        int versionToMatch = expectedVersion != null ? expectedVersion : current.version();
+        String placeholders = String.join(", ", Collections.nCopies(allowedFromStatuses.size(), "?"));
+        String sql = "UPDATE reservation SET status = ?, version = version + 1, updated_at = ?"
+            + (convertedAgreementId != null ? ", converted_agreement_id = ?" : "")
+            + " WHERE tenant_id = ? AND id = ? AND status IN (" + placeholders + ") AND version = ?";
+        int updated;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+          int idx = 1;
+          ps.setString(idx++, targetStatus);
+          ps.setTimestamp(idx++, Timestamp.from(now));
+          if (convertedAgreementId != null) {
+            ps.setLong(idx++, convertedAgreementId);
+          }
+          ps.setLong(idx++, tenantId);
+          ps.setLong(idx++, reservationId);
+          for (String s : allowedFromStatuses) {
+            ps.setString(idx++, s);
+          }
+          ps.setInt(idx, versionToMatch);
+          updated = ps.executeUpdate();
+        }
+        if (updated != 1) {
+          conn.rollback();
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+
+        if (occupancyTargetStatus != null) {
+          String occSql = "OCCUPIED".equals(occupancyTargetStatus)
+              ? "UPDATE resource_occupancy SET occupancy_type = 'AGREEMENT_COMMITTED', status = 'OCCUPIED', version = version + 1 "
+                  + "WHERE tenant_id = ? AND source_type = 'RESERVATION' AND source_id = ? AND status IN ('HELD', 'OCCUPIED')"
+              : "UPDATE resource_occupancy SET status = ?, version = version + 1 "
+                  + "WHERE tenant_id = ? AND source_type = 'RESERVATION' AND source_id = ? AND status IN ('HELD', 'OCCUPIED')";
+          try (PreparedStatement ps = conn.prepareStatement(occSql)) {
+            int idx = 1;
+            if (!"OCCUPIED".equals(occupancyTargetStatus)) {
+              ps.setString(idx++, occupancyTargetStatus);
+            }
+            ps.setLong(idx++, tenantId);
+            ps.setLong(idx, reservationId);
+            ps.executeUpdate();
+          }
+        }
+
+        conn.commit();
+        committed = true;
+        return new ReservationResult(reservationId, current.reservationNo(), targetStatus);
+      } catch (SQLException | RuntimeException | Error ex) {
+        rollbackQuietly(conn);
+        throw ex;
+      } finally {
+        if (committed) {
+          conn.setAutoCommit(prev);
+        }
+      }
+    }
+  }
+
+  private static ReservationSummary querySummary(Connection conn, long tenantId, long reservationId) throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT id, reservation_no, customer_id, quotation_version_id, hold_expire_at, "
+            + "status, converted_agreement_id, version, created_at, updated_at "
+            + "FROM reservation WHERE tenant_id = ? AND id = ?")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, reservationId);
+      try (ResultSet rs = ps.executeQuery()) {
+        return rs.next() ? mapSummary(rs) : null;
+      }
+    }
+  }
+
+  private static ReservationSummary mapSummary(ResultSet rs) throws SQLException {
+    long agId = rs.getLong("converted_agreement_id");
+    Long convertedAgreementId = rs.wasNull() ? null : agId;
+    return new ReservationSummary(
+        rs.getLong("id"),
+        rs.getString("reservation_no"),
+        rs.getLong("customer_id"),
+        rs.getLong("quotation_version_id"),
+        rs.getTimestamp("hold_expire_at").toInstant(),
+        rs.getString("status"),
+        convertedAgreementId,
+        rs.getInt("version"),
+        rs.getTimestamp("created_at").toInstant(),
+        rs.getTimestamp("updated_at").toInstant());
   }
 
   private Map<Long, Long> readOrInitGuardVersions(long tenantId, TreeSet<Long> resourceIds, Instant now)

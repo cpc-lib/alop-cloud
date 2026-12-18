@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
@@ -40,6 +41,32 @@ public class ReservationV1Controller {
       String reservationNo, long customerId, long quotationVersionId,
       Instant holdExpireAt, List<ReservationService.ReservationItemCmd> items) {}
 
+  public record ConfirmReservationReq(Long paymentOrderId, Integer version) {}
+
+  public record ReleaseReservationReq(String reason, Integer version) {}
+
+  @RequirePermission("asset:view")
+  @GetMapping
+  public ResponseEntity<Map<String, Object>> list(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "customerId", required = false) Long customerId,
+      @RequestParam(value = "status", required = false) String status,
+      @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+      @RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.listReservations(actor.tenantId(), customerId, status, pageNo, pageSize));
+  }
+
+  @RequirePermission("asset:view")
+  @GetMapping("/{reservationId}")
+  public ResponseEntity<Map<String, Object>> detail(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("reservationId") long reservationId,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.findReservation(actor.tenantId(), reservationId)
+        .orElseThrow(() -> new BusinessException(ReservationService.RESERVATION_NOT_FOUND)));
+  }
+
   @RequirePermission("reservation:create")
   @PostMapping
   public ResponseEntity<Map<String, Object>> create(
@@ -49,6 +76,18 @@ public class ReservationV1Controller {
     return execute(traceId, () -> service.createReservation(
         actor.tenantId(), req.reservationNo(), req.customerId(),
         req.quotationVersionId(), req.holdExpireAt(), req.items()));
+  }
+
+  @RequirePermission("reservation:confirm")
+  @PostMapping("/{reservationId}/confirm")
+  public ResponseEntity<Map<String, Object>> confirm(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("reservationId") long reservationId,
+      @RequestBody(required = false) ConfirmReservationReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    Long paymentOrderId = req != null ? req.paymentOrderId() : null;
+    Integer version = req != null ? req.version() : null;
+    return execute(traceId, () -> service.confirmReservation(actor.tenantId(), reservationId, paymentOrderId, version));
   }
 
   @RequirePermission("reservation:confirm")
@@ -62,6 +101,16 @@ public class ReservationV1Controller {
       service.cancelReservation(actor.tenantId(), reservationId, version);
       return Map.of("reservationId", reservationId, "status", "CANCELLED");
     });
+  }
+
+  @RequirePermission("reservation:confirm")
+  @PostMapping("/{reservationId}/release")
+  public ResponseEntity<Map<String, Object>> release(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("reservationId") long reservationId,
+      @RequestBody ReleaseReservationReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.releaseReservation(actor.tenantId(), reservationId, req.reason(), req.version()));
   }
 
   @FunctionalInterface

@@ -89,10 +89,25 @@ public class AssetV1Controller {
   public ResponseEntity<Map<String, Object>> checkAvailability(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("resourceId") long resourceId,
-      @RequestParam("startTime") Instant startTime,
-      @RequestParam("endTime") Instant endTime,
+      @RequestParam(value = "startTime", required = false) Instant startTime,
+      @RequestParam(value = "endTime", required = false) Instant endTime,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> service.checkAvailability(actor.tenantId(), resourceId, startTime, endTime));
+    Instant from = startTime != null ? startTime : Instant.now();
+    Instant to = endTime != null ? endTime : from.plusSeconds(86400);
+    return execute(traceId, () -> service.checkAvailability(actor.tenantId(), resourceId, from, to));
+  }
+
+  @RequirePermission("parking:view")
+  @GetMapping("/parking-spaces/{resourceId}/availability")
+  public ResponseEntity<Map<String, Object>> checkParkingSpaceAvailability(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("resourceId") long resourceId,
+      @RequestParam(value = "startTime", required = false) Instant startTime,
+      @RequestParam(value = "endTime", required = false) Instant endTime,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    Instant from = startTime != null ? startTime : Instant.now();
+    Instant to = endTime != null ? endTime : from.plusSeconds(86400);
+    return execute(traceId, () -> service.checkAvailability(actor.tenantId(), resourceId, from, to));
   }
 
   @RequirePermission("asset:edit")
