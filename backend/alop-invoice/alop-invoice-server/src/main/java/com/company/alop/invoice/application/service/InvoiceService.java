@@ -2,15 +2,25 @@ package com.company.alop.invoice.application.service;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.common.error.ErrorDefinition;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -23,6 +33,20 @@ public class InvoiceService {
   private final DataSource dataSource;
   private final LongSupplier idGenerator;
   private final Clock clock;
+
+  public static final ErrorDefinition INVOICE_NOT_FOUND =
+      new ErrorDefinition("INVOICE_RESOURCE_NOT_FOUND", 404, false, "Invoice resource not found");
+
+  public record EmailRecipientCmd(String type, String email, String displayName) {}
+
+  public record DeliveryInstructionView(
+      long instructionId, long tenantId, long invoiceId, long applicationId,
+      String deliveryType, String source, String templateCode,
+      String status, Instant requestedAt, Instant sentAt, int version) {}
+
+  public record DeliveryInstructionDetail(
+      DeliveryInstructionView instruction, String invoiceNo, Long pdfFileId, Long ofdFileId,
+      List<EmailRecipientCmd> recipients) {}
 
   public InvoiceService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
@@ -159,6 +183,225 @@ public class InvoiceService {
       try (ResultSet rs = ps.executeQuery()) {
         return rs.next() ? rs.getString("status") : null;
       }
+    }
+  }
+
+  public Map<String, Object> submitApplication(long tenantId, long applicationId, long operatorId, Integer expectedVersion)
+      throws SQLException {
+    Instant now = clock.instant();
+    try (Connection conn = dataSource.getConnection()) {
+      String status = null;
+      int version = 0;
+      try (PreparedStatement sel = conn.prepareStatement(
+          "SELECT status, version FROM invoice_application WHERE tenant_id = ? AND id = ?")) {
+        sel.setLong(1, tenantId);
+        sel.setLong(2, applicationId);
+        try (ResultSet rs = sel.executeQuery()) {
+          if (!rs.next()) {
+            throw new BusinessException(INVOICE_NOT_FOUND);
+          }
+          status = rs.getString("status");
+          version = rs.getInt("version");
+        }
+      }
+      if ("SUBMITTED".equals(status)) {
+        return java.util.Map.of("applicationId", applicationId, "status", "SUBMITTED", "version", version);
+      }
+      if (!"DRAFT".equals(status)) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      int matchVersion = expectedVersion != null ? expectedVersion : version;
+      try (PreparedStatement upd = conn.prepareStatement(
+          "UPDATE invoice_application SET status = 'SUBMITTED', submitted_by = ?, submitted_at = ?, "
+              + "version = version + 1 WHERE tenant_id = ? AND id = ? AND status = 'DRAFT' AND version = ?")) {
+        upd.setLong(1, operatorId);
+        upd.setTimestamp(2, Timestamp.from(now));
+        upd.setLong(3, tenantId);
+        upd.setLong(4, applicationId);
+        upd.setInt(5, matchVersion);
+        if (upd.executeUpdate() != 1) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+      }
+      return java.util.Map.of("applicationId", applicationId, "status", "SUBMITTED", "version", matchVersion + 1);
+    }
+  }
+
+  public DeliveryInstructionView createEmailDelivery(
+      long tenantId, long invoiceId, List<EmailRecipientCmd> recipients,
+      String templateCode, Long parentInstructionId, long requestedBy) throws SQLException {
+    if (recipients == null || recipients.isEmpty()) {
+      throw new IllegalArgumentException("recipients must not be empty");
+    }
+    Instant now = clock.instant();
+    long instructionId = idGenerator.getAsLong();
+    String resolvedTemplate = (templateCode == null || templateCode.isBlank()) ? "INVOICE_EMAIL_DEFAULT" : templateCode.trim();
+    String recipientHash = sha256Hex(recipients.stream()
+        .map(r -> (r.type() == null ? "TO" : r.type().trim().toUpperCase()) + ":" + r.email().trim().toLowerCase())
+        .sorted()
+        .collect(Collectors.joining(",")));
+
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      try {
+        long applicationId;
+        String invoiceNo;
+        try (PreparedStatement sel = conn.prepareStatement(
+            "SELECT application_id, invoice_no FROM invoice WHERE tenant_id = ? AND id = ?")) {
+          sel.setLong(1, tenantId);
+          sel.setLong(2, invoiceId);
+          try (ResultSet rs = sel.executeQuery()) {
+            if (!rs.next()) {
+              throw new BusinessException(INVOICE_NOT_FOUND);
+            }
+            applicationId = rs.getLong("application_id");
+            invoiceNo = rs.getString("invoice_no");
+          }
+        }
+        String deliveryType = parentInstructionId != null ? "MANUAL_RESEND" : "MANUAL_SEND";
+        try (PreparedStatement ins = conn.prepareStatement(
+            "INSERT INTO invoice_delivery_instruction (id, tenant_id, invoice_id, application_id, delivery_type, "
+                + "source, parent_instruction_id, template_code, subject_snapshot, recipient_set_hash, "
+                + "dedup_key, status, requested_by, requested_at, version, created_at, updated_at) "
+                + "VALUES (?, ?, ?, ?, ?, 'ADMIN_CONSOLE', ?, ?, ?, ?, NULL, 'PENDING', ?, ?, 0, ?, ?)")) {
+          ins.setLong(1, instructionId);
+          ins.setLong(2, tenantId);
+          ins.setLong(3, invoiceId);
+          ins.setLong(4, applicationId);
+          ins.setString(5, deliveryType);
+          if (parentInstructionId == null) {
+            ins.setNull(6, Types.BIGINT);
+          } else {
+            ins.setLong(6, parentInstructionId);
+          }
+          ins.setString(7, resolvedTemplate);
+          ins.setString(8, "Invoice " + invoiceNo);
+          ins.setString(9, recipientHash);
+          ins.setLong(10, requestedBy);
+          ins.setTimestamp(11, Timestamp.from(now));
+          ins.setTimestamp(12, Timestamp.from(now));
+          ins.setTimestamp(13, Timestamp.from(now));
+          ins.executeUpdate();
+        }
+        for (EmailRecipientCmd rec : recipients) {
+          try (PreparedStatement rps = conn.prepareStatement(
+              "INSERT INTO invoice_delivery_recipient (id, tenant_id, instruction_id, recipient_type, "
+                  + "email_ciphertext, email_hash, display_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
+            rps.setLong(1, idGenerator.getAsLong());
+            rps.setLong(2, tenantId);
+            rps.setLong(3, instructionId);
+            rps.setString(4, rec.type() == null ? "TO" : rec.type().trim().toUpperCase());
+            rps.setString(5, rec.email().trim());
+            rps.setString(6, sha256Hex(rec.email().trim().toLowerCase()));
+            rps.setString(7, rec.displayName());
+            rps.setTimestamp(8, Timestamp.from(now));
+            rps.executeUpdate();
+          }
+        }
+        conn.commit();
+        committed = true;
+        return new DeliveryInstructionView(
+            instructionId, tenantId, invoiceId, applicationId, deliveryType,
+            "ADMIN_CONSOLE", resolvedTemplate, "PENDING", now, null, 0);
+      } catch (SQLException | RuntimeException | Error ex) {
+        try { conn.rollback(); } catch (SQLException ignored) {}
+        throw ex;
+      } finally {
+        if (committed) conn.setAutoCommit(prev);
+      }
+    }
+  }
+
+  public List<DeliveryInstructionView> listEmailDeliveries(long tenantId, long invoiceId) throws SQLException {
+    List<DeliveryInstructionView> list = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT id, tenant_id, invoice_id, application_id, delivery_type, source, template_code, "
+                 + "status, requested_at, sent_at, version FROM invoice_delivery_instruction "
+                 + "WHERE tenant_id = ? AND invoice_id = ? ORDER BY id DESC")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, invoiceId);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          Timestamp sentAt = rs.getTimestamp("sent_at");
+          list.add(new DeliveryInstructionView(
+              rs.getLong("id"), rs.getLong("tenant_id"), rs.getLong("invoice_id"),
+              rs.getLong("application_id"), rs.getString("delivery_type"), rs.getString("source"),
+              rs.getString("template_code"), rs.getString("status"),
+              rs.getTimestamp("requested_at").toInstant(),
+              sentAt == null ? null : sentAt.toInstant(), rs.getInt("version")));
+        }
+      }
+    }
+    return list;
+  }
+
+  public DeliveryInstructionDetail getDeliveryInstruction(long tenantId, long instructionId) throws SQLException {
+    try (Connection conn = dataSource.getConnection()) {
+      String sql = "SELECT d.id, d.tenant_id, d.invoice_id, d.application_id, d.delivery_type, d.source, "
+          + "d.template_code, d.status, d.requested_at, d.sent_at, d.version, "
+          + "i.invoice_no, i.pdf_file_id, i.ofd_file_id "
+          + "FROM invoice_delivery_instruction d JOIN invoice i ON d.invoice_id = i.id AND d.tenant_id = i.tenant_id "
+          + (tenantId > 0 ? "WHERE d.tenant_id = ? AND d.id = ?" : "WHERE d.id = ?");
+      DeliveryInstructionView view = null;
+      String invoiceNo = null;
+      Long pdfFileId = null;
+      Long ofdFileId = null;
+      long resolvedTenantId = tenantId;
+      try (PreparedStatement ps = conn.prepareStatement(sql)) {
+        if (tenantId > 0) {
+          ps.setLong(1, tenantId);
+          ps.setLong(2, instructionId);
+        } else {
+          ps.setLong(1, instructionId);
+        }
+        try (ResultSet rs = ps.executeQuery()) {
+          if (!rs.next()) {
+            throw new BusinessException(INVOICE_NOT_FOUND);
+          }
+          resolvedTenantId = rs.getLong("tenant_id");
+          Timestamp sentAt = rs.getTimestamp("sent_at");
+          view = new DeliveryInstructionView(
+              rs.getLong("id"), resolvedTenantId, rs.getLong("invoice_id"),
+              rs.getLong("application_id"), rs.getString("delivery_type"), rs.getString("source"),
+              rs.getString("template_code"), rs.getString("status"),
+              rs.getTimestamp("requested_at").toInstant(),
+              sentAt == null ? null : sentAt.toInstant(), rs.getInt("version"));
+          invoiceNo = rs.getString("invoice_no");
+          long pId = rs.getLong("pdf_file_id");
+          pdfFileId = rs.wasNull() ? null : pId;
+          long oId = rs.getLong("ofd_file_id");
+          ofdFileId = rs.wasNull() ? null : oId;
+        }
+      }
+
+      List<EmailRecipientCmd> recipients = new ArrayList<>();
+      try (PreparedStatement rps = conn.prepareStatement(
+          "SELECT recipient_type, email_ciphertext, display_name FROM invoice_delivery_recipient "
+              + "WHERE tenant_id = ? AND instruction_id = ? ORDER BY id")) {
+        rps.setLong(1, resolvedTenantId);
+        rps.setLong(2, instructionId);
+        try (ResultSet rs = rps.executeQuery()) {
+          while (rs.next()) {
+            recipients.add(new EmailRecipientCmd(
+                rs.getString("recipient_type"),
+                rs.getString("email_ciphertext"),
+                rs.getString("display_name")));
+          }
+        }
+      }
+      return new DeliveryInstructionDetail(view, invoiceNo, pdfFileId, ofdFileId, recipients);
+    }
+  }
+
+  private static String sha256Hex(String input) {
+    try {
+      MessageDigest md = MessageDigest.getInstance("SHA-256");
+      return HexFormat.of().formatHex(md.digest(input.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException ex) {
+      throw new IllegalStateException(ex);
     }
   }
 }

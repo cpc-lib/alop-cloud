@@ -47,15 +47,15 @@ spring:
         - id: alop-billing
           uri: http://alop-billing:48109
           predicates:
-            - Path=/api/admin/v1/bills/**
+            - Path=/api/admin/v1/bills/**,/api/admin/v1/billing/**
         - id: alop-payment
           uri: http://alop-payment:48111
           predicates:
-            - Path=/api/admin/v1/payments/**
+            - Path=/api/admin/v1/payments/**,/api/admin/v1/refunds/**,/api/admin/v1/payment-merchants/**,/api/app/v1/payments/**,/api/callback/v1/**
         - id: alop-finance
           uri: http://alop-finance:48112
           predicates:
-            - Path=/api/admin/v1/finance/**,/api/admin/v1/collections/**
+            - Path=/api/admin/v1/finance/**,/api/admin/v1/collections/**,/api/admin/v1/receivables/**,/api/admin/v1/allocations/**,/api/admin/v1/reconciliation/**,/api/admin/v1/security-deposits/**
         - id: alop-invoice
           uri: http://alop-invoice:48113
           predicates:

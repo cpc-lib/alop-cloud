@@ -4,10 +4,10 @@
 
 ## 总览
 
-- **OpenAPI 契约总文件数**：21 份（其中 10 份已达 100% 端点对齐）
+- **OpenAPI 契约总文件数**：21 份（其中 15 份已达 100% 端点对齐）
 - **OpenAPI 契约定义总端点数**：156
-- **按 METHOD + 规范化路径精确匹配已覆盖数**：64 / 156（41%）
-- **当前控制器总端点数**：114（其中 50 个为扩展/简化路径/新增域端点，见下文列表）
+- **按 METHOD + 规范化路径精确匹配已覆盖数**：101 / 156（64%）
+- **当前控制器总端点数**：151（其中 50 个为扩展/简化路径/新增域端点，见下文列表）
 
 ## 分契约覆盖矩阵
 
@@ -18,16 +18,16 @@
 | `ap.yaml` | 5 | 5 | 100% | 0 |
 | `app-portal.yaml` | 0 | 24 | 0% | 24 |
 | `asset.yaml` | 5 | 5 | 100% | 0 |
-| `billing.yaml` | 1 | 4 | 25% | 3 |
+| `billing.yaml` | 4 | 4 | 100% | 0 |
 | `crm.yaml` | 6 | 6 | 100% | 0 |
-| `finance-extensions.yaml` | 0 | 8 | 0% | 8 |
-| `finance.yaml` | 1 | 10 | 10% | 9 |
+| `finance-extensions.yaml` | 8 | 8 | 100% | 0 |
+| `finance.yaml` | 10 | 10 | 100% | 0 |
 | `iam-internal.yaml` | 2 | 2 | 100% | 0 |
 | `iam.yaml` | 14 | 16 | 87% | 2 |
-| `invoice.yaml` | 2 | 6 | 33% | 4 |
+| `invoice.yaml` | 6 | 6 | 100% | 0 |
 | `notification.yaml` | 0 | 13 | 0% | 13 |
 | `owner-settlement.yaml` | 5 | 5 | 100% | 0 |
-| `payment.yaml` | 0 | 13 | 0% | 13 |
+| `payment.yaml` | 13 | 13 | 100% | 0 |
 | `reservation.yaml` | 8 | 8 | 100% | 0 |
 | `tax.yaml` | 4 | 4 | 100% | 0 |
 | `tenant-internal.yaml` | 2 | 2 | 100% | 0 |
@@ -70,37 +70,9 @@
 - `POST /api/app/v1/work-orders`
 - `GET /api/app/v1/work-orders/me`
 - `GET /api/app/v1/work-orders/{workOrderId}`
-### `billing.yaml` 缺失端点（3/4）
-- `POST /internal/v1/agreements/{agreementId}/billing-rules/materialize`
-- `POST /api/admin/v1/billing/utility/preview`
-- `POST /api/admin/v1/billing/property-management-fee/preview`
-### `finance-extensions.yaml` 缺失端点（8/8）
-- `GET /api/admin/v1/security-deposits/{agreementId}`
-- `POST /api/admin/v1/security-deposits/{agreementId}/settle`
-- `GET /api/admin/v1/finance/unidentified-collections`
-- `POST /api/admin/v1/finance/unidentified-collections/{id}/claim`
-- `POST /api/admin/v1/finance/unidentified-collections/{id}/refund`
-- `POST /api/admin/v1/finance/unidentified-collections/{id}/reopen`
-- `POST /api/admin/v1/finance/security-deposits/{id}/deduct`
-- `POST /api/admin/v1/finance/security-deposits/{id}/refund`
-### `finance.yaml` 缺失端点（9/10）
-- `GET /api/admin/v1/receivables`
-- `POST /api/admin/v1/allocations/{allocationId}/reverse`
-- `POST /internal/v1/payment-targets/quote`
-- `POST /internal/v1/refund-reservations/reserve`
-- `POST /internal/v1/refund-reservations/{reservationNo}/confirm`
-- `POST /internal/v1/refund-reservations/{reservationNo}/release`
-- `GET /internal/v1/allocations/{allocationId}/invoice-eligibility`
-- `POST /internal/v1/invoice-quota/reserve`
-- `POST /api/admin/v1/reconciliation/batches`
 ### `iam.yaml` 缺失端点（2/16）
 - `PUT /api/admin/v1/auth/me/profile`
 - `POST /api/platform/v1/support-sessions`
-### `invoice.yaml` 缺失端点（4/6）
-- `POST /api/admin/v1/invoice-applications/{applicationId}/submit`
-- `POST /api/admin/v1/invoices/{invoiceId}/email-deliveries`
-- `GET /api/admin/v1/invoices/{invoiceId}/email-deliveries`
-- `GET /internal/v1/invoice-delivery-instructions/{instructionId}`
 ### `notification.yaml` 缺失端点（13/13）
 - `GET /api/admin/v1/notification-rules`
 - `POST /api/admin/v1/notification-rules`
@@ -115,20 +87,6 @@
 - `POST /internal/v1/notifications`
 - `POST /callbacks/notification/sms/{providerCode}`
 - `POST /callbacks/notification/email/{providerCode}`
-### `payment.yaml` 缺失端点（13/13）
-- `POST /api/app/v1/payments`
-- `GET /api/app/v1/payments/{paymentNo}`
-- `POST /api/app/v1/payments/{paymentNo}/attempts`
-- `POST /api/admin/v1/payments/{paymentNo}/provider-query`
-- `POST /api/admin/v1/payments/{paymentNo}/close`
-- `GET /api/admin/v1/payments/{paymentNo}/transactions`
-- `POST /api/admin/v1/payments/{paymentNo}/refunds`
-- `GET /api/admin/v1/refunds/{refundNo}`
-- `POST /api/admin/v1/refunds/{refundNo}/provider-query`
-- `POST /api/callback/v1/payments/{channel}`
-- `POST /api/callback/v1/refunds/{channel}`
-- `GET /api/admin/v1/payment-merchants`
-- `POST /api/admin/v1/payment-merchants`
 ### `tenant.yaml` 缺失端点（1/4）
 - `POST /api/platform/v1/tenants`
 ### `utility-parking.yaml` 缺失端点（8/8）

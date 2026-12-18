@@ -2,6 +2,7 @@ package com.company.alop.billing.application.service;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.common.error.ErrorDefinition;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Connection;
@@ -13,6 +14,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -39,6 +41,9 @@ public class BillingService {
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
   }
 
+  public static final ErrorDefinition BILLING_NOT_FOUND =
+      new ErrorDefinition("BILLING_RESOURCE_NOT_FOUND", 404, false, "Billing resource not found");
+
   public record BillItemCmd(
       String chargeType, String description, BigDecimal quantity, BigDecimal unitPrice,
       BigDecimal discountAmount, long sourceRuleId, String calculationTraceJson) {}
@@ -46,6 +51,17 @@ public class BillingService {
   public record BillRecord(
       long id, long tenantId, String billNo, long agreementId, long customerId,
       BigDecimal payableAmount, LocalDate dueDate, String status, int version) {}
+
+  public record MaterializePlanResult(
+      long billingPlanId, long agreementId, int planVersion, int materializedRuleCount, String status) {}
+
+  public record UtilityPreviewResult(
+      long usagePeriodId, long meterId, String utilityType, BigDecimal billableUsage,
+      long tariffPlanId, BigDecimal estimatedAmount, String status) {}
+
+  public record PropertyFeePreviewResult(
+      long agreementId, long ruleId, LocalDate periodStart, LocalDate periodEnd,
+      long days, BigDecimal unitPrice, BigDecimal quantity, BigDecimal previewAmount) {}
 
   public BillRecord createDraftBill(
       long tenantId, String billNo, long agreementId, long customerId,
@@ -147,6 +163,172 @@ public class BillingService {
             rs.getLong("agreement_id"), rs.getLong("customer_id"), rs.getBigDecimal("payable_amount"),
             rs.getDate("due_date").toLocalDate(), rs.getString("status"), rs.getInt("version")))
             : Optional.empty();
+      }
+    }
+  }
+
+  public MaterializePlanResult materializeBillingRules(
+      long tenantId, long agreementId, int agreementSnapshotVersion, boolean forceRebuild) throws SQLException {
+    Instant now = clock.instant();
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      try {
+        Long existingPlanId = null;
+        String existingStatus = null;
+        try (PreparedStatement sel = conn.prepareStatement(
+            "SELECT id, status FROM billing_plan WHERE tenant_id = ? AND agreement_id = ? AND plan_version = ?")) {
+          sel.setLong(1, tenantId);
+          sel.setLong(2, agreementId);
+          sel.setInt(3, agreementSnapshotVersion);
+          try (ResultSet rs = sel.executeQuery()) {
+            if (rs.next()) {
+              existingPlanId = rs.getLong("id");
+              existingStatus = rs.getString("status");
+            }
+          }
+        }
+        if (existingPlanId != null && !forceRebuild) {
+          int existingCount = 0;
+          try (PreparedStatement cnt = conn.prepareStatement(
+              "SELECT COUNT(*) FROM billing_plan_item WHERE tenant_id = ? AND billing_plan_id = ?")) {
+            cnt.setLong(1, tenantId);
+            cnt.setLong(2, existingPlanId);
+            try (ResultSet rs = cnt.executeQuery()) {
+              if (rs.next()) existingCount = rs.getInt(1);
+            }
+          }
+          conn.rollback();
+          return new MaterializePlanResult(
+              existingPlanId, agreementId, agreementSnapshotVersion, existingCount, existingStatus);
+        }
+
+        int ruleCount = 0;
+        long planId = existingPlanId != null ? existingPlanId : idGenerator.getAsLong();
+        if (existingPlanId == null) {
+          try (PreparedStatement insPlan = conn.prepareStatement(
+              "INSERT INTO billing_plan (id, tenant_id, agreement_id, plan_version, status, generated_at) "
+                  + "VALUES (?, ?, ?, ?, 'ACTIVE', ?)")) {
+            insPlan.setLong(1, planId);
+            insPlan.setLong(2, tenantId);
+            insPlan.setLong(3, agreementId);
+            insPlan.setInt(4, agreementSnapshotVersion);
+            insPlan.setTimestamp(5, Timestamp.from(now));
+            insPlan.executeUpdate();
+          }
+        } else {
+          try (PreparedStatement del = conn.prepareStatement(
+              "DELETE FROM billing_plan_item WHERE tenant_id = ? AND billing_plan_id = ?")) {
+            del.setLong(1, tenantId);
+            del.setLong(2, planId);
+            del.executeUpdate();
+          }
+        }
+
+        try (PreparedStatement rulesPs = conn.prepareStatement(
+            "SELECT id, charge_type, start_date, end_date, unit_price, quantity FROM billing_rule "
+                + "WHERE tenant_id = ? AND agreement_id = ? AND status = 'ACTIVE' ORDER BY priority ASC, id ASC")) {
+          rulesPs.setLong(1, tenantId);
+          rulesPs.setLong(2, agreementId);
+          try (ResultSet rs = rulesPs.executeQuery()) {
+            while (rs.next()) {
+              long ruleId = rs.getLong("id");
+              String chargeType = rs.getString("charge_type");
+              LocalDate startDate = rs.getDate("start_date").toLocalDate();
+              LocalDate endDate = rs.getDate("end_date").toLocalDate();
+              BigDecimal planned = rs.getBigDecimal("unit_price").multiply(rs.getBigDecimal("quantity"))
+                  .setScale(2, RoundingMode.HALF_UP);
+              try (PreparedStatement itemPs = conn.prepareStatement(
+                  "INSERT INTO billing_plan_item (id, tenant_id, billing_plan_id, source_rule_id, charge_type, "
+                      + "period_start, period_end, due_date, planned_amount, calculation_trace) "
+                      + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                itemPs.setLong(1, idGenerator.getAsLong());
+                itemPs.setLong(2, tenantId);
+                itemPs.setLong(3, planId);
+                itemPs.setLong(4, ruleId);
+                itemPs.setString(5, chargeType);
+                itemPs.setTimestamp(6, Timestamp.valueOf(startDate.atStartOfDay()));
+                itemPs.setTimestamp(7, Timestamp.valueOf(endDate.atStartOfDay()));
+                itemPs.setDate(8, Date.valueOf(startDate));
+                itemPs.setBigDecimal(9, planned);
+                itemPs.setString(10, "{\"ruleId\":" + ruleId + ",\"snapshotVersion\":" + agreementSnapshotVersion + "}");
+                itemPs.executeUpdate();
+              }
+              ruleCount++;
+            }
+          }
+        }
+        conn.commit();
+        committed = true;
+        return new MaterializePlanResult(planId, agreementId, agreementSnapshotVersion, ruleCount, "ACTIVE");
+      } catch (SQLException | RuntimeException | Error ex) {
+        try { conn.rollback(); } catch (SQLException ignored) {}
+        throw ex;
+      } finally {
+        if (committed) conn.setAutoCommit(prev);
+      }
+    }
+  }
+
+  public UtilityPreviewResult previewUtilityCharge(long tenantId, long usagePeriodId) throws SQLException {
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT meter_id, utility_type, billable_usage, tariff_plan_id, status "
+                 + "FROM utility_usage_period WHERE tenant_id = ? AND id = ?")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, usagePeriodId);
+      try (ResultSet rs = ps.executeQuery()) {
+        if (!rs.next()) {
+          throw new BusinessException(BILLING_NOT_FOUND);
+        }
+        long meterId = rs.getLong("meter_id");
+        String utilityType = rs.getString("utility_type");
+        BigDecimal usage = rs.getBigDecimal("billable_usage");
+        long tariffPlanId = rs.getLong("tariff_plan_id");
+        String status = rs.getString("status");
+
+        BigDecimal unitPrice = BigDecimal.ONE;
+        try (PreparedStatement tierPs = conn.prepareStatement(
+            "SELECT unit_price FROM utility_tariff_tier WHERE tenant_id = ? AND tariff_plan_id = ? "
+                + "ORDER BY tier_no ASC LIMIT 1")) {
+          tierPs.setLong(1, tenantId);
+          tierPs.setLong(2, tariffPlanId);
+          try (ResultSet trs = tierPs.executeQuery()) {
+            if (trs.next()) {
+              unitPrice = trs.getBigDecimal("unit_price");
+            }
+          }
+        }
+        BigDecimal estimated = usage.multiply(unitPrice).setScale(2, RoundingMode.HALF_UP);
+        return new UtilityPreviewResult(usagePeriodId, meterId, utilityType, usage, tariffPlanId, estimated, status);
+      }
+    }
+  }
+
+  public PropertyFeePreviewResult previewPropertyManagementFee(
+      long tenantId, long agreementId, long ruleId, LocalDate periodStart, LocalDate periodEnd) throws SQLException {
+    if (periodStart == null || periodEnd == null || periodEnd.isBefore(periodStart)) {
+      throw new IllegalArgumentException("Invalid periodStart/periodEnd");
+    }
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT unit_price, quantity FROM billing_rule "
+                 + "WHERE tenant_id = ? AND agreement_id = ? AND id = ?")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, agreementId);
+      ps.setLong(3, ruleId);
+      try (ResultSet rs = ps.executeQuery()) {
+        if (!rs.next()) {
+          throw new BusinessException(BILLING_NOT_FOUND);
+        }
+        BigDecimal unitPrice = rs.getBigDecimal("unit_price");
+        BigDecimal quantity = rs.getBigDecimal("quantity");
+        long days = ChronoUnit.DAYS.between(periodStart, periodEnd) + 1;
+        BigDecimal monthly = unitPrice.multiply(quantity);
+        BigDecimal preview = monthly.multiply(BigDecimal.valueOf(days))
+            .divide(BigDecimal.valueOf(30), 2, RoundingMode.HALF_UP);
+        return new PropertyFeePreviewResult(agreementId, ruleId, periodStart, periodEnd, days, unitPrice, quantity, preview);
       }
     }
   }

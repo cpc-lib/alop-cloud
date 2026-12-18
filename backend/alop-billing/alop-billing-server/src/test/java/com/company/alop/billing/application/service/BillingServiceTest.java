@@ -25,6 +25,14 @@ class BillingServiceTest {
     try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
       st.execute("CREATE TABLE bill (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, bill_no VARCHAR(64) NOT NULL, agreement_id BIGINT NOT NULL, customer_id BIGINT NOT NULL, period_start TIMESTAMP NOT NULL, period_end TIMESTAMP NOT NULL, original_amount DECIMAL(18,2) NOT NULL, adjustment_amount DECIMAL(18,2) NOT NULL DEFAULT 0, payable_amount DECIMAL(18,2) NOT NULL, due_date DATE NOT NULL, status VARCHAR(32) NOT NULL, issued_at TIMESTAMP NULL, version INT NOT NULL DEFAULT 0)");
       st.execute("CREATE TABLE bill_item (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, bill_id BIGINT NOT NULL, charge_type VARCHAR(32) NOT NULL, description VARCHAR(512), quantity DECIMAL(20,6) NOT NULL, unit_price DECIMAL(20,8) NOT NULL, original_amount DECIMAL(18,2) NOT NULL, discount_amount DECIMAL(18,2) NOT NULL DEFAULT 0, final_amount DECIMAL(18,2) NOT NULL, source_rule_id BIGINT NOT NULL, calculation_trace VARCHAR(1024) NOT NULL)");
+      st.execute("CREATE TABLE billing_rule (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, agreement_id BIGINT NOT NULL, charge_type VARCHAR(32) NOT NULL, start_date DATE NOT NULL, end_date DATE NOT NULL, unit_price DECIMAL(20,8) NOT NULL, quantity DECIMAL(20,6) NOT NULL DEFAULT 1, priority INT NOT NULL DEFAULT 100, status VARCHAR(32) NOT NULL)");
+      st.execute("CREATE TABLE billing_plan (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, agreement_id BIGINT NOT NULL, plan_version INT NOT NULL, status VARCHAR(32) NOT NULL, generated_at TIMESTAMP NOT NULL)");
+      st.execute("CREATE TABLE billing_plan_item (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, billing_plan_id BIGINT NOT NULL, source_rule_id BIGINT NOT NULL, charge_type VARCHAR(32) NOT NULL, period_start TIMESTAMP NOT NULL, period_end TIMESTAMP NOT NULL, due_date DATE NOT NULL, planned_amount DECIMAL(18,2) NOT NULL, calculation_trace VARCHAR(1024) NOT NULL)");
+      st.execute("CREATE TABLE utility_usage_period (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, meter_id BIGINT NOT NULL, utility_type VARCHAR(32) NOT NULL, billable_usage DECIMAL(20,6) NOT NULL, tariff_plan_id BIGINT NOT NULL, status VARCHAR(32) NOT NULL)");
+      st.execute("CREATE TABLE utility_tariff_tier (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, tariff_plan_id BIGINT NOT NULL, tier_no INT NOT NULL, unit_price DECIMAL(20,8) NOT NULL)");
+      st.execute("INSERT INTO billing_rule VALUES (901, 10, 200, 'PROPERTY_FEE', DATE '2026-12-01', DATE '2026-12-31', 30.00000000, 100.000000, 10, 'ACTIVE')");
+      st.execute("INSERT INTO utility_tariff_tier VALUES (801, 10, 701, 1, 1.25000000)");
+      st.execute("INSERT INTO utility_usage_period VALUES (601, 10, 501, 'ELECTRICITY', 120.000000, 701, 'VERIFIED')");
     }
 
     BillingService service = new BillingService(ds, new AtomicLong(100L)::incrementAndGet, Clock.systemUTC());
@@ -38,5 +46,11 @@ class BillingServiceTest {
     assertThrows(BusinessException.class, () -> service.issueBill(10L, bill.id(), 99));
     service.issueBill(10L, bill.id(), 0);
     assertEquals("ISSUED", service.findBill(10L, bill.id()).orElseThrow().status());
+
+    BillingService.MaterializePlanResult mat = service.materializeBillingRules(10L, 200L, 1, false);
+    assertEquals(1, mat.materializedRuleCount());
+    assertEquals(new BigDecimal("150.00"), service.previewUtilityCharge(10L, 601L).estimatedAmount());
+    assertEquals(new BigDecimal("1500.00"),
+        service.previewPropertyManagementFee(10L, 200L, 901L, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 15)).previewAmount());
   }
 }

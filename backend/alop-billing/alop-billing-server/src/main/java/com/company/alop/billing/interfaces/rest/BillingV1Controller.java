@@ -27,7 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @DataScope(resourceType = "BILL")
-@RequestMapping("/api/admin/v1/bills")
+@RequestMapping("/api/admin/v1")
 public class BillingV1Controller {
 
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
@@ -43,8 +43,12 @@ public class BillingV1Controller {
       Instant periodStart, Instant periodEnd, LocalDate dueDate,
       List<BillingService.BillItemCmd> items) {}
 
+  public record UtilityPreviewReq(long usagePeriodId) {}
+
+  public record PropertyFeePreviewReq(long agreementId, long ruleId, LocalDate periodStart, LocalDate periodEnd) {}
+
   @RequirePermission("billing:property-fee:manage")
-  @PostMapping
+  @PostMapping("/bills")
   public ResponseEntity<Map<String, Object>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateBillReq req,
@@ -55,17 +59,17 @@ public class BillingV1Controller {
   }
 
   @RequirePermission("finance:receivable:view")
-  @GetMapping("/{billId}")
+  @GetMapping("/bills/{billId}")
   public ResponseEntity<Map<String, Object>> getBill(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("billId") long billId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.findBill(actor.tenantId(), billId)
-        .orElseThrow(() -> new BusinessException(com.company.alop.framework.common.error.CommonErrors.TENANT_ACCESS_DENIED)));
+        .orElseThrow(() -> new BusinessException(BillingService.BILLING_NOT_FOUND)));
   }
 
   @RequirePermission("billing:property-fee:manage")
-  @PostMapping("/{billId}/issue")
+  @PostMapping("/bills/{billId}/issue")
   public ResponseEntity<Map<String, Object>> issue(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("billId") long billId,
@@ -75,6 +79,25 @@ public class BillingV1Controller {
       service.issueBill(actor.tenantId(), billId, version);
       return Map.of("billId", billId, "status", "ISSUED");
     });
+  }
+
+  @RequirePermission("billing:utility-tariff:manage")
+  @PostMapping("/billing/utility/preview")
+  public ResponseEntity<Map<String, Object>> previewUtility(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody UtilityPreviewReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.previewUtilityCharge(actor.tenantId(), req.usagePeriodId()));
+  }
+
+  @RequirePermission("billing:property-fee:manage")
+  @PostMapping("/billing/property-management-fee/preview")
+  public ResponseEntity<Map<String, Object>> previewPropertyFee(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody PropertyFeePreviewReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.previewPropertyManagementFee(
+        actor.tenantId(), req.agreementId(), req.ruleId(), req.periodStart(), req.periodEnd()));
   }
 
   @FunctionalInterface
@@ -91,6 +114,9 @@ public class BillingV1Controller {
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+    } catch (IllegalArgumentException ex) {
+      return ResponseEntity.badRequest()
+          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "BILLING_UNAVAILABLE", "message", "Billing dependency unavailable", "traceId", tid));
