@@ -6,8 +6,12 @@ import com.company.alop.iam.application.service.MembershipVerificationService;
 import com.company.alop.iam.application.service.PlatformAuthorizationService;
 import com.company.alop.iam.interfaces.internal.MembershipVerificationController;
 import com.company.alop.iam.interfaces.internal.PlatformAuthorizationController;
+import com.sun.net.httpserver.HttpServer;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Map;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
@@ -16,6 +20,8 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestTemplate;
 
 class IamMembershipVerificationConfigurationTest {
     @Test
@@ -60,5 +66,62 @@ class IamMembershipVerificationConfigurationTest {
             assertTrue(yaml.contains("client-auth: need"));
             assertTrue(yaml.contains("bundle: ${ALOP_IAM_SERVER_SSL_BUNDLE:iam-server}"));
         }
+    }
+
+    @Test
+    void jwkRestTemplateRejectsOversizedJwksBodyAndDoesNotFollowRedirects() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/huge", exchange -> {
+            byte[] payload = new byte[300 * 1024];
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, payload.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(payload);
+            }
+        });
+        server.createContext("/huge-chunked", exchange -> {
+            byte[] payload = new byte[300 * 1024];
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(payload);
+            }
+        });
+        server.createContext("/redirect", exchange -> {
+            exchange.getResponseHeaders().add("Location", "/target");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        server.createContext("/target", exchange -> {
+            byte[] payload = "{\"keys\":[]}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, payload.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(payload);
+            }
+        });
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            RestTemplate restTemplate = IamJwtConfiguration.jwkRestTemplate(Duration.ofSeconds(2));
+            RestClientException sizedErr = assertThrows(RestClientException.class,
+                    () -> restTemplate.getForObject("http://127.0.0.1:" + port + "/huge", String.class));
+            assertTrue(causeChainContains(sizedErr, "exceeds maximum size"), "got: " + sizedErr);
+            RestClientException chunkedErr = assertThrows(RestClientException.class,
+                    () -> restTemplate.getForObject("http://127.0.0.1:" + port + "/huge-chunked", String.class));
+            assertTrue(causeChainContains(chunkedErr, "exceeds maximum size"), "got: " + chunkedErr);
+            var redirectResponse = restTemplate.getForEntity("http://127.0.0.1:" + port + "/redirect", String.class);
+            assertEquals(302, redirectResponse.getStatusCode().value());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static boolean causeChainContains(Throwable error, String text) {
+        for (Throwable cursor = error; cursor != null; cursor = cursor.getCause()) {
+            if (cursor.getMessage() != null && cursor.getMessage().contains(text)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -110,6 +110,30 @@ class MembershipVerificationControllerTest {
         assertEquals("IAM_UNAVAILABLE", sqlErr.getCode());
         assertFalse(sqlErr.toString().contains("secret-jwt"));
         assertFalse(sqlErr.toString().contains("platform_user"));
+
+        // Oversized Bearer token (> 8192) rejected with 401 without calling service.
+        AtomicInteger calls = new AtomicInteger();
+        MembershipVerificationController oversized = new MembershipVerificationController((t, id) -> {
+            calls.incrementAndGet();
+            return new TenantContext(id, 1L, 1L);
+        });
+        String hugeToken = "a".repeat(8193);
+        ResponseEntity<?> hugeResp = oversized.verify("Bearer " + hugeToken, "100");
+        assertEquals(HttpStatus.UNAUTHORIZED, hugeResp.getStatusCode());
+        assertEquals("TENANT_CONTEXT_REQUIRED",
+                assertInstanceOf(MembershipVerificationError.class, hugeResp.getBody()).getCode());
+        assertEquals(0, calls.get());
+
+        // Unexpected RuntimeException mapped fail-closed to 503 IAM_UNAVAILABLE without leaking message.
+        MembershipVerificationController runtimeFail = new MembershipVerificationController((t, id) -> {
+            throw new IllegalStateException("internal-db-secret");
+        });
+        ResponseEntity<?> runtimeResp = runtimeFail.verify("Bearer secret-jwt", "100");
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, runtimeResp.getStatusCode());
+        MembershipVerificationError runtimeErr = assertInstanceOf(MembershipVerificationError.class, runtimeResp.getBody());
+        assertEquals("IAM_UNAVAILABLE", runtimeErr.getCode());
+        assertFalse(runtimeErr.toString().contains("internal-db-secret"));
+        assertFalse(runtimeErr.toString().contains("secret-jwt"));
     }
 
     @Test

@@ -118,7 +118,7 @@ class IamMembershipAuthorityClientTest {
                     return n == 1 ? gate.asMono()
                             : Mono.just(jsonResponse(HttpStatus.OK,
                                     "{\"userId\":42,\"tenantId\":100,\"membershipId\":1001}"));
-                }).build(), Duration.ofMillis(500), 1);
+                }).build(), Duration.ofSeconds(5), 1);
 
         AtomicReference<TenantContext> firstResult = new AtomicReference<>();
         var disposable = client.verify(jwt(42L, 100L, 1001L), 100L).subscribe(firstResult::set);
@@ -138,6 +138,57 @@ class IamMembershipAuthorityClientTest {
         assertNotNull(afterRelease);
         assertEquals(1001L, afterRelease.membershipId());
         assertEquals(2, calls.get());
+    }
+
+    @Test
+    void releasesPermitWithoutUnderflowOnCancelTimeoutErrorsNon200AndSyncThrow() {
+        // 1. Subscriber cancellation while in-flight releases permit.
+        Sinks.One<ClientResponse> cancelledGate = Sinks.one();
+        AtomicInteger cancelCalls = new AtomicInteger();
+        IamMembershipAuthorityClient cancelClient = new IamMembershipAuthorityClient(
+                WebClient.builder().baseUrl("https://iam.internal:8443").exchangeFunction(req -> {
+                    int n = cancelCalls.incrementAndGet();
+                    return n == 1 ? cancelledGate.asMono()
+                            : Mono.just(jsonResponse(HttpStatus.OK,
+                                    "{\"userId\":42,\"tenantId\":100,\"membershipId\":1001}"));
+                }).build(), Duration.ofSeconds(5), 1);
+        var inFlight = cancelClient.verify(jwt(42L, 100L, 1001L), 100L).subscribe();
+        assertThrows(GatewayIamUnavailableException.class,
+                () -> cancelClient.verify(jwt(42L, 100L, 1001L), 100L).block());
+        inFlight.dispose();
+        assertNotNull(cancelClient.verify(jwt(42L, 100L, 1001L), 100L).block());
+        assertEquals(2, cancelCalls.get());
+
+        // 2. Timeout, 401, 403, 204, 302, 404, 503, and synchronous throw each release permit cleanly.
+        AtomicInteger step = new AtomicInteger();
+        IamMembershipAuthorityClient errorClient = new IamMembershipAuthorityClient(
+                WebClient.builder().baseUrl("https://iam.internal:8443").exchangeFunction(req -> switch (step.incrementAndGet()) {
+                    case 1 -> Mono.delay(Duration.ofMillis(200))
+                            .map(ignored -> jsonResponse(HttpStatus.OK, "{\"userId\":42,\"tenantId\":100,\"membershipId\":1001}"));
+                    case 2 -> Mono.just(jsonResponse(HttpStatus.UNAUTHORIZED, "{\"code\":\"TENANT_CONTEXT_REQUIRED\"}"));
+                    case 3 -> Mono.just(jsonResponse(HttpStatus.FORBIDDEN, "{\"code\":\"TENANT_ACCESS_DENIED\"}"));
+                    case 4 -> Mono.just(ClientResponse.create(HttpStatus.NO_CONTENT).build());
+                    case 5 -> Mono.just(ClientResponse.create(HttpStatus.FOUND).header("Location", "https://evil").build());
+                    case 6 -> Mono.just(ClientResponse.create(HttpStatus.NOT_FOUND).build());
+                    case 7 -> Mono.just(jsonResponse(HttpStatus.SERVICE_UNAVAILABLE, "{\"code\":\"IAM_UNAVAILABLE\"}"));
+                    case 8 -> throw new IllegalStateException("sync exchange error");
+                    default -> Mono.just(jsonResponse(HttpStatus.OK, "{\"userId\":42,\"tenantId\":100,\"membershipId\":1001}"));
+                }).build(), Duration.ofMillis(40), 1);
+
+        assertThrows(GatewayIamUnavailableException.class, () -> errorClient.verify(jwt(42L, 100L, 1001L), 100L).block());
+        assertThrows(GatewayMembershipAuthenticationException.class, () -> errorClient.verify(jwt(42L, 100L, 1001L), 100L).block());
+        assertThrows(BusinessException.class, () -> errorClient.verify(jwt(42L, 100L, 1001L), 100L).block());
+        assertThrows(GatewayIamUnavailableException.class, () -> errorClient.verify(jwt(42L, 100L, 1001L), 100L).block());
+        assertThrows(GatewayIamUnavailableException.class, () -> errorClient.verify(jwt(42L, 100L, 1001L), 100L).block());
+        assertThrows(GatewayIamUnavailableException.class, () -> errorClient.verify(jwt(42L, 100L, 1001L), 100L).block());
+        assertThrows(GatewayIamUnavailableException.class, () -> errorClient.verify(jwt(42L, 100L, 1001L), 100L).block());
+        assertThrows(GatewayIamUnavailableException.class, () -> errorClient.verify(jwt(42L, 100L, 1001L), 100L).block());
+
+        // Permit still exactly 1 (no leak, no negative underflow): call 9 succeeds.
+        TenantContext recovered = errorClient.verify(jwt(42L, 100L, 1001L), 100L).block();
+        assertNotNull(recovered);
+        assertEquals(1001L, recovered.membershipId());
+        assertEquals(9, step.get());
     }
 
     private static Jwt jwt(long userId, long tenantId, long membershipId) {

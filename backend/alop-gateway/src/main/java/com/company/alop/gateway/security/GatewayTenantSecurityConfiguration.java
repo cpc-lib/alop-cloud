@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.ssl.SslBundle;
@@ -58,7 +59,8 @@ public class GatewayTenantSecurityConfiguration {
         return decoder;
     }
 
-    @Bean
+    @Bean("iamMembershipWebClient")
+    @Qualifier("iamMembershipWebClient")
     WebClient iamMembershipWebClient(IamMembershipClientProperties properties, SslBundles sslBundles) {
         properties.validate();
         if (sslBundles == null) {
@@ -96,7 +98,8 @@ public class GatewayTenantSecurityConfiguration {
     }
 
     @Bean
-    GatewayMembershipAuthority gatewayMembershipAuthority(WebClient iamMembershipWebClient,
+    GatewayMembershipAuthority gatewayMembershipAuthority(
+            @Qualifier("iamMembershipWebClient") WebClient iamMembershipWebClient,
             IamMembershipClientProperties properties) {
         properties.validate();
         return new IamMembershipAuthorityClient(

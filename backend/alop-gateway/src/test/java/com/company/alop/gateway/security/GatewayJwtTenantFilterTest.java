@@ -241,6 +241,135 @@ class GatewayJwtTenantFilterTest {
         assertEquals(1, calls.get());
     }
 
+    @Test
+    void sanitizesMixedCaseHeadersScrubsPreexistingAttributeAndBlocksBypassVectors() {
+        AtomicReference<ServerWebExchange> downstream = new AtomicReference<>();
+        GatewayFilterChain chain = exchange -> {
+            downstream.set(exchange);
+            return Mono.empty();
+        };
+        GatewayJwtTenantFilter filter = new GatewayJwtTenantFilter(
+                token -> Mono.just(validJwt(42L, 100L, 1001L)),
+                (jwt, tenantId) -> Mono.just(new TenantContext(tenantId, 1001L, 42L)),
+                ISSUER, AUDIENCE, Clock.fixed(NOW, ZoneOffset.UTC),
+                new GatewayAuthRoutePolicy(List.of("/api/admin/v1/auth/login")));
+
+        // Mixed/lowercase forged headers & pre-existing attribute scrubbed on public path.
+        MockServerWebExchange publicEx = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/admin/v1/auth/login")
+                        .header("x-user-id", "77")
+                        .header("X-MEMBERSHIP-ID", "88")
+                        .header("x-alop-trace", "forged")
+                        .build());
+        publicEx.getAttributes().put(GatewayJwtTenantFilter.TENANT_CONTEXT_ATTRIBUTE,
+                new TenantContext(999L, 999L, 999L));
+        filter.filter(publicEx, chain).block();
+        assertNotNull(downstream.get());
+        assertNull(downstream.get().getRequest().getHeaders().getFirst("x-user-id"));
+        assertNull(downstream.get().getRequest().getHeaders().getFirst("X-MEMBERSHIP-ID"));
+        assertNull(downstream.get().getRequest().getHeaders().getFirst("x-alop-trace"));
+        assertNull(downstream.get().getAttribute(GatewayJwtTenantFilter.TENANT_CONTEXT_ATTRIBUTE));
+
+        // Bypass vectors and pre-existing attribute on rejected path must never pass.
+        for (String bypassPath : List.of(
+                "/api/admin/v1/auth/%6cogin",
+                "/api/admin/v1/auth/login/",
+                "/api/admin/v1/users/../auth/login",
+                "//api/admin/v1/auth/login")) {
+            downstream.set(null);
+            MockServerWebExchange ex = MockServerWebExchange.from(
+                    MockServerHttpRequest.post(bypassPath).build());
+            ex.getAttributes().put(GatewayJwtTenantFilter.TENANT_CONTEXT_ATTRIBUTE,
+                    new TenantContext(100L, 1001L, 42L));
+            filter.filter(ex, chain).block();
+            assertNull(downstream.get(), "Path must not bypass auth: " + bypassPath);
+            assertEquals(HttpStatus.UNAUTHORIZED, ex.getResponse().getStatusCode());
+            assertNull(ex.getAttribute(GatewayJwtTenantFilter.TENANT_CONTEXT_ATTRIBUTE));
+        }
+    }
+
+    @Test
+    void rejectsDuplicateHeadersBadTimeWindowsMalformedClaimsAndMismatchedOrEmptyAuthorityResult() {
+        AtomicInteger decoderCalls = new AtomicInteger();
+        AtomicInteger iamCalls = new AtomicInteger();
+        GatewayJwtTenantFilter filter = new GatewayJwtTenantFilter(
+                token -> {
+                    decoderCalls.incrementAndGet();
+                    return Mono.just(validJwt(42L, 100L, 1001L));
+                },
+                (jwt, tenantId) -> {
+                    iamCalls.incrementAndGet();
+                    return Mono.just(new TenantContext(tenantId, 1001L, 42L));
+                },
+                ISSUER, AUDIENCE, Clock.fixed(NOW, ZoneOffset.UTC),
+                new GatewayAuthRoutePolicy(List.of()));
+
+        // Duplicate Authorization or X-Tenant-Id rejected with 401 before decoder/IAM.
+        MockServerWebExchange dupAuth = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/admin/v1/assets")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer a", "Bearer b")
+                        .header("X-Tenant-Id", "100")
+                        .build());
+        filter.filter(dupAuth, ex -> { throw new AssertionError(); }).block();
+        assertEquals(HttpStatus.UNAUTHORIZED, dupAuth.getResponse().getStatusCode());
+
+        MockServerWebExchange dupTenant = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/admin/v1/assets")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer a")
+                        .header("X-Tenant-Id", "100", "200")
+                        .build());
+        filter.filter(dupTenant, ex -> { throw new AssertionError(); }).block();
+        assertEquals(HttpStatus.UNAUTHORIZED, dupTenant.getResponse().getStatusCode());
+        assertEquals(0, decoderCalls.get());
+        assertEquals(0, iamCalls.get());
+
+        // Expired, future nbf, future iat, malformed non-Instant/null claims -> 401 without calling IAM.
+        List<Map<String, Object>> badClaims = List.of(
+                Map.of("sub", "42", "iss", ISSUER, "aud", List.of(AUDIENCE), "tenantId", 100L, "membershipId", 1001L, "exp", NOW.minusSeconds(1)),
+                Map.of("sub", "42", "iss", ISSUER, "aud", List.of(AUDIENCE), "tenantId", 100L, "membershipId", 1001L, "nbf", NOW.plusSeconds(10), "exp", NOW.plusSeconds(300)),
+                Map.of("sub", "42", "iss", ISSUER, "aud", List.of(AUDIENCE), "tenantId", 100L, "membershipId", 1001L, "iat", NOW.plusSeconds(10), "exp", NOW.plusSeconds(300)),
+                Map.of("sub", "42", "iss", ISSUER, "aud", List.of(AUDIENCE), "tenantId", 100L, "membershipId", 1001L, "exp", "not-an-instant"),
+                Map.of("sub", 42L, "iss", ISSUER, "aud", List.of(AUDIENCE), "tenantId", 100L, "membershipId", 1001L, "exp", NOW.plusSeconds(300)));
+        for (Map<String, Object> claims : badClaims) {
+            Jwt badJwt = new Jwt("valid-token", NOW.minusSeconds(10), NOW.plusSeconds(300),
+                    Map.of("alg", "RS256", "typ", "JWT"), claims);
+            GatewayJwtTenantFilter claimFilter = new GatewayJwtTenantFilter(
+                    token -> Mono.just(badJwt),
+                    (jwt, tenantId) -> {
+                        iamCalls.incrementAndGet();
+                        return Mono.just(new TenantContext(tenantId, 1001L, 42L));
+                    },
+                    ISSUER, AUDIENCE, Clock.fixed(NOW, ZoneOffset.UTC),
+                    new GatewayAuthRoutePolicy(List.of()));
+            MockServerWebExchange ex = MockServerWebExchange.from(
+                    MockServerHttpRequest.get("/api/admin/v1/assets")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token")
+                            .header("X-Tenant-Id", "100")
+                            .build());
+            claimFilter.filter(ex, c -> { throw new AssertionError(); }).block();
+            assertEquals(HttpStatus.UNAUTHORIZED, ex.getResponse().getStatusCode());
+            assertEquals(0, iamCalls.get());
+        }
+
+        // Authority returning mismatched identity or Mono.empty() -> 503 fail-closed.
+        for (GatewayMembershipAuthority brokenAuthority : List.<GatewayMembershipAuthority>of(
+                (jwt, tenantId) -> Mono.just(new TenantContext(tenantId, 9999L, 42L)),
+                (jwt, tenantId) -> Mono.empty())) {
+            GatewayJwtTenantFilter brokenFilter = new GatewayJwtTenantFilter(
+                    token -> Mono.just(validJwt(42L, 100L, 1001L)),
+                    brokenAuthority,
+                    ISSUER, AUDIENCE, Clock.fixed(NOW, ZoneOffset.UTC),
+                    new GatewayAuthRoutePolicy(List.of()));
+            MockServerWebExchange ex = MockServerWebExchange.from(
+                    MockServerHttpRequest.get("/api/admin/v1/assets")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token")
+                            .header("X-Tenant-Id", "100")
+                            .build());
+            brokenFilter.filter(ex, c -> { throw new AssertionError(); }).block();
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getResponse().getStatusCode());
+        }
+    }
+
     private static Jwt validJwt(long userId, long tenantId, long membershipId) {
         return new Jwt("valid-token", NOW.minusSeconds(10), NOW.plusSeconds(300),
                 Map.of("alg", "RS256", "typ", "JWT"),

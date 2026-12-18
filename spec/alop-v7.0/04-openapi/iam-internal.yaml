@@ -23,10 +23,22 @@ paths:
                 $ref: '#/components/schemas/MembershipVerificationResponse'
         '401':
           description: Invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipVerificationError'
         '403':
           description: Membership or tenant mismatch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipVerificationError'
         '503':
           description: IAM dependency unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipVerificationError'
   /internal/iam/v1/platform/authorize:
     post:
       operationId: authorizePlatformPermission
@@ -114,6 +126,13 @@ components:
           type: integer
           format: int64
           minimum: 1
+    MembershipVerificationError:
+      type: object
+      required:
+        - code
+      properties:
+        code:
+          type: string
     PlatformAuthorizationRequest:
       type: object
       required:

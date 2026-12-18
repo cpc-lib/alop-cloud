@@ -19,6 +19,7 @@ import org.springframework.boot.ssl.SslOptions;
 import org.springframework.boot.ssl.SslStoreBundle;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.web.reactive.function.client.WebClient;
 
 class GatewayStartupSecurityTest {
     @ParameterizedTest
@@ -29,34 +30,34 @@ class GatewayStartupSecurityTest {
             "alop.security.iam.base-url",
             "alop.security.iam.ssl-bundle"
     })
-    void missingRequiredSecurityPropertyFailsStartup(String missingKey) {
+    void missingRequiredSecurityPropertyFailsStartupWithSpecificCause(String missingKey) throws Exception {
         Map<String, Object> props = new HashMap<>(validProps());
         props.remove(missingKey);
 
-        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
-            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", props));
-            context.registerBean(SslBundles.class, DefaultSslBundleRegistry::new);
-            context.register(GatewayTenantSecurityConfiguration.class);
-            assertThrows(BeansException.class, context::refresh);
-        }
+        BeansException failure = assertStartupFailsWithBundle(props, validRegistry());
+        assertTrue(rootCauseChainContains(failure, missingKey),
+                "Expected failure cause to mention " + missingKey + ", got: " + failure);
     }
 
     @Test
-    void rejectsPlaintextHttpForJwksAndIamBaseUrlAndWildcardPublicPaths() {
+    void rejectsPlaintextHttpForJwksAndIamBaseUrlAndUnregisteredSslBundleAndWildcardPublicPaths() throws Exception {
         Map<String, Object> httpIam = new HashMap<>(validProps());
         httpIam.put("alop.security.iam.base-url", "http://iam.internal:8080");
-        assertStartupFails(httpIam);
+        BeansException iamFailure = assertStartupFailsWithBundle(httpIam, validRegistry());
+        assertTrue(rootCauseChainContains(iamFailure, "alop.security.iam.base-url"));
 
         Map<String, Object> httpJwks = new HashMap<>(validProps());
         httpJwks.put("alop.security.jwt.jwk-set-uri", "http://iam.internal:8080/.well-known/jwks.json");
-        assertStartupFails(httpJwks);
+        BeansException jwksFailure = assertStartupFailsWithBundle(httpJwks, validRegistry());
+        assertTrue(rootCauseChainContains(jwksFailure, "alop.security.jwt.jwk-set-uri"));
 
         assertThrows(IllegalArgumentException.class, () -> new GatewayAuthRoutePolicy(List.of("/api/public/**")));
         assertThrows(IllegalArgumentException.class, () -> new GatewayAuthRoutePolicy(List.of("/api/../health")));
         assertThrows(IllegalArgumentException.class, () -> new GatewayAuthRoutePolicy(List.of("relative/path")));
 
-        // Unregistered SSL bundle fails startup fail-closed.
-        assertStartupFails(validProps());
+        // Unregistered SSL bundle fails startup fail-closed even when all properties are valid.
+        BeansException bundleFailure = assertStartupFailsWithBundle(validProps(), new DefaultSslBundleRegistry());
+        assertTrue(rootCauseChainContains(bundleFailure, "gateway-iam-client"));
     }
 
     @Test
@@ -71,7 +72,24 @@ class GatewayStartupSecurityTest {
     }
 
     @Test
-    void wiresAllSecurityBeansWhenHttpsAndSslBundleConfigured() throws Exception {
+    void wiresAllSecurityBeansWhenHttpsAndSslBundleConfiguredEvenWithAnotherWebClientBean() throws Exception {
+        DefaultSslBundleRegistry registry = validRegistry();
+
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", validProps()));
+            context.registerBean(SslBundles.class, () -> registry);
+            context.registerBean("otherWebClient", WebClient.class, () -> WebClient.builder().build());
+            context.register(GatewayTenantSecurityConfiguration.class);
+            context.refresh();
+
+            assertNotNull(context.getBean(GatewayMembershipAuthority.class));
+            assertNotNull(context.getBean(GatewayAuthRoutePolicy.class));
+            assertNotNull(context.getBean(GatewayJwtTenantFilter.class));
+            assertEquals(2, context.getBeansOfType(WebClient.class).size());
+        }
+    }
+
+    private static DefaultSslBundleRegistry validRegistry() throws Exception {
         DefaultSslBundleRegistry registry = new DefaultSslBundleRegistry();
         SSLContext defaultCtx = SSLContext.getDefault();
         registry.registerBundle("gateway-iam-client", new SslBundle() {
@@ -84,26 +102,27 @@ class GatewayStartupSecurityTest {
             }
             @Override public SSLContext createSslContext() { return defaultCtx; }
         });
+        return registry;
+    }
 
+    private static BeansException assertStartupFailsWithBundle(Map<String, Object> props, SslBundles registry) {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
-            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", validProps()));
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", props));
             context.registerBean(SslBundles.class, () -> registry);
             context.register(GatewayTenantSecurityConfiguration.class);
-            context.refresh();
-
-            assertNotNull(context.getBean(GatewayMembershipAuthority.class));
-            assertNotNull(context.getBean(GatewayAuthRoutePolicy.class));
-            assertNotNull(context.getBean(GatewayJwtTenantFilter.class));
+            return assertThrows(BeansException.class, context::refresh);
         }
     }
 
-    private static void assertStartupFails(Map<String, Object> props) {
-        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
-            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", props));
-            context.registerBean(SslBundles.class, DefaultSslBundleRegistry::new);
-            context.register(GatewayTenantSecurityConfiguration.class);
-            assertThrows(BeansException.class, context::refresh);
+    private static boolean rootCauseChainContains(Throwable failure, String expectedText) {
+        Throwable cursor = failure;
+        while (cursor != null) {
+            if (cursor.getMessage() != null && cursor.getMessage().contains(expectedText)) {
+                return true;
+            }
+            cursor = cursor.getCause();
         }
+        return false;
     }
 
     private static Map<String, Object> validProps() {
