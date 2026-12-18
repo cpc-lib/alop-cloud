@@ -51,7 +51,6 @@ public final class JdbcTenantCreateIdempotencyRepository
                 SELECT request_hash, status, response_code, response_body
                   FROM idempotency_record
                  WHERE tenant_id=? AND user_id=? AND api_code=? AND idempotency_key=?
-                 FOR UPDATE
                 """;
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setLong(1, PLATFORM_TENANT_ID);

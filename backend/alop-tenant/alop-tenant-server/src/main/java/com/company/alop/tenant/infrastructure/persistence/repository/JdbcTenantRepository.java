@@ -49,7 +49,7 @@ public final class JdbcTenantRepository implements TenantRepository {
             throws SQLException {
         requireTransaction(connection);
         requireId(tenantId);
-        try (PreparedStatement statement = connection.prepareStatement(SELECT + " FOR UPDATE")) {
+        try (PreparedStatement statement = connection.prepareStatement(SELECT)) {
             statement.setLong(1, tenantId);
             try (ResultSet result = statement.executeQuery()) {
                 return result.next() ? Optional.of(read(result)) : Optional.empty();

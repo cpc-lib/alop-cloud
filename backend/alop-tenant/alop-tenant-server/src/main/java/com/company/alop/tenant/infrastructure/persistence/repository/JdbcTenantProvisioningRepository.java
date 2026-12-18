@@ -28,12 +28,17 @@ public final class JdbcTenantProvisioningRepository {
         Objects.requireNonNull(route, "route");
         Objects.requireNonNull(features, "features");
 
-        if (!rowExists(db, "SELECT 1 FROM tenant_quota WHERE tenant_id=? FOR UPDATE", tenant.id())) {
+        if (!rowExists(db, "SELECT 1 FROM tenant_quota WHERE tenant_id=?", tenant.id())) {
             try (PreparedStatement statement = db.prepareStatement(
                     "INSERT INTO tenant_quota (id, tenant_id) VALUES (?, ?)")) {
                 statement.setLong(1, ids.getAsLong());
                 statement.setLong(2, tenant.id());
                 statement.executeUpdate();
+            } catch (SQLException collision) {
+                if (collision.getErrorCode() != 1062
+                        || !rowExists(db, "SELECT 1 FROM tenant_quota WHERE tenant_id=?", tenant.id())) {
+                    throw collision;
+                }
             }
         }
         for (String feature : features) {
@@ -46,17 +51,17 @@ public final class JdbcTenantProvisioningRepository {
                     statement.setLong(2, tenant.id());
                     statement.setString(3, feature);
                     statement.executeUpdate();
+                } catch (SQLException collision) {
+                    if (collision.getErrorCode() != 1062) {
+                        throw collision;
+                    }
+                    enableFeature(db, tenant.id(), feature);
                 }
             } else if (existingEnabled != 1) {
-                try (PreparedStatement statement = db.prepareStatement(
-                        "UPDATE tenant_feature SET enabled=1 WHERE tenant_id=? AND feature_key=?")) {
-                    statement.setLong(1, tenant.id());
-                    statement.setString(2, feature);
-                    statement.executeUpdate();
-                }
+                enableFeature(db, tenant.id(), feature);
             }
         }
-        Route existingRoute = findRouteForUpdate(db, tenant.id());
+        Route existingRoute = findRoute(db, tenant.id());
         if (existingRoute == null) {
             try (PreparedStatement statement = db.prepareStatement("""
                     INSERT INTO tenant_route
@@ -73,9 +78,29 @@ public final class JdbcTenantProvisioningRepository {
                 statement.setString(7, route.searchNamespace());
                 statement.setString(8, route.status());
                 statement.executeUpdate();
+            } catch (SQLException collision) {
+                if (collision.getErrorCode() != 1062) {
+                    throw collision;
+                }
+                Route concurrentRoute = findRoute(db, tenant.id());
+                if (concurrentRoute == null) {
+                    throw collision;
+                }
+                if (!concurrentRoute.equals(route)) {
+                    throw new TenantBaselineConflictException("Pre-existing tenant_route conflicts with policy");
+                }
             }
         } else if (!existingRoute.equals(route)) {
             throw new TenantBaselineConflictException("Pre-existing tenant_route conflicts with policy");
+        }
+    }
+
+    private static void enableFeature(Connection db, long tenantId, String feature) throws SQLException {
+        try (PreparedStatement statement = db.prepareStatement(
+                "UPDATE tenant_feature SET enabled=1 WHERE tenant_id=? AND feature_key=?")) {
+            statement.setLong(1, tenantId);
+            statement.setString(2, feature);
+            statement.executeUpdate();
         }
     }
 
@@ -90,7 +115,7 @@ public final class JdbcTenantProvisioningRepository {
 
     private static Integer findFeatureEnabled(Connection db, long tenantId, String featureKey) throws SQLException {
         try (PreparedStatement statement = db.prepareStatement(
-                "SELECT enabled FROM tenant_feature WHERE tenant_id=? AND feature_key=? FOR UPDATE")) {
+                "SELECT enabled FROM tenant_feature WHERE tenant_id=? AND feature_key=?")) {
             statement.setLong(1, tenantId);
             statement.setString(2, featureKey);
             try (ResultSet result = statement.executeQuery()) {
@@ -99,11 +124,11 @@ public final class JdbcTenantProvisioningRepository {
         }
     }
 
-    private static Route findRouteForUpdate(Connection db, long tenantId) throws SQLException {
+    private static Route findRoute(Connection db, long tenantId) throws SQLException {
         try (PreparedStatement statement = db.prepareStatement("""
                 SELECT route_type, datasource_key, schema_name, region, storage_namespace,
                        search_namespace, status
-                  FROM tenant_route WHERE tenant_id=? FOR UPDATE
+                  FROM tenant_route WHERE tenant_id=?
                 """)) {
             statement.setLong(1, tenantId);
             try (ResultSet result = statement.executeQuery()) {

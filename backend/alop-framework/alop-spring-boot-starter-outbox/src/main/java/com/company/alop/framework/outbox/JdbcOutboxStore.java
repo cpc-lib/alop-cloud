@@ -64,7 +64,7 @@ public final class JdbcOutboxStore {
     }
 
     /**
-     * Claim a batch, excluding rows currently locked by other publishers.
+     * Claim a batch using optimistic lease CAS (zero pessimistic locks).
      * Lease expiry allows recovery after a publisher crashes.
      * Commit the claim transaction before contacting RabbitMQ; only markPublished
      * after a positive publisher confirm. Redelivery is expected (at-least-once).
@@ -85,14 +85,14 @@ public final class JdbcOutboxStore {
                 WHERE ((status IN ('PENDING','RETRY') AND
                         (next_retry_at IS NULL OR next_retry_at <= UTC_TIMESTAMP(3)))
                        OR (status='CLAIMED' AND next_retry_at <= UTC_TIMESTAMP(3)))
-                ORDER BY id ASC LIMIT ? FOR UPDATE SKIP LOCKED
+                ORDER BY id ASC LIMIT ?
                 """;
-        List<Claim> claims = new ArrayList<>();
+        List<Claim> candidates = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement(select)) {
             statement.setInt(1, limit);
             try (ResultSet result = statement.executeQuery()) {
                 while (result.next()) {
-                    claims.add(new Claim(result.getLong(1), result.getLong(2),
+                    candidates.add(new Claim(result.getLong(1), result.getLong(2),
                             result.getString(3), result.getString(4), result.getString(5),
                             result.getString(6), result.getInt(7), claimToken));
                 }
@@ -102,18 +102,22 @@ public final class JdbcOutboxStore {
                 UPDATE mq_outbox SET status='CLAIMED',claim_token=?,
                   next_retry_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL ? SECOND)
                 WHERE id=?
+                  AND ((status IN ('PENDING','RETRY') AND
+                        (next_retry_at IS NULL OR next_retry_at <= UTC_TIMESTAMP(3)))
+                       OR (status='CLAIMED' AND next_retry_at <= UTC_TIMESTAMP(3)))
                 """;
+        List<Claim> won = new ArrayList<>(candidates.size());
         try (PreparedStatement statement = connection.prepareStatement(update)) {
-            for (Claim claim : claims) {
+            for (Claim candidate : candidates) {
                 statement.setString(1, claimToken);
                 statement.setInt(2, leaseSeconds);
-                statement.setLong(3, claim.id());
-                if (statement.executeUpdate() != 1) {
-                    throw new SQLException("Lost outbox row during claim: " + claim.id());
+                statement.setLong(3, candidate.id());
+                if (statement.executeUpdate() == 1) {
+                    won.add(candidate);
                 }
             }
         }
-        return List.copyOf(claims);
+        return List.copyOf(won);
     }
 
     public void markPublished(Connection connection, Claim claim) throws SQLException {

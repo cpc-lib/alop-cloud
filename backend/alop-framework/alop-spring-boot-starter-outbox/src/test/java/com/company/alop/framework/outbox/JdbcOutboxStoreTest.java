@@ -15,9 +15,14 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.sql.ResultSet;
+import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 class JdbcOutboxStoreTest {
     private static final InternalEventContext INTERNAL = context("alop-tenant");
@@ -109,6 +114,54 @@ class JdbcOutboxStoreTest {
 
         assertThrows(BusinessException.class,
                 () -> store.enqueue(connection(false, new HashMap<>()), user, event(42)));
+    }
+
+    @Test
+    void claimUsesOptimisticCasWithoutForUpdateAndSkipsContendedRows() throws Exception {
+        List<String> executedSql = new ArrayList<>();
+        AtomicInteger rowCursor = new AtomicInteger(0);
+        AtomicInteger updateCursor = new AtomicInteger(0);
+
+        ResultSet rs = (ResultSet) Proxy.newProxyInstance(
+                JdbcOutboxStoreTest.class.getClassLoader(), new Class<?>[]{ResultSet.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "next" -> rowCursor.getAndIncrement() < 2;
+                    case "getLong" -> ((int) args[0] == 1) ? (100L + rowCursor.get()) : 42L;
+                    case "getString" -> "val-" + rowCursor.get() + "-" + args[0];
+                    case "getInt" -> 0;
+                    default -> defaultValue(method.getReturnType());
+                });
+
+        Connection conn = (Connection) Proxy.newProxyInstance(
+                JdbcOutboxStoreTest.class.getClassLoader(), new Class<?>[]{Connection.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("getAutoCommit")) return false;
+                    if (method.getName().equals("prepareStatement")) {
+                        executedSql.add((String) args[0]);
+                        return (PreparedStatement) Proxy.newProxyInstance(
+                                JdbcOutboxStoreTest.class.getClassLoader(), new Class<?>[]{PreparedStatement.class},
+                                (p, m, a) -> switch (m.getName()) {
+                                    case "executeQuery" -> rs;
+                                    // First row contended (0 rows updated), second row won (1 row updated)
+                                    case "executeUpdate" -> updateCursor.getAndIncrement() == 0 ? 0 : 1;
+                                    default -> defaultValue(m.getReturnType());
+                                });
+                    }
+                    return defaultValue(method.getReturnType());
+                });
+
+        List<JdbcOutboxStore.Claim> claimed = store.claim(conn, "worker-1", 10, 30);
+
+        assertEquals(2, executedSql.size());
+        for (String sql : executedSql) {
+            String upper = sql.toUpperCase(java.util.Locale.ROOT);
+            assertFalse(upper.contains("FOR UPDATE"), "Must not use FOR UPDATE: " + sql);
+            assertFalse(upper.contains("SKIP LOCKED"), "Must not use SKIP LOCKED: " + sql);
+        }
+        assertTrue(executedSql.get(1).contains("status='CLAIMED'"), "Update must enforce lease CAS");
+        assertEquals(1, claimed.size());
+        assertEquals(102L, claimed.get(0).id());
+        assertTrue(claimed.get(0).claimToken().startsWith("worker-1:"));
     }
 
     private static OutboxEvent event(long tenantId) {

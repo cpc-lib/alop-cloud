@@ -23,7 +23,7 @@ public final class JdbcTenantProvisioningRepository {
 
     public Provisioned provision(Connection db, Request request) throws SQLException {
         transaction(db);
-        try (PreparedStatement statement = db.prepareStatement("SELECT status FROM platform_user WHERE id=? FOR UPDATE")) {
+        try (PreparedStatement statement = db.prepareStatement("SELECT status FROM platform_user WHERE id=?")) {
             statement.setLong(1, request.adminUserId());
             try (var rows = statement.executeQuery()) {
                 if (!rows.next() || !"ACTIVE".equals(rows.getString(1))) reject("TENANT_ADMIN_USER_UNAVAILABLE");
@@ -72,7 +72,7 @@ public final class JdbcTenantProvisioningRepository {
             Map<String, Long> permissions = new HashMap<>();
             try (PreparedStatement statement = db.prepareStatement("""
                     SELECT permission_code,id FROM permission
-                    WHERE permission_code IN (?,?,?) FOR UPDATE
+                    WHERE permission_code IN (?,?,?)
                     """)) {
                 int index = 1;
                 for (String code : ADMIN_PERMISSIONS) statement.setString(index++, code);
@@ -92,7 +92,7 @@ public final class JdbcTenantProvisioningRepository {
         Set<String> granted = new HashSet<>();
         try (PreparedStatement statement = db.prepareStatement("""
                 SELECT p.permission_code FROM role_permission rp
-                LEFT JOIN permission p ON p.id=rp.permission_id WHERE rp.role_id=? FOR UPDATE
+                LEFT JOIN permission p ON p.id=rp.permission_id WHERE rp.role_id=?
                 """)) {
             statement.setLong(1, role.id());
             try (var rows = statement.executeQuery()) { while (rows.next()) granted.add(rows.getString(1)); }
@@ -130,7 +130,7 @@ public final class JdbcTenantProvisioningRepository {
     }
 
     private static Row membership(Connection db, Request request) throws SQLException {
-        try (PreparedStatement statement = db.prepareStatement("SELECT id,status FROM tenant_user_membership WHERE tenant_id=? AND user_id=? FOR UPDATE")) {
+        try (PreparedStatement statement = db.prepareStatement("SELECT id,status FROM tenant_user_membership WHERE tenant_id=? AND user_id=?")) {
             statement.setLong(1, request.tenantId());
             statement.setLong(2, request.adminUserId());
             try (var rows = statement.executeQuery()) { return rows.next() ? new Row(rows.getLong(1), rows.getString(2)) : null; }
@@ -138,7 +138,7 @@ public final class JdbcTenantProvisioningRepository {
     }
 
     private static Row role(Connection db, long tenantId) throws SQLException {
-        try (PreparedStatement statement = db.prepareStatement("SELECT id,status FROM role WHERE tenant_id=? AND role_code='TENANT_ADMIN' FOR UPDATE")) {
+        try (PreparedStatement statement = db.prepareStatement("SELECT id,status FROM role WHERE tenant_id=? AND role_code='TENANT_ADMIN'")) {
             statement.setLong(1, tenantId);
             try (var rows = statement.executeQuery()) { return rows.next() ? new Row(rows.getLong(1), rows.getString(2)) : null; }
         }
