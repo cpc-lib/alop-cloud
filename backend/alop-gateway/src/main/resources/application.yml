@@ -76,6 +76,18 @@ spring:
           uri: lb://alop-search
           predicates:
             - Path=/api/admin/v1/search/**
+        - id: alop-file
+          uri: lb://alop-file
+          predicates:
+            - Path=/api/admin/v1/files/**
+        - id: alop-workflow
+          uri: lb://alop-workflow
+          predicates:
+            - Path=/api/admin/v1/workflow/**
+        - id: alop-integration
+          uri: lb://alop-integration
+          predicates:
+            - Path=/api/admin/v1/integration/**
 server:
   port: 48080
 alop:

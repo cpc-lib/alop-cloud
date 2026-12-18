@@ -84,3 +84,15 @@ spring:
           uri: http://alop-search:48118
           predicates:
             - Path=/api/admin/v1/search/**
+        - id: alop-file
+          uri: http://alop-file:48119
+          predicates:
+            - Path=/api/admin/v1/files/**
+        - id: alop-workflow
+          uri: http://alop-workflow:48104
+          predicates:
+            - Path=/api/admin/v1/workflow/**
+        - id: alop-integration
+          uri: http://alop-integration:48120
+          predicates:
+            - Path=/api/admin/v1/integration/**
