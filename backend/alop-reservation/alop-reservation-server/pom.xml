@@ -48,5 +48,10 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-web</artifactId>
     </dependency>
+    <dependency>
+      <groupId>com.company.alop</groupId>
+      <artifactId>alop-spring-boot-starter-security</artifactId>
+      <version>${revision}</version>
+    </dependency>
   </dependencies>
 </project>

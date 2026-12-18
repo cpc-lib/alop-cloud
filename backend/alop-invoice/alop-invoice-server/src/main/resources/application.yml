@@ -3,3 +3,10 @@ spring:
     name: alop-invoice
 server:
   port: 48113
+alop:
+  security:
+    downstream:
+      jwk-set-uri: ${ALOP_JWT_JWK_SET_URI:}
+      issuer: ${ALOP_JWT_ISSUER:}
+      audience: ${ALOP_JWT_AUDIENCE:}
+      ssl-bundle: ${ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE:}
