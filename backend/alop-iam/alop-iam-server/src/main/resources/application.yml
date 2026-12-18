@@ -5,6 +5,7 @@ server:
   port: 48101
   ssl:
     client-auth: need
+    bundle: ${ALOP_IAM_SERVER_SSL_BUNDLE:iam-server}
 alop:
   security:
     jwt:
