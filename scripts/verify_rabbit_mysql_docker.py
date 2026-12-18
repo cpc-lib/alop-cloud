@@ -27,6 +27,7 @@ SCHEMA_MIGRATIONS = {
     "alop_schema_it": [
         FLYWAY_ROOT / "iam" / "V1__init.sql",
         FLYWAY_ROOT / "iam" / "V2__platform_authorization.sql",
+        FLYWAY_ROOT / "iam" / "V3__platform_tenant_lifecycle_permissions.sql",
         FLYWAY_ROOT / "tenant" / "V1__init.sql",
         FLYWAY_ROOT / "tenant" / "V2__tenant_create_request_id.sql",
         FLYWAY_ROOT / "integration" / "V1__init.sql",
@@ -39,6 +40,7 @@ SCHEMA_MIGRATIONS = {
     "alop_iam_it": [
         FLYWAY_ROOT / "iam" / "V1__init.sql",
         FLYWAY_ROOT / "iam" / "V2__platform_authorization.sql",
+        FLYWAY_ROOT / "iam" / "V3__platform_tenant_lifecycle_permissions.sql",
         FLYWAY_ROOT / "integration" / "V1__init.sql",
     ],
 }
@@ -48,6 +50,7 @@ INTEGRATION_TESTS = [
     "IntegrationIamTenantProvisioningIT",
     "IntegrationIamMembershipIT",
     "IntegrationIamPlatformAuthorizationIT",
+    "IntegrationTenantLifecycleAndAdmissionIT",
     "IntegrationTenantProvisioningIT",
 ]
 
