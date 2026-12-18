@@ -7,3 +7,13 @@ alop:
   messaging:
     internal:
       service-name: alop-tenant
+  tenant:
+    worker-id: ${ALOP_TENANT_WORKER_ID}
+    provisioning:
+      route-type: ${ALOP_TENANT_PROVISIONING_ROUTE_TYPE:}
+      datasource-key: ${ALOP_TENANT_PROVISIONING_DATASOURCE_KEY:}
+      region: ${ALOP_TENANT_PROVISIONING_REGION:}
+      namespace-prefix: ${ALOP_TENANT_PROVISIONING_NAMESPACE_PREFIX:}
+      exchange: alop.events
+      queue: alop-tenant.tenant-provisioning
+      group: alop-tenant.tenant-provisioning
