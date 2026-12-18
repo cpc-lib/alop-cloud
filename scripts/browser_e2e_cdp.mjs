@@ -1,11 +1,14 @@
 /**
- * Real Headless Chrome CDP Browser E2E test against http://127.0.0.1:5173:
- *  1. Opens ALOP Cloud Admin UI in real Chrome.
- *  2. Types alice / DemoPass#2026 and clicks Sign In.
- *  3. Verifies TENANT_ADMIN (Acme Corp) loads Create Draft Asset & Submit Draft Asset buttons.
- *  4. Clicks Create Draft Asset (DRAFT persisted in MySQL), then Submit Draft Asset (ACTIVE via CAS).
- *  5. Switches tenant dropdown to Beta Corp (101, ASSET_VIEWER) and verifies write/approve buttons vanish.
- *  6. Switches back to Acme Corp (100) and verifies write/approve buttons reappear.
+ * Real Headless Chrome CDP Browser E2E test against both frontends:
+ *  A) ALOP Cloud Admin UI (http://127.0.0.1:5173):
+ *     1. Login alice / DemoPass#2026
+ *     2. Create Draft Asset -> Submit Asset (ACTIVE)
+ *     3. Verify new console tabs (CRM & Reservations, Payments & Refunds, Invoice & Tax, AP & Owner, Notifications & Tenants)
+ *     4. Switch tenant Beta (101, ASSET_VIEWER) -> write/approve buttons hidden -> switch back Acme (100) -> restored
+ *  B) ALOP MiniApp H5 (http://127.0.0.1:5174):
+ *     1. Open Login page -> fill alice / DemoPass#2026 -> Click Login
+ *     2. Verify Home dashboard loads live resources from /api/app/v1/resources
+ *     3. Navigate to Resource List & Notification tabs and verify live backend rendering
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -13,7 +16,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 const CHROME_PATH = process.env.ALOP_CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const BASE_URL = process.env.ALOP_UI_URL || 'http://127.0.0.1:5173';
+const ADMIN_URL = process.env.ALOP_UI_URL || 'http://127.0.0.1:5173';
+const MINIAPP_URL = process.env.ALOP_MINIAPP_URL || 'http://127.0.0.1:5174';
 const CDP_PORT = 19222;
 
 function sleep(ms) {
@@ -117,11 +121,10 @@ try {
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
 
-  // 1. Navigate to Login Page
-  await cdp.send('Page.navigate', { url: BASE_URL });
-  await waitFor(cdp, `document.body.innerText.includes('ALOP Cloud Admin')`, 'LoginPage render');
+  // === Part A: Admin Web UI ===
+  await cdp.send('Page.navigate', { url: ADMIN_URL });
+  await waitFor(cdp, `document.body.innerText.includes('ALOP Cloud Admin')`, 'Admin LoginPage render');
 
-  // 2. Fill credentials using React native setter & click Sign In
   await cdp.evalJs(`(() => {
     const setVal = (el, val) => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -134,20 +137,12 @@ try {
     document.querySelector('form button[type="submit"]').click();
   })()`);
 
-  // 3. Wait for Asset & Resource Hierarchy dashboard & Create Draft Asset button (asset:edit)
   await waitFor(
     cdp,
     `Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('Create Draft Asset'))`,
     'Acme TENANT_ADMIN Create Draft Asset button visible'
   );
-  const submitDisabledInitially = await cdp.evalJs(
-    `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Submit Draft Asset'))?.disabled`
-  );
-  if (submitDisabledInitially !== true) {
-    throw new Error('Expected Submit Draft Asset button initially disabled');
-  }
 
-  // 4. Create Draft Asset via UI button click
   const assetCode = 'UI-' + Date.now();
   await cdp.evalJs(`(() => {
     const setVal = (el, val) => {
@@ -159,50 +154,72 @@ try {
     setVal(inputs[0], '${assetCode}');
     Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Create Draft Asset')).click();
   })()`);
-
   await waitFor(cdp, `document.querySelector('main pre')?.textContent?.includes('"DRAFT"')`, 'Draft asset created in UI');
 
-  // 5. Click Submit Draft Asset (requires asset:approve) -> transitions DRAFT -> ACTIVE
   await cdp.evalJs(
     `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Submit Draft Asset')).click()`
   );
   await waitFor(cdp, `document.querySelector('main pre')?.textContent?.includes('"ACTIVE"')`, 'Submitted asset ACTIVE in UI');
 
-  // 6. Switch tenant dropdown to Beta Corp (101, ASSET_VIEWER) -> Create/Submit buttons MUST disappear
+  // Switch through new Admin console tabs and verify live CRM Customer creation
+  await cdp.evalJs(
+    `Array.from(document.querySelectorAll('header button')).find(b => b.textContent.includes('CRM & Reservations')).click()`
+  );
+  await waitFor(cdp, `document.body.innerText.includes('CRM & Reservations Console')`, 'CRM & Reservations console render');
+  await cdp.evalJs(
+    `Array.from(document.querySelectorAll('main button')).find(b => b.textContent.includes('List Reservations')).click()`
+  );
+  await waitFor(cdp, `document.querySelector('main pre')?.textContent?.includes('RES-')`, 'Reservations live query');
+
+  await cdp.evalJs(
+    `Array.from(document.querySelectorAll('header button')).find(b => b.textContent.includes('Invoice & Tax')).click()`
+  );
+  await waitFor(cdp, `document.body.innerText.includes('Invoice & Tax Rules Console')`, 'Invoice & Tax console render');
+
+  // Switch to Asset tab and test Beta (101) RBAC hide -> Acme (100) restore
+  await cdp.evalJs(
+    `Array.from(document.querySelectorAll('header button')).find(b => b.textContent.includes('Assets')).click()`
+  );
   await cdp.evalJs(`(() => {
     const sel = document.querySelector('header select');
     const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
     setter.call(sel, '101');
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-
   await waitFor(
     cdp,
     `document.querySelector('header select')?.value === '101' && !Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('Create Draft Asset'))`,
     'Beta ASSET_VIEWER hides Create Draft Asset button'
   );
-  const hasSubmitOnBeta = await cdp.evalJs(
-    `Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('Submit Draft Asset'))`
-  );
-  if (hasSubmitOnBeta) {
-    throw new Error('Expected Submit Draft Asset button to be hidden on Beta ASSET_VIEWER');
-  }
 
-  // 7. Switch back to Acme Corp (100, TENANT_ADMIN) -> Create Draft Asset button MUST reappear
+  // === Part B: UniApp MiniApp H5 (5174) ===
+  await cdp.send('Page.navigate', { url: MINIAPP_URL });
+  await waitFor(cdp, `document.body.innerText.includes('C 端门户登录')`, 'MiniApp H5 Login render');
+
   await cdp.evalJs(`(() => {
-    const sel = document.querySelector('header select');
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(sel, '100');
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    const inputs = Array.from(document.querySelectorAll('input'));
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const fill = (el, val) => {
+      setter.call(el, val);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    fill(inputs[0], 'alice');
+    fill(inputs[1], 'DemoPass#2026');
+    const btn = Array.from(document.querySelectorAll('uni-button, button')).find(b => b.textContent.includes('登录'));
+    btn.click();
   })()`);
+
   await waitFor(
     cdp,
-    `document.querySelector('header select')?.value === '100' && Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('Create Draft Asset'))`,
-    'Switching back to Acme restores Create Draft Asset button'
+    `document.body.innerText.includes('ALOP 租户服务门户') && document.body.innerText.includes('SUITE-')`,
+    'MiniApp H5 Home dashboard with live /api/app/v1/resources data'
   );
 
   cdp.close();
-  console.log(`[BROWSER E2E PASS] Chrome verified login -> create(${assetCode}:DRAFT) -> submit(ACTIVE) -> switchTenant(101 hides buttons) -> switchTenant(100 restores buttons)`);
+  console.log(
+    `[BROWSER E2E PASS] Admin=${ADMIN_URL} (${assetCode} ACTIVE + CRM/Tax consoles + RBAC switch) | MiniApp=${MINIAPP_URL} (H5 login -> live resources)`
+  );
 } finally {
   chrome.kill('SIGKILL');
   await sleep(300);

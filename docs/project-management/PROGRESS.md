@@ -25,8 +25,8 @@
 ## Not Yet Implemented (Remaining Spec Gaps)
 
 - [x] `spec/alop-v7.0/04-openapi/*.yaml` 全量 156 契约端点 100% 对齐（详见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)：精确匹配 **156/156**、**21/21** 份契约达 100% 对齐，另有 50 个扩展/基础设施扩展端点）
-- [x] UniApp (`alop-miniapp`) 25/25 交互页面全量落盘（`home`/`resource`/`viewing`/`quotation`/`reservation`/`agreement`/`handover`/`bill`/`payment`/`invoice`/`workorder`/`notification`/`mine`）、`@/` 别名、`vue-tsc --noEmit` 与 `uni build -p h5` 打包验证通过；同时全仓 85 模块 426 项单测通过（覆盖新增 8 项 `AuthProfile`/`App*V1Controller` 单测）
-- [ ] 微信小程序真机联调、Docker 全服务多容器生产编排上线及全链路可观测性告警（未声明整体生产就绪）
+- [x] UniApp (`alop-miniapp`) 25/25 交互页面全量落盘、`alop-admin-web` 全量 11 个业务控制台补齐、`vue-tsc --noEmit` / `uni build -p h5` / `tsc --noEmit && vite build` 通过，且 12 容器 Docker Compose 联调栈（`5173` Admin + `5174` MiniApp H5 + `IAM/Tenant/Asset/Reservation/CRM/Billing/Gateway` + MySQL/Redis/RabbitMQ）HTTP 与无头 Chrome UI 真实联调通过
+- [ ] 微信小程序真机联调、其余后端服务全量容器化与生产级可观测性告警上线发布（未声明整体生产就绪）
 
 ## Current Truth
 
@@ -35,7 +35,7 @@ SPEC                     READY
 ARCHITECTURE             READY
 PROJECT SKELETON         READY (21/21 servers + Gateway implemented; 0 placeholder servers remaining)
 BUSINESS IMPLEMENTATION  CORE DOMAINS IMPLEMENTED & TESTED (426 unit tests + 47 Docker IT + 8-container Chrome E2E PASS; 156/156 exact OpenAPI path parity, 21/21 specs at 100%)
-FRONTEND IMPLEMENTATION  ADMIN WEB & UNIAPP H5 BOTH BUILT (all @/ aliases, vue-tsc + H5 dist build PASS, 25/25 MiniApp pages wired to /api/app/v1/**)
+FRONTEND IMPLEMENTATION  ADMIN WEB & UNIAPP H5 BOTH BUILT & CHROME E2E VERIFIED (all @/ aliases, 11 Admin tabs, 25 MiniApp pages, 12-container Compose + 5173/5174 CDP Chrome E2E PASS)
 PRODUCTION               NOT READY
 ```
 
@@ -127,5 +127,5 @@ PRODUCTION               NOT READY
 - [x] `billing.yaml`（3）、`invoice.yaml`（4）、`finance.yaml`（9）、`finance-extensions.yaml`（8）与 `payment.yaml`（13）共 37 个缺失契约端点补齐与网关路由对齐，15/21 份 OpenAPI 契约达 100% 端点对齐（101/156），全仓 85 模块 408 项单测 PASS
 - [x] `agreement-extensions.yaml`（7）、`utility-parking.yaml`（8）与 `notification.yaml`（13）共 28 个缺失契约端点补齐与网关路由对齐，18/21 份 OpenAPI 契约达 100% 端点对齐（129/156），全仓 85 模块 411 项单测 PASS
 - [x] `app-portal.yaml`（24）、`iam.yaml`（2）与 `tenant.yaml`（1）最后 27 个缺失契约端点按“领域自治不跨库”落盘各所属微服务并补齐网关路由与 `alop-miniapp`（`@/` 别名、`Idempotency-Key`、12 个 `/api/app/v1/**` API 模块及 `pages/login/index.vue`），全仓 21 份 OpenAPI 契约达 **156/156（100%）** 端点对齐，全仓 85 模块 418 项单测 PASS
-- [x] `alop-miniapp` 全量 25 个交互页面、DCloud Vue3 依赖/`sass@1.77.8`、`index.html`、`vue-tsc --noEmit` 与 `uni build -p h5` 构建闭环，并补齐 8 项 `AuthProfile`/`App*V1Controller` 服务端控制器单测（全仓 85 模块 **426/426** 单测 PASS）
+- [x] 补齐 `alop-admin-web` 其余 5 个控制台（CRM/预约、支付/退款、开票/税务、AP/业主结算、通知/平台租户）集成至 11 标签主界面；修复 `alop-gateway` `public-paths` 精确回调路径策略与 `alop-miniapp/src/config/env.ts` H5 同源代理；扩展 12 容器 Docker Compose 联调栈（新增 `alop-crm`/`alop-reservation`/`alop-billing`/`alop-miniapp-h5:5174`）并跑通 HTTP 与无头 Chrome 真机浏览器全链路（`5173` Admin 创审与切租户权限 + `5174` MiniApp 登录与实时房源），容器零残留
 - [ ] 微信小程序真机联调及整体 V7.0 生产发布就绪尚未完成

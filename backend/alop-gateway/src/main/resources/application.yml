@@ -110,8 +110,12 @@ alop:
         - /api/admin/v1/auth/login
         - /api/app/v1/auth/login
         - /.well-known/jwks.json
-        - /api/callback/v1/**
-        - /callbacks/notification/**
+        - /api/callback/v1/payments/wechat
+        - /api/callback/v1/payments/alipay
+        - /api/callback/v1/refunds/wechat
+        - /api/callback/v1/refunds/alipay
+        - /callbacks/notification/sms/aliyun
+        - /callbacks/notification/email/aliyun
     tenant:
       base-url: ${ALOP_TENANT_BASE_URL:}
       ssl-bundle: ${ALOP_TENANT_CLIENT_SSL_BUNDLE:}

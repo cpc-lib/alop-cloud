@@ -20,3 +20,33 @@ export const operationsApi = {
   search: (q: string, docType?: string) =>
     apiRequest(`/api/admin/v1/search?q=${encodeURIComponent(q)}${docType ? `&docType=${encodeURIComponent(docType)}` : ''}`, { method: 'GET' }),
 };
+
+export const notificationTenantApi = {
+  listRules: () => apiRequest('/api/admin/v1/notification-rules', { method: 'GET' }),
+  createRule: (payload: Record<string, unknown>) =>
+    apiRequest('/api/admin/v1/notification-rules', { method: 'POST', body: JSON.stringify(payload) }),
+  createTemplate: (payload: Record<string, unknown>) =>
+    apiRequest('/api/admin/v1/notification-templates', { method: 'POST', body: JSON.stringify(payload) }),
+  enqueueNotification: operationsApi.enqueueNotification,
+  createTenant: (payload: Record<string, unknown>, idempotencyKey: string) =>
+    apiRequest('/api/platform/v1/tenants', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(payload),
+    }),
+  suspendTenant: (tenantId: number, reason: string) =>
+    apiRequest(`/api/platform/v1/tenants/${tenantId}/suspend`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  resumeTenant: (tenantId: number, reason: string) =>
+    apiRequest(`/api/platform/v1/tenants/${tenantId}/resume`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  terminateTenant: (tenantId: number, reason: string) =>
+    apiRequest(`/api/platform/v1/tenants/${tenantId}/terminate`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+};

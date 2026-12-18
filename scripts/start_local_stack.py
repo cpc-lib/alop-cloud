@@ -2,9 +2,9 @@
 One-command local E2E Docker Compose bootstrapper + verifier:
   1. Generates local CA + mTLS PKCS12 keystores/truststore via JDK keytool.
   2. Builds MySQL multi-schema init.sql directly from spec/alop-v7.0/03-database/flyway/*.sql + seed user/tenant.
-  3. Builds 4 Spring Boot fat JARs + alop-admin-web dist/ (unless --skip-build).
-  4. Starts MySQL + Redis + RabbitMQ + Tenant + IAM + Asset + Gateway + alop-admin-web via Compose.
-  5. Verifies real HTTP E2E through Nginx/Gateway: /.well-known/jwks.json -> /login -> /me -> /assets -> /submit.
+  3. Builds 7 Spring Boot fat JARs + alop-admin-web dist/ + alop-miniapp H5 dist/ (unless --skip-build).
+  4. Starts 12-container Compose stack (MySQL + Redis + RabbitMQ + Tenant + IAM + Asset + Reservation + CRM + Billing + Gateway + Admin Web + MiniApp H5).
+  5. Verifies real HTTP E2E through Nginx/Gateway: Admin Web (5173) + MiniApp H5 C-portal (5174).
 """
 
 from __future__ import annotations
@@ -28,7 +28,10 @@ GEN_DIR = COMPOSE_DIR / ".generated"
 PROJECT_NAME = "alop-local-e2e"
 
 PASS_BCRYPT_DEMO = "$2a$10$IIoWhDB2aLZzeOYwUl3oleuebusrB4dYtAxaM1lFetZ4pSZc1k5gS"  # DemoPass#2026
-SAN_EXT = "SAN=DNS:alop-iam,DNS:alop-tenant,DNS:alop-gateway,DNS:alop-asset,DNS:localhost,IP:127.0.0.1"
+SAN_EXT = (
+    "SAN=DNS:alop-iam,DNS:alop-tenant,DNS:alop-gateway,DNS:alop-asset,"
+    "DNS:alop-reservation,DNS:alop-crm,DNS:alop-billing,DNS:localhost,IP:127.0.0.1"
+)
 
 
 def run(cmd: list[str], cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess:
@@ -42,7 +45,6 @@ def generate_certs() -> None:
     CERT_DIR.mkdir(parents=True, exist_ok=True)
     pw = "changeit"
 
-    # 1. Local CA
     run([
         "keytool", "-genkeypair", "-alias", "alop-ca", "-keyalg", "RSA", "-keysize", "2048",
         "-validity", "365", "-dname", "CN=alop-local-ca", "-ext", "bc:c",
@@ -54,7 +56,6 @@ def generate_certs() -> None:
         "-keystore", str(CERT_DIR / "ca.p12"), "-storepass", pw,
         "-file", str(CERT_DIR / "ca.crt"),
     ])
-    # Truststore containing local CA
     run([
         "keytool", "-importcert", "-noprompt", "-alias", "alop-ca",
         "-file", str(CERT_DIR / "ca.crt"),
@@ -126,6 +127,22 @@ def generate_init_sql() -> None:
         flyway / "asset" / "V2__utility_meter_and_parking.sql",
         flyway / "integration" / "V1__init.sql",
     ])
+    reservation_sql = read_sqls([
+        flyway / "reservation" / "V1__init.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
+    crm_sql = read_sqls([
+        flyway / "crm" / "V1__init.sql",
+        flyway / "crm" / "V2__customer_vehicle.sql",
+        flyway / "crm" / "V3__notification_contact_verification.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
+    billing_sql = read_sqls([
+        flyway / "billing" / "V1__init.sql",
+        flyway / "billing" / "V2__utility_property_parking_billing.sql",
+        flyway / "billing" / "V3__utility_usage_period.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
 
     seed_sql = f"""
 CREATE DATABASE IF NOT EXISTS alop_iam CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -151,10 +168,14 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4008, 'tax:rule:view', 'View Tax Rules', 'tax'),
   (4009, 'organization:team:manage', 'Manage Org & Teams', 'organization'),
   (4010, 'tenant:user:manage', 'Manage Tenant Users', 'iam'),
-  (4011, 'tenant:role:manage', 'Manage Tenant Roles', 'iam');
+  (4011, 'tenant:role:manage', 'Manage Tenant Roles', 'iam'),
+  (4012, 'crm:lead:manage', 'Manage CRM Leads', 'crm'),
+  (4013, 'crm:customer:view', 'View CRM Customers', 'crm'),
+  (4014, 'crm:customer:edit', 'Edit CRM Customers', 'crm');
 INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4001), (3001, 4002), (3001, 4003), (3001, 4004), (3001, 4005),
   (3001, 4006), (3001, 4007), (3001, 4008), (3001, 4009), (3001, 4010), (3001, 4011),
+  (3001, 4012), (3001, 4013), (3001, 4014),
   (3002, 4001);
 INSERT IGNORE INTO user_role (tenant_id, membership_id, role_id) VALUES
   (100, 5001, 3001),
@@ -173,6 +194,18 @@ INSERT IGNORE INTO tenant (id, tenant_create_request_id, tenant_code, tenant_nam
 CREATE DATABASE IF NOT EXISTS alop_asset CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE alop_asset;
 {asset_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_reservation CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_reservation;
+{reservation_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_crm CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_crm;
+{crm_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_billing CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_billing;
+{billing_sql}
 """
     (GEN_DIR / "init.sql").write_text(seed_sql, encoding="utf-8")
     print(f"[SQL] Built multi-schema init.sql under {GEN_DIR / 'init.sql'}")
@@ -183,10 +216,14 @@ def build_artifacts() -> None:
     npm_exe = "npm.cmd" if os.name == "nt" else "npm"
     run([
         mvn_exe, "-f", "backend/pom.xml",
-        "-pl", "alop-gateway,alop-iam/alop-iam-server,alop-tenant/alop-tenant-server,alop-asset/alop-asset-server",
+        "-pl",
+        "alop-gateway,alop-iam/alop-iam-server,alop-tenant/alop-tenant-server,"
+        "alop-asset/alop-asset-server,alop-reservation/alop-reservation-server,"
+        "alop-crm/alop-crm-server,alop-billing/alop-billing-server",
         "-am", "package", "-DskipTests", "-B",
     ])
     run([npm_exe, "run", "build"], cwd=ROOT / "alop-admin-web")
+    run([npm_exe, "run", "build:h5"], cwd=ROOT / "alop-miniapp")
 
 
 def http_json(url: str, method: str = "GET", payload: dict | None = None, headers: dict | None = None) -> tuple[int, dict]:
@@ -202,14 +239,15 @@ def http_json(url: str, method: str = "GET", payload: dict | None = None, header
         return err.code, json.loads(err.read().decode("utf-8"))
 
 
-def wait_and_verify_e2e(base_url: str = "http://127.0.0.1:5173") -> None:
+def wait_and_verify_e2e(admin_url: str = "http://127.0.0.1:5173", miniapp_url: str = "http://127.0.0.1:5174") -> None:
     deadline = time.time() + 120
     last_err = None
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(f"{base_url}/", timeout=3) as r:
-                if r.status == 200:
-                    code, jwks = http_json(f"{base_url}/.well-known/jwks.json")
+            with urllib.request.urlopen(f"{admin_url}/", timeout=3) as r1, \
+                 urllib.request.urlopen(f"{miniapp_url}/", timeout=3) as r2:
+                if r1.status == 200 and r2.status == 200:
+                    code, jwks = http_json(f"{admin_url}/.well-known/jwks.json")
                     if code == 200 and jwks.get("keys"):
                         break
         except Exception as ex:  # noqa: BLE001
@@ -218,22 +256,21 @@ def wait_and_verify_e2e(base_url: str = "http://127.0.0.1:5173") -> None:
     else:
         raise RuntimeError(f"Local stack did not become ready in time: {last_err}")
 
-    # 1. Login (alice / DemoPass#2026) through Nginx -> Gateway -> IAM
-    code, login = http_json(f"{base_url}/api/admin/v1/auth/login", method="POST",
+    # 1. Admin Web Login -> /me -> Create Draft Asset -> Create Rentable ResourceUnit -> Submit Asset
+    code, login = http_json(f"{admin_url}/api/admin/v1/auth/login", method="POST",
                             payload={"account": "alice", "password": "DemoPass#2026"})
-    assert code == 200 and login.get("code") == "0", f"Login failed: {code} {login}"
-    token = login["data"]["token"]
+    assert code == 200 and login.get("code") == "0", f"Admin login failed: {code} {login}"
+    admin_token = login["data"]["token"]
     tenant_id = login["data"]["memberships"][0]["tenantId"]
     assert tenant_id == 100
 
-    # 2. Fetch /me -> triggers Gateway parallel mTLS IAM + Tenant admission
-    auth_headers = {"Authorization": f"Bearer {token}", "X-Tenant-Id": str(tenant_id)}
-    code, me = http_json(f"{base_url}/api/admin/v1/auth/me", headers=auth_headers)
+    admin_headers = {"Authorization": f"Bearer {admin_token}", "X-Tenant-Id": str(tenant_id)}
+    code, me = http_json(f"{admin_url}/api/admin/v1/auth/me", headers=admin_headers)
     assert code == 200 and "asset:edit" in me["data"]["permissions"], f"/me failed: {code} {me}"
 
-    # 3. Create Draft Asset -> hits Gateway + DownstreamTenantJwtFilter + PermissionDataScopeInterceptor + MySQL
-    asset_code = f"E2E-{int(time.time())}"
-    code, created = http_json(f"{base_url}/api/admin/v1/assets", method="POST", headers=auth_headers,
+    ts = int(time.time())
+    asset_code = f"E2E-{ts}"
+    code, created = http_json(f"{admin_url}/api/admin/v1/assets", method="POST", headers=admin_headers,
                               payload={
                                   "assetCode": asset_code,
                                   "assetName": "Docker E2E Tower",
@@ -244,19 +281,69 @@ def wait_and_verify_e2e(base_url: str = "http://127.0.0.1:5173") -> None:
     assert code == 200 and created["data"]["status"] == "DRAFT", f"Create asset failed: {code} {created}"
     asset_id = created["data"]["id"]
 
-    # 4. Submit Asset (DRAFT -> ACTIVE via optimistic CAS, permission 'asset:approve')
-    code, submitted = http_json(f"{base_url}/api/admin/v1/assets/{asset_id}/submit?version=0",
-                                method="POST", headers=auth_headers)
+    res_code = f"SUITE-{ts}"
+    code, res_unit = http_json(f"{admin_url}/api/admin/v1/resources", method="POST", headers=admin_headers,
+                               payload={
+                                   "assetId": asset_id,
+                                   "resourceCode": res_code,
+                                   "resourceName": f"E2E Suite {ts}",
+                                   "resourceType": "OFFICE_UNIT",
+                                   "area": 180.5,
+                                   "capacity": 20,
+                                   "rentable": True,
+                                   "sellable": False,
+                               })
+    assert code == 200 and (res_unit["data"].get("resourceUnitId") or res_unit["data"].get("id")), f"Create resource failed: {code} {res_unit}"
+    resource_unit_id = res_unit["data"].get("resourceUnitId") or res_unit["data"]["id"]
+
+    code, submitted = http_json(f"{admin_url}/api/admin/v1/assets/{asset_id}/submit?version=0",
+                                method="POST", headers=admin_headers)
     assert code == 200 and submitted["data"]["status"] == "ACTIVE", f"Submit asset failed: {code} {submitted}"
-    print(f"[E2E PASS] UI={base_url} tenantId={tenant_id} assetId={asset_id} ({asset_code}) status=ACTIVE")
+
+    # 2. MiniApp H5 (5174) -> /api/app/v1/** C-Portal Real Flow (IAM -> Asset -> CRM -> Reservation -> Billing)
+    code, app_login = http_json(f"{miniapp_url}/api/app/v1/auth/login", method="POST",
+                                payload={"account": "alice", "password": "DemoPass#2026"})
+    assert code == 200 and app_login.get("code") == "0", f"App login failed: {code} {app_login}"
+    app_token = app_login["data"]["token"]
+    app_headers = {"Authorization": f"Bearer {app_token}", "X-Tenant-Id": str(tenant_id)}
+
+    code, app_res = http_json(f"{miniapp_url}/api/app/v1/resources", headers=app_headers)
+    assert code == 200 and any(r["resourceCode"] == res_code for r in app_res["data"]), f"App resources failed: {code} {app_res}"
+
+    code, viewing = http_json(f"{miniapp_url}/api/app/v1/viewings", method="POST", headers=app_headers,
+                              payload={"intentionLevel": "HIGH", "resourceUnitIds": [resource_unit_id]})
+    assert code == 200 and viewing["data"]["status"] == "BOOKED", f"App viewing create failed: {code} {viewing}"
+
+    code, resv = http_json(f"{miniapp_url}/api/app/v1/reservations", method="POST", headers=app_headers,
+                           payload={
+                               "quotationVersionId": 1,
+                               "holdMinutes": 120,
+                               "items": [{
+                                   "resourceUnitId": resource_unit_id,
+                                   "offeringId": 1,
+                                   "startTime": "2026-12-20T00:00:00Z",
+                                   "endTime": "2027-01-20T00:00:00Z",
+                                   "quotedPrice": 8000,
+                                   "conflictPeerResourceIds": [],
+                               }],
+                           })
+    assert code == 200 and resv["data"]["status"] == "HELD", f"App reservation failed: {code} {resv}"
+
+    code, bills = http_json(f"{miniapp_url}/api/app/v1/bills/me", headers=app_headers)
+    assert code == 200 and isinstance(bills["data"], list), f"App bills/me failed: {code} {bills}"
+
+    print(
+        f"[E2E PASS] Admin={admin_url} assetId={asset_id} resourceUnitId={resource_unit_id} | "
+        f"MiniApp={miniapp_url} viewing={viewing['data']['viewingNo']} reservation={resv['data']['reservationNo']}"
+    )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--prepare-only", action="store_true", help="Generate certs & init SQL without docker compose up")
     parser.add_argument("--skip-build", action="store_true", help="Skip Maven/Vite builds")
-    parser.add_argument("--verify", action="store_true", help="Verify full HTTP login -> /me -> asset E2E after up")
-    parser.add_argument("--browser-e2e", action="store_true", help="Run real headless Chrome UI E2E against http://127.0.0.1:5173")
+    parser.add_argument("--verify", action="store_true", help="Verify full HTTP E2E after up")
+    parser.add_argument("--browser-e2e", action="store_true", help="Run real headless Chrome UI E2E against 5173 & 5174")
     parser.add_argument("--down", action="store_true", help="Tear down local compose stack and volumes")
     args = parser.parse_args()
 
