@@ -631,7 +631,73 @@ public class PaymentLifecycleService {
       Connection conn, long tenantId, long orderId, long aggregateVersion, String paymentNo,
       long txId, String channel, String channelTradeNo, long customerId,
       BigDecimal amount, String currency, Instant now) throws SQLException {
+    long attemptId = 0L;
+    String attemptNo = paymentNo + "-ATT-1";
+    String paymentMethod = channel;
+    long merchantConfigId = 0L;
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT id, attempt_no, payment_method, merchant_config_id FROM payment_attempt "
+            + "WHERE tenant_id = ? AND payment_order_id = ? ORDER BY id DESC LIMIT 1")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, orderId);
+      try (ResultSet rs = ps.executeQuery()) {
+        if (rs.next()) {
+          attemptId = rs.getLong("id");
+          attemptNo = rs.getString("attempt_no");
+          paymentMethod = rs.getString("payment_method");
+          merchantConfigId = rs.getLong("merchant_config_id");
+        }
+      }
+    }
+    String providerMerchantId = "";
+    String providerAppId = null;
+    if (merchantConfigId > 0) {
+      try (PreparedStatement ps = conn.prepareStatement(
+          "SELECT merchant_id, app_id FROM tenant_payment_merchant WHERE tenant_id = ? AND id = ?")) {
+        ps.setLong(1, tenantId);
+        ps.setLong(2, merchantConfigId);
+        try (ResultSet rs = ps.executeQuery()) {
+          if (rs.next()) {
+            providerMerchantId = rs.getString("merchant_id");
+            providerAppId = rs.getString("app_id");
+          }
+        }
+      }
+    } else {
+      Timestamp nowTs = Timestamp.from(now);
+      try (PreparedStatement ps = conn.prepareStatement(
+          "SELECT merchant_id, app_id FROM tenant_payment_merchant "
+              + "WHERE tenant_id = ? AND channel = ? AND status = 'ACTIVE' "
+              + "AND effective_from <= ? AND (effective_to IS NULL OR effective_to > ?) "
+              + "ORDER BY priority ASC, id DESC LIMIT 1")) {
+        ps.setLong(1, tenantId);
+        ps.setString(2, channel);
+        ps.setTimestamp(3, nowTs);
+        ps.setTimestamp(4, nowTs);
+        try (ResultSet rs = ps.executeQuery()) {
+          if (rs.next()) {
+            providerMerchantId = rs.getString("merchant_id");
+            providerAppId = rs.getString("app_id");
+          }
+        }
+      }
+    }
+    List<String> relJson = new ArrayList<>();
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT business_type, business_id, expected_amount FROM payment_business_relation "
+            + "WHERE tenant_id = ? AND payment_order_id = ? ORDER BY id ASC")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, orderId);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          relJson.add("{\"businessType\":\"" + escapeJson(rs.getString("business_type"))
+              + "\",\"businessId\":" + rs.getLong("business_id")
+              + ",\"expectedAmount\":\"" + rs.getBigDecimal("expected_amount").toPlainString() + "\"}");
+        }
+      }
+    }
     String eventId = "evt-" + UUID.randomUUID();
+    String appIdField = providerAppId == null ? "null" : ("\"" + escapeJson(providerAppId) + "\"");
     String payload = "{\"eventId\":\"" + eventId
         + "\",\"eventType\":\"payment.payment.succeeded.v1\",\"eventVersion\":\"1.0\""
         + ",\"aggregateType\":\"PaymentOrder\",\"aggregateId\":\"" + orderId
@@ -640,14 +706,20 @@ public class PaymentLifecycleService {
         + "\",\"occurredAt\":\"" + now
         + "\",\"data\":{\"paymentOrderId\":" + orderId
         + ",\"paymentNo\":\"" + escapeJson(paymentNo)
+        + "\",\"attemptId\":" + attemptId
+        + ",\"attemptNo\":\"" + escapeJson(attemptNo)
         + "\",\"transactionId\":" + txId
         + ",\"channel\":\"" + escapeJson(channel)
+        + "\",\"paymentMethod\":\"" + escapeJson(paymentMethod)
         + "\",\"channelTradeNo\":\"" + escapeJson(channelTradeNo)
-        + "\",\"customerId\":" + customerId
+        + "\",\"providerMerchantId\":\"" + escapeJson(providerMerchantId)
+        + "\",\"providerAppId\":" + appIdField
+        + ",\"customerId\":" + customerId
         + ",\"amount\":\"" + amount.toPlainString()
         + "\",\"currency\":\"" + escapeJson(currency)
         + "\",\"paidAt\":\"" + now
-        + "\",\"statusSource\":\"CALLBACK\"}}";
+        + "\",\"statusSource\":\"CALLBACK\""
+        + ",\"businessRelations\":[" + String.join(",", relJson) + "]}}";
     OutboxEvent evt = new OutboxEvent(
         idGenerator.getAsLong(), tenantId, eventId, "PaymentOrder",
         Long.toString(orderId), aggregateVersion, "payment.payment.succeeded.v1", "1.0", payload);
@@ -719,26 +791,46 @@ public class PaymentLifecycleService {
   private AttemptView insertAttempt(
       Connection conn, long tenantId, long orderId, String channel, String paymentMethod,
       Instant expireAt, Instant now) throws SQLException {
+    long merchantConfigId = resolveActiveMerchantConfigId(conn, tenantId, channel, now);
     long attemptId = idGenerator.getAsLong();
     String attemptNo = "ATT-" + attemptId;
     try (PreparedStatement ps = conn.prepareStatement(
         "INSERT INTO payment_attempt (id, tenant_id, attempt_no, payment_order_id, channel, payment_method, "
             + "merchant_config_id, provider_request_no, status, expire_at, version, created_at, updated_at) "
-            + "VALUES (?, ?, ?, ?, ?, ?, 0, ?, 'PREPAY_CREATED', ?, 0, ?, ?)")) {
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PREPAY_CREATED', ?, 0, ?, ?)")) {
       ps.setLong(1, attemptId);
       ps.setLong(2, tenantId);
       ps.setString(3, attemptNo);
       ps.setLong(4, orderId);
       ps.setString(5, channel);
       ps.setString(6, paymentMethod);
-      ps.setString(7, "PREQ-" + attemptId);
-      ps.setTimestamp(8, Timestamp.from(expireAt));
-      ps.setTimestamp(9, Timestamp.from(now));
+      ps.setLong(7, merchantConfigId);
+      ps.setString(8, "PREQ-" + attemptId);
+      ps.setTimestamp(9, Timestamp.from(expireAt));
       ps.setTimestamp(10, Timestamp.from(now));
+      ps.setTimestamp(11, Timestamp.from(now));
       ps.executeUpdate();
     }
     return new AttemptView(attemptNo, channel, paymentMethod, "PREPAY_CREATED", expireAt,
         Map.of("attemptNo", attemptNo, "channel", channel));
+  }
+
+  private static long resolveActiveMerchantConfigId(
+      Connection conn, long tenantId, String channel, Instant now) throws SQLException {
+    Timestamp nowTs = Timestamp.from(now);
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT id FROM tenant_payment_merchant "
+            + "WHERE tenant_id = ? AND channel = ? AND status = 'ACTIVE' "
+            + "AND effective_from <= ? AND (effective_to IS NULL OR effective_to > ?) "
+            + "ORDER BY priority ASC, id DESC LIMIT 1")) {
+      ps.setLong(1, tenantId);
+      ps.setString(2, channel);
+      ps.setTimestamp(3, nowTs);
+      ps.setTimestamp(4, nowTs);
+      try (ResultSet rs = ps.executeQuery()) {
+        return rs.next() ? rs.getLong("id") : 0L;
+      }
+    }
   }
 
   private static long resolveTenantIdForOrder(Connection conn, long orderId) throws SQLException {

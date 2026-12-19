@@ -14,12 +14,18 @@ spec:
     metadata:
       labels:
         app: alop-tenant
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-tenant
         image: ghcr.io/alop-cloud/alop-tenant:7.0
         ports:
         - containerPort: 48100
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -60,14 +66,26 @@ spec:
           value: tenant
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"tenant-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}},"tenant-server":{"keystore":{"location":"file:/certs/tenant-server.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        - name: SPRING_RABBITMQ_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_USERNAME
+        - name: SPRING_RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_PASSWORD
         readinessProbe:
-          tcpSocket:
-            port: 48100
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48100
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -121,12 +139,18 @@ spec:
     metadata:
       labels:
         app: alop-iam
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-iam
         image: ghcr.io/alop-cloud/alop-iam:7.0
         ports:
         - containerPort: 48101
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -166,14 +190,31 @@ spec:
           value: iam-client
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"iam-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}},"iam-server":{"keystore":{"location":"file:/certs/iam-server.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        - name: SPRING_RABBITMQ_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_USERNAME
+        - name: SPRING_RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_PASSWORD
+        - name: SPRING_DATA_REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATA_REDIS_PASSWORD
         readinessProbe:
-          tcpSocket:
-            port: 48101
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48101
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -227,12 +268,18 @@ spec:
     metadata:
       labels:
         app: alop-organization
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-organization
         image: ghcr.io/alop-cloud/alop-organization:7.0
         ports:
         - containerPort: 48102
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -264,13 +311,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"organization-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48102
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48102
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -318,12 +367,18 @@ spec:
     metadata:
       labels:
         app: alop-infra
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-infra
         image: ghcr.io/alop-cloud/alop-infra:7.0
         ports:
         - containerPort: 48103
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -350,13 +405,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"infra-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48103
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48103
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -404,12 +461,18 @@ spec:
     metadata:
       labels:
         app: alop-workflow
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-workflow
         image: ghcr.io/alop-cloud/alop-workflow:7.0
         ports:
         - containerPort: 48104
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -436,13 +499,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"workflow-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48104
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48104
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -490,12 +555,18 @@ spec:
     metadata:
       labels:
         app: alop-asset
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-asset
         image: ghcr.io/alop-cloud/alop-asset:7.0
         ports:
         - containerPort: 48105
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -527,13 +598,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"asset-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48105
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48105
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -581,12 +654,18 @@ spec:
     metadata:
       labels:
         app: alop-reservation
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-reservation
         image: ghcr.io/alop-cloud/alop-reservation:7.0
         ports:
         - containerPort: 48106
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -616,17 +695,19 @@ spec:
               name: alop-runtime-secrets
               key: ALOP_INTERNAL_AUTH_TOKEN
         - name: ALOP_RESERVATION_EXPIRE_JOB_ENABLED
-          value: "true"
+          value: 'true'
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"reservation-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48106
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48106
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -674,12 +755,18 @@ spec:
     metadata:
       labels:
         app: alop-crm
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-crm
         image: ghcr.io/alop-cloud/alop-crm:7.0
         ports:
         - containerPort: 48107
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -711,13 +798,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"crm-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48107
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48107
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -750,7 +839,7 @@ spec:
     targetPort: 48107
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-agreement
   namespace: alop-cloud
@@ -765,12 +854,18 @@ spec:
     metadata:
       labels:
         app: alop-agreement
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-agreement
         image: ghcr.io/alop-cloud/alop-agreement:7.0
         ports:
         - containerPort: 48108
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -795,17 +890,29 @@ spec:
         - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
           value: agreement-client
         - name: ALOP_OUTBOX_RELAY_ENABLED
-          value: "true"
+          value: 'true'
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"agreement-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        - name: SPRING_RABBITMQ_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_USERNAME
+        - name: SPRING_RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_PASSWORD
         readinessProbe:
-          tcpSocket:
-            port: 48108
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48108
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -819,10 +926,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_AGREEMENT_WORKER_ID="$((ORD + 14))";
+          exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-agreement
 ---
 apiVersion: v1
 kind: Service
@@ -838,7 +951,7 @@ spec:
     targetPort: 48108
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-billing
   namespace: alop-cloud
@@ -853,12 +966,18 @@ spec:
     metadata:
       labels:
         app: alop-billing
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-billing
         image: ghcr.io/alop-cloud/alop-billing:7.0
         ports:
         - containerPort: 48109
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -883,19 +1002,31 @@ spec:
         - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
           value: billing-client
         - name: ALOP_BILLING_CONSUMER_ENABLED
-          value: "true"
+          value: 'true'
         - name: ALOP_OUTBOX_RELAY_ENABLED
-          value: "true"
+          value: 'true'
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"billing-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        - name: SPRING_RABBITMQ_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_USERNAME
+        - name: SPRING_RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_PASSWORD
         readinessProbe:
-          tcpSocket:
-            port: 48109
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48109
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -909,10 +1040,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_BILLING_WORKER_ID="$((ORD + 18))"; exec
+          java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-billing
 ---
 apiVersion: v1
 kind: Service
@@ -943,12 +1080,18 @@ spec:
     metadata:
       labels:
         app: alop-tax
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-tax
         image: ghcr.io/alop-cloud/alop-tax:7.0
         ports:
         - containerPort: 48110
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -975,13 +1118,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"tax-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48110
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48110
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -1014,7 +1159,7 @@ spec:
     targetPort: 48110
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-payment
   namespace: alop-cloud
@@ -1029,12 +1174,18 @@ spec:
     metadata:
       labels:
         app: alop-payment
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-payment
         image: ghcr.io/alop-cloud/alop-payment:7.0
         ports:
         - containerPort: 48111
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1067,14 +1218,26 @@ spec:
           value: 'true'
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"payment-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        - name: SPRING_RABBITMQ_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_USERNAME
+        - name: SPRING_RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_PASSWORD
         readinessProbe:
-          tcpSocket:
-            port: 48111
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48111
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -1088,10 +1251,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_PAYMENT_WORKER_ID="$((ORD + 11))"; export
+          ALOP_OUTBOX_RELAY_WORKER_ID="$((ORD + 11))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-payment
 ---
 apiVersion: v1
 kind: Service
@@ -1107,7 +1276,7 @@ spec:
     targetPort: 48111
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-finance
   namespace: alop-cloud
@@ -1122,12 +1291,18 @@ spec:
     metadata:
       labels:
         app: alop-finance
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-finance
         image: ghcr.io/alop-cloud/alop-finance:7.0
         ports:
         - containerPort: 48112
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1155,14 +1330,26 @@ spec:
           value: 'true'
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"finance-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        - name: SPRING_RABBITMQ_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_USERNAME
+        - name: SPRING_RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_PASSWORD
         readinessProbe:
-          tcpSocket:
-            port: 48112
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48112
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -1176,10 +1363,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_FINANCE_WORKER_ID="$((ORD + 12))"; exec
+          java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-finance
 ---
 apiVersion: v1
 kind: Service
@@ -1210,12 +1403,18 @@ spec:
     metadata:
       labels:
         app: alop-invoice
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-invoice
         image: ghcr.io/alop-cloud/alop-invoice:7.0
         ports:
         - containerPort: 48113
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1242,13 +1441,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"invoice-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48113
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48113
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -1296,12 +1497,18 @@ spec:
     metadata:
       labels:
         app: alop-ap
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-ap
         image: ghcr.io/alop-cloud/alop-ap:7.0
         ports:
         - containerPort: 48114
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1328,13 +1535,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"ap-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48114
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48114
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -1382,12 +1591,18 @@ spec:
     metadata:
       labels:
         app: alop-owner-settlement
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-owner-settlement
         image: ghcr.io/alop-cloud/alop-owner-settlement:7.0
         ports:
         - containerPort: 48115
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1414,13 +1629,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"owner-settlement-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48115
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48115
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -1468,12 +1685,18 @@ spec:
     metadata:
       labels:
         app: alop-notification
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-notification
         image: ghcr.io/alop-cloud/alop-notification:7.0
         ports:
         - containerPort: 48116
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1505,13 +1728,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"notification-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48116
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48116
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -1559,12 +1784,18 @@ spec:
     metadata:
       labels:
         app: alop-operations
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-operations
         image: ghcr.io/alop-cloud/alop-operations:7.0
         ports:
         - containerPort: 48117
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1591,13 +1822,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"operations-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48117
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48117
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -1645,12 +1878,18 @@ spec:
     metadata:
       labels:
         app: alop-search
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-search
         image: ghcr.io/alop-cloud/alop-search:7.0
         ports:
         - containerPort: 48118
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1675,13 +1914,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"search-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48118
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48118
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -1729,12 +1970,18 @@ spec:
     metadata:
       labels:
         app: alop-file
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-file
         image: ghcr.io/alop-cloud/alop-file:7.0
         ports:
         - containerPort: 48119
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1761,13 +2008,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"file-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48119
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48119
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:
@@ -1815,12 +2064,18 @@ spec:
     metadata:
       labels:
         app: alop-integration
+      annotations:
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '48090'
+        prometheus.io/path: /actuator/prometheus
     spec:
       containers:
       - name: alop-integration
         image: ghcr.io/alop-cloud/alop-integration:7.0
         ports:
         - containerPort: 48120
+        - name: metrics
+          containerPort: 48090
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1847,13 +2102,15 @@ spec:
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"integration-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
-          tcpSocket:
-            port: 48120
+          httpGet:
+            path: /actuator/health/readiness
+            port: 48090
           initialDelaySeconds: 20
           periodSeconds: 10
         livenessProbe:
-          tcpSocket:
-            port: 48120
+          httpGet:
+            path: /actuator/health/liveness
+            port: 48090
           initialDelaySeconds: 40
           periodSeconds: 15
         resources:

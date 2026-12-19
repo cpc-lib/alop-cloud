@@ -9,9 +9,9 @@
 
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
-| **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已通 `alop-organization` 与 `Asset`/`CRM` 详情）、K8s 清单不可直接启动（部分闭环）、跨服务业务事件驱动（部分闭环：核心业财三跳 `Agreement -> Billing -> Finance <- Payment` 已通） |
-| **P1（严重架构与业务缺陷）** | 9（5 部分闭环、4 待处理） | 进程内时间戳 `AtomicLong` 已清零（`ISSUE-007`）、`PlatformSupportSessionController` 已持久化至 `alop_tenant.support_session`（`ISSUE-008`，`alop-search` 仍待迁移）、首个定时任务 `ReservationExpireJob`（`ISSUE-010`）、回调防重放与终态 CAS（`ISSUE-012`）、Ingress 加固（`ISSUE-014`）；其余 4 项待处理 |
-| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、1 部分闭环、4 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）、`alop-gateway` 已接入 Actuator + Prometheus 与 HTTP 探针（`ISSUE-016` 部分闭环，待推广其余 21 服务）；其余 4 项待处理 |
+| **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已通 `alop-organization` 与 `Asset`/`CRM` 仅有的查询入口）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据占位与 6 个 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `payment.payment.succeeded.v1` 完整契约字段已通） |
+| **P1（严重架构与业务缺陷）** | 9（5 部分闭环、4 待处理） | 进程内时间戳 `AtomicLong` 已清零且 6 个核心服务按 `StatefulSet` ordinal 派生唯一 `WORKER_ID`（`ISSUE-007`）、`PlatformSupportSessionController` 已持久化至 `alop_tenant.support_session`（`ISSUE-008`，`alop-search` 仍待迁移）、首个定时任务 `ReservationExpireJob`（`ISSUE-010`）、回调防重放与终态 CAS（`ISSUE-012`）、Ingress 加固（`ISSUE-014`）；其余 4 项待处理 |
+| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、1 部分闭环、4 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）、全 22/22 Java 服务（Gateway + 21 业务服务）已接入 Actuator + Prometheus（端口 `48090`）与 HTTP 探针（`ISSUE-016` 部分闭环，待补自定义业务指标与实机抓取）；其余 4 项待处理 |
 
 ---
 
@@ -60,7 +60,7 @@
   2. `alop-organization` 新增 `JdbcOrganizationRepository.findSubtreeOrgIds` / `findActiveTeamIdsForMembership`、`OrganizationDataScopeService.resolveScopeTargets` 与内部接口 `OrganizationInternalController`（`POST /internal/organization/v1/data-scope/resolve`，恒定时间 `X-Internal-Token` fail-closed 鉴权）。
   3. `AssetServiceConfiguration` 与 `CrmServiceConfiguration` 已将 `DataScopeTargetResolver` 分别注入 `JdbcAssetRepository.findAsset`（`management_team_id` / `created_by`）与 `CrmCustomerService.findCustomer`（`owner_team_id` / `owner_user_id`）；K8s 清单已最小权限挂载 `ALOP_INTERNAL_AUTH_TOKEN` 与 `ALOP_ORGANIZATION_BASE_URL`。
   4. 已由 `DataScopeSqlBuilderTest`、`OrganizationInternalControllerTest`、`AssetInternalControllerTest`、`CrmCustomerServiceTest` 覆盖验证（含 `TEAM` 作用域正负向隔离）。
-- **剩余缺口**：其余业务域列表/详情/导出 SQL 尚未逐域推广接入；`asset`/`customer` 冻结 V1 DDL 不含 `org_id` 列，故 `ORG_ONLY`/`ORG_AND_SUB` 仍 fail-closed `1=0`；生产建议将内部 Token 升级为 mTLS（见 `ISSUE-011`）。
+- **剩余缺口**：核验确认 `alop-asset`（`JdbcAssetRepository.java:97`）与 `alop-crm`（`CrmCustomerService.java:137`）除上述已接线的 `findAsset`/`findCustomer` 外无其他 `FROM asset|customer|crm_lead|opportunity` 查询；但其余业务域列表/详情/导出 SQL 尚未逐域推广接入；`asset`/`customer` 冻结 V1 DDL 不含 `org_id` 列，故 `ORG_ONLY`/`ORG_AND_SUB` 仍 fail-closed `1=0`；生产建议将内部 Token 升级为 mTLS（见 `ISSUE-011`）。
 - **证据**：
   - [PermissionDataScopeInterceptor.java](backend/alop-framework/alop-spring-boot-starter-datascope/src/main/java/com/company/alop/framework/datascope/PermissionDataScopeInterceptor.java#L63-L66)
   - [AlopDataScopeAutoConfiguration.java](backend/alop-framework/alop-spring-boot-starter-datascope/src/main/java/com/company/alop/framework/datascope/AlopDataScopeAutoConfiguration.java#L28)
@@ -69,9 +69,9 @@
 - **风险**：同租户内只要具备 `crm:customer:view`、`agreement:view`、`asset:view` 等菜单权限，任何员工即可越权查看全公司所有部门、项目与业务员的客户隐私与合同金额，无法满足大中型物业/集团多门店权限隔离要求。
 - **修复建议**：在所有带 `@DataScope` 的核心列表/详情/导出 SQL 中接入 `DataScopeSqlBuilder` 与 `alop-organization` 组织树/管理团队/ResourceACL 范围条件，并补充同租户跨组织、跨团队、跨负责人的负向回归测试。
 
-### ISSUE-005 `[运维/部署][架构]` K8s 清单缺少核心运行配置，无法直接在真实集群启动 — **⚠️ 部分修复（待补探针与外部凭据）**
-- **修复记录（2026-12-19）**：已补齐 `configmap-common.yaml`（禁用 Nacos discovery、配置 RabbitMQ/Redis Host/Port）、`secrets.example.yaml`（新增 `ALOP_MTLS_STORE_PASSWORD` 占位）及 `services.yaml`（20 个 DB 服务补齐 `SPRING_DATASOURCE_URL`，`alop-search` 无 DB 豁免；全 21 服务挂载 `alop-mtls-certs` 只读 Secret 与 `SPRING_APPLICATION_JSON` SSL Bundle；`alop-tenant`/`alop-iam` 改为 `StatefulSet` 并按 Pod ordinal 派生 `ALOP_{TENANT,IAM}_WORKER_ID`；启用 `ALOP_OUTBOX_RELAY_ENABLED=true` 与 `ALOP_FINANCE_CONSUMER_ENABLED=true`）。已通过 PyYAML 结构校验（42 文档：`StatefulSet: 2`、`Deployment: 19`、`Service: 21`）。
-- **剩余缺口**：探针仍为 `tcpSocket`（依赖 P2 `ISSUE-016` Actuator 接入）；RabbitMQ/Redis 凭据与 TLS 未参数化；`alop-payment`/`alop-finance` 多副本尚共用默认 `worker-id`（见 `ISSUE-007`）；未在真实 K8s 集群验证部署。
+### ISSUE-005 `[运维/部署][架构]` K8s 清单缺少核心运行配置，无法直接在真实集群启动 — **⚠️ 部分修复（待真实集群部署与 TLS 参数化）**
+- **修复记录（2026-12-19）**：已补齐 `configmap-common.yaml`（禁用 Nacos discovery、配置 RabbitMQ/Redis Host/Port）、`secrets.example.yaml`（新增 `ALOP_MTLS_STORE_PASSWORD`、`SPRING_RABBITMQ_USERNAME`、`SPRING_RABBITMQ_PASSWORD`、`SPRING_DATA_REDIS_PASSWORD` 占位）及 `services.yaml`（20 个 DB 服务补齐 `SPRING_DATASOURCE_URL`，`alop-search` 无 DB 豁免；全 21 服务挂载 `alop-mtls-certs` 只读 Secret 与 `SPRING_APPLICATION_JSON` SSL Bundle；6 个 RabbitMQ 服务挂载 MQ 凭据、`alop-iam` 挂载 Redis 密码；全 21 服务切换为 HTTP `/actuator/health/{readiness,liveness}` 探针（隔离端口 `48090`、`ssl.enabled: false`）并添加 `prometheus.io/*` 注解；`alop-tenant`/`alop-iam`/`alop-agreement`/`alop-billing`/`alop-payment`（含 `ALOP_OUTBOX_RELAY_WORKER_ID`）/`alop-finance` 共 6 个服务改为 `StatefulSet` 按 Pod ordinal 派生 `WORKER_ID`；启用 `ALOP_OUTBOX_RELAY_ENABLED=true` 与 `ALOP_FINANCE_CONSUMER_ENABLED=true`）。已通过 PyYAML 结构校验（42 文档：`StatefulSet: 6`、`Deployment: 15`、`Service: 21`、`httpGet readiness/liveness: 21/21`）。
+- **剩余缺口**：RabbitMQ/Redis TLS 尚未参数化；其余 15 个非消息类 `Deployment` 仍共享默认 `worker-id`（见 `ISSUE-007`）；未在真实 K8s 集群执行 `kubectl apply` 与秘钥注入验证。
 - **证据**：
   - [services.yaml](deployment/k8s/services.yaml)（全 21 个 Deployment，均设 `replicas: 2`）
   - [configmap-common.yaml](deployment/k8s/configmap-common.yaml)
@@ -90,8 +90,9 @@
   2. **`Payment -> Finance`**：`PaymentLifecycleService` 事务内写入 `payment.payment.succeeded.v1` Outbox + `PaymentOutboxRelayConfiguration`；`alop-finance` 新增幂等 `mq_inbox` 消费者 `PaymentSucceededConsumer`（写入 `collection_record`）。
   3. **`Agreement -> Billing`**：`AgreementLifecycleService.sign(...)` 事务内写入完整 `agreement.agreement.signed.v1`（含 `agreement_item`）至 `mq_outbox` + `AgreementOutboxRelayConfiguration`；`alop-billing` 新增幂等 `mq_inbox` 消费者 `AgreementSignedConsumer`（生成首笔 `DRAFT` 账单及 `bill_item`）。
   4. **`Billing -> Finance`**：`BillingService.issueBill(...)` 事务内写入完整 `billing.bill.issued.v1` 至 `mq_outbox` + `BillingOutboxRelayConfiguration`；`alop-finance` 新增幂等 `mq_inbox` 消费者 `BillIssuedConsumer`（写入 `OPEN` 应收 `receivable`，受 `uk_recv_bill_charge` 保护），统一共享 `SnowflakeIdGenerator` Bean 与可配置 exchange。
-  5. **K8s 与单测**：`services.yaml` 已对 `alop-agreement`/`alop-billing`/`alop-payment` 启用 `ALOP_OUTBOX_RELAY_ENABLED=true`、对 `alop-billing`/`alop-finance` 启用对应 Consumer 开关；已由 `OutboxRelayTest`、`AgreementLifecycleServiceTest`、`AgreementSignedConsumerTest`、`BillingServiceTest`、`BillIssuedConsumerTest`、`PaymentSucceededConsumerTest` 覆盖验证。
-- **剩余缺口**：当前 Docker 守护进程未启动，尚未完成真实容器端到端与 `verify_rabbit_mysql_docker.py` 复验；`* -> Search/Notification` 事件链尚未接入；`payment.payment.succeeded.v1` 载荷尚未补齐 `payment_order` 表外的扩展契约字段（如 `attemptId`/`paymentMethod`/`businessRelations`）。
+  5. **事件契约补齐**：`PaymentLifecycleService.insertAttempt` 改为在创建尝试时绑定当前生效的 `tenant_payment_merchant.id`（并保留 `merchant_config_id=0` 旧数据按 `(tenant_id, channel)` 回查兜底）；`enqueuePaymentSucceeded` 已补齐 `payment-succeeded-v1.schema.json` 全部必填字段（`attemptId`、`attemptNo`、`paymentMethod`、`providerMerchantId`、`providerAppId`、`businessRelations`）。
+  6. **K8s 与单测**：`services.yaml` 已对 `alop-agreement`/`alop-billing`/`alop-payment` 启用 `ALOP_OUTBOX_RELAY_ENABLED=true`、对 `alop-billing`/`alop-finance` 启用对应 Consumer 开关；已由 `OutboxRelayTest`、`AgreementLifecycleServiceTest`、`AgreementSignedConsumerTest`、`BillingServiceTest`、`BillIssuedConsumerTest`、`PaymentLifecycleServiceTest`、`PaymentSucceededConsumerTest` 覆盖验证。
+- **剩余缺口**：当前 Docker 守护进程未启动，尚未完成真实容器端到端与 `verify_rabbit_mysql_docker.py` 复验；`* -> Search/Notification` 事件链尚未接入。
 - **证据**：
   - 全仓 `backend/**/src/main` 扫描 `@RabbitListener` 仅命中 **2 处**（均为租户开通 Saga）：
     - [alop-iam TenantProvisioningConsumer.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/interfaces/mq/TenantProvisioningConsumer.java#L35)
@@ -108,7 +109,7 @@
 
 ### ISSUE-007 `[架构][数据一致性]` 25 处生产代码使用 `AtomicLong(System.currentTimeMillis() * 1000L)` 生成主键 ID — **⚠️ 部分修复（进程内时间戳生成器已清零）**
 - **修复记录（2026-12-19）**：已清除 `src/main` 全部 26 处 `new AtomicLong(System.currentTimeMillis() * 1000L)` 以及 `AppReservationV1Controller` 的 `RES-<ms>`、`AppWorkOrderV1Controller` 的 `WO-<ms>`，统一替换为共享 `SnowflakeIdGenerator`（6 个 `*ServiceConfiguration` 支持 `@Value("${alop.<svc>.worker-id:...}")` 注入）与 `UUID` 16 位十六进制随机单号。全仓 `src/main` 扫描确认 `ZERO_TIMESTAMP_ID_GENS`。
-- **剩余缺口**：除 `alop-tenant`/`alop-iam` 已改为 `StatefulSet` 按 Pod ordinal 派生 `WORKER_ID` 外，其余多副本 Deployment 尚未集中分配跨 Pod 唯一 `worker-id`（当前使用各服务独立默认 `workerId`）。
+- **剩余缺口**：`alop-tenant`/`alop-iam`/`alop-agreement`/`alop-billing`/`alop-payment`（含 `ALOP_OUTBOX_RELAY_WORKER_ID`）/`alop-finance` 共 6 个核心服务已改为 `StatefulSet` 按 Pod ordinal 派生 `WORKER_ID`；其余 15 个多副本 `Deployment` 尚未集中分配跨 Pod 唯一 `worker-id`（当前使用各服务独立默认 `workerId`）。
 - **证据**：全仓扫描命中 **25 处**，涉及 `Agreement`、`Ap`、`Asset`、`Billing`、`Crm`、`File`、`Finance`、`Iam`（`TenantRbacService`）、`Infra`、`Integration`、`Invoice`、`Notification`、`Operations` 等几乎全部业务服务；另见 [AppReservationV1Controller.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/interfaces/rest/AppReservationV1Controller.java#L53)（`"RES-" + System.currentTimeMillis()`）与 [AppWorkOrderV1Controller.java](backend/alop-operations/alop-operations-server/src/main/java/com/company/alop/operations/interfaces/rest/AppWorkOrderV1Controller.java#L55)（`"WO-" + System.currentTimeMillis()`）。
 - **问题**：在 K8s `replicas: 2`、同一毫秒并发请求、容器重启或 NTP 时钟回拨时，极易生成重复主键 ID 或重复业务单号。
 - **修复建议**：全仓统一注入已有的 `SnowflakeIdGenerator`（或数据库号段/UUIDv7 业务单号），并通过集中分配的 `workerId` 确保跨 Pod 唯一；业务单号增加唯一约束与随机后缀/序列号。
@@ -187,9 +188,9 @@
 
 ## P2 — 可观测性、合规、前端安全与工程治理
 
-### ISSUE-016 `[运维/部署][可观测性]` Prometheus 告警规则引用的指标在后端零接入 — **⚠️ 部分修复（`alop-gateway` 已接入）**
-- **修复记录（2026-12-19）**：[alop-gateway/pom.xml](backend/alop-gateway/pom.xml) 已引入 `spring-boot-starter-actuator` 与 `micrometer-registry-prometheus`；[application.yml](backend/alop-gateway/src/main/resources/application.yml) 将 Actuator 隔离至独立管理端口 `48090`（仅暴露 `health,prometheus`，开启 `probes` 并注入 `application: alop-gateway` 标签匹配 `prometheus-alerts.yaml`）；[gateway-deployment.yaml](deployment/k8s/gateway-deployment.yaml) 已切换为 HTTP `/actuator/health/{readiness,liveness}` 探针并补充 `prometheus.io/*` 抓取注解。已由 `GatewayApplicationYamlPolicyTest`（29/29）覆盖验证。
-- **剩余缺口**：其余 21 个业务服务尚未接入 Actuator/Micrometer 与 HTTP 探针，认证/租户准入/Outbox 积压/资金 `UNKNOWN` 等自定义业务指标待补；待 Docker/K8s 启动后实测 `/actuator/prometheus` 抓取。
+### ISSUE-016 `[运维/部署][可观测性]` Prometheus 告警规则引用的指标在后端零接入 — **⚠️ 部分修复（全 22/22 Java 服务已接入 Actuator/Prometheus 与 HTTP 探针）**
+- **修复记录（2026-12-19）**：`alop-gateway` 及全部 21 个业务 `*-server` 的 `pom.xml` 均已引入 `spring-boot-starter-actuator` 与 `micrometer-registry-prometheus`；各服务 `application.yml` 统一将 Actuator 隔离至独立 HTTP 管理端口 `48090`（`ssl.enabled: false`，仅暴露 `health,prometheus`，开启 `probes`、`show-details: never`，并注入 `metrics.tags.application: ${spring.application.name}` 匹配 `prometheus-alerts.yaml`）；[gateway-deployment.yaml](deployment/k8s/gateway-deployment.yaml) 与 [services.yaml](deployment/k8s/services.yaml) 全部切换为 HTTP `/actuator/health/{readiness,liveness}` 探针并补充 `prometheus.io/*` 抓取注解。全 21 份 `application.yml` 与 `services.yaml` 均通过 PyYAML 解析校验，85 模块 `mvn clean test -B` 全绿。
+- **剩余缺口**：认证/租户准入/Outbox 积压/资金 `UNKNOWN` 等自定义业务指标待补；待 Docker/K8s 启动后实测 `/actuator/prometheus` 抓取。
 - **证据**：
   - [prometheus-alerts.yaml](deployment/k8s/prometheus-alerts.yaml#L15-L48)（引用 `http_server_requests_seconds_*`、`jvm_memory_*`）
   - 全仓 `backend/` 扫描 `spring-boot-starter-actuator` / `micrometer` / `MeterRegistry` 命中 **0 处**。

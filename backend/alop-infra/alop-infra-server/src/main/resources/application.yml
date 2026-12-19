@@ -12,3 +12,20 @@ alop:
       ssl-bundle: ${ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE:}
       public-paths:
         - /api/admin/v1/infra/health
+management:
+  server:
+    port: ${ALOP_MANAGEMENT_PORT:48090}
+    ssl:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  metrics:
+    tags:
+      application: ${spring.application.name}

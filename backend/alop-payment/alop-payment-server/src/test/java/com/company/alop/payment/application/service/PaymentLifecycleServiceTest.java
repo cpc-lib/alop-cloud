@@ -87,5 +87,35 @@ class PaymentLifecycleServiceTest {
       rs.next();
       assertEquals(3, rs.getInt(1));
     }
+
+    // Verify full payment.payment.succeeded.v1 schema payload emitted via Outbox
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("CREATE ALIAS IF NOT EXISTS UTC_TIMESTAMP AS 'java.sql.Timestamp utcTs(int scale) { return new java.sql.Timestamp(System.currentTimeMillis()); }'");
+      st.execute("CREATE TABLE mq_outbox (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, event_id VARCHAR(64) NOT NULL, aggregate_type VARCHAR(64) NOT NULL, aggregate_id VARCHAR(64) NOT NULL, aggregate_version BIGINT NOT NULL, event_type VARCHAR(128) NOT NULL, event_version VARCHAR(16) NOT NULL, payload VARCHAR(4096) NOT NULL, status VARCHAR(16) NOT NULL, retry_count INT NOT NULL DEFAULT 0, next_retry_at TIMESTAMP NULL, claim_token VARCHAR(128) NULL, created_at TIMESTAMP NOT NULL, published_at TIMESTAMP NULL)");
+    }
+    var factory = com.company.alop.framework.common.messaging.InternalEventContext.class.getDeclaredMethod("provider", String.class);
+    factory.setAccessible(true);
+    var provider = (com.company.alop.framework.common.messaging.InternalEventContext.Provider) factory.invoke(null, "alop-payment");
+    PaymentLifecycleService outboxSvc = new PaymentLifecycleService(
+        ds, new AtomicLong(5000L)::incrementAndGet, Clock.systemUTC(),
+        new com.company.alop.framework.outbox.JdbcOutboxStore(), provider);
+    PaymentLifecycleService.PaymentOrderDetailView o2 = outboxSvc.createPaymentIntent(
+        10L, 301L, "WECHAT_MINI_PROGRAM", new BigDecimal("777.00"), "idem-outbox-1",
+        List.of(new PaymentLifecycleService.BusinessTargetCmd("RECEIVABLE", 901L, new BigDecimal("777.00"))));
+    assertEquals("SUCCEEDED", outboxSvc.handlePaymentCallback(
+        "WECHAT", o2.paymentNo(), "WX-FULL-1", new BigDecimal("777.00"), "CNY", true, "hfull").get("result"));
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         java.sql.ResultSet rs = st.executeQuery("SELECT event_type, payload FROM mq_outbox WHERE tenant_id = 10")) {
+      assertEquals(true, rs.next());
+      assertEquals("payment.payment.succeeded.v1", rs.getString(1));
+      String p = rs.getString(2);
+      for (String required : List.of(
+          "\"attemptId\":", "\"attemptNo\":", "\"paymentMethod\":\"WECHAT_MINI_PROGRAM\"",
+          "\"providerMerchantId\":\"1600001234\"", "\"providerAppId\":\"wx123\"",
+          "\"businessRelations\":[{\"businessType\":\"RECEIVABLE\",\"businessId\":901,\"expectedAmount\":\"777.00\"}]")) {
+        assertEquals(true, p.contains(required), "Missing field in payload: " + required + " payload=" + p);
+      }
+    }
   }
 }
