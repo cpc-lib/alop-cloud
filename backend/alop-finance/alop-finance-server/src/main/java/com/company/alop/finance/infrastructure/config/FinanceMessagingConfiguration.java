@@ -1,5 +1,6 @@
 package com.company.alop.finance.infrastructure.config;
 
+import com.company.alop.finance.interfaces.mq.BillIssuedConsumer;
 import com.company.alop.finance.interfaces.mq.PaymentSucceededConsumer;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
@@ -15,14 +16,22 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Opt-in RabbitMQ consumer wiring for {@code payment.payment.succeeded.v1} -> {@code collection_record}. */
+/**
+ * Opt-in RabbitMQ consumer wiring for {@code payment.payment.succeeded.v1} -> {@code collection_record}
+ * and {@code billing.bill.issued.v1} -> {@code receivable}.
+ */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "alop.finance.consumer", name = "enabled", havingValue = "true")
 public class FinanceMessagingConfiguration {
 
   @Bean
-  TopicExchange financeEventsExchange() {
-    return new TopicExchange("alop.events", true, false);
+  SnowflakeIdGenerator financeMessagingIdGenerator(@Value("${alop.finance.worker-id:12}") long workerId) {
+    return new SnowflakeIdGenerator(workerId);
+  }
+
+  @Bean
+  TopicExchange financeEventsExchange(@Value("${alop.finance.consumer.exchange:alop.events}") String exchange) {
+    return new TopicExchange(exchange, true, false);
   }
 
   @Bean
@@ -39,12 +48,37 @@ public class FinanceMessagingConfiguration {
   }
 
   @Bean
+  Queue billIssuedQueue(
+      @Value("${alop.finance.consumer.bill-issued-queue:alop-finance.bill-issued}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding billIssuedBinding(Queue billIssuedQueue, TopicExchange financeEventsExchange) {
+    return BindingBuilder.bind(billIssuedQueue)
+        .to(financeEventsExchange)
+        .with("billing.bill.issued.v1");
+  }
+
+  @Bean
   PaymentSucceededConsumer paymentSucceededConsumer(
       DataSource dataSource,
       InternalEventContext.Provider internalContextProvider,
-      @Value("${alop.finance.worker-id:12}") long workerId) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+      SnowflakeIdGenerator ids) {
     return new PaymentSucceededConsumer(
+        dataSource,
+        new JdbcInboxDeduplicator(ids),
+        internalContextProvider,
+        ids::nextId,
+        Clock.systemUTC());
+  }
+
+  @Bean
+  BillIssuedConsumer billIssuedConsumer(
+      DataSource dataSource,
+      InternalEventContext.Provider internalContextProvider,
+      SnowflakeIdGenerator ids) {
+    return new BillIssuedConsumer(
         dataSource,
         new JdbcInboxDeduplicator(ids),
         internalContextProvider,

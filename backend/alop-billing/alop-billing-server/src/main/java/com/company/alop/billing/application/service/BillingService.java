@@ -3,6 +3,9 @@ package com.company.alop.billing.application.service;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
+import com.company.alop.framework.common.messaging.InternalEventContext;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
+import com.company.alop.framework.outbox.OutboxEvent;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Connection;
@@ -19,6 +22,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -31,17 +35,30 @@ public class BillingService {
   private final DataSource dataSource;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcOutboxStore outboxStore;
+  private final InternalEventContext.Provider internalContextProvider;
 
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(18);
 
   public BillingService(DataSource dataSource) {
-    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC());
+    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC(), null, null);
   }
 
   public BillingService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
+    this(dataSource, idGenerator, clock, null, null);
+  }
+
+  public BillingService(
+      DataSource dataSource,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
   }
 
   public static final ErrorDefinition BILLING_NOT_FOUND =
@@ -152,18 +169,103 @@ public class BillingService {
   }
 
   public void issueBill(long tenantId, long billId, int expectedVersion) throws SQLException {
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "UPDATE bill SET status = 'ISSUED', issued_at = ?, version = version + 1 "
-                 + "WHERE tenant_id = ? AND id = ? AND status = 'DRAFT' AND version = ?")) {
-      ps.setTimestamp(1, Timestamp.from(clock.instant()));
-      ps.setLong(2, tenantId);
-      ps.setLong(3, billId);
-      ps.setInt(4, expectedVersion);
-      if (ps.executeUpdate() != 1) {
-        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+    Instant now = clock.instant();
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      boolean rolledBack = false;
+      try {
+        try (PreparedStatement ps = conn.prepareStatement(
+            "UPDATE bill SET status = 'ISSUED', issued_at = ?, version = version + 1 "
+                + "WHERE tenant_id = ? AND id = ? AND status = 'DRAFT' AND version = ?")) {
+          ps.setTimestamp(1, Timestamp.from(now));
+          ps.setLong(2, tenantId);
+          ps.setLong(3, billId);
+          ps.setInt(4, expectedVersion);
+          if (ps.executeUpdate() != 1) {
+            conn.rollback();
+            rolledBack = true;
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+        }
+        if (outboxStore != null && internalContextProvider != null) {
+          enqueueBillIssued(conn, tenantId, billId, expectedVersion + 1, now);
+        }
+        conn.commit();
+        committed = true;
+      } catch (SQLException | RuntimeException | Error ex) {
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
+        throw ex;
+      } finally {
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
       }
     }
+  }
+
+  private void enqueueBillIssued(
+      Connection conn, long tenantId, long billId, long aggregateVersion, Instant now) throws SQLException {
+    String billNo;
+    long agreementId;
+    long customerId;
+    LocalDate dueDate;
+    BigDecimal payableAmount;
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT bill_no, agreement_id, customer_id, due_date, payable_amount "
+            + "FROM bill WHERE tenant_id = ? AND id = ?")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, billId);
+      try (ResultSet rs = ps.executeQuery()) {
+        if (!rs.next()) {
+          throw new BusinessException(BILLING_NOT_FOUND);
+        }
+        billNo = rs.getString("bill_no");
+        agreementId = rs.getLong("agreement_id");
+        customerId = rs.getLong("customer_id");
+        dueDate = rs.getDate("due_date").toLocalDate();
+        payableAmount = rs.getBigDecimal("payable_amount");
+      }
+    }
+    String chargeType = "RENT";
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT charge_type FROM bill_item WHERE tenant_id = ? AND bill_id = ? ORDER BY id ASC LIMIT 1")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, billId);
+      try (ResultSet rs = ps.executeQuery()) {
+        if (rs.next()) {
+          String ct = rs.getString("charge_type");
+          if (ct != null && !ct.isBlank()) chargeType = ct.trim().toUpperCase();
+        }
+      }
+    }
+    String eventId = "evt-" + UUID.randomUUID();
+    String payload = "{\"eventId\":\"" + eventId
+        + "\",\"eventType\":\"billing.bill.issued.v1\",\"eventVersion\":\"1.0\""
+        + ",\"aggregateType\":\"Bill\",\"aggregateId\":\"" + billId
+        + "\",\"aggregateVersion\":" + aggregateVersion
+        + ",\"tenantId\":\"" + tenantId + "\",\"traceId\":\"" + eventId
+        + "\",\"occurredAt\":\"" + now
+        + "\",\"data\":{\"billId\":" + billId
+        + ",\"billNo\":\"" + escapeJson(billNo)
+        + "\",\"agreementId\":" + agreementId
+        + ",\"customerId\":" + customerId
+        + ",\"chargeType\":\"" + escapeJson(chargeType)
+        + "\",\"dueDate\":\"" + dueDate
+        + "\",\"payableAmount\":\"" + payableAmount.toPlainString()
+        + "\",\"currency\":\"CNY\"}}";
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, "Bill",
+        Long.toString(billId), aggregateVersion, "billing.bill.issued.v1", "1.0", payload);
+    outboxStore.enqueue(conn, internalContextProvider.context(), "alop-billing", evt);
+  }
+
+  private static String escapeJson(String s) {
+    if (s == null) return "";
+    return s.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
   public Optional<BillRecord> findBill(long tenantId, long billId) throws SQLException {

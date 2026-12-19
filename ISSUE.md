@@ -9,7 +9,7 @@
 
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
-| **P0（阻断上线 / 资损与越权）** | 6（2 已闭环、4 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端伪造预约价格/时长/冲突组（部分闭环）、行级 DataScope 未生效（部分闭环）、K8s 清单不可直接启动（部分闭环）、跨服务业务事件驱动（部分闭环：已通 `Agreement -> Billing` 与 `Payment -> Finance`） |
+| **P0（阻断上线 / 资损与越权）** | 6（2 已闭环、4 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端伪造预约价格/时长/冲突组（部分闭环）、行级 DataScope 未生效（部分闭环）、K8s 清单不可直接启动（部分闭环）、跨服务业务事件驱动（部分闭环：核心业财三跳 `Agreement -> Billing -> Finance <- Payment` 已通） |
 | **P1（严重架构与业务缺陷）** | 9（4 部分闭环、5 待处理） | 进程内时间戳 `AtomicLong` 已清零（`ISSUE-007`）、首个定时任务 `ReservationExpireJob` 已落盘（`ISSUE-010`）、回调时间戳/Nonce 防重放与通知终态 CAS 已落盘（`ISSUE-012`）、Ingress 已补 TLS/HSTS/回调路由/平台入口（`ISSUE-014`）；其余 5 项待处理 |
 | **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；其余 5 项待处理 |
 
@@ -76,13 +76,14 @@
 - **风险**：`kubectl apply -f deployment/k8s/` 会大面积 `CrashLoopBackOff`，无法按预期部署。
 - **修复建议**：补齐每服务的独立 `ConfigMap`/环境变量（库 URL、Rabbit/Redis、mTLS 证书 Secret 挂载、基于 StatefulSet ordinal 或协调器分配的唯一 `worker-id`），并接入 Spring Boot Actuator 健康检查探针。
 
-### ISSUE-006 `[架构][业务]` 核心业务域跨服务 Outbox/MQ 事件链尚未贯通 — **⚠️ 部分修复（已打通 `Agreement -> Billing` 与 `Payment -> Finance`）**
+### ISSUE-006 `[架构][业务]` 核心业务域跨服务 Outbox/MQ 事件链尚未贯通 — **⚠️ 部分修复（已打通核心业财三跳）**
 - **修复记录（2026-12-19）**：
   1. **通用底座**：新增无锁 Claim-Token `OutboxRelay`（`alop-spring-boot-starter-outbox`，零 `FOR UPDATE`，支持重试退避与 `DEAD` + `integration_task`）；`InternalEventContext` 白名单已纳入 `alop-agreement`、`alop-billing`、`alop-payment`、`alop-finance`。
-  2. **`Payment -> Finance`**：`PaymentLifecycleService` 事务内写入 `payment.payment.succeeded.v1` Outbox + 可选开启的 `PaymentOutboxRelayConfiguration`；`alop-finance` 新增幂等 `mq_inbox` 消费者 `PaymentSucceededConsumer` + `FinanceMessagingConfiguration`（写入 `collection_record`）。
-  3. **`Agreement -> Billing`**：`AgreementLifecycleService.sign(...)` 事务内写入完整 `agreement.agreement.signed.v1`（含 `agreement_item` 明细）至 `mq_outbox` + `AgreementOutboxRelayConfiguration`；`alop-billing` 新增幂等 `mq_inbox` 消费者 `AgreementSignedConsumer` + `BillingMessagingConfiguration`（生成首笔 `DRAFT` 账单及可溯源 `bill_item`）；同步修复 `AgreementLifecycleService.sign` 与 `BillingService.createDraftBill` 的 `autoCommit` 异常恢复。
-  4. **K8s 与单测**：`services.yaml` 已对 `alop-agreement`/`alop-payment` 启用 `ALOP_OUTBOX_RELAY_ENABLED=true`、对 `alop-billing`/`alop-finance` 启用对应 Consumer 开关；已由 `OutboxRelayTest`、`AgreementLifecycleServiceTest`、`AgreementSignedConsumerTest`、`PaymentSucceededConsumerTest` 覆盖验证。
-- **剩余缺口**：当前 Docker 守护进程未启动，尚未完成真实容器端到端与 `verify_rabbit_mysql_docker.py` 复验；`Billing -> Finance` 与 `* -> Search/Notification` 事件链尚未接入；`payment.payment.succeeded.v1` 载荷尚未补齐 `payment_order` 表外的扩展契约字段（如 `attemptId`/`paymentMethod`/`businessRelations`）。
+  2. **`Payment -> Finance`**：`PaymentLifecycleService` 事务内写入 `payment.payment.succeeded.v1` Outbox + `PaymentOutboxRelayConfiguration`；`alop-finance` 新增幂等 `mq_inbox` 消费者 `PaymentSucceededConsumer`（写入 `collection_record`）。
+  3. **`Agreement -> Billing`**：`AgreementLifecycleService.sign(...)` 事务内写入完整 `agreement.agreement.signed.v1`（含 `agreement_item`）至 `mq_outbox` + `AgreementOutboxRelayConfiguration`；`alop-billing` 新增幂等 `mq_inbox` 消费者 `AgreementSignedConsumer`（生成首笔 `DRAFT` 账单及 `bill_item`）。
+  4. **`Billing -> Finance`**：`BillingService.issueBill(...)` 事务内写入完整 `billing.bill.issued.v1` 至 `mq_outbox` + `BillingOutboxRelayConfiguration`；`alop-finance` 新增幂等 `mq_inbox` 消费者 `BillIssuedConsumer`（写入 `OPEN` 应收 `receivable`，受 `uk_recv_bill_charge` 保护），统一共享 `SnowflakeIdGenerator` Bean 与可配置 exchange。
+  5. **K8s 与单测**：`services.yaml` 已对 `alop-agreement`/`alop-billing`/`alop-payment` 启用 `ALOP_OUTBOX_RELAY_ENABLED=true`、对 `alop-billing`/`alop-finance` 启用对应 Consumer 开关；已由 `OutboxRelayTest`、`AgreementLifecycleServiceTest`、`AgreementSignedConsumerTest`、`BillingServiceTest`、`BillIssuedConsumerTest`、`PaymentSucceededConsumerTest` 覆盖验证。
+- **剩余缺口**：当前 Docker 守护进程未启动，尚未完成真实容器端到端与 `verify_rabbit_mysql_docker.py` 复验；`* -> Search/Notification` 事件链尚未接入；`payment.payment.succeeded.v1` 载荷尚未补齐 `payment_order` 表外的扩展契约字段（如 `attemptId`/`paymentMethod`/`businessRelations`）。
 - **证据**：
   - 全仓 `backend/**/src/main` 扫描 `@RabbitListener` 仅命中 **2 处**（均为租户开通 Saga）：
     - [alop-iam TenantProvisioningConsumer.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/interfaces/mq/TenantProvisioningConsumer.java#L35)

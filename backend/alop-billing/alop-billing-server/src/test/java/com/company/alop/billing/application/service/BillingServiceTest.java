@@ -56,5 +56,34 @@ class BillingServiceTest {
     assertEquals(1, service.createUtilityTariffPlan(
         10L, "ELEC_FLAT_2027", "ELECTRICITY", "FLAT", "CNY", new BigDecimal("1.15"),
         null, null, Instant.parse("2027-01-01T00:00:00Z"), null).versionNo());
+
+    // Outbox enqueue path: issuing a bill atomically emits billing.bill.issued.v1.
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("CREATE ALIAS IF NOT EXISTS UTC_TIMESTAMP AS 'java.sql.Timestamp utcTs(int scale) { return new java.sql.Timestamp(System.currentTimeMillis()); }'");
+      st.execute("CREATE TABLE mq_outbox (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, event_id VARCHAR(64) NOT NULL, aggregate_type VARCHAR(64) NOT NULL, aggregate_id VARCHAR(64) NOT NULL, aggregate_version BIGINT NOT NULL, event_type VARCHAR(128) NOT NULL, event_version VARCHAR(16) NOT NULL, payload VARCHAR(4096) NOT NULL, status VARCHAR(16) NOT NULL, retry_count INT NOT NULL DEFAULT 0, next_retry_at TIMESTAMP NULL, claim_token VARCHAR(128) NULL, created_at TIMESTAMP NOT NULL, published_at TIMESTAMP NULL)");
+    }
+    var factory = com.company.alop.framework.common.messaging.InternalEventContext.class.getDeclaredMethod("provider", String.class);
+    factory.setAccessible(true);
+    var provider = (com.company.alop.framework.common.messaging.InternalEventContext.Provider) factory.invoke(null, "alop-billing");
+    BillingService outboxSvc = new BillingService(
+        ds, new AtomicLong(2000L)::incrementAndGet, Clock.systemUTC(),
+        new com.company.alop.framework.outbox.JdbcOutboxStore(), provider);
+    BillingService.BillRecord bill2 = outboxSvc.createDraftBill(
+        10L, "BILL-202612-002", 201L, 301L,
+        Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-31T23:59:59Z"),
+        LocalDate.of(2026, 12, 15),
+        List.of(new BillingService.BillItemCmd("RENT", "Dec Rent", new BigDecimal("1"), new BigDecimal("8000.00"),
+            BigDecimal.ZERO, 0L, "{}")));
+    outboxSvc.issueBill(10L, bill2.id(), 0);
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         java.sql.ResultSet rs = st.executeQuery("SELECT event_type, payload FROM mq_outbox WHERE tenant_id = 10")) {
+      assertEquals(true, rs.next());
+      assertEquals("billing.bill.issued.v1", rs.getString(1));
+      String payload = rs.getString(2);
+      assertEquals(true, payload.contains("\"billNo\":\"BILL-202612-002\""));
+      assertEquals(true, payload.contains("\"chargeType\":\"RENT\""));
+      assertEquals(true, payload.contains("\"payableAmount\":\"8000.00\""));
+    }
   }
 }
