@@ -199,7 +199,7 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-reservation/alop-reservation-server/target/alop-reservation-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+      - ../../backend/alop-reservation/alop-reservation-server/target/alop-reservation-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
       - ./.local-certs:/certs:ro
     environment:
       JAVA_TOOL_OPTIONS: >-
@@ -285,7 +285,7 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-billing/alop-billing-server/target/alop-billing-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+      - ../../backend/alop-billing/alop-billing-server/target/alop-billing-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
       - ./.local-certs:/certs:ro
     environment:
       JAVA_TOOL_OPTIONS: >-
