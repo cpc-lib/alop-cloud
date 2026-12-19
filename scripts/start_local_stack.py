@@ -3,15 +3,18 @@ One-command local E2E Docker Compose bootstrapper + verifier:
   1. Generates local CA + mTLS PKCS12 keystores/truststore via JDK keytool.
   2. Builds MySQL multi-schema init.sql directly from spec/alop-v7.0/03-database/flyway/*.sql + seed user/tenant.
   3. Builds 7 Spring Boot fat JARs + alop-admin-web dist/ + alop-miniapp H5 dist/ (unless --skip-build).
-  4. Starts 12-container Compose stack (MySQL + Redis + RabbitMQ + Tenant + IAM + Asset + Reservation + CRM + Billing + Gateway + Admin Web + MiniApp H5).
-  5. Verifies real HTTP E2E through Nginx/Gateway: Admin Web (5173) + MiniApp H5 C-portal (5174).
+  4. Starts 14-container Compose stack (MySQL + Redis + RabbitMQ + Tenant + IAM + Asset + Reservation + CRM + Billing + Payment + Notification + Gateway + Admin Web + MiniApp H5).
+  5. Verifies real HTTP E2E through Nginx/Gateway: Admin Web (5173) + MiniApp H5 C-portal (5174) + HMAC provider callbacks.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -30,13 +33,14 @@ PROJECT_NAME = "alop-local-e2e"
 PASS_BCRYPT_DEMO = "$2a$10$IIoWhDB2aLZzeOYwUl3oleuebusrB4dYtAxaM1lFetZ4pSZc1k5gS"  # DemoPass#2026
 SAN_EXT = (
     "SAN=DNS:alop-iam,DNS:alop-tenant,DNS:alop-gateway,DNS:alop-asset,"
-    "DNS:alop-reservation,DNS:alop-crm,DNS:alop-billing,DNS:localhost,IP:127.0.0.1"
+    "DNS:alop-reservation,DNS:alop-crm,DNS:alop-billing,DNS:alop-payment,"
+    "DNS:alop-notification,DNS:localhost,IP:127.0.0.1"
 )
 
 
-def run(cmd: list[str], cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess:
+def run(cmd: list[str], cwd: Path | None = None, check: bool = True, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     print("[RUN]", " ".join(cmd))
-    return subprocess.run(cmd, cwd=str(cwd or ROOT), check=check)
+    return subprocess.run(cmd, cwd=str(cwd or ROOT), check=check, env=env)
 
 
 def generate_certs() -> None:
@@ -143,6 +147,15 @@ def generate_init_sql() -> None:
         flyway / "billing" / "V3__utility_usage_period.sql",
         flyway / "integration" / "V1__init.sql",
     ])
+    payment_sql = read_sqls([
+        flyway / "payment" / "V1__init.sql",
+        flyway / "payment" / "V2__payment_domain_hardening.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
+    notification_sql = read_sqls([
+        flyway / "notification" / "V1__init_notification.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
 
     seed_sql = f"""
 CREATE DATABASE IF NOT EXISTS alop_iam CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -206,6 +219,14 @@ USE alop_crm;
 CREATE DATABASE IF NOT EXISTS alop_billing CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE alop_billing;
 {billing_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_payment CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_payment;
+{payment_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_notification CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_notification;
+{notification_sql}
 """
     (GEN_DIR / "init.sql").write_text(seed_sql, encoding="utf-8")
     print(f"[SQL] Built multi-schema init.sql under {GEN_DIR / 'init.sql'}")
@@ -219,7 +240,8 @@ def build_artifacts() -> None:
         "-pl",
         "alop-gateway,alop-iam/alop-iam-server,alop-tenant/alop-tenant-server,"
         "alop-asset/alop-asset-server,alop-reservation/alop-reservation-server,"
-        "alop-crm/alop-crm-server,alop-billing/alop-billing-server",
+        "alop-crm/alop-crm-server,alop-billing/alop-billing-server,"
+        "alop-payment/alop-payment-server,alop-notification/alop-notification-server",
         "-am", "package", "-DskipTests", "-B",
     ])
     run([npm_exe, "run", "build"], cwd=ROOT / "alop-admin-web")
@@ -239,7 +261,29 @@ def http_json(url: str, method: str = "GET", payload: dict | None = None, header
         return err.code, json.loads(err.read().decode("utf-8"))
 
 
-def wait_and_verify_e2e(admin_url: str = "http://127.0.0.1:5173", miniapp_url: str = "http://127.0.0.1:5174") -> None:
+def http_raw(url: str, raw_body: bytes, headers: dict | None = None, method: str = "POST") -> tuple[int, dict]:
+    req_headers = {"Content-Type": "application/json"}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, data=raw_body, headers=req_headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read().decode("utf-8"))
+
+
+def hmac_sha256_hex(secret: str, raw_body: bytes) -> str:
+    return hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+
+
+def wait_and_verify_e2e(
+    admin_url: str = "http://127.0.0.1:5173",
+    miniapp_url: str = "http://127.0.0.1:5174",
+    gateway_url: str = "http://127.0.0.1:48080",
+    payment_cb_secret: str = "",
+    notification_cb_secret: str = "",
+) -> None:
     deadline = time.time() + 120
     last_err = None
     while time.time() < deadline:
@@ -352,9 +396,46 @@ def wait_and_verify_e2e(admin_url: str = "http://127.0.0.1:5173", miniapp_url: s
     code, bills = http_json(f"{miniapp_url}/api/app/v1/bills/me", headers=app_headers)
     assert code == 200 and isinstance(bills["data"], list), f"App bills/me failed: {code} {bills}"
 
+    # 3. Payment & Notification HMAC webhook boundary E2E (through Nginx/Gateway -> exact public-paths -> HMAC verifier)
+    code, unauth_pay = http_json(f"{admin_url}/api/admin/v1/payments")
+    assert code == 401, f"Expected 401 for unauthenticated /api/admin/v1/payments, got {code} {unauth_pay}"
+    code, unauth_app_pay = http_json(f"{miniapp_url}/api/app/v1/payments/PAY-MISSING")
+    assert code == 401, f"Expected 401 for unauthenticated /api/app/v1/payments/PAY-MISSING, got {code} {unauth_app_pay}"
+
+    pay_body = json.dumps({
+        "paymentNo": "PAY-NONEXISTENT-E2E",
+        "channelTradeNo": "WX-E2E-1",
+        "amount": 100.00,
+        "currency": "CNY",
+        "signatureValid": True,
+    }).encode("utf-8")
+    code, pay_no_sig = http_raw(f"{admin_url}/api/callback/v1/payments/wechat", pay_body)
+    assert code == 403 and pay_no_sig.get("code") == "INVALID_SIGNATURE", f"Payment missing sig: {code} {pay_no_sig}"
+    code, pay_bad_sig = http_raw(f"{admin_url}/api/callback/v1/payments/wechat", pay_body,
+                                 headers={"X-Callback-Signature": "deadbeef"})
+    assert code == 403 and pay_bad_sig.get("code") == "INVALID_SIGNATURE", f"Payment bad sig: {code} {pay_bad_sig}"
+    pay_sig = hmac_sha256_hex(payment_cb_secret, pay_body)
+    code, pay_ok_sig = http_raw(f"{admin_url}/api/callback/v1/payments/wechat", pay_body,
+                                headers={"X-Callback-Signature": pay_sig})
+    assert code == 404 and pay_ok_sig.get("code") == "PAYMENT_RESOURCE_NOT_FOUND", (
+        f"Expected 404 PAYMENT_RESOURCE_NOT_FOUND after valid HMAC, got {code} {pay_ok_sig}"
+    )
+
+    notif_body = json.dumps({
+        "providerMessageId": "MSG-NONEXISTENT-E2E",
+        "status": "DELIVERED",
+    }).encode("utf-8")
+    code, notif_no_sig = http_raw(f"{gateway_url}/callbacks/notification/sms/aliyun", notif_body)
+    assert code == 403 and notif_no_sig.get("code") == "INVALID_SIGNATURE", f"Notif missing sig: {code} {notif_no_sig}"
+    notif_sig = hmac_sha256_hex(notification_cb_secret, notif_body)
+    code, notif_ok_sig = http_raw(f"{gateway_url}/callbacks/notification/sms/aliyun", notif_body,
+                                  headers={"X-Callback-Signature": notif_sig})
+    assert code == 200, f"Expected 200 after valid notification HMAC, got {code} {notif_ok_sig}"
+
     print(
         f"[E2E PASS] Admin={admin_url} assetId={asset_id} resourceUnitId={resource_unit_id} | "
-        f"MiniApp={miniapp_url} viewing={viewing['data']['viewingNo']} reservation={resv['data']['reservationNo']}"
+        f"MiniApp={miniapp_url} viewing={viewing['data']['viewingNo']} reservation={resv['data']['reservationNo']} | "
+        f"Webhooks=HMAC(payment=403/403/404, notification=403/200)"
     )
 
 
@@ -379,9 +460,15 @@ def main() -> int:
     if not args.skip_build:
         build_artifacts()
 
-    run(["docker", "compose", "-p", PROJECT_NAME, "-f", str(COMPOSE_FILE), "up", "-d", "--force-recreate"])
+    compose_env = os.environ.copy()
+    pay_cb_secret = compose_env.get("ALOP_LOCAL_PAYMENT_CALLBACK_SECRET") or secrets.token_hex(16)
+    notif_cb_secret = compose_env.get("ALOP_LOCAL_NOTIFICATION_CALLBACK_SECRET") or secrets.token_hex(16)
+    compose_env["ALOP_LOCAL_PAYMENT_CALLBACK_SECRET"] = pay_cb_secret
+    compose_env["ALOP_LOCAL_NOTIFICATION_CALLBACK_SECRET"] = notif_cb_secret
+
+    run(["docker", "compose", "-p", PROJECT_NAME, "-f", str(COMPOSE_FILE), "up", "-d", "--force-recreate"], env=compose_env)
     if args.verify or args.browser_e2e:
-        wait_and_verify_e2e()
+        wait_and_verify_e2e(payment_cb_secret=pay_cb_secret, notification_cb_secret=notif_cb_secret)
     if args.browser_e2e:
         run(["node", str(ROOT / "scripts" / "browser_e2e_cdp.mjs")])
     return 0
