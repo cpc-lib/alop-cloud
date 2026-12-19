@@ -253,7 +253,7 @@ spec:
     targetPort: 48101
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-organization
   namespace: alop-cloud
@@ -333,10 +333,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_ORGANIZATION_WORKER_ID="$((ORD + 30))";
+          exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-organization
 ---
 apiVersion: v1
 kind: Service
@@ -352,7 +358,7 @@ spec:
     targetPort: 48102
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-infra
   namespace: alop-cloud
@@ -427,10 +433,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_INFRA_WORKER_ID="$((ORD + 24))"; exec
+          java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-infra
 ---
 apiVersion: v1
 kind: Service
@@ -446,7 +458,7 @@ spec:
     targetPort: 48103
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-workflow
   namespace: alop-cloud
@@ -521,10 +533,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_WORKFLOW_WORKER_ID="$((ORD + 35))"; exec
+          java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-workflow
 ---
 apiVersion: v1
 kind: Service
@@ -540,7 +558,7 @@ spec:
     targetPort: 48104
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-asset
   namespace: alop-cloud
@@ -620,10 +638,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_ASSET_WORKER_ID="$((ORD + 16))"; exec
+          java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-asset
 ---
 apiVersion: v1
 kind: Service
@@ -639,7 +663,7 @@ spec:
     targetPort: 48105
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-reservation
   namespace: alop-cloud
@@ -721,10 +745,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_RESERVATION_WORKER_ID="$((ORD + 33))";
+          exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-reservation
 ---
 apiVersion: v1
 kind: Service
@@ -1400,7 +1430,7 @@ spec:
     targetPort: 48112
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-invoice
   namespace: alop-cloud
@@ -1475,10 +1505,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_INVOICE_WORKER_ID="$((ORD + 26))"; exec
+          java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-invoice
 ---
 apiVersion: v1
 kind: Service
@@ -2003,7 +2039,7 @@ spec:
     targetPort: 48118
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-file
   namespace: alop-cloud
@@ -2078,10 +2114,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_FILE_WORKER_ID="$((ORD + 21))"; exec
+          java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-file
 ---
 apiVersion: v1
 kind: Service
@@ -2097,7 +2139,7 @@ spec:
     targetPort: 48119
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-integration
   namespace: alop-cloud
@@ -2172,10 +2214,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_INTEGRATION_WORKER_ID="$((ORD + 25))";
+          exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-integration
 ---
 apiVersion: v1
 kind: Service

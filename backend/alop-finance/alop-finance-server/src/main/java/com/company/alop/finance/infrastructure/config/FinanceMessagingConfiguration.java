@@ -25,11 +25,6 @@ import org.springframework.context.annotation.Configuration;
 public class FinanceMessagingConfiguration {
 
   @Bean
-  SnowflakeIdGenerator financeMessagingIdGenerator(@Value("${alop.finance.worker-id:12}") long workerId) {
-    return new SnowflakeIdGenerator(workerId);
-  }
-
-  @Bean
   TopicExchange financeEventsExchange(@Value("${alop.finance.consumer.exchange:alop.events}") String exchange) {
     return new TopicExchange(exchange, true, false);
   }

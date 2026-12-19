@@ -1,5 +1,6 @@
 package com.company.alop.iam.infrastructure.config;
 
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.iam.application.service.AesGcmPrivateKeyCipher;
 import com.company.alop.iam.application.service.AuthRepository;
 import com.company.alop.iam.application.service.AuthService;
@@ -33,6 +34,7 @@ import org.springframework.boot.ssl.SslBundles;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 
 /**
@@ -56,8 +58,12 @@ public class IamAuthConfiguration {
   }
 
   @Bean
-  TenantRbacService tenantRbacService(TenantRbacRepository rbacRepository, AuthRepository authRepository) {
-    return new TenantRbacService(rbacRepository, authRepository);
+  TenantRbacService tenantRbacService(
+      TenantRbacRepository rbacRepository,
+      AuthRepository authRepository,
+      @Value("${alop.iam.worker-id:23}") long workerId) {
+    return new TenantRbacService(
+        rbacRepository, authRepository, new BCryptPasswordEncoder(), new SnowflakeIdGenerator(workerId)::nextId);
   }
 
   @Bean

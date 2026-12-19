@@ -14,11 +14,15 @@ import org.springframework.context.annotation.Configuration;
 public class CrmServiceConfiguration {
 
   @Bean
+  SnowflakeIdGenerator crmIdGenerator(@Value("${alop.crm.worker-id:19}") long workerId) {
+    return new SnowflakeIdGenerator(workerId);
+  }
+
+  @Bean
   CrmCustomerService crmCustomerService(
       DataSource dataSource,
       ObjectProvider<DataScopeTargetResolver> targetResolverProvider,
-      @Value("${alop.crm.worker-id:19}") long workerId) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+      SnowflakeIdGenerator ids) {
     return new CrmCustomerService(dataSource, ids::nextId, Clock.systemUTC(), targetResolverProvider.getIfAvailable());
   }
 }

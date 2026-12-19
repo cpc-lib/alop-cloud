@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.UUID;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,10 +36,16 @@ public class AppCrmV1Controller {
 
   private final DataSource dataSource;
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(20);
-  private final SnowflakeIdGenerator idGen = DEFAULT_IDS;
+  private final SnowflakeIdGenerator idGen;
 
   public AppCrmV1Controller(DataSource dataSource) {
+    this(dataSource, DEFAULT_IDS);
+  }
+
+  @Autowired
+  public AppCrmV1Controller(DataSource dataSource, SnowflakeIdGenerator idGen) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this.idGen = Objects.requireNonNull(idGen, "idGen must not be null");
   }
 
   public record CreateViewingReq(

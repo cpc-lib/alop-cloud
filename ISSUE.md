@@ -9,8 +9,8 @@
 
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
-| **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已覆盖 `alop-organization` 与 `Asset`/`CRM`/`Agreement`/`Invoice`/`Integration` 具备归属列的查询）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据与 TLS 开关及 12 个 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `alop-notification` 三事件幂等消费已通） |
-| **P1（严重架构与业务缺陷）** | 9（5 部分闭环、4 待处理） | 进程内时间戳 `AtomicLong` 已清零且 12 个绑定 `worker-id` 的服务均已按 `StatefulSet` ordinal 派生唯一 `WORKER_ID`（`ISSUE-007`）、`PlatformSupportSessionController` 已持久化至 `alop_tenant.support_session`（`ISSUE-008`，`alop-search` 仍待迁移）、首个定时任务 `ReservationExpireJob`（`ISSUE-010`）、回调防重放与终态 CAS（`ISSUE-012`）、Ingress 加固（`ISSUE-014`）；其余 4 项待处理 |
+| **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已覆盖 `alop-organization` 与 `Asset`/`CRM`/`Agreement`/`Invoice`/`Integration` 具备归属列的查询）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据与 TLS 开关及全 20/20 DB 服务 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `alop-notification` 三事件幂等消费已通） |
+| **P1（严重架构与业务缺陷）** | 9（1 已闭环、4 部分闭环、4 待处理） | **`ISSUE-007` 已闭环**（零时间戳 ID + 20/20 DB 服务均注入 `worker-id` 并以 `StatefulSet` ordinal 派生唯一 `WORKER_ID`）、`PlatformSupportSessionController` 已持久化至 `alop_tenant.support_session`（`ISSUE-008`，`alop-search` 仍待迁移）、首个定时任务 `ReservationExpireJob`（`ISSUE-010`）、回调防重放与终态 CAS（`ISSUE-012`）、Ingress 加固（`ISSUE-014`）；其余 4 项待处理 |
 | **P2（可观测性、合规与工程治理）** | 7（2 已闭环、1 部分闭环、4 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）、全 22/22 Java 服务（Gateway + 21 业务服务）已接入 Actuator + Prometheus（端口 `48090`）与 HTTP 探针（`ISSUE-016` 部分闭环，待补自定义业务指标与实机抓取）；其余 4 项待处理 |
 
 ---
@@ -70,9 +70,9 @@
 - **风险**：同租户内只要具备 `crm:customer:view`、`agreement:view`、`asset:view` 等菜单权限，任何员工即可越权查看全公司所有部门、项目与业务员的客户隐私与合同金额，无法满足大中型物业/集团多门店权限隔离要求。
 - **修复建议**：在所有带 `@DataScope` 的核心列表/详情/导出 SQL 中接入 `DataScopeSqlBuilder` 与 `alop-organization` 组织树/管理团队/ResourceACL 范围条件，并补充同租户跨组织、跨团队、跨负责人的负向回归测试。
 
-### ISSUE-005 `[运维/部署][架构]` K8s 清单缺少核心运行配置，无法直接在真实集群启动 — **⚠️ 部分修复（待真实集群 `kubectl apply` 与证书注入）**
-- **修复记录（2026-12-19）**：已补齐 `configmap-common.yaml`（禁用 Nacos discovery、配置 RabbitMQ/Redis Host/Port 及 `SPRING_RABBITMQ_SSL_ENABLED`/`SPRING_DATA_REDIS_SSL_ENABLED` TLS 开关）、`secrets.example.yaml`（新增 `ALOP_MTLS_STORE_PASSWORD`、`SPRING_RABBITMQ_USERNAME`、`SPRING_RABBITMQ_PASSWORD`、`SPRING_DATA_REDIS_PASSWORD` 占位）及 `services.yaml`（20 个 DB 服务补齐 `SPRING_DATASOURCE_URL`，`alop-search` 无 DB 豁免；全 21 服务挂载 `alop-mtls-certs` 只读 Secret 与 `SPRING_APPLICATION_JSON` SSL Bundle；7 个 RabbitMQ 服务挂载 MQ 凭据、`alop-iam` 挂载 Redis 密码；全 21 服务切换为 HTTP `/actuator/health/{readiness,liveness}` 探针（隔离端口 `48090`、`ssl.enabled: false`）并添加 `prometheus.io/*` 注解；全部 12 个绑定 `worker-id` 的服务（`alop-tenant`/`alop-iam`/`alop-agreement`/`alop-billing`/`alop-payment`/`alop-finance`/`alop-ap`/`alop-crm`/`alop-notification`/`alop-operations`/`alop-owner-settlement`/`alop-tax`）已改为 `StatefulSet` 按 Pod ordinal 派生唯一 `WORKER_ID`；启用 `ALOP_OUTBOX_RELAY_ENABLED=true`、`ALOP_FINANCE_CONSUMER_ENABLED=true` 与 `ALOP_NOTIFICATION_CONSUMER_ENABLED=true`）。已通过 PyYAML 结构校验（42 文档：`StatefulSet: 12`、`Deployment: 9`、`Service: 21`、`httpGet readiness/liveness: 21/21`）。
-- **剩余缺口**：其余 9 个 `Deployment`（`alop-organization`/`alop-infra`/`alop-workflow`/`alop-asset`/`alop-reservation`/`alop-invoice`/`alop-search`/`alop-file`/`alop-integration`）尚未暴露 `worker-id` 配置属性（见 `ISSUE-007`）；未在真实 K8s 集群执行 `kubectl apply`、TLS 开关启用与秘钥/CA 证书注入验证。
+### ISSUE-005 `[运维/部署][架构]` K8s 清单缺少核心运行配置，无法直接在真实集群启动 — **⚠️ 部分修复（清单已就绪，待真实集群 `kubectl apply` 与证书注入）**
+- **修复记录（2026-12-19）**：已补齐 `configmap-common.yaml`（禁用 Nacos discovery、配置 RabbitMQ/Redis Host/Port 及 `SPRING_RABBITMQ_SSL_ENABLED`/`SPRING_DATA_REDIS_SSL_ENABLED` TLS 开关）、`secrets.example.yaml`（新增 `ALOP_MTLS_STORE_PASSWORD`、`SPRING_RABBITMQ_USERNAME`、`SPRING_RABBITMQ_PASSWORD`、`SPRING_DATA_REDIS_PASSWORD` 占位）及 `services.yaml`（20 个 DB 服务补齐 `SPRING_DATASOURCE_URL`，`alop-search` 无 DB 豁免；全 21 服务挂载 `alop-mtls-certs` 只读 Secret 与 `SPRING_APPLICATION_JSON` SSL Bundle；7 个 RabbitMQ 服务挂载 MQ 凭据、`alop-iam` 挂载 Redis 密码；全 21 服务切换为 HTTP `/actuator/health/{readiness,liveness}` 探针（隔离端口 `48090`、`ssl.enabled: false`）并添加 `prometheus.io/*` 注解；全部 20/20 DB 服务已改为 `StatefulSet` 按 Pod ordinal 派生唯一 `WORKER_ID`，仅无状态无 DB 的 `alop-search` 保持 `Deployment`；启用 `ALOP_OUTBOX_RELAY_ENABLED=true`、`ALOP_FINANCE_CONSUMER_ENABLED=true` 与 `ALOP_NOTIFICATION_CONSUMER_ENABLED=true`）。已通过 PyYAML 结构校验（42 文档：`StatefulSet: 20`、`Deployment: 1`、`Service: 21`、`httpGet readiness/liveness: 21/21`）。
+- **剩余缺口**：未在真实 K8s 集群执行 `kubectl apply`、TLS 开关启用与秘钥/CA 证书注入验证。
 - **证据**：
   - [services.yaml](deployment/k8s/services.yaml)（全 21 个 Deployment，均设 `replicas: 2`）
   - [configmap-common.yaml](deployment/k8s/configmap-common.yaml)
@@ -109,9 +109,11 @@
 
 ## P1 — 严重架构、多副本与业务缺陷
 
-### ISSUE-007 `[架构][数据一致性]` 25 处生产代码使用 `AtomicLong(System.currentTimeMillis() * 1000L)` 生成主键 ID — **⚠️ 部分修复（进程内时间戳生成器已清零）**
-- **修复记录（2026-12-19）**：已清除 `src/main` 全部 26 处 `new AtomicLong(System.currentTimeMillis() * 1000L)` 以及 `AppReservationV1Controller` 的 `RES-<ms>`、`AppWorkOrderV1Controller` 的 `WO-<ms>`，统一替换为共享 `SnowflakeIdGenerator`（6 个 `*ServiceConfiguration` 支持 `@Value("${alop.<svc>.worker-id:...}")` 注入）与 `UUID` 16 位十六进制随机单号。全仓 `src/main` 扫描确认 `ZERO_TIMESTAMP_ID_GENS`。
-- **剩余缺口**：全部 12 个已声明 `@Value("${alop.<svc>.worker-id}")` 的服务（`alop-tenant`/`alop-iam`/`alop-agreement`/`alop-billing`/`alop-payment`/`alop-finance`/`alop-ap`/`alop-crm`/`alop-notification`/`alop-operations`/`alop-owner-settlement`/`alop-tax`）均已改为 `StatefulSet` 按 Pod ordinal 派生 `WORKER_ID`；其余 9 个 `Deployment` 中仍使用 `DEFAULT_IDS` 静态常量的服务尚未改造为属性注入与 `StatefulSet`。
+### ISSUE-007 `[架构][数据一致性]` 25 处生产代码使用 `AtomicLong(System.currentTimeMillis() * 1000L)` 生成主键 ID — **✅ 已修复**
+- **修复记录（2026-12-19）**：
+  1. 已清除 `src/main` 全部 26 处 `new AtomicLong(System.currentTimeMillis() * 1000L)` 以及 `AppReservationV1Controller` 的 `RES-<ms>`、`AppWorkOrderV1Controller` 的 `WO-<ms>`，统一替换为 `SnowflakeIdGenerator` 与 `UUID` 16 位十六进制随机单号（全仓扫描 `ZERO_TIMESTAMP_ID_GENS`）。
+  2. 全部 **20/20** DB 业务服务均已通过 `@Value("${alop.<svc>.worker-id:...}")` 注入共享 `SnowflakeIdGenerator` Bean，并顺带修复 `AppCrmV1Controller`、`FinanceServiceConfiguration`（移除 `FinanceMessagingConfiguration` 重复 Bean）与 `IamAuthConfiguration.tenantRbacService` 绕过配置使用静态 `DEFAULT_IDS` 的问题；`services.yaml` 全部 20 个 DB 服务均为 `StatefulSet` 并按 Pod ordinal 派生唯一 `WORKER_ID`（无 DB 的 `alop-search` 不使用 Snowflake ID，保持 `Deployment`）。
+  3. 运维边界：单服务 `StatefulSet` ordinal 上限依赖 `SnowflakeIdGenerator.MAX_WORKER_ID = 1023L`，时钟单调性仍依赖集群 NTP 同步。
 - **证据**：全仓扫描命中 **25 处**，涉及 `Agreement`、`Ap`、`Asset`、`Billing`、`Crm`、`File`、`Finance`、`Iam`（`TenantRbacService`）、`Infra`、`Integration`、`Invoice`、`Notification`、`Operations` 等几乎全部业务服务；另见 [AppReservationV1Controller.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/interfaces/rest/AppReservationV1Controller.java#L53)（`"RES-" + System.currentTimeMillis()`）与 [AppWorkOrderV1Controller.java](backend/alop-operations/alop-operations-server/src/main/java/com/company/alop/operations/interfaces/rest/AppWorkOrderV1Controller.java#L55)（`"WO-" + System.currentTimeMillis()`）。
 - **问题**：在 K8s `replicas: 2`、同一毫秒并发请求、容器重启或 NTP 时钟回拨时，极易生成重复主键 ID 或重复业务单号。
 - **修复建议**：全仓统一注入已有的 `SnowflakeIdGenerator`（或数据库号段/UUIDv7 业务单号），并通过集中分配的 `workerId` 确保跨 Pod 唯一；业务单号增加唯一约束与随机后缀/序列号。
