@@ -23,13 +23,14 @@ class AppWorkOrderV1ControllerTest {
     JdbcDataSource ds = new JdbcDataSource();
     ds.setURL("jdbc:h2:mem:app_wo_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
     try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
-      st.execute("CREATE TABLE operation_work_order (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, work_order_no VARCHAR(64) NOT NULL, work_order_type VARCHAR(32) NOT NULL, resource_unit_id BIGINT NULL, priority VARCHAR(16) NOT NULL, status VARCHAR(32) NOT NULL, assignee_id BIGINT NULL, sla_due_at TIMESTAMP NULL, description VARCHAR(512) NULL)");
+      st.execute("CREATE TABLE operation_work_order (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, work_order_no VARCHAR(64) NOT NULL, work_order_type VARCHAR(32) NOT NULL, resource_unit_id BIGINT NULL, customer_id BIGINT NULL, priority VARCHAR(16) NOT NULL, status VARCHAR(32) NOT NULL, assignee_id BIGINT NULL, sla_due_at TIMESTAMP NULL, description VARCHAR(512) NULL)");
     }
 
     OperationsWorkOrderService service = new OperationsWorkOrderService(ds, new AtomicLong(500L)::incrementAndGet);
     AppWorkOrderV1Controller controller = new AppWorkOrderV1Controller(service, ds);
 
     TenantContext t10 = new TenantContext(10L, 100L, 300L);
+    TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
     TenantContext t20 = new TenantContext(20L, 200L, 301L);
     ResponseEntity<Map<String, Object>> created = controller.createWorkOrder(
         t10,
@@ -48,5 +49,10 @@ class AppWorkOrderV1ControllerTest {
 
     assertEquals(HttpStatus.OK, controller.getMyWorkOrder(t10, woId, "t3").getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.getMyWorkOrder(t20, woId, "t4").getStatusCode());
+    // Same-tenant different customer MUST NOT list or read another customer's work order
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> otherRows = (List<Map<String, Object>>) controller.listMyWorkOrders(otherSameTenant, "t5").getBody().get("data");
+    assertEquals(0, otherRows.size());
+    assertEquals(HttpStatus.NOT_FOUND, controller.getMyWorkOrder(otherSameTenant, woId, "t6").getStatusCode());
   }
 }

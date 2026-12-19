@@ -74,38 +74,24 @@ public class AppAuthV1Controller {
     }
     AuthService authService = authServiceProvider.getIfAvailable();
     try {
-      if (req.account() != null && !req.account().isBlank() && req.password() != null && authService != null) {
+      if (req.account() != null && !req.account().isBlank()) {
+        if (req.password() == null || req.password().isBlank()) {
+          return ResponseEntity.badRequest()
+              .body(Map.of("code", "INVALID_REQUEST", "message", "password is required", "traceId", tid));
+        }
+        if (authService == null) {
+          return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+              .body(Map.of("code", "IAM_UNAVAILABLE", "message", "App portal auth dependency unavailable", "traceId", tid));
+        }
         AuthService.LoginResult loginResult = authService.login(req.account(), req.password(), req.tenantCode());
         return ResponseEntity.ok(envelope("0", "success", tid, loginResult));
       }
-      AuthRepository repo = authRepositoryProvider.getIfAvailable();
-      JwtTokenIssuer issuer = tokenIssuerProvider.getIfAvailable();
-      AuthSessionStore store = sessionStoreProvider.getIfAvailable();
-      if (repo == null || issuer == null || store == null) {
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-            .body(Map.of("code", "IAM_UNAVAILABLE", "message", "App portal auth dependency unavailable", "traceId", tid));
-      }
-      AuthRepository.UserRecord user = repo.findUserByUsername(req.code().trim())
-          .filter(u -> "ACTIVE".equals(u.status()))
-          .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED));
-      List<AuthRepository.MembershipRecord> memberships = repo.findActiveMembershipsByUserId(user.userId());
-      if (memberships.isEmpty()) {
-        throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
-      }
-      AuthRepository.MembershipRecord selected = memberships.get(0);
-      String sessionId = UUID.randomUUID().toString();
-      Duration ttl = Duration.ofHours(2);
-      JwtTokenIssuer.IssuedToken issued = issuer.issue(
-          user.userId(), selected.tenantId(), selected.membershipId(), sessionId, ttl, List.of(), "SELF", null);
-      store.save(
-          new AuthSession(sessionId, user.userId(), selected.tenantId(), selected.membershipId(),
-              issued.issuedAt(), issued.expiresAt()),
-          ttl);
-      return ResponseEntity.ok(envelope("0", "success", tid, Map.of(
-          "token", issued.token(),
-          "tokenType", "Bearer",
-          "expiresIn", issued.expiresInSeconds(),
-          "tenantId", selected.tenantId())));
+      // Fail closed: never treat an unverified OAuth/mini-program code as a username or mint a JWT without verification.
+      return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED)
+          .body(Map.of(
+              "code", "OAUTH_PROVIDER_NOT_CONFIGURED",
+              "message", "External mini-program code exchange provider is not configured; use account and password login",
+              "traceId", tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));

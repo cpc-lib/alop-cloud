@@ -35,6 +35,19 @@ class AppAuthV1ControllerTest {
   }
 
   @Test
+  void loginRejectsUnverifiedOAuthCodeAndMissingPassword() {
+    ResponseEntity<Map<String, Object>> codeOnly = emptyController().login(
+        new AppAuthV1Controller.AppLoginReq("alice", null, null, null, null, null), "trace-code");
+    assertEquals(HttpStatus.NOT_IMPLEMENTED, codeOnly.getStatusCode());
+    assertEquals("OAUTH_PROVIDER_NOT_CONFIGURED", codeOnly.getBody().get("code"));
+
+    ResponseEntity<Map<String, Object>> noPwd = emptyController().login(
+        new AppAuthV1Controller.AppLoginReq(null, null, null, null, "alice", "   "), "trace-nopwd");
+    assertEquals(HttpStatus.BAD_REQUEST, noPwd.getStatusCode());
+    assertEquals("INVALID_REQUEST", noPwd.getBody().get("code"));
+  }
+
+  @Test
   void meReturnsActorWhenTenantContextPresent() {
     TenantContext actor = new TenantContext(10L, 200L, 300L);
     ResponseEntity<Map<String, Object>> resp = emptyController().me(new HttpHeaders(), actor, "trace-2");

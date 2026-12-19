@@ -47,6 +47,28 @@ public class OperationsWorkOrderService {
     return id;
   }
 
+  public long createWorkOrderForCustomer(
+      long tenantId, long customerId, String workOrderNo, String type, Long resourceUnitId,
+      String priority, Instant slaDueAt, String description) throws SQLException {
+    long id = idGenerator.getAsLong();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "INSERT INTO operation_work_order (id, tenant_id, work_order_no, work_order_type, resource_unit_id, "
+                 + "customer_id, priority, status, sla_due_at, description) VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)")) {
+      ps.setLong(1, id);
+      ps.setLong(2, tenantId);
+      ps.setString(3, workOrderNo);
+      ps.setString(4, type);
+      if (resourceUnitId == null) ps.setNull(5, java.sql.Types.BIGINT); else ps.setLong(5, resourceUnitId);
+      ps.setLong(6, customerId);
+      ps.setString(7, priority);
+      ps.setTimestamp(8, slaDueAt == null ? null : Timestamp.from(slaDueAt));
+      ps.setString(9, description);
+      ps.executeUpdate();
+    }
+    return id;
+  }
+
   public void assignAndComplete(long tenantId, long workOrderId, long assigneeId) throws SQLException {
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(

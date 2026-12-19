@@ -1,6 +1,7 @@
 package com.company.alop.payment.interfaces.rest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.payment.application.service.PaymentLifecycleService;
@@ -55,5 +56,7 @@ class PaymentAppV1ControllerTest {
     assertEquals(HttpStatus.NOT_FOUND, controller.createAttempt(
         otherSameTenant, detail.paymentNo(),
         new PaymentAppV1Controller.AppCreateAttemptReq("ALIPAY_APP", "/pages/payment/result"), "t4").getStatusCode());
+    assertThrows(IllegalArgumentException.class, () -> service.getPaymentDetail(0L, detail.paymentNo()));
+    assertThrows(IllegalArgumentException.class, () -> service.createPaymentAttempt(0L, detail.paymentNo(), "ALIPAY_APP"));
   }
 }

@@ -46,12 +46,13 @@ public class AppNotificationV1Controller {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
     String sql = "SELECT id, message_no, category, business_type, business_id, rule_code, status, created_at "
-        + "FROM notification_message WHERE tenant_id = ?"
+        + "FROM notification_message WHERE tenant_id = ? AND recipient_ref_id = ?"
         + (Boolean.TRUE.equals(unreadOnly) ? " AND status <> 'READ'" : "")
         + " ORDER BY id DESC LIMIT 50";
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(sql)) {
       ps.setLong(1, tenantId);
+      ps.setLong(2, actor.userId());
       List<Map<String, Object>> items = new ArrayList<>();
       try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
@@ -85,11 +86,12 @@ public class AppNotificationV1Controller {
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "UPDATE notification_message SET status = 'READ', completed_at = ?, updated_at = ? "
-                 + "WHERE tenant_id = ? AND id = ?")) {
+                 + "WHERE tenant_id = ? AND id = ? AND recipient_ref_id = ?")) {
       ps.setTimestamp(1, Timestamp.from(now));
       ps.setTimestamp(2, Timestamp.from(now));
       ps.setLong(3, tenantId);
       ps.setLong(4, notificationId);
+      ps.setLong(5, actor.userId());
       if (ps.executeUpdate() != 1) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(Map.of("code", "NOTIFICATION_NOT_FOUND", "message", "Notification not found", "traceId", tid));

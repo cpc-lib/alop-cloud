@@ -58,8 +58,8 @@ public class AppWorkOrderV1Controller {
     String priority = (req.priority() != null && !req.priority().isBlank())
         ? req.priority().trim().toUpperCase() : "MEDIUM";
     try {
-      long id = workOrderService.createWorkOrder(
-          tenantId, woNo, type, req.resourceUnitId(), priority, req.slaDueAt(), req.description());
+      long id = workOrderService.createWorkOrderForCustomer(
+          tenantId, actor.userId(), woNo, type, req.resourceUnitId(), priority, req.slaDueAt(), req.description());
       return ResponseEntity.ok(Map.of(
           "code", "0", "message", "success", "traceId", tid,
           "data", Map.of("workOrderId", id, "workOrderNo", woNo, "status", "OPEN")));
@@ -78,8 +78,9 @@ public class AppWorkOrderV1Controller {
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "SELECT id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description "
-                 + "FROM operation_work_order WHERE tenant_id = ? ORDER BY id DESC LIMIT 50")) {
+                 + "FROM operation_work_order WHERE tenant_id = ? AND customer_id = ? ORDER BY id DESC LIMIT 50")) {
       ps.setLong(1, tenantId);
+      ps.setLong(2, actor.userId());
       List<Map<String, Object>> items = new ArrayList<>();
       try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
@@ -111,9 +112,10 @@ public class AppWorkOrderV1Controller {
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "SELECT id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description "
-                 + "FROM operation_work_order WHERE tenant_id = ? AND id = ?")) {
+                 + "FROM operation_work_order WHERE tenant_id = ? AND id = ? AND customer_id = ?")) {
       ps.setLong(1, tenantId);
       ps.setLong(2, workOrderId);
+      ps.setLong(3, actor.userId());
       try (ResultSet rs = ps.executeQuery()) {
         if (!rs.next()) {
           return ResponseEntity.status(HttpStatus.NOT_FOUND)

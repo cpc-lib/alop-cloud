@@ -132,4 +132,5 @@ PRODUCTION               NOT READY
 - [x] 补齐容器化与编排交付基线：`deployment/Dockerfile.service`、27 容器全量 `deployment/docker-compose/docker-compose.full.yml` 与 `deployment/k8s/*.yaml`（49 份合法清单，含 HPA/Ingress/`PrometheusRule` 告警规则，22/22 服务端口与实际 Fat JAR 路径全量校验通过）
 - [x] 安全与部署加固：移除全部 9 个 `/api/app/v1/**` 控制器的不可信 `X-Tenant-Id` 请求头回退（统一强制 `TenantContext` fail-closed）；补齐 `docker-compose.full.yml` 全部 22 个 Java 服务的 PKCS12 SSL Bundle 与 16 库全量初始化脚本 `scripts/generate_full_init_sql.py`；新增 `deployment/k8s/frontends.yaml` 消除 `ingress.yaml` 悬空引用（K8s 清单 53 份 / 24 Service 全量匹配）
 - [x] C 端 `/api/app/v1/**` 越权（IDOR）审计与修复：合同/交接、账单、看房/报价、预约、开票、支付共 6 个控制器统一强制按 `actor.userId()` 隔离归属（忽略不可信请求体 `customerId`，越权统一返回 `404`），并补齐 6 组同租户跨客户负面回归测试（全仓 85 模块 **428/428** 单测 PASS）
+- [x] P0/P1 安全收口：移除 `AppAuthV1Controller` 未校验 `code` 免密登录绕过（fail-closed `501 OAUTH_PROVIDER_NOT_CONFIGURED`）；补齐 `AppNotificationV1Controller`（`recipient_ref_id`）与 `AppWorkOrderV1Controller`（`customer_id`）同租户跨用户越权隔离；修复 `PaymentLifecycleService` 在 `tenantId <= 0` 时漏加 `tenant_id = ?` 的缺陷（全仓 85 模块 **429/429** 单测 PASS）
 - [ ] 微信小程序开发者工具真机联调、生产集群实部署与整体 V7.0 生产发布就绪尚未完成

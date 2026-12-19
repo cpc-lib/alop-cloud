@@ -157,9 +157,12 @@ public class PaymentLifecycleService {
   }
 
   public PaymentOrderDetailView getPaymentDetail(long tenantId, String paymentNo) throws SQLException {
+    if (tenantId <= 0) {
+      throw new IllegalArgumentException("tenantId must be positive");
+    }
     try (Connection conn = dataSource.getConnection()) {
       String sql = "SELECT id, tenant_id, payment_no, customer_id, channel, currency, amount, status, expire_at "
-          + "FROM payment_order WHERE " + (tenantId > 0 ? "tenant_id = ? AND payment_no = ?" : "payment_no = ?");
+          + "FROM payment_order WHERE tenant_id = ? AND payment_no = ?";
       long orderId;
       long customerId;
       String currency;
@@ -168,12 +171,8 @@ public class PaymentLifecycleService {
       Instant expireAt;
       long resolvedTenantId = tenantId;
       try (PreparedStatement ps = conn.prepareStatement(sql)) {
-        if (tenantId > 0) {
-          ps.setLong(1, tenantId);
-          ps.setString(2, paymentNo);
-        } else {
-          ps.setString(1, paymentNo);
-        }
+        ps.setLong(1, tenantId);
+        ps.setString(2, paymentNo);
         try (ResultSet rs = ps.executeQuery()) {
           if (!rs.next()) {
             throw new BusinessException(PAYMENT_NOT_FOUND);
@@ -226,6 +225,9 @@ public class PaymentLifecycleService {
   }
 
   public AttemptView createPaymentAttempt(long tenantId, String paymentNo, String paymentMethod) throws SQLException {
+    if (tenantId <= 0) {
+      throw new IllegalArgumentException("tenantId must be positive");
+    }
     if (paymentMethod == null || paymentMethod.isBlank()) {
       throw new IllegalArgumentException("paymentMethod is required");
     }
@@ -236,14 +238,9 @@ public class PaymentLifecycleService {
       long orderId;
       String status;
       try (PreparedStatement ps = conn.prepareStatement(
-          "SELECT id, status FROM payment_order WHERE "
-              + (tenantId > 0 ? "tenant_id = ? AND payment_no = ?" : "payment_no = ?"))) {
-        if (tenantId > 0) {
-          ps.setLong(1, tenantId);
-          ps.setString(2, paymentNo);
-        } else {
-          ps.setString(1, paymentNo);
-        }
+          "SELECT id, status FROM payment_order WHERE tenant_id = ? AND payment_no = ?")) {
+        ps.setLong(1, tenantId);
+        ps.setString(2, paymentNo);
         try (ResultSet rs = ps.executeQuery()) {
           if (!rs.next()) throw new BusinessException(PAYMENT_NOT_FOUND);
           orderId = rs.getLong("id");

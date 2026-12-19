@@ -23,21 +23,28 @@ class AppNotificationV1ControllerTest {
       st.execute("CREATE TABLE notification_message ("
           + "id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, message_no VARCHAR(64) NOT NULL, "
           + "category VARCHAR(32) NOT NULL, business_type VARCHAR(64) NOT NULL, business_id BIGINT NOT NULL, "
-          + "rule_code VARCHAR(64) NOT NULL, status VARCHAR(32) NOT NULL, completed_at TIMESTAMP NULL, "
-          + "created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
+          + "rule_code VARCHAR(64) NOT NULL, recipient_ref_id BIGINT NULL, status VARCHAR(32) NOT NULL, "
+          + "completed_at TIMESTAMP NULL, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
       st.execute("INSERT INTO notification_message VALUES "
-          + "(901, 10, 'NM-901', 'TRANSACTIONAL', 'BILL', 100, 'BILL_DUE', 'SENT', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+          + "(901, 10, 'NM-901', 'TRANSACTIONAL', 'BILL', 100, 'BILL_DUE', 300, 'SENT', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
     }
 
     AppNotificationV1Controller controller = new AppNotificationV1Controller(ds);
 
     TenantContext t10 = new TenantContext(10L, 100L, 300L);
+    TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
     TenantContext t20 = new TenantContext(20L, 200L, 301L);
     ResponseEntity<Map<String, Object>> unreadBefore = controller.listMyNotifications(t10, true, "t1");
     assertEquals(HttpStatus.OK, unreadBefore.getStatusCode());
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> listBefore = (List<Map<String, Object>>) unreadBefore.getBody().get("data");
     assertEquals(1, listBefore.size());
+
+    // Same-tenant different user MUST NOT view or mark read another user's notification
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> otherList = (List<Map<String, Object>>) controller.listMyNotifications(otherSameTenant, true, "t1b").getBody().get("data");
+    assertEquals(0, otherList.size());
+    assertEquals(HttpStatus.NOT_FOUND, controller.markRead(otherSameTenant, 901L, "t1c").getStatusCode());
 
     ResponseEntity<Map<String, Object>> readResp = controller.markRead(t10, 901L, "t2");
     assertEquals(HttpStatus.OK, readResp.getStatusCode());
