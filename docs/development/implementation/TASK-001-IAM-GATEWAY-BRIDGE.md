@@ -7,7 +7,7 @@
 Executed per `docs/superpowers/specs/2026-10-25-task-001-jwt-iam-gateway-bridge-design.md`, `docs/superpowers/plans/2026-10-25-task-001-jwt-iam-gateway-bridge.md`, and `docs/superpowers/plans/2026-10-25-task-001-mtls-handshake-evidence.md`:
 
 1. **Task 1 — ADR-002 Internal Membership Contract (`a8695c5`)**:
-   - Accepted `docs/architecture/ADR-PROPOSAL-002-JWT-IAM-MEMBERSHIP-VERIFICATION.md` for `POST /internal/iam/v1/membership/verify` over mTLS (`alop-gateway`), keeping public `spec/alop-v7.0/04-openapi/iam.yaml` and frozen V1 DDL untouched.
+   - Accepted ADR-002 (consolidated into `docs/architecture/README.md`, section 7) for `POST /internal/iam/v1/membership/verify` over mTLS (`alop-gateway`), keeping public `spec/alop-v7.0/04-openapi/iam.yaml` and frozen V1 DDL untouched.
    - Registered `IAM-GATEWAY-AUTH-001` in `spec/alop-v7.0/11-codegen/TRACEABILITY-MATRIX.csv` (with `iam-internal.yaml` and `API-CATALOG.yaml` already declaring `verifyMembershipForGateway` from `abc4ff5`, then extended with `MembershipVerificationError` schemas for 401/403/503 in `38f7e73`).
 2. **Task 2 — IAM Internal Membership Verification Endpoint (`c23e3f8`)**:
    - Added `MembershipVerificationResponse` and `MembershipVerificationError` DTOs in `alop-iam-api`.

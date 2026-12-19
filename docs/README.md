@@ -12,13 +12,7 @@
 ## 目录结构
 
 ### 1. 架构设计（`docs/architecture/`）
-- [SERVICE-BOUNDARIES.md](architecture/SERVICE-BOUNDARIES.md) — 22 个 Java 服务边界、端口、库名与打包 classifier 矩阵
-- [TARGET-ARCHITECTURE.md](architecture/TARGET-ARCHITECTURE.md) — 总体分层、安全准入边界与 Outbox/Inbox 一致性模型
-- [SPEC-INTEGRATION.md](architecture/SPEC-INTEGRATION.md) — 冻结基线 `spec/alop-v7.0/` 集成边界与构成
-- [USER-APP-STRUCTURE.md](architecture/USER-APP-STRUCTURE.md) — UniApp 用户端（`alop-miniapp/`）目录与当前实现状态
-- [YUDAO-ADOPTION.md](architecture/YUDAO-ADOPTION.md) — 相对 `yudao-cloud` 的复用/重写策略与差异
-- [ADR-PROPOSAL-002-JWT-IAM-MEMBERSHIP-VERIFICATION.md](architecture/ADR-PROPOSAL-002-JWT-IAM-MEMBERSHIP-VERIFICATION.md) — 网关到 IAM 实时 Membership 核验桥接 ADR
-- [ALOP-V7.0-YUDAO-CLOUD-ADAPTATION.md](architecture/ALOP-V7.0-YUDAO-CLOUD-ADAPTATION.md) — 初期目录蓝图与适配说明（参考文档）
+- [architecture/README.md](architecture/README.md) — **统一架构总览**（总体分层与仓库布局、安全准入与一致性、SPEC 集成、22 服务边界/端口/库名/领域子包、`yudao-cloud` 适配、React/UniApp 前端架构、ADR-002）
 
 ### 2. 开发规范与实现报告（`docs/development/`）
 - [AI-CODING-RULES.md](development/AI-CODING-RULES.md) — 编码红线与仓内强制安全/工程规范

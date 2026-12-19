@@ -41,9 +41,7 @@ Infrastructure Adapters
 - `spec/alop-v7.0/00-master/MASTER-SPEC-V7.0.md`
 
 ### 技术架构
-- `docs/architecture/ALOP-V7.0-YUDAO-CLOUD-ADAPTATION.md`
-- `docs/architecture/TARGET-ARCHITECTURE.md`
-- `docs/architecture/YUDAO-ADOPTION.md`
+- `docs/architecture/README.md`（总体分层、22 服务边界、安全与一致性、`yudao-cloud` 适配、前端架构、ADR-002）
 
 ### 项目周期
 - `docs/project-management/ALOP全量实现_单人AI_20个月计划.md`
