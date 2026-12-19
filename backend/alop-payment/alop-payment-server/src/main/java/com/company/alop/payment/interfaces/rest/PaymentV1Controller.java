@@ -53,11 +53,13 @@ public class PaymentV1Controller {
   @PostMapping("/payments/callback")
   public ResponseEntity<Map<String, Object>> callback(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
-      @RequestBody CallbackReq req,
+      @RequestBody(required = false) CallbackReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("result", service.processCallback(
-        actor.tenantId(), req.paymentNo(), req.channel(), req.channelTradeNo(),
-        req.amount(), req.currency(), req.signatureValid(), req.bodyHash())));
+    String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+        "code", "ADMIN_CALLBACK_DISABLED",
+        "message", "Admin callback endpoint is disabled; use HMAC-verified /api/callback/v1/payments/{channel} or /provider-query",
+        "traceId", tid));
   }
 
   @RequirePermission("payment:view")

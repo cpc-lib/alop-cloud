@@ -2,6 +2,9 @@ package com.company.alop.crm.application.service;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.datascope.DataScopeContext;
+import com.company.alop.framework.datascope.DataScopeContextHolder;
+import com.company.alop.framework.datascope.DataScopeSqlBuilder;
 import com.company.alop.framework.common.error.ErrorDefinition;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -118,12 +121,24 @@ public class CrmCustomerService {
   }
 
   public Optional<CustomerRecord> findCustomer(long tenantId, long customerId) throws SQLException {
+    StringBuilder sql = new StringBuilder(
+        "SELECT id, tenant_id, customer_no, customer_type, customer_name, owner_user_id, status, version "
+            + "FROM customer WHERE tenant_id = ? AND id = ?");
+    java.util.List<Object> params = new java.util.ArrayList<>();
+    params.add(tenantId);
+    params.add(customerId);
+    DataScopeContext ds = DataScopeContextHolder.get().orElse(null);
+    if (ds != null && ds.tenantId() == tenantId) {
+      DataScopeSqlBuilder.SqlPredicate pred = DataScopeSqlBuilder.buildScopedPredicate(
+          ds, null, "owner_team_id", "owner_user_id", java.util.List.of(), java.util.List.of());
+      sql.append(" AND ").append(pred.sql());
+      params.addAll(pred.params());
+    }
     try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, tenant_id, customer_no, customer_type, customer_name, owner_user_id, status, version "
-                 + "FROM customer WHERE tenant_id = ? AND id = ?")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, customerId);
+         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+      for (int i = 0; i < params.size(); i++) {
+        ps.setObject(i + 1, params.get(i));
+      }
       try (ResultSet rs = ps.executeQuery()) {
         if (!rs.next()) {
           return Optional.empty();

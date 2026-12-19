@@ -32,6 +32,13 @@ class PaymentServiceTest {
         10L, "PAY-001", "WECHAT", "WX-999", new BigDecimal("9500.00"), "CNY", false, "hash1"));
     assertEquals("PENDING", service.findByPaymentNo(10L, "PAY-001").orElseThrow().status());
 
+    // P0 regression: amount/currency mismatch must be rejected
+    assertEquals("PAYMENT_AMOUNT_MISMATCH", assertThrows(BusinessException.class, () -> service.processCallback(
+        10L, "PAY-001", "WECHAT", "WX-LOW", new BigDecimal("0.01"), "CNY", true, "hashlow")).error().code());
+    assertEquals("PAYMENT_CURRENCY_MISMATCH", assertThrows(BusinessException.class, () -> service.processCallback(
+        10L, "PAY-001", "WECHAT", "WX-USD", new BigDecimal("9500.00"), "USD", true, "hashusd")).error().code());
+    assertEquals("PENDING", service.findByPaymentNo(10L, "PAY-001").orElseThrow().status());
+
     assertEquals("SUCCEEDED", service.processCallback(
         10L, "PAY-001", "WECHAT", "WX-999", new BigDecimal("9500.00"), "CNY", true, "hash1"));
     assertEquals("IDEMPOTENT_REPLAY", service.processCallback(

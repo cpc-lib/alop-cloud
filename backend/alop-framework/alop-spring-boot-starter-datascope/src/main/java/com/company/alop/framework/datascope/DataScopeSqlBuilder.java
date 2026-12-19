@@ -1,6 +1,7 @@
 package com.company.alop.framework.datascope;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -64,6 +65,63 @@ public final class DataScopeSqlBuilder {
         yield new SqlPredicate(safeOwnerCol + "=?", List.copyOf(params));
       }
     };
+  }
+
+  /**
+   * Microservice-safe row-level SQL predicate using pre-resolved org/team IDs (no cross-DB subqueries).
+   * Fails closed ({@code 1=0}) when the requested scope requires a missing column or empty ID set.
+   */
+  public static SqlPredicate buildScopedPredicate(
+      DataScopeContext context,
+      String orgColumn,
+      String teamColumn,
+      String ownerColumn,
+      Collection<Long> allowedOrgIds,
+      Collection<Long> allowedTeamIds) {
+    Objects.requireNonNull(context, "context must not be null");
+    return switch (context.scopeType()) {
+      case ALL -> new SqlPredicate("1=1", List.of());
+      case ORG_AND_SUB, ORG_ONLY -> {
+        if (orgColumn == null || orgColumn.isBlank() || allowedOrgIds == null || allowedOrgIds.isEmpty()) {
+          yield new SqlPredicate("1=0", List.of());
+        }
+        String safeOrgCol = requireIdentifier(orgColumn, "orgColumn");
+        yield inPredicate(safeOrgCol, allowedOrgIds);
+      }
+      case TEAM -> {
+        if (teamColumn == null || teamColumn.isBlank() || allowedTeamIds == null || allowedTeamIds.isEmpty()) {
+          yield new SqlPredicate("1=0", List.of());
+        }
+        String safeTeamCol = requireIdentifier(teamColumn, "teamColumn");
+        yield inPredicate(safeTeamCol, allowedTeamIds);
+      }
+      case SELF -> {
+        if (ownerColumn == null || ownerColumn.isBlank()) {
+          yield new SqlPredicate("1=0", List.of());
+        }
+        String safeOwnerCol = requireIdentifier(ownerColumn, "ownerColumn");
+        yield new SqlPredicate(safeOwnerCol + "=?", List.of(context.userId()));
+      }
+    };
+  }
+
+  private static SqlPredicate inPredicate(String safeColumn, Collection<Long> ids) {
+    List<Object> params = new ArrayList<>(ids.size());
+    StringBuilder placeholders = new StringBuilder();
+    for (Long id : ids) {
+      if (id == null || id <= 0) {
+        continue;
+      }
+      if (!placeholders.isEmpty()) {
+        placeholders.append(',');
+      }
+      placeholders.append('?');
+      params.add(id);
+    }
+    if (params.isEmpty()) {
+      return new SqlPredicate("1=0", List.of());
+    }
+    return new SqlPredicate(safeColumn + " IN (" + placeholders + ")", List.copyOf(params));
   }
 
   private static String requireIdentifier(String identifier, String label) {

@@ -4,6 +4,9 @@ spring:
 server:
   port: 48112
 alop:
+  messaging:
+    internal:
+      service-name: alop-finance
   security:
     downstream:
       jwk-set-uri: ${ALOP_JWT_JWK_SET_URI:}

@@ -1,5 +1,8 @@
 package com.company.alop.asset.infrastructure.persistence.repository;
 
+import com.company.alop.framework.datascope.DataScopeContext;
+import com.company.alop.framework.datascope.DataScopeContextHolder;
+import com.company.alop.framework.datascope.DataScopeSqlBuilder;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -75,12 +78,24 @@ public class JdbcAssetRepository {
   }
 
   public Optional<AssetRecord> findAsset(long tenantId, long assetId) throws SQLException {
-    String sql = "SELECT id, tenant_id, asset_code, asset_name, asset_type, ownership_type, operation_mode, "
-        + "status, management_team_id, version FROM asset WHERE tenant_id = ? AND id = ? AND deleted = 0";
+    StringBuilder sql = new StringBuilder(
+        "SELECT id, tenant_id, asset_code, asset_name, asset_type, ownership_type, operation_mode, "
+            + "status, management_team_id, version FROM asset WHERE tenant_id = ? AND id = ? AND deleted = 0");
+    List<Object> params = new ArrayList<>();
+    params.add(tenantId);
+    params.add(assetId);
+    DataScopeContext ds = DataScopeContextHolder.get().orElse(null);
+    if (ds != null && ds.tenantId() == tenantId) {
+      DataScopeSqlBuilder.SqlPredicate pred = DataScopeSqlBuilder.buildScopedPredicate(
+          ds, null, "management_team_id", "created_by", List.of(), List.of());
+      sql.append(" AND ").append(pred.sql());
+      params.addAll(pred.params());
+    }
     try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql)) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, assetId);
+         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+      for (int i = 0; i < params.size(); i++) {
+        ps.setObject(i + 1, params.get(i));
+      }
       try (ResultSet rs = ps.executeQuery()) {
         if (!rs.next()) {
           return Optional.empty();

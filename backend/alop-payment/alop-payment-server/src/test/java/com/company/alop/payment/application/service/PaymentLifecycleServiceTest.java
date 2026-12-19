@@ -51,12 +51,22 @@ class PaymentLifecycleServiceTest {
 
     assertThrows(BusinessException.class, () -> service.handlePaymentCallback(
         "ALIPAY", intent.paymentNo(), "ALI-1", new BigDecimal("1000.00"), "CNY", false, "h0"));
+    // P0 regression: amount mismatch and currency mismatch must fail without advancing order
+    BusinessException amtErr = assertThrows(BusinessException.class, () -> service.handlePaymentCallback(
+        "ALIPAY", intent.paymentNo(), "ALI-LOW", new BigDecimal("0.01"), "CNY", true, "hlow"));
+    assertEquals("PAYMENT_AMOUNT_MISMATCH", amtErr.error().code());
+    BusinessException curErr = assertThrows(BusinessException.class, () -> service.handlePaymentCallback(
+        "ALIPAY", intent.paymentNo(), "ALI-USD", new BigDecimal("1000.00"), "USD", true, "husd"));
+    assertEquals("PAYMENT_CURRENCY_MISMATCH", curErr.error().code());
     assertEquals("SUCCEEDED", service.handlePaymentCallback(
         "ALIPAY", intent.paymentNo(), "ALI-1", new BigDecimal("1000.00"), "CNY", true, "h1").get("result"));
     assertEquals(1, service.listTransactions(10L, intent.paymentNo()).size());
 
     PaymentLifecycleService.RefundOrderView refund = service.createRefund(
         10L, intent.paymentNo(), new BigDecimal("400.00"), "partial overcharge");
+    BusinessException refAmtErr = assertThrows(BusinessException.class, () -> service.handleRefundCallback(
+        "ALIPAY", refund.refundNo(), "PREF-BAD", new BigDecimal("1.00"), true, "rhbad"));
+    assertEquals("PAYMENT_AMOUNT_MISMATCH", refAmtErr.error().code());
     assertEquals("SUCCESS", service.handleRefundCallback(
         "ALIPAY", refund.refundNo(), "PREF-1", new BigDecimal("400.00"), true, "rh1").get("result"));
     assertEquals("SUCCESS", service.getRefund(10L, refund.refundNo()).status());

@@ -97,10 +97,20 @@ public class PaymentService {
       logCallback(tenantId, channel, paymentNo, bodyHash, true, "IDEMPOTENT_REPLAY", now);
       return "IDEMPOTENT_REPLAY";
     }
+    if (amount == null || order.amount() == null || order.amount().compareTo(amount) != 0) {
+      logCallback(tenantId, channel, paymentNo, bodyHash, true, "REJECTED_AMOUNT_MISMATCH", now);
+      throw new BusinessException(PaymentLifecycleService.PAYMENT_AMOUNT_MISMATCH);
+    }
+    String normCurrency = currency == null ? "" : currency.trim().toUpperCase();
+    if (order.currency() == null || normCurrency.isEmpty() || !order.currency().trim().equalsIgnoreCase(normCurrency)) {
+      logCallback(tenantId, channel, paymentNo, bodyHash, true, "REJECTED_CURRENCY_MISMATCH", now);
+      throw new BusinessException(PaymentLifecycleService.PAYMENT_CURRENCY_MISMATCH);
+    }
     try (Connection conn = dataSource.getConnection()) {
       boolean prev = conn.getAutoCommit();
       conn.setAutoCommit(false);
       boolean committed = false;
+      boolean rolledBack = false;
       try {
         try (PreparedStatement ps = conn.prepareStatement(
             "INSERT INTO payment_transaction (id, tenant_id, payment_order_id, channel, channel_trade_no, "
@@ -111,8 +121,8 @@ public class PaymentService {
           ps.setLong(3, order.id());
           ps.setString(4, channel);
           ps.setString(5, channelTradeNo);
-          ps.setBigDecimal(6, amount);
-          ps.setString(7, currency);
+          ps.setBigDecimal(6, order.amount());
+          ps.setString(7, order.currency().trim().toUpperCase());
           ps.setTimestamp(8, Timestamp.from(now));
           ps.setString(9, bodyHash);
           ps.executeUpdate();
@@ -129,15 +139,20 @@ public class PaymentService {
         }
         if (updated != 1) {
           conn.rollback();
+          rolledBack = true;
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
         conn.commit();
         committed = true;
       } catch (SQLException | RuntimeException | Error ex) {
-        try { conn.rollback(); } catch (SQLException ignored) {}
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
         throw ex;
       } finally {
-        if (committed) conn.setAutoCommit(prev);
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
       }
     }
     logCallback(tenantId, channel, paymentNo, bodyHash, true, "SUCCEEDED", now);

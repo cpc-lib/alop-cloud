@@ -3,6 +3,9 @@ package com.company.alop.payment.application.service;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
+import com.company.alop.framework.common.messaging.InternalEventContext;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
+import com.company.alop.framework.outbox.OutboxEvent;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -15,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -29,7 +33,10 @@ public class PaymentLifecycleService {
       new ErrorDefinition("PAYMENT_RESOURCE_NOT_FOUND", 404, false, "Payment resource not found");
 
   public static final ErrorDefinition PAYMENT_AMOUNT_MISMATCH =
-      new ErrorDefinition("PAYMENT_AMOUNT_MISMATCH", 409, false, "Client expected amount does not match targets total");
+      new ErrorDefinition("PAYMENT_AMOUNT_MISMATCH", 409, false, "Payment amount does not match expected order amount");
+
+  public static final ErrorDefinition PAYMENT_CURRENCY_MISMATCH =
+      new ErrorDefinition("PAYMENT_CURRENCY_MISMATCH", 409, false, "Payment currency does not match expected order currency");
 
   public static final ErrorDefinition REFUND_EXCEEDS_PAID =
       new ErrorDefinition("REFUND_EXCEEDS_PAID", 409, false, "Refund amount exceeds paid transaction amount");
@@ -37,15 +44,28 @@ public class PaymentLifecycleService {
   private final DataSource dataSource;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcOutboxStore outboxStore;
+  private final InternalEventContext.Provider internalContextProvider;
 
   public PaymentLifecycleService(DataSource dataSource) {
-    this(dataSource, new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet, Clock.systemUTC());
+    this(dataSource, new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet, Clock.systemUTC(), null, null);
   }
 
   public PaymentLifecycleService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
+    this(dataSource, idGenerator, clock, null, null);
+  }
+
+  public PaymentLifecycleService(
+      DataSource dataSource,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
   }
 
   public record BusinessTargetCmd(String businessType, long businessId, BigDecimal expectedAmount) {}
@@ -432,15 +452,21 @@ public class PaymentLifecycleService {
       }
       long tenantId;
       long orderId;
+      long customerId;
+      BigDecimal orderAmount;
+      String orderCurrency;
       String status;
       int version;
       try (PreparedStatement sel = conn.prepareStatement(
-          "SELECT id, tenant_id, status, version FROM payment_order WHERE payment_no = ?")) {
+          "SELECT id, tenant_id, customer_id, amount, currency, status, version FROM payment_order WHERE payment_no = ?")) {
         sel.setString(1, paymentNo);
         try (ResultSet rs = sel.executeQuery()) {
           if (!rs.next()) throw new BusinessException(PAYMENT_NOT_FOUND);
           orderId = rs.getLong("id");
           tenantId = rs.getLong("tenant_id");
+          customerId = rs.getLong("customer_id");
+          orderAmount = rs.getBigDecimal("amount");
+          orderCurrency = rs.getString("currency");
           status = rs.getString("status");
           version = rs.getInt("version");
         }
@@ -449,21 +475,32 @@ public class PaymentLifecycleService {
         logCb(conn, tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true, "IDEMPOTENT_REPLAY", now);
         return Map.of("ack", "SUCCESS", "result", "IDEMPOTENT_REPLAY", "paymentNo", paymentNo);
       }
+      if (amount == null || orderAmount == null || orderAmount.compareTo(amount) != 0) {
+        logCb(conn, tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true, "REJECTED_AMOUNT_MISMATCH", now);
+        throw new BusinessException(PAYMENT_AMOUNT_MISMATCH);
+      }
+      String normCurrency = currency == null ? "" : currency.trim().toUpperCase();
+      if (orderCurrency == null || normCurrency.isEmpty() || !orderCurrency.trim().equalsIgnoreCase(normCurrency)) {
+        logCb(conn, tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true, "REJECTED_CURRENCY_MISMATCH", now);
+        throw new BusinessException(PAYMENT_CURRENCY_MISMATCH);
+      }
       boolean prev = conn.getAutoCommit();
       conn.setAutoCommit(false);
       boolean committed = false;
+      boolean rolledBack = false;
       try {
+        long txId = idGenerator.getAsLong();
         try (PreparedStatement tps = conn.prepareStatement(
             "INSERT INTO payment_transaction (id, tenant_id, payment_order_id, channel, channel_trade_no, "
                 + "transaction_type, amount, currency, status, occurred_at, raw_payload_hash) "
                 + "VALUES (?, ?, ?, ?, ?, 'PAY', ?, ?, 'SUCCEEDED', ?, ?)")) {
-          tps.setLong(1, idGenerator.getAsLong());
+          tps.setLong(1, txId);
           tps.setLong(2, tenantId);
           tps.setLong(3, orderId);
           tps.setString(4, normChannel);
           tps.setString(5, channelTradeNo);
-          tps.setBigDecimal(6, amount);
-          tps.setString(7, currency != null ? currency : "CNY");
+          tps.setBigDecimal(6, orderAmount);
+          tps.setString(7, orderCurrency.trim().toUpperCase());
           tps.setTimestamp(8, Timestamp.from(now));
           tps.setString(9, bodyHash);
           tps.executeUpdate();
@@ -477,18 +514,28 @@ public class PaymentLifecycleService {
           upd.setInt(4, version);
           if (upd.executeUpdate() != 1) {
             conn.rollback();
+            rolledBack = true;
             throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
           }
+        }
+        if (outboxStore != null && internalContextProvider != null) {
+          enqueuePaymentSucceeded(
+              conn, tenantId, orderId, version + 1, paymentNo, txId,
+              normChannel, channelTradeNo, customerId, orderAmount, orderCurrency.trim().toUpperCase(), now);
         }
         logCb(conn, tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true, "SUCCEEDED", now);
         conn.commit();
         committed = true;
         return Map.of("ack", "SUCCESS", "result", "SUCCEEDED", "paymentNo", paymentNo);
       } catch (SQLException | RuntimeException | Error ex) {
-        try { conn.rollback(); } catch (SQLException ignored) {}
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
         throw ex;
       } finally {
-        if (committed) conn.setAutoCommit(prev);
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
       }
     }
   }
@@ -505,15 +552,17 @@ public class PaymentLifecycleService {
       }
       long refundId;
       long tenantId;
+      BigDecimal expectedRefundAmount;
       String status;
       int version;
       try (PreparedStatement sel = conn.prepareStatement(
-          "SELECT id, tenant_id, status, version FROM refund_order WHERE refund_no = ?")) {
+          "SELECT id, tenant_id, refund_amount, status, version FROM refund_order WHERE refund_no = ?")) {
         sel.setString(1, refundNo);
         try (ResultSet rs = sel.executeQuery()) {
           if (!rs.next()) throw new BusinessException(PAYMENT_NOT_FOUND);
           refundId = rs.getLong("id");
           tenantId = rs.getLong("tenant_id");
+          expectedRefundAmount = rs.getBigDecimal("refund_amount");
           status = rs.getString("status");
           version = rs.getInt("version");
         }
@@ -521,9 +570,14 @@ public class PaymentLifecycleService {
       if ("SUCCESS".equals(status)) {
         return Map.of("ack", "SUCCESS", "result", "IDEMPOTENT_REPLAY", "refundNo", refundNo);
       }
+      if (amount == null || expectedRefundAmount == null || expectedRefundAmount.compareTo(amount) != 0) {
+        logCb(conn, tenantId, normChannel, "REFUND", refundNo, bodyHash, true, "REJECTED_AMOUNT_MISMATCH", now);
+        throw new BusinessException(PAYMENT_AMOUNT_MISMATCH);
+      }
       boolean prev = conn.getAutoCommit();
       conn.setAutoCommit(false);
       boolean committed = false;
+      boolean rolledBack = false;
       try {
         try (PreparedStatement rtx = conn.prepareStatement(
             "INSERT INTO refund_transaction (id, tenant_id, refund_order_id, provider_refund_no, amount, status, occurred_at) "
@@ -532,7 +586,7 @@ public class PaymentLifecycleService {
           rtx.setLong(2, tenantId);
           rtx.setLong(3, refundId);
           rtx.setString(4, providerRefundNo);
-          rtx.setBigDecimal(5, amount);
+          rtx.setBigDecimal(5, expectedRefundAmount);
           rtx.setTimestamp(6, Timestamp.from(now));
           rtx.executeUpdate();
         }
@@ -545,6 +599,7 @@ public class PaymentLifecycleService {
           upd.setInt(4, version);
           if (upd.executeUpdate() != 1) {
             conn.rollback();
+            rolledBack = true;
             throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
           }
         }
@@ -552,12 +607,48 @@ public class PaymentLifecycleService {
         committed = true;
         return Map.of("ack", "SUCCESS", "result", "SUCCESS", "refundNo", refundNo);
       } catch (SQLException | RuntimeException | Error ex) {
-        try { conn.rollback(); } catch (SQLException ignored) {}
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
         throw ex;
       } finally {
-        if (committed) conn.setAutoCommit(prev);
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
       }
     }
+  }
+
+  private void enqueuePaymentSucceeded(
+      Connection conn, long tenantId, long orderId, long aggregateVersion, String paymentNo,
+      long txId, String channel, String channelTradeNo, long customerId,
+      BigDecimal amount, String currency, Instant now) throws SQLException {
+    String eventId = "evt-" + UUID.randomUUID();
+    String payload = "{\"eventId\":\"" + eventId
+        + "\",\"eventType\":\"payment.payment.succeeded.v1\",\"eventVersion\":\"1.0\""
+        + ",\"aggregateType\":\"PaymentOrder\",\"aggregateId\":\"" + orderId
+        + "\",\"aggregateVersion\":" + aggregateVersion
+        + ",\"tenantId\":\"" + tenantId + "\",\"traceId\":\"" + eventId
+        + "\",\"occurredAt\":\"" + now
+        + "\",\"data\":{\"paymentOrderId\":" + orderId
+        + ",\"paymentNo\":\"" + escapeJson(paymentNo)
+        + "\",\"transactionId\":" + txId
+        + ",\"channel\":\"" + escapeJson(channel)
+        + "\",\"channelTradeNo\":\"" + escapeJson(channelTradeNo)
+        + "\",\"customerId\":" + customerId
+        + ",\"amount\":\"" + amount.toPlainString()
+        + "\",\"currency\":\"" + escapeJson(currency)
+        + "\",\"paidAt\":\"" + now
+        + "\",\"statusSource\":\"CALLBACK\"}}";
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, "PaymentOrder",
+        Long.toString(orderId), aggregateVersion, "payment.payment.succeeded.v1", "1.0", payload);
+    outboxStore.enqueue(conn, internalContextProvider.context(), "alop-payment", evt);
+  }
+
+  private static String escapeJson(String s) {
+    if (s == null) return "";
+    return s.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
   public List<PaymentMerchantView> listMerchants(long tenantId) throws SQLException {

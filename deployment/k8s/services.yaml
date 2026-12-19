@@ -1,5 +1,5 @@
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-tenant
   namespace: alop-cloud
@@ -16,41 +16,76 @@ spec:
         app: alop-tenant
     spec:
       containers:
-        - name: alop-tenant
-          image: ghcr.io/alop-cloud/alop-tenant:7.0
-          ports:
-            - containerPort: 48100
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48100
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48100
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-tenant
+        image: ghcr.io/alop-cloud/alop-tenant:7.0
+        ports:
+        - containerPort: 48100
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_tenant?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_TENANT_SERVER_SSL_BUNDLE
+          value: tenant-server
+        - name: ALOP_IAM_CLIENT_SSL_BUNDLE
+          value: tenant-client
+        - name: ALOP_TENANT_PROVISIONING_ROUTE_TYPE
+          value: SHARED_SCHEMA
+        - name: ALOP_TENANT_PROVISIONING_DATASOURCE_KEY
+          value: ds-primary
+        - name: ALOP_TENANT_PROVISIONING_REGION
+          value: default
+        - name: ALOP_TENANT_PROVISIONING_NAMESPACE_PREFIX
+          value: tenant
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"tenant-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}},"tenant-server":{"keystore":{"location":"file:/certs/tenant-server.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48100
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48100
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_TENANT_WORKER_ID="$((ORD + 1))"; exec
+          java $JAVA_OPTS -jar /app/app.jar
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
+  serviceName: alop-tenant
 ---
 apiVersion: v1
 kind: Service
@@ -61,12 +96,12 @@ spec:
   selector:
     app: alop-tenant
   ports:
-    - name: service
-      port: 48100
-      targetPort: 48100
+  - name: service
+    port: 48100
+    targetPort: 48100
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-iam
   namespace: alop-cloud
@@ -83,46 +118,75 @@ spec:
         app: alop-iam
     spec:
       containers:
-        - name: alop-iam
-          image: ghcr.io/alop-cloud/alop-iam:7.0
-          ports:
-            - containerPort: 48101
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-            - name: ALOP_IAM_KEY_ENCRYPTION_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: ALOP_IAM_KEY_ENCRYPTION_KEY
-          readinessProbe:
-            tcpSocket:
-              port: 48101
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48101
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-iam
+        image: ghcr.io/alop-cloud/alop-iam:7.0
+        ports:
+        - containerPort: 48101
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: ALOP_IAM_KEY_ENCRYPTION_KEY
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_IAM_KEY_ENCRYPTION_KEY
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_iam?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_IAM_SERVER_SSL_BUNDLE
+          value: iam-server
+        - name: ALOP_TENANT_CLIENT_SSL_BUNDLE
+          value: iam-client
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: iam-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"iam-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}},"iam-server":{"keystore":{"location":"file:/certs/iam-server.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48101
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48101
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_IAM_WORKER_ID="$((ORD + 1))"; exec java
+          $JAVA_OPTS -jar /app/app.jar
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
+  serviceName: alop-iam
 ---
 apiVersion: v1
 kind: Service
@@ -133,9 +197,9 @@ spec:
   selector:
     app: alop-iam
   ports:
-    - name: service
-      port: 48101
-      targetPort: 48101
+  - name: service
+    port: 48101
+    targetPort: 48101
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -155,41 +219,60 @@ spec:
         app: alop-organization
     spec:
       containers:
-        - name: alop-organization
-          image: ghcr.io/alop-cloud/alop-organization:7.0
-          ports:
-            - containerPort: 48102
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48102
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48102
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-organization
+        image: ghcr.io/alop-cloud/alop-organization:7.0
+        ports:
+        - containerPort: 48102
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_organization?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: organization-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"organization-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48102
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48102
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -200,9 +283,9 @@ spec:
   selector:
     app: alop-organization
   ports:
-    - name: service
-      port: 48102
-      targetPort: 48102
+  - name: service
+    port: 48102
+    targetPort: 48102
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -222,41 +305,60 @@ spec:
         app: alop-infra
     spec:
       containers:
-        - name: alop-infra
-          image: ghcr.io/alop-cloud/alop-infra:7.0
-          ports:
-            - containerPort: 48103
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48103
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48103
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-infra
+        image: ghcr.io/alop-cloud/alop-infra:7.0
+        ports:
+        - containerPort: 48103
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_infra?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: infra-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"infra-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48103
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48103
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -267,9 +369,9 @@ spec:
   selector:
     app: alop-infra
   ports:
-    - name: service
-      port: 48103
-      targetPort: 48103
+  - name: service
+    port: 48103
+    targetPort: 48103
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -289,41 +391,60 @@ spec:
         app: alop-workflow
     spec:
       containers:
-        - name: alop-workflow
-          image: ghcr.io/alop-cloud/alop-workflow:7.0
-          ports:
-            - containerPort: 48104
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48104
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48104
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-workflow
+        image: ghcr.io/alop-cloud/alop-workflow:7.0
+        ports:
+        - containerPort: 48104
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_workflow?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: workflow-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"workflow-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48104
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48104
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -334,9 +455,9 @@ spec:
   selector:
     app: alop-workflow
   ports:
-    - name: service
-      port: 48104
-      targetPort: 48104
+  - name: service
+    port: 48104
+    targetPort: 48104
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -356,41 +477,60 @@ spec:
         app: alop-asset
     spec:
       containers:
-        - name: alop-asset
-          image: ghcr.io/alop-cloud/alop-asset:7.0
-          ports:
-            - containerPort: 48105
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48105
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48105
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-asset
+        image: ghcr.io/alop-cloud/alop-asset:7.0
+        ports:
+        - containerPort: 48105
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_asset?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: asset-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"asset-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48105
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48105
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -401,9 +541,9 @@ spec:
   selector:
     app: alop-asset
   ports:
-    - name: service
-      port: 48105
-      targetPort: 48105
+  - name: service
+    port: 48105
+    targetPort: 48105
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -423,41 +563,60 @@ spec:
         app: alop-reservation
     spec:
       containers:
-        - name: alop-reservation
-          image: ghcr.io/alop-cloud/alop-reservation:7.0
-          ports:
-            - containerPort: 48106
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48106
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48106
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-reservation
+        image: ghcr.io/alop-cloud/alop-reservation:7.0
+        ports:
+        - containerPort: 48106
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_reservation?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: reservation-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"reservation-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48106
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48106
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -468,9 +627,9 @@ spec:
   selector:
     app: alop-reservation
   ports:
-    - name: service
-      port: 48106
-      targetPort: 48106
+  - name: service
+    port: 48106
+    targetPort: 48106
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -490,41 +649,60 @@ spec:
         app: alop-crm
     spec:
       containers:
-        - name: alop-crm
-          image: ghcr.io/alop-cloud/alop-crm:7.0
-          ports:
-            - containerPort: 48107
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48107
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48107
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-crm
+        image: ghcr.io/alop-cloud/alop-crm:7.0
+        ports:
+        - containerPort: 48107
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_crm?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: crm-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"crm-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48107
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48107
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -535,9 +713,9 @@ spec:
   selector:
     app: alop-crm
   ports:
-    - name: service
-      port: 48107
-      targetPort: 48107
+  - name: service
+    port: 48107
+    targetPort: 48107
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -557,41 +735,60 @@ spec:
         app: alop-agreement
     spec:
       containers:
-        - name: alop-agreement
-          image: ghcr.io/alop-cloud/alop-agreement:7.0
-          ports:
-            - containerPort: 48108
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48108
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48108
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-agreement
+        image: ghcr.io/alop-cloud/alop-agreement:7.0
+        ports:
+        - containerPort: 48108
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_agreement?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: agreement-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"agreement-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48108
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48108
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -602,9 +799,9 @@ spec:
   selector:
     app: alop-agreement
   ports:
-    - name: service
-      port: 48108
-      targetPort: 48108
+  - name: service
+    port: 48108
+    targetPort: 48108
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -624,41 +821,60 @@ spec:
         app: alop-billing
     spec:
       containers:
-        - name: alop-billing
-          image: ghcr.io/alop-cloud/alop-billing:7.0
-          ports:
-            - containerPort: 48109
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48109
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48109
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-billing
+        image: ghcr.io/alop-cloud/alop-billing:7.0
+        ports:
+        - containerPort: 48109
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_billing?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: billing-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"billing-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48109
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48109
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -669,9 +885,9 @@ spec:
   selector:
     app: alop-billing
   ports:
-    - name: service
-      port: 48109
-      targetPort: 48109
+  - name: service
+    port: 48109
+    targetPort: 48109
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -691,41 +907,60 @@ spec:
         app: alop-tax
     spec:
       containers:
-        - name: alop-tax
-          image: ghcr.io/alop-cloud/alop-tax:7.0
-          ports:
-            - containerPort: 48110
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48110
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48110
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-tax
+        image: ghcr.io/alop-cloud/alop-tax:7.0
+        ports:
+        - containerPort: 48110
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_tax?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: tax-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"tax-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48110
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48110
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -736,9 +971,9 @@ spec:
   selector:
     app: alop-tax
   ports:
-    - name: service
-      port: 48110
-      targetPort: 48110
+  - name: service
+    port: 48110
+    targetPort: 48110
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -758,46 +993,67 @@ spec:
         app: alop-payment
     spec:
       containers:
-        - name: alop-payment
-          image: ghcr.io/alop-cloud/alop-payment:7.0
-          ports:
-            - containerPort: 48111
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-            - name: ALOP_PAYMENT_CALLBACK_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: ALOP_PAYMENT_CALLBACK_SECRET
-          readinessProbe:
-            tcpSocket:
-              port: 48111
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48111
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-payment
+        image: ghcr.io/alop-cloud/alop-payment:7.0
+        ports:
+        - containerPort: 48111
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: ALOP_PAYMENT_CALLBACK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_PAYMENT_CALLBACK_SECRET
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_payment?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: payment-client
+        - name: ALOP_OUTBOX_RELAY_ENABLED
+          value: 'true'
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"payment-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48111
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48111
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -808,9 +1064,9 @@ spec:
   selector:
     app: alop-payment
   ports:
-    - name: service
-      port: 48111
-      targetPort: 48111
+  - name: service
+    port: 48111
+    targetPort: 48111
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -830,41 +1086,62 @@ spec:
         app: alop-finance
     spec:
       containers:
-        - name: alop-finance
-          image: ghcr.io/alop-cloud/alop-finance:7.0
-          ports:
-            - containerPort: 48112
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48112
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48112
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-finance
+        image: ghcr.io/alop-cloud/alop-finance:7.0
+        ports:
+        - containerPort: 48112
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_finance?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: finance-client
+        - name: ALOP_FINANCE_CONSUMER_ENABLED
+          value: 'true'
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"finance-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48112
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48112
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -875,9 +1152,9 @@ spec:
   selector:
     app: alop-finance
   ports:
-    - name: service
-      port: 48112
-      targetPort: 48112
+  - name: service
+    port: 48112
+    targetPort: 48112
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -897,41 +1174,60 @@ spec:
         app: alop-invoice
     spec:
       containers:
-        - name: alop-invoice
-          image: ghcr.io/alop-cloud/alop-invoice:7.0
-          ports:
-            - containerPort: 48113
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48113
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48113
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-invoice
+        image: ghcr.io/alop-cloud/alop-invoice:7.0
+        ports:
+        - containerPort: 48113
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_invoice?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: invoice-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"invoice-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48113
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48113
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -942,9 +1238,9 @@ spec:
   selector:
     app: alop-invoice
   ports:
-    - name: service
-      port: 48113
-      targetPort: 48113
+  - name: service
+    port: 48113
+    targetPort: 48113
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -964,41 +1260,60 @@ spec:
         app: alop-ap
     spec:
       containers:
-        - name: alop-ap
-          image: ghcr.io/alop-cloud/alop-ap:7.0
-          ports:
-            - containerPort: 48114
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48114
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48114
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-ap
+        image: ghcr.io/alop-cloud/alop-ap:7.0
+        ports:
+        - containerPort: 48114
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_ap?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: ap-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"ap-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48114
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48114
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -1009,9 +1324,9 @@ spec:
   selector:
     app: alop-ap
   ports:
-    - name: service
-      port: 48114
-      targetPort: 48114
+  - name: service
+    port: 48114
+    targetPort: 48114
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -1031,41 +1346,60 @@ spec:
         app: alop-owner-settlement
     spec:
       containers:
-        - name: alop-owner-settlement
-          image: ghcr.io/alop-cloud/alop-owner-settlement:7.0
-          ports:
-            - containerPort: 48115
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48115
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48115
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-owner-settlement
+        image: ghcr.io/alop-cloud/alop-owner-settlement:7.0
+        ports:
+        - containerPort: 48115
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_owner_settlement?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: owner-settlement-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"owner-settlement-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48115
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48115
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -1076,9 +1410,9 @@ spec:
   selector:
     app: alop-owner-settlement
   ports:
-    - name: service
-      port: 48115
-      targetPort: 48115
+  - name: service
+    port: 48115
+    targetPort: 48115
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -1098,46 +1432,65 @@ spec:
         app: alop-notification
     spec:
       containers:
-        - name: alop-notification
-          image: ghcr.io/alop-cloud/alop-notification:7.0
-          ports:
-            - containerPort: 48116
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-            - name: ALOP_NOTIFICATION_CALLBACK_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: ALOP_NOTIFICATION_CALLBACK_SECRET
-          readinessProbe:
-            tcpSocket:
-              port: 48116
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48116
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-notification
+        image: ghcr.io/alop-cloud/alop-notification:7.0
+        ports:
+        - containerPort: 48116
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: ALOP_NOTIFICATION_CALLBACK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_NOTIFICATION_CALLBACK_SECRET
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_notification?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: notification-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"notification-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48116
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48116
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -1148,9 +1501,9 @@ spec:
   selector:
     app: alop-notification
   ports:
-    - name: service
-      port: 48116
-      targetPort: 48116
+  - name: service
+    port: 48116
+    targetPort: 48116
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -1170,41 +1523,60 @@ spec:
         app: alop-operations
     spec:
       containers:
-        - name: alop-operations
-          image: ghcr.io/alop-cloud/alop-operations:7.0
-          ports:
-            - containerPort: 48117
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48117
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48117
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-operations
+        image: ghcr.io/alop-cloud/alop-operations:7.0
+        ports:
+        - containerPort: 48117
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_operations?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: operations-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"operations-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48117
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48117
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -1215,9 +1587,9 @@ spec:
   selector:
     app: alop-operations
   ports:
-    - name: service
-      port: 48117
-      targetPort: 48117
+  - name: service
+    port: 48117
+    targetPort: 48117
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -1237,41 +1609,58 @@ spec:
         app: alop-search
     spec:
       containers:
-        - name: alop-search
-          image: ghcr.io/alop-cloud/alop-search:7.0
-          ports:
-            - containerPort: 48118
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48118
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48118
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-search
+        image: ghcr.io/alop-cloud/alop-search:7.0
+        ports:
+        - containerPort: 48118
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: search-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"search-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48118
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48118
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -1282,9 +1671,9 @@ spec:
   selector:
     app: alop-search
   ports:
-    - name: service
-      port: 48118
-      targetPort: 48118
+  - name: service
+    port: 48118
+    targetPort: 48118
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -1304,41 +1693,60 @@ spec:
         app: alop-file
     spec:
       containers:
-        - name: alop-file
-          image: ghcr.io/alop-cloud/alop-file:7.0
-          ports:
-            - containerPort: 48119
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48119
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48119
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-file
+        image: ghcr.io/alop-cloud/alop-file:7.0
+        ports:
+        - containerPort: 48119
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_file?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: file-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"file-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48119
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48119
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -1349,9 +1757,9 @@ spec:
   selector:
     app: alop-file
   ports:
-    - name: service
-      port: 48119
-      targetPort: 48119
+  - name: service
+    port: 48119
+    targetPort: 48119
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -1371,41 +1779,60 @@ spec:
         app: alop-integration
     spec:
       containers:
-        - name: alop-integration
-          image: ghcr.io/alop-cloud/alop-integration:7.0
-          ports:
-            - containerPort: 48120
-          envFrom:
-            - configMapRef:
-                name: alop-common-config
-          env:
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_USERNAME
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alop-runtime-secrets
-                  key: SPRING_DATASOURCE_PASSWORD
-          readinessProbe:
-            tcpSocket:
-              port: 48120
-            initialDelaySeconds: 20
-            periodSeconds: 10
-          livenessProbe:
-            tcpSocket:
-              port: 48120
-            initialDelaySeconds: 40
-            periodSeconds: 15
-          resources:
-            requests:
-              cpu: "200m"
-              memory: "512Mi"
-            limits:
-              cpu: "1000m"
-              memory: "1Gi"
+      - name: alop-integration
+        image: ghcr.io/alop-cloud/alop-integration:7.0
+        ports:
+        - containerPort: 48120
+        envFrom:
+        - configMapRef:
+            name: alop-common-config
+        env:
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_USERNAME
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_integration?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MTLS_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MTLS_STORE_PASSWORD
+        - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
+          value: integration-client
+        - name: SPRING_APPLICATION_JSON
+          value: '{"spring":{"ssl":{"bundle":{"jks":{"integration-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        readinessProbe:
+          tcpSocket:
+            port: 48120
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 48120
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: mtls-certs
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: mtls-certs
+        secret:
+          secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service
@@ -1416,6 +1843,6 @@ spec:
   selector:
     app: alop-integration
   ports:
-    - name: service
-      port: 48120
-      targetPort: 48120
+  - name: service
+    port: 48120
+    targetPort: 48120

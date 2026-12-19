@@ -9,7 +9,8 @@ import java.util.Set;
  * into the internal consumer path; HTTP headers and JWT claims are not sources.
  */
 public final class InternalEventContext {
-    private static final Set<String> ALLOWED_SERVICE_IDENTITIES = Set.of("alop-tenant", "alop-iam");
+    private static final Set<String> ALLOWED_SERVICE_IDENTITIES = Set.of(
+            "alop-tenant", "alop-iam", "alop-payment", "alop-finance");
     private final String serviceName;
 
     private InternalEventContext(Provider provider) {

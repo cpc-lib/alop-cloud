@@ -27,6 +27,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class AppReservationV1Controller {
 
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
+  public static final int DEFAULT_HOLD_MINUTES = 30;
+  public static final int MAX_HOLD_MINUTES = 1440;
 
   private final ReservationService service;
 
@@ -45,14 +47,41 @@ public class AppReservationV1Controller {
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody AppCreateReservationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    if (req == null || req.items() == null || req.items().isEmpty()) {
+      return ResponseEntity.badRequest()
+          .body(Map.of("code", "INVALID_REQUEST", "message", "items must not be empty", "traceId", tid));
+    }
+    int mins = req.holdMinutes() != null ? req.holdMinutes() : DEFAULT_HOLD_MINUTES;
+    if (mins <= 0 || mins > MAX_HOLD_MINUTES) {
+      return ResponseEntity.badRequest()
+          .body(Map.of("code", "INVALID_REQUEST",
+              "message", "holdMinutes must be between 1 and " + MAX_HOLD_MINUTES, "traceId", tid));
+    }
+    // Never trust client-supplied quotedPrice or conflictPeerResourceIds on the C-end portal.
+    // Ignore client pricing (server-side authoritative price lookup is pending Quotation/Asset RPC)
+    // and strip untrusted conflictPeerResourceIds rather than trusting client-declared peers.
+    List<ReservationService.ReservationItemCmd> sanitizedItems = new java.util.ArrayList<>(req.items().size());
+    for (ReservationService.ReservationItemCmd item : req.items()) {
+      if (item == null || item.resourceUnitId() <= 0 || item.startTime() == null || item.endTime() == null
+          || !item.endTime().isAfter(item.startTime())) {
+        return ResponseEntity.badRequest()
+            .body(Map.of("code", "INVALID_REQUEST",
+                "message", "Each item requires positive resourceUnitId and valid [startTime, endTime) window",
+                "traceId", tid));
+      }
+      sanitizedItems.add(new ReservationService.ReservationItemCmd(
+          item.resourceUnitId(), item.offeringId(), item.startTime(), item.endTime(),
+          java.math.BigDecimal.ZERO, java.util.Set.of()));
+    }
     long tenantId = actor.tenantId();
     long customerId = actor.userId();
-    int mins = req.holdMinutes() != null ? Math.max(1, req.holdMinutes()) : 1440;
     Instant expireAt = Instant.now().plusSeconds(mins * 60L);
     String resNo = (req.reservationNo() != null && !req.reservationNo().isBlank())
-        ? req.reservationNo().trim() : "RES-" + System.currentTimeMillis();
-    return execute(traceId, () -> service.createReservation(
-        tenantId, resNo, customerId, req.quotationVersionId(), expireAt, req.items()));
+        ? req.reservationNo().trim()
+        : "RES-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase();
+    return execute(tid, () -> service.createReservation(
+        tenantId, resNo, customerId, req.quotationVersionId(), expireAt, sanitizedItems));
   }
 
   @GetMapping("/me")

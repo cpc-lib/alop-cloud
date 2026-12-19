@@ -65,5 +65,37 @@ class AppReservationV1ControllerTest {
     ResponseEntity<Map<String, Object>> cancelled = controller.cancelMine(
         t10, rr.reservationId(), new AppReservationV1Controller.AppCancelReq("changed mind", 0), "t3");
     assertEquals(HttpStatus.OK, cancelled.getStatusCode());
+
+    // P0 regression: unbounded holdMinutes must be rejected with 400
+    assertEquals(HttpStatus.BAD_REQUEST, controller.create(
+        t10,
+        new AppReservationV1Controller.AppCreateReservationReq(
+            "RES-BAD-HOLD", 501L, 601L, AppReservationV1Controller.MAX_HOLD_MINUTES + 1,
+            List.of(new ReservationService.ReservationItemCmd(
+                102L, 701L, Instant.parse("2026-12-20T00:00:00Z"), Instant.parse("2026-12-25T00:00:00Z"),
+                new BigDecimal("1.00"), Set.of(999L)))),
+        "t4").getStatusCode());
+    assertEquals(HttpStatus.BAD_REQUEST, controller.create(
+        t10,
+        new AppReservationV1Controller.AppCreateReservationReq(
+            "RES-ZERO-HOLD", 501L, 601L, 0,
+            List.of(new ReservationService.ReservationItemCmd(
+                102L, 701L, Instant.parse("2026-12-20T00:00:00Z"), Instant.parse("2026-12-25T00:00:00Z"),
+                new BigDecimal("1.00"), Set.of()))),
+        "t5").getStatusCode());
+
+    // P0 regression: client-supplied quotedPrice is stripped (never persisted as trusted 0.01)
+    ResponseEntity<Map<String, Object>> sanitized = controller.create(
+        t10,
+        new AppReservationV1Controller.AppCreateReservationReq(
+            "RES-SPOOF-PRICE", 501L, 601L, 30,
+            List.of(new ReservationService.ReservationItemCmd(
+                103L, 701L, Instant.parse("2026-12-20T00:00:00Z"), Instant.parse("2026-12-25T00:00:00Z"),
+                new BigDecimal("0.01"), Set.of(104L)))),
+        "t6");
+    assertEquals(HttpStatus.OK, sanitized.getStatusCode());
+    ReservationService.ReservationResult srr = (ReservationService.ReservationResult) sanitized.getBody().get("data");
+    ReservationService.ReservationDetail sDetail = service.findReservation(10L, srr.reservationId()).orElseThrow();
+    assertEquals(0, BigDecimal.ZERO.compareTo(sDetail.items().get(0).quotedPrice()));
   }
 }
