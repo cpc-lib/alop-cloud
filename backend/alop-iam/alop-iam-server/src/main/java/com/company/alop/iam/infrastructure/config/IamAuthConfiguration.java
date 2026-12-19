@@ -7,10 +7,12 @@ import com.company.alop.iam.application.service.AuthSessionStore;
 import com.company.alop.iam.application.service.IamSigningKeyRepository;
 import com.company.alop.iam.application.service.IamSigningKeyService;
 import com.company.alop.iam.application.service.JwtTokenIssuer;
+import com.company.alop.iam.application.service.SupportSessionStore;
 import com.company.alop.iam.application.service.TenantDirectoryClient;
 import com.company.alop.iam.application.service.TenantRbacRepository;
 import com.company.alop.iam.application.service.TenantRbacService;
 import com.company.alop.iam.infrastructure.client.HttpTenantDirectoryClient;
+import com.company.alop.iam.infrastructure.client.HttpTenantSupportSessionStore;
 import com.company.alop.iam.infrastructure.integration.RedisAuthSessionStore;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcAuthRepository;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcIamSigningKeyRepository;
@@ -115,6 +117,30 @@ public class IamAuthConfiguration {
         .connectTimeout(timeout)
         .build();
     return new HttpTenantDirectoryClient(client, uri.toString(), timeout);
+  }
+
+  @Bean
+  @ConditionalOnProperty(prefix = "alop.security.tenant", name = "base-url")
+  SupportSessionStore supportSessionStore(
+      @Value("${alop.security.tenant.base-url}") String tenantBaseUrl,
+      @Value("${alop.security.tenant.ssl-bundle:}") String sslBundleName,
+      @Value("${alop.security.tenant.directory-timeout:500ms}") Duration timeout,
+      @Value("${alop.internal.auth-token:}") String internalAuthToken,
+      SslBundles sslBundles) {
+    URI uri = validateHttpsBaseUrl(tenantBaseUrl);
+    if (sslBundleName == null || sslBundleName.isBlank()) {
+      throw new IllegalArgumentException("alop.security.tenant.ssl-bundle is required for mTLS");
+    }
+    SslBundle bundle = sslBundles.getBundle(sslBundleName.trim());
+    SSLParameters sslParams = new SSLParameters();
+    sslParams.setEndpointIdentificationAlgorithm("HTTPS");
+    HttpClient client = HttpClient.newBuilder()
+        .sslContext(bundle.createSslContext())
+        .sslParameters(sslParams)
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .connectTimeout(timeout)
+        .build();
+    return new HttpTenantSupportSessionStore(client, uri.toString(), internalAuthToken, timeout);
   }
 
   @Bean

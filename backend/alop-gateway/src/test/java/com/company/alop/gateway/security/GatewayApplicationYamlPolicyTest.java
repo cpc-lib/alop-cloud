@@ -41,6 +41,10 @@ class GatewayApplicationYamlPolicyTest {
     assertFalse(publicPolicy.isPublic("/api/admin/v1/assets"));
 
     assertRouteKeyMigrated(env, "application.yml");
+    assertFalse("48080".equals(env.getProperty("management.server.port")),
+        "Actuator management port must be isolated from public gateway port 48080");
+    assertTrue("health,prometheus".equals(env.getProperty("management.endpoints.web.exposure.include")),
+        "Gateway must expose only health,prometheus on management port");
     StandardEnvironment localEnv = new StandardEnvironment();
     for (PropertySource<?> ps : loader.load("application-local", new ClassPathResource("application-local.yml"))) {
       localEnv.getPropertySources().addLast(ps);

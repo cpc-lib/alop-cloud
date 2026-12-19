@@ -9,6 +9,7 @@ import com.company.alop.tenant.application.port.TenantLifecycleRepository;
 import com.company.alop.tenant.application.port.TenantTerminationReadinessPort;
 import com.company.alop.tenant.application.service.TenantLifecycleService;
 import com.company.alop.tenant.infrastructure.messaging.JdbcTenantLifecycleEventPublisher;
+import com.company.alop.tenant.infrastructure.persistence.repository.JdbcSupportSessionRepository;
 import com.company.alop.tenant.infrastructure.persistence.repository.JdbcTenantAdmissionRepository;
 import com.company.alop.tenant.infrastructure.persistence.repository.JdbcTenantDirectoryRepository;
 import com.company.alop.tenant.infrastructure.persistence.repository.JdbcTenantLifecycleRepository;
@@ -58,5 +59,12 @@ public class TenantLifecycleConfiguration {
     @Bean
     TenantDirectoryRepository tenantDirectoryRepository(DataSource dataSource) {
         return new JdbcTenantDirectoryRepository(dataSource);
+    }
+
+    @Bean
+    JdbcSupportSessionRepository supportSessionRepository(
+            DataSource dataSource,
+            @Qualifier("tenantEventIdGenerator") LongSupplier idGenerator) {
+        return new JdbcSupportSessionRepository(dataSource, idGenerator);
     }
 }

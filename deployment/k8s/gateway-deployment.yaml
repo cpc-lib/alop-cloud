@@ -14,23 +14,32 @@ spec:
     metadata:
       labels:
         app: alop-gateway
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "48090"
+        prometheus.io/path: "/actuator/prometheus"
     spec:
       containers:
         - name: alop-gateway
           image: ghcr.io/alop-cloud/alop-gateway:7.0
           ports:
-            - containerPort: 48080
+            - name: http
+              containerPort: 48080
+            - name: metrics
+              containerPort: 48090
           envFrom:
             - configMapRef:
                 name: alop-common-config
           readinessProbe:
-            tcpSocket:
-              port: 48080
+            httpGet:
+              path: /actuator/health/readiness
+              port: 48090
             initialDelaySeconds: 15
             periodSeconds: 10
           livenessProbe:
-            tcpSocket:
-              port: 48080
+            httpGet:
+              path: /actuator/health/liveness
+              port: 48090
             initialDelaySeconds: 30
             periodSeconds: 15
           resources:

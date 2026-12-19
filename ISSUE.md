@@ -10,8 +10,8 @@
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
 | **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已通 `alop-organization` 与 `Asset`/`CRM` 详情）、K8s 清单不可直接启动（部分闭环）、跨服务业务事件驱动（部分闭环：核心业财三跳 `Agreement -> Billing -> Finance <- Payment` 已通） |
-| **P1（严重架构与业务缺陷）** | 9（4 部分闭环、5 待处理） | 进程内时间戳 `AtomicLong` 已清零（`ISSUE-007`）、首个定时任务 `ReservationExpireJob` 已落盘（`ISSUE-010`）、回调时间戳/Nonce 防重放与通知终态 CAS 已落盘（`ISSUE-012`）、Ingress 已补 TLS/HSTS/回调路由/平台入口（`ISSUE-014`）；其余 5 项待处理 |
-| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；其余 5 项待处理 |
+| **P1（严重架构与业务缺陷）** | 9（5 部分闭环、4 待处理） | 进程内时间戳 `AtomicLong` 已清零（`ISSUE-007`）、`PlatformSupportSessionController` 已持久化至 `alop_tenant.support_session`（`ISSUE-008`，`alop-search` 仍待迁移）、首个定时任务 `ReservationExpireJob`（`ISSUE-010`）、回调防重放与终态 CAS（`ISSUE-012`）、Ingress 加固（`ISSUE-014`）；其余 4 项待处理 |
+| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、1 部分闭环、4 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）、`alop-gateway` 已接入 Actuator + Prometheus 与 HTTP 探针（`ISSUE-016` 部分闭环，待推广其余 21 服务）；其余 4 项待处理 |
 
 ---
 
@@ -113,7 +113,9 @@
 - **问题**：在 K8s `replicas: 2`、同一毫秒并发请求、容器重启或 NTP 时钟回拨时，极易生成重复主键 ID 或重复业务单号。
 - **修复建议**：全仓统一注入已有的 `SnowflakeIdGenerator`（或数据库号段/UUIDv7 业务单号），并通过集中分配的 `workerId` 确保跨 Pod 唯一；业务单号增加唯一约束与随机后缀/序列号。
 
-### ISSUE-008 `[架构][多副本]` `alop-search` 与 `PlatformSupportSessionController` 使用进程内存 `ConcurrentHashMap` 存储状态
+### ISSUE-008 `[架构][多副本]` `alop-search` 与 `PlatformSupportSessionController` 使用进程内存 `ConcurrentHashMap` 存储状态 — **⚠️ 部分修复（支持会话已持久化至 `alop_tenant`）**
+- **修复记录（2026-12-19）**：核对冻结 DDL 后确认 `support_session` 表归属 `alop_tenant`（非 `alop_iam`）。`alop-tenant` 新增 `JdbcSupportSessionRepository`（零 `FOR UPDATE`、条件 CAS 撤销）与内部接口 `SupportSessionInternalController`（`POST /internal/tenant/v1/support-sessions` 及 `/{sessionId}/revoke`，mTLS + 恒定时间 `X-Internal-Token` fail-closed）；`alop-iam` 新增 `SupportSessionStore` + `HttpTenantSupportSessionStore`，彻底移除 `PlatformSupportSessionController` 中的 `ConcurrentHashMap` 并补齐 `POST /api/platform/v1/support-sessions/{sessionId}/revoke`；K8s 清单已在 `alop-tenant`/`alop-iam` 挂载 `ALOP_INTERNAL_AUTH_TOKEN`。已由 `SupportSessionInternalControllerTest`、`PlatformSupportSessionControllerTest` 覆盖验证。
+- **剩余缺口**：`alop-search`（`TenantSearchIndexService`）仍使用内存 `ConcurrentHashMap`，需接入 Elasticsearch/OpenSearch 或数据库只读投影；另注 `/api/platform/v1/support-sessions/{sessionId}/revoke` 受 `alop-iam` 的 `DownstreamTenantJwtFilter` exact-match `public-paths` 规则影响，联调前需确认鉴权放行策略。
 - **证据**：
   - [TenantSearchIndexService.java](backend/alop-search/alop-search-server/src/main/java/com/company/alop/search/application/service/TenantSearchIndexService.java#L15)
   - [PlatformSupportSessionController.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/interfaces/rest/PlatformSupportSessionController.java#L31)
@@ -185,7 +187,9 @@
 
 ## P2 — 可观测性、合规、前端安全与工程治理
 
-### ISSUE-016 `[运维/部署][可观测性]` Prometheus 告警规则引用的指标在后端零接入
+### ISSUE-016 `[运维/部署][可观测性]` Prometheus 告警规则引用的指标在后端零接入 — **⚠️ 部分修复（`alop-gateway` 已接入）**
+- **修复记录（2026-12-19）**：[alop-gateway/pom.xml](backend/alop-gateway/pom.xml) 已引入 `spring-boot-starter-actuator` 与 `micrometer-registry-prometheus`；[application.yml](backend/alop-gateway/src/main/resources/application.yml) 将 Actuator 隔离至独立管理端口 `48090`（仅暴露 `health,prometheus`，开启 `probes` 并注入 `application: alop-gateway` 标签匹配 `prometheus-alerts.yaml`）；[gateway-deployment.yaml](deployment/k8s/gateway-deployment.yaml) 已切换为 HTTP `/actuator/health/{readiness,liveness}` 探针并补充 `prometheus.io/*` 抓取注解。已由 `GatewayApplicationYamlPolicyTest`（29/29）覆盖验证。
+- **剩余缺口**：其余 21 个业务服务尚未接入 Actuator/Micrometer 与 HTTP 探针，认证/租户准入/Outbox 积压/资金 `UNKNOWN` 等自定义业务指标待补；待 Docker/K8s 启动后实测 `/actuator/prometheus` 抓取。
 - **证据**：
   - [prometheus-alerts.yaml](deployment/k8s/prometheus-alerts.yaml#L15-L48)（引用 `http_server_requests_seconds_*`、`jvm_memory_*`）
   - 全仓 `backend/` 扫描 `spring-boot-starter-actuator` / `micrometer` / `MeterRegistry` 命中 **0 处**。
