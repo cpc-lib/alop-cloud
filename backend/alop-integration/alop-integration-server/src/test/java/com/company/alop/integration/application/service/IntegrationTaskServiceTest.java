@@ -7,6 +7,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.datascope.DataScopeContext;
+import com.company.alop.framework.datascope.DataScopeContextHolder;
+import com.company.alop.framework.datascope.DataScopeType;
 import com.company.alop.framework.datascope.PermissionDataScopeInterceptor;
 import com.company.alop.integration.interfaces.rest.IntegrationV1Controller;
 import java.sql.Connection;
@@ -72,5 +75,22 @@ class IntegrationTaskServiceTest {
             .requestAttr(PermissionDataScopeInterceptor.TENANT_CONTEXT_ATTRIBUTE, new TenantContext(10L, 2L, 1L))
             .requestAttr(PermissionDataScopeInterceptor.PERMISSIONS_ATTRIBUTE, Set.of("asset:view")))
         .andExpect(status().isForbidden());
+
+    // DataScope row-level isolation on integration_task.owner_user_id
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("UPDATE integration_task SET owner_user_id = 1 WHERE id = 501");
+    }
+    try {
+      DataScopeContextHolder.set(new DataScopeContext(10L, 2L, 1L, null, DataScopeType.SELF, "INTEGRATION_TASK", Set.of()));
+      assertEquals(1, service.listTasks(10L, null).size());
+      DataScopeContextHolder.set(new DataScopeContext(10L, 3L, 2L, null, DataScopeType.SELF, "INTEGRATION_TASK", Set.of()));
+      assertEquals(0, service.listTasks(10L, null).size());
+      DataScopeContextHolder.set(new DataScopeContext(10L, 3L, 2L, null, DataScopeType.TEAM, "INTEGRATION_TASK", Set.of()));
+      assertEquals(0, service.listTasks(10L, null).size());
+      DataScopeContextHolder.set(new DataScopeContext(10L, 3L, 2L, null, DataScopeType.ALL, "INTEGRATION_TASK", Set.of()));
+      assertEquals(1, service.listTasks(10L, null).size());
+    } finally {
+      DataScopeContextHolder.clear();
+    }
   }
 }

@@ -2,11 +2,15 @@ package com.company.alop.agreement.application.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.company.alop.framework.datascope.DataScopeContext;
+import com.company.alop.framework.datascope.DataScopeContextHolder;
+import com.company.alop.framework.datascope.DataScopeType;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.h2.jdbcx.JdbcDataSource;
@@ -46,5 +50,20 @@ class AgreementExtensionsServiceTest {
 
     assertEquals("ACTIVE", svc.bindParkingVehicle(
         10L, ag.id(), 11L, 301L, 9001L, Instant.parse("2026-12-20T00:00:00Z"), null, 1L).status());
+
+    // DataScope row-level isolation on created_by (TEAM fails closed without team column)
+    try {
+      DataScopeContextHolder.set(new DataScopeContext(10L, 2L, 1L, null, DataScopeType.SELF, "AGREEMENT", Set.of()));
+      assertEquals(1, svc.listPartyChanges(10L, ag.id()).size());
+      assertEquals(1, svc.listResourceTransfers(10L, ag.id(), "SUBMITTED").size());
+      DataScopeContextHolder.set(new DataScopeContext(10L, 3L, 2L, null, DataScopeType.SELF, "AGREEMENT", Set.of()));
+      assertEquals(0, svc.listPartyChanges(10L, ag.id()).size());
+      assertEquals(0, svc.listResourceTransfers(10L, ag.id(), "SUBMITTED").size());
+      DataScopeContextHolder.set(new DataScopeContext(10L, 3L, 2L, null, DataScopeType.TEAM, "AGREEMENT", Set.of()));
+      assertEquals(0, svc.listPartyChanges(10L, ag.id()).size());
+      assertEquals(0, svc.listResourceTransfers(10L, ag.id(), "SUBMITTED").size());
+    } finally {
+      DataScopeContextHolder.clear();
+    }
   }
 }

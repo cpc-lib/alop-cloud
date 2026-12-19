@@ -4,11 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.company.alop.framework.common.error.BusinessException;
+import com.company.alop.framework.datascope.DataScopeContext;
+import com.company.alop.framework.datascope.DataScopeContextHolder;
+import com.company.alop.framework.datascope.DataScopeType;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Clock;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.h2.jdbcx.JdbcDataSource;
@@ -22,7 +26,7 @@ class InvoiceServiceTest {
     ds.setURL("jdbc:h2:mem:inv_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
     try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
       st.execute("CREATE TABLE invoice_application (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, application_no VARCHAR(64) NOT NULL, customer_id BIGINT NOT NULL, invoice_type VARCHAR(32) NOT NULL, title VARCHAR(256) NOT NULL, requested_amount DECIMAL(18,2) NOT NULL, status VARCHAR(32) NOT NULL, submitted_by BIGINT NULL, submitted_at TIMESTAMP NULL, version INT NOT NULL DEFAULT 0)");
-      st.execute("CREATE TABLE invoice (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, invoice_no VARCHAR(128) NOT NULL, application_id BIGINT NOT NULL, provider VARCHAR(32) NOT NULL, invoice_type VARCHAR(32) NOT NULL, blue_or_red VARCHAR(8) NOT NULL, amount DECIMAL(18,2) NOT NULL, tax_amount DECIMAL(18,2) NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL, issued_at TIMESTAMP NULL, pdf_file_id BIGINT NULL, ofd_file_id BIGINT NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
+      st.execute("CREATE TABLE invoice (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, invoice_no VARCHAR(128) NOT NULL, application_id BIGINT NOT NULL, provider VARCHAR(32) NOT NULL, invoice_type VARCHAR(32) NOT NULL, blue_or_red VARCHAR(8) NOT NULL, amount DECIMAL(18,2) NOT NULL, tax_amount DECIMAL(18,2) NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL, issued_at TIMESTAMP NULL, pdf_file_id BIGINT NULL, ofd_file_id BIGINT NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL, created_by BIGINT NULL, updated_by BIGINT NULL)");
       st.execute("CREATE TABLE invoice_relation (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, source_invoice_id BIGINT NOT NULL, target_invoice_id BIGINT NOT NULL, relation_type VARCHAR(32) NOT NULL)");
       st.execute("CREATE TABLE invoice_delivery_instruction (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, invoice_id BIGINT NOT NULL, application_id BIGINT NOT NULL, delivery_type VARCHAR(32) NOT NULL, source VARCHAR(32) NOT NULL, parent_instruction_id BIGINT NULL, template_code VARCHAR(64) NOT NULL, subject_snapshot VARCHAR(512) NULL, recipient_set_hash VARCHAR(128) NOT NULL, dedup_key VARCHAR(256) NULL, status VARCHAR(32) NOT NULL, notification_message_id BIGINT NULL, requested_by BIGINT NULL, requested_at TIMESTAMP NOT NULL, sent_at TIMESTAMP NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
       st.execute("CREATE TABLE invoice_delivery_recipient (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, instruction_id BIGINT NOT NULL, recipient_type VARCHAR(16) NOT NULL, email_ciphertext VARCHAR(1024) NOT NULL, email_hash VARCHAR(128) NOT NULL, display_name VARCHAR(256) NULL, created_at TIMESTAMP NOT NULL)");
@@ -39,6 +43,22 @@ class InvoiceServiceTest {
     assertEquals(1, service.getDeliveryInstruction(10L, deliv.instructionId()).recipients().size());
     assertThrows(IllegalArgumentException.class, () -> service.getDeliveryInstruction(0L, deliv.instructionId()));
     assertEquals("ISSUED", service.findInvoiceStatus(10L, invId));
+    // DataScope row-level isolation on invoice.created_by (TEAM fails closed without team column)
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("UPDATE invoice SET created_by = 1 WHERE id = " + invId);
+    }
+    try {
+      DataScopeContextHolder.set(new DataScopeContext(10L, 2L, 1L, null, DataScopeType.SELF, "INVOICE", Set.of()));
+      assertEquals("ISSUED", service.findInvoiceStatus(10L, invId));
+      DataScopeContextHolder.set(new DataScopeContext(10L, 3L, 2L, null, DataScopeType.SELF, "INVOICE", Set.of()));
+      assertEquals(null, service.findInvoiceStatus(10L, invId));
+      DataScopeContextHolder.set(new DataScopeContext(10L, 3L, 2L, null, DataScopeType.TEAM, "INVOICE", Set.of()));
+      assertEquals(null, service.findInvoiceStatus(10L, invId));
+      DataScopeContextHolder.set(new DataScopeContext(10L, 3L, 2L, null, DataScopeType.ALL, "INVOICE", Set.of()));
+      assertEquals("ISSUED", service.findInvoiceStatus(10L, invId));
+    } finally {
+      DataScopeContextHolder.clear();
+    }
     assertThrows(BusinessException.class, () -> service.redFlushInvoice(10L, invId, 99, "INV-RED-001"));
     service.redFlushInvoice(10L, invId, 0, "INV-RED-001");
     assertEquals("RED_FLUSHED", service.findInvoiceStatus(10L, invId));

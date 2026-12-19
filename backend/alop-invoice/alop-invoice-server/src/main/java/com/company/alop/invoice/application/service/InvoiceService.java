@@ -3,6 +3,9 @@ package com.company.alop.invoice.application.service;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
+import com.company.alop.framework.datascope.DataScopeContext;
+import com.company.alop.framework.datascope.DataScopeContextHolder;
+import com.company.alop.framework.datascope.DataScopeSqlBuilder;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -178,10 +181,16 @@ public class InvoiceService {
   }
 
   public String findInvoiceStatus(long tenantId, long invoiceId) throws SQLException {
+    StringBuilder sql = new StringBuilder("SELECT status FROM invoice WHERE tenant_id = ? AND id = ?");
+    List<Object> params = new ArrayList<>();
+    params.add(tenantId);
+    params.add(invoiceId);
+    appendDataScope(sql, params, tenantId, "created_by");
     try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement("SELECT status FROM invoice WHERE tenant_id = ? AND id = ?")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, invoiceId);
+         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+      for (int i = 0; i < params.size(); i++) {
+        ps.setObject(i + 1, params.get(i));
+      }
       try (ResultSet rs = ps.executeQuery()) {
         return rs.next() ? rs.getString("status") : null;
       }
@@ -250,10 +259,16 @@ public class InvoiceService {
       try {
         long applicationId;
         String invoiceNo;
-        try (PreparedStatement sel = conn.prepareStatement(
-            "SELECT application_id, invoice_no FROM invoice WHERE tenant_id = ? AND id = ?")) {
-          sel.setLong(1, tenantId);
-          sel.setLong(2, invoiceId);
+        StringBuilder selSql = new StringBuilder(
+            "SELECT application_id, invoice_no FROM invoice WHERE tenant_id = ? AND id = ?");
+        List<Object> selParams = new ArrayList<>();
+        selParams.add(tenantId);
+        selParams.add(invoiceId);
+        appendDataScope(selSql, selParams, tenantId, "created_by");
+        try (PreparedStatement sel = conn.prepareStatement(selSql.toString())) {
+          for (int i = 0; i < selParams.size(); i++) {
+            sel.setObject(i + 1, selParams.get(i));
+          }
           try (ResultSet rs = sel.executeQuery()) {
             if (!rs.next()) {
               throw new BusinessException(INVOICE_NOT_FOUND);
@@ -394,6 +409,16 @@ public class InvoiceService {
         }
       }
       return new DeliveryInstructionDetail(view, invoiceNo, pdfFileId, ofdFileId, recipients);
+    }
+  }
+
+  private static void appendDataScope(StringBuilder sql, List<Object> params, long tenantId, String ownerColumn) {
+    DataScopeContext ds = DataScopeContextHolder.get().orElse(null);
+    if (ds != null && ds.tenantId() == tenantId) {
+      DataScopeSqlBuilder.SqlPredicate pred =
+          DataScopeSqlBuilder.buildScopedPredicate(ds, null, null, ownerColumn, List.of(), List.of());
+      sql.append(" AND ").append(pred.sql());
+      params.addAll(pred.params());
     }
   }
 

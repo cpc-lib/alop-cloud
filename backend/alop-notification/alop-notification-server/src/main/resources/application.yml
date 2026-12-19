@@ -4,6 +4,9 @@ spring:
 server:
   port: 48116
 alop:
+  messaging:
+    internal:
+      service-name: alop-notification
   notification:
     callback:
       secret: ${ALOP_NOTIFICATION_CALLBACK_SECRET:}

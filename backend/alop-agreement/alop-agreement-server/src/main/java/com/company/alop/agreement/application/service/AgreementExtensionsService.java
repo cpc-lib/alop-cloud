@@ -3,6 +3,9 @@ package com.company.alop.agreement.application.service;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
+import com.company.alop.framework.datascope.DataScopeContext;
+import com.company.alop.framework.datascope.DataScopeContextHolder;
+import com.company.alop.framework.datascope.DataScopeSqlBuilder;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -69,17 +72,25 @@ public class AgreementExtensionsService {
 
   private List<AgreementPartyView> queryParties(long tenantId, long agreementId, boolean includeAllHistory)
       throws SQLException {
-    String sql = "SELECT id, tenant_id, agreement_id, party_role, party_type, customer_id, organization_id, "
-        + "legal_name_snapshot, tax_no_snapshot, contact_name_snapshot, email_masked_snapshot, "
-        + "effective_from, effective_to, status, version FROM agreement_party "
-        + "WHERE tenant_id = ? AND agreement_id = ?"
-        + (includeAllHistory ? "" : " AND status = 'ACTIVE'")
-        + " ORDER BY id DESC";
+    StringBuilder sql = new StringBuilder(
+        "SELECT id, tenant_id, agreement_id, party_role, party_type, customer_id, organization_id, "
+            + "legal_name_snapshot, tax_no_snapshot, contact_name_snapshot, email_masked_snapshot, "
+            + "effective_from, effective_to, status, version FROM agreement_party "
+            + "WHERE tenant_id = ? AND agreement_id = ?");
+    List<Object> params = new ArrayList<>();
+    params.add(tenantId);
+    params.add(agreementId);
+    if (!includeAllHistory) {
+      sql.append(" AND status = 'ACTIVE'");
+    }
+    appendDataScope(sql, params, tenantId, "created_by");
+    sql.append(" ORDER BY id DESC");
     List<AgreementPartyView> list = new ArrayList<>();
     try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql)) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, agreementId);
+         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+      for (int i = 0; i < params.size(); i++) {
+        ps.setObject(i + 1, params.get(i));
+      }
       try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
           list.add(mapParty(rs));
@@ -180,6 +191,7 @@ public class AgreementExtensionsService {
       sql.append(" AND status = ?");
       params.add(status.trim());
     }
+    appendDataScope(sql, params, tenantId, "created_by");
     sql.append(" ORDER BY id DESC");
     List<ResourceTransferView> list = new ArrayList<>();
     try (Connection conn = dataSource.getConnection();
@@ -190,6 +202,16 @@ public class AgreementExtensionsService {
       }
     }
     return list;
+  }
+
+  private static void appendDataScope(StringBuilder sql, List<Object> params, long tenantId, String ownerColumn) {
+    DataScopeContext ds = DataScopeContextHolder.get().orElse(null);
+    if (ds != null && ds.tenantId() == tenantId) {
+      DataScopeSqlBuilder.SqlPredicate pred =
+          DataScopeSqlBuilder.buildScopedPredicate(ds, null, null, ownerColumn, List.of(), List.of());
+      sql.append(" AND ").append(pred.sql());
+      params.addAll(pred.params());
+    }
   }
 
   public ResourceTransferView createResourceTransfer(

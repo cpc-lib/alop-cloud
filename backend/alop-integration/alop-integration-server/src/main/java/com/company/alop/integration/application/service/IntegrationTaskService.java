@@ -2,6 +2,9 @@ package com.company.alop.integration.application.service;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.datascope.DataScopeContext;
+import com.company.alop.framework.datascope.DataScopeContextHolder;
+import com.company.alop.framework.datascope.DataScopeSqlBuilder;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -231,13 +234,22 @@ public class IntegrationTaskService {
   public List<IntegrationTaskRecord> listTasks(long tenantId, String status) throws SQLException {
     List<IntegrationTaskRecord> list = new ArrayList<>();
     boolean filterStatus = status != null && !status.isBlank();
-    String sql = "SELECT id, tenant_id, task_type, business_type, business_id, event_id, status, retry_count, "
-        + "last_error_code, last_error_message, manual_required FROM integration_task WHERE tenant_id=?"
-        + (filterStatus ? " AND status=?" : "") + " ORDER BY id DESC";
+    StringBuilder sql = new StringBuilder(
+        "SELECT id, tenant_id, task_type, business_type, business_id, event_id, status, retry_count, "
+            + "last_error_code, last_error_message, manual_required FROM integration_task WHERE tenant_id=?");
+    List<Object> params = new ArrayList<>();
+    params.add(tenantId);
+    if (filterStatus) {
+      sql.append(" AND status=?");
+      params.add(status.trim());
+    }
+    appendDataScope(sql, params, tenantId, "owner_user_id");
+    sql.append(" ORDER BY id DESC");
     try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql)) {
-      ps.setLong(1, tenantId);
-      if (filterStatus) ps.setString(2, status.trim());
+         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+      for (int i = 0; i < params.size(); i++) {
+        ps.setObject(i + 1, params.get(i));
+      }
       try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
           list.add(mapTask(rs));
@@ -288,18 +300,34 @@ public class IntegrationTaskService {
   }
 
   private IntegrationTaskRecord findTask(long tenantId, long taskId) throws SQLException {
+    StringBuilder sql = new StringBuilder(
+        "SELECT id, tenant_id, task_type, business_type, business_id, event_id, status, retry_count, "
+            + "last_error_code, last_error_message, manual_required FROM integration_task WHERE id=? AND tenant_id=?");
+    List<Object> params = new ArrayList<>();
+    params.add(taskId);
+    params.add(tenantId);
+    appendDataScope(sql, params, tenantId, "owner_user_id");
     try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, tenant_id, task_type, business_type, business_id, event_id, status, retry_count, "
-                 + "last_error_code, last_error_message, manual_required FROM integration_task WHERE id=? AND tenant_id=?")) {
-      ps.setLong(1, taskId);
-      ps.setLong(2, tenantId);
+         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+      for (int i = 0; i < params.size(); i++) {
+        ps.setObject(i + 1, params.get(i));
+      }
       try (ResultSet rs = ps.executeQuery()) {
         if (!rs.next()) {
           throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
         }
         return mapTask(rs);
       }
+    }
+  }
+
+  private static void appendDataScope(StringBuilder sql, List<Object> params, long tenantId, String ownerColumn) {
+    DataScopeContext ds = DataScopeContextHolder.get().orElse(null);
+    if (ds != null && ds.tenantId() == tenantId) {
+      DataScopeSqlBuilder.SqlPredicate pred =
+          DataScopeSqlBuilder.buildScopedPredicate(ds, null, null, ownerColumn, List.of(), List.of());
+      sql.append(" AND ").append(pred.sql());
+      params.addAll(pred.params());
     }
   }
 

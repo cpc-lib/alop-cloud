@@ -30,33 +30,63 @@ public class NotificationDispatchService {
   public long enqueueIdempotent(
       long tenantId, String messageNo, String category, String businessType, long businessId,
       String ruleCode, String triggerKey, String recipientRefType, String dedupKey) throws SQLException {
-    Long existing = findByDedupKey(tenantId, dedupKey);
+    try (Connection conn = dataSource.getConnection()) {
+      return enqueueIdempotent(
+          conn, tenantId, messageNo, category, businessType, businessId,
+          ruleCode, triggerKey, recipientRefType, null, null, null, dedupKey);
+    }
+  }
+
+  public long enqueueIdempotent(
+      Connection conn, long tenantId, String messageNo, String category, String businessType,
+      long businessId, String ruleCode, String triggerKey, String recipientRefType,
+      Long recipientRefId, String businessEventId, String traceId, String dedupKey) throws SQLException {
+    Long existing = findByDedupKey(conn, tenantId, dedupKey);
     if (existing != null) {
       return existing;
     }
     long id = idGenerator.getAsLong();
     Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO notification_message (id, tenant_id, message_no, category, business_type, business_id, "
-                 + "rule_code, trigger_key, recipient_ref_type, status, priority, dedup_key, created_at, updated_at) "
-                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 100, ?, ?, ?)")) {
-      ps.setLong(1, id);
-      ps.setLong(2, tenantId);
-      ps.setString(3, messageNo);
-      ps.setString(4, category);
-      ps.setString(5, businessType);
-      ps.setLong(6, businessId);
-      ps.setString(7, ruleCode);
-      ps.setString(8, triggerKey);
-      ps.setString(9, recipientRefType);
-      ps.setString(10, dedupKey);
-      ps.setTimestamp(11, Timestamp.from(now));
-      ps.setTimestamp(12, Timestamp.from(now));
+    boolean includeOptional = recipientRefId != null || businessEventId != null || traceId != null;
+    String sql = includeOptional
+        ? "INSERT INTO notification_message (id, tenant_id, message_no, category, business_type, business_id, "
+            + "business_event_id, rule_code, trigger_key, recipient_ref_type, recipient_ref_id, "
+            + "status, priority, dedup_key, trace_id, created_at, updated_at) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 100, ?, ?, ?, ?)"
+        : "INSERT INTO notification_message (id, tenant_id, message_no, category, business_type, business_id, "
+            + "rule_code, trigger_key, recipient_ref_type, status, priority, dedup_key, created_at, updated_at) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 100, ?, ?, ?)";
+    try (PreparedStatement ps = conn.prepareStatement(sql)) {
+      int i = 1;
+      ps.setLong(i++, id);
+      ps.setLong(i++, tenantId);
+      ps.setString(i++, messageNo);
+      ps.setString(i++, category);
+      ps.setString(i++, businessType);
+      ps.setLong(i++, businessId);
+      if (includeOptional) {
+        ps.setString(i++, businessEventId);
+      }
+      ps.setString(i++, ruleCode);
+      ps.setString(i++, triggerKey);
+      ps.setString(i++, recipientRefType);
+      if (includeOptional) {
+        if (recipientRefId == null) {
+          ps.setNull(i++, java.sql.Types.BIGINT);
+        } else {
+          ps.setLong(i++, recipientRefId);
+        }
+      }
+      ps.setString(i++, dedupKey);
+      if (includeOptional) {
+        ps.setString(i++, traceId);
+      }
+      ps.setTimestamp(i++, Timestamp.from(now));
+      ps.setTimestamp(i++, Timestamp.from(now));
       ps.executeUpdate();
       return id;
     } catch (SQLException dup) {
-      Long raced = findByDedupKey(tenantId, dedupKey);
+      Long raced = findByDedupKey(conn, tenantId, dedupKey);
       if (raced != null) {
         return raced;
       }
@@ -64,10 +94,9 @@ public class NotificationDispatchService {
     }
   }
 
-  private Long findByDedupKey(long tenantId, String dedupKey) throws SQLException {
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id FROM notification_message WHERE tenant_id = ? AND dedup_key = ?")) {
+  private Long findByDedupKey(Connection conn, long tenantId, String dedupKey) throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT id FROM notification_message WHERE tenant_id = ? AND dedup_key = ?")) {
       ps.setLong(1, tenantId);
       ps.setString(2, dedupKey);
       try (ResultSet rs = ps.executeQuery()) {
