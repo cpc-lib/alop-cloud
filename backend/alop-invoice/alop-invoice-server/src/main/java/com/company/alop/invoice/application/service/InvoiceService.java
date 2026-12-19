@@ -339,24 +339,23 @@ public class InvoiceService {
   }
 
   public DeliveryInstructionDetail getDeliveryInstruction(long tenantId, long instructionId) throws SQLException {
+    if (tenantId <= 0) {
+      throw new IllegalArgumentException("tenantId must be positive");
+    }
     try (Connection conn = dataSource.getConnection()) {
       String sql = "SELECT d.id, d.tenant_id, d.invoice_id, d.application_id, d.delivery_type, d.source, "
           + "d.template_code, d.status, d.requested_at, d.sent_at, d.version, "
           + "i.invoice_no, i.pdf_file_id, i.ofd_file_id "
           + "FROM invoice_delivery_instruction d JOIN invoice i ON d.invoice_id = i.id AND d.tenant_id = i.tenant_id "
-          + (tenantId > 0 ? "WHERE d.tenant_id = ? AND d.id = ?" : "WHERE d.id = ?");
+          + "WHERE d.tenant_id = ? AND d.id = ?";
       DeliveryInstructionView view = null;
       String invoiceNo = null;
       Long pdfFileId = null;
       Long ofdFileId = null;
       long resolvedTenantId = tenantId;
       try (PreparedStatement ps = conn.prepareStatement(sql)) {
-        if (tenantId > 0) {
-          ps.setLong(1, tenantId);
-          ps.setLong(2, instructionId);
-        } else {
-          ps.setLong(1, instructionId);
-        }
+        ps.setLong(1, tenantId);
+        ps.setLong(2, instructionId);
         try (ResultSet rs = ps.executeQuery()) {
           if (!rs.next()) {
             throw new BusinessException(INVOICE_NOT_FOUND);

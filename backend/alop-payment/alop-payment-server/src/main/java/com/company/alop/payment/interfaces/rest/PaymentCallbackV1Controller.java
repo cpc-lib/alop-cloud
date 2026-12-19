@@ -2,27 +2,48 @@ package com.company.alop.payment.interfaces.rest;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.payment.application.service.PaymentLifecycleService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.SQLException;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Provider-signed callback endpoints (/api/callback/v1/payments|refunds/{channel}). */
+/** Provider-signed callback endpoints (/api/callback/v1/payments|refunds/{channel}) with fail-closed HMAC verification. */
 @RestController
 @RequestMapping("/api/callback/v1")
 public class PaymentCallbackV1Controller {
 
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  public static final String SIGNATURE_HEADER = "X-Callback-Signature";
+
   private final PaymentLifecycleService lifecycleService;
+  private final String callbackSecret;
 
   public PaymentCallbackV1Controller(PaymentLifecycleService lifecycleService) {
+    this(lifecycleService, "");
+  }
+
+  @Autowired
+  public PaymentCallbackV1Controller(
+      PaymentLifecycleService lifecycleService,
+      @Value("${alop.payment.callback.secret:}") String callbackSecret) {
     this.lifecycleService = Objects.requireNonNull(lifecycleService, "lifecycleService must not be null");
+    this.callbackSecret = callbackSecret == null ? "" : callbackSecret.trim();
   }
 
   public record PaymentCbReq(
@@ -36,34 +57,94 @@ public class PaymentCallbackV1Controller {
   @PostMapping("/payments/{channel}")
   public ResponseEntity<Map<String, Object>> paymentCallback(
       @PathVariable("channel") String channel,
-      @RequestBody PaymentCbReq req) {
+      @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
+      @RequestBody String rawBody) {
+    ResponseEntity<Map<String, Object>> denied = verifySignature(rawBody, signature);
+    if (denied != null) {
+      return denied;
+    }
     try {
+      PaymentCbReq req = MAPPER.readValue(rawBody, PaymentCbReq.class);
+      // Never trust caller-supplied signatureValid or bodyHash; compute bodyHash from verified wire payload.
+      String computedHash = sha256Hex(rawBody);
       return ResponseEntity.ok(lifecycleService.handlePaymentCallback(
           channel, req.paymentNo(), req.channelTradeNo(), req.amount(), req.currency(),
-          req.signatureValid(), req.bodyHash()));
+          true, computedHash));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(Map.of("code", ex.error().code(), "message", ex.getMessage()));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "PAYMENT_UNAVAILABLE", "message", "Callback dependency unavailable"));
+    } catch (Exception ex) {
+      return ResponseEntity.badRequest()
+          .body(Map.of("code", "INVALID_PAYLOAD", "message", "Malformed callback payload"));
     }
   }
 
   @PostMapping("/refunds/{channel}")
   public ResponseEntity<Map<String, Object>> refundCallback(
       @PathVariable("channel") String channel,
-      @RequestBody RefundCbReq req) {
+      @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
+      @RequestBody String rawBody) {
+    ResponseEntity<Map<String, Object>> denied = verifySignature(rawBody, signature);
+    if (denied != null) {
+      return denied;
+    }
     try {
+      RefundCbReq req = MAPPER.readValue(rawBody, RefundCbReq.class);
+      String computedHash = sha256Hex(rawBody);
       return ResponseEntity.ok(lifecycleService.handleRefundCallback(
           channel, req.refundNo(), req.providerRefundNo(), req.amount(),
-          req.signatureValid(), req.bodyHash()));
+          true, computedHash));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(Map.of("code", ex.error().code(), "message", ex.getMessage()));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "PAYMENT_UNAVAILABLE", "message", "Callback dependency unavailable"));
+    } catch (Exception ex) {
+      return ResponseEntity.badRequest()
+          .body(Map.of("code", "INVALID_PAYLOAD", "message", "Malformed callback payload"));
+    }
+  }
+
+  private ResponseEntity<Map<String, Object>> verifySignature(String rawBody, String signature) {
+    if (callbackSecret.isEmpty()) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(Map.of("code", "CALLBACK_VERIFIER_NOT_CONFIGURED",
+              "message", "Callback HMAC verifier secret is not configured"));
+    }
+    if (rawBody == null || signature == null || signature.isBlank()) {
+      return ResponseEntity.status(HttpStatus.FORBIDDEN)
+          .body(Map.of("code", "INVALID_SIGNATURE", "message", "Missing callback signature"));
+    }
+    String expected = hmacSha256Hex(callbackSecret, rawBody);
+    byte[] actualBytes = signature.trim().toLowerCase().getBytes(StandardCharsets.UTF_8);
+    byte[] expectedBytes = expected.getBytes(StandardCharsets.UTF_8);
+    if (!MessageDigest.isEqual(expectedBytes, actualBytes)) {
+      return ResponseEntity.status(HttpStatus.FORBIDDEN)
+          .body(Map.of("code", "INVALID_SIGNATURE", "message", "Callback signature verification failed"));
+    }
+    return null;
+  }
+
+  static String hmacSha256Hex(String secret, String payload) {
+    try {
+      Mac mac = Mac.getInstance("HmacSHA256");
+      mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+      return HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
+    } catch (Exception ex) {
+      throw new IllegalStateException("Failed to compute HMAC-SHA256", ex);
+    }
+  }
+
+  private static String sha256Hex(String payload) {
+    try {
+      MessageDigest md = MessageDigest.getInstance("SHA-256");
+      return HexFormat.of().formatHex(md.digest(payload.getBytes(StandardCharsets.UTF_8)));
+    } catch (Exception ex) {
+      throw new IllegalStateException("Failed to compute SHA-256", ex);
     }
   }
 }

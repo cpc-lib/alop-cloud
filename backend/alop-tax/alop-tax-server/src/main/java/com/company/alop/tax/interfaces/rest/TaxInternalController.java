@@ -37,10 +37,14 @@ public class TaxInternalController {
 
   @PostMapping("/calculate")
   public ResponseEntity<Map<String, Object>> calculate(
-      @RequestHeader(value = "X-Tenant-Id", defaultValue = "0") long tenantId,
+      @RequestHeader("X-Tenant-Id") long tenantId,
       @RequestBody CalculateTaxReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    if (tenantId <= 0) {
+      return ResponseEntity.badRequest()
+          .body(Map.of("code", "INVALID_TENANT_ID", "message", "X-Tenant-Id must be positive", "traceId", tid));
+    }
     try {
       TaxRuleService.TaxCalculationResult result = service.calculateTax(
           tenantId, req.jurisdictionCode(), req.taxCategoryCode(),

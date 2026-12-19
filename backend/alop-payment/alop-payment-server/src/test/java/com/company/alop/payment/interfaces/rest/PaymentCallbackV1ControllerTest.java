@@ -1,0 +1,61 @@
+package com.company.alop.payment.interfaces.rest;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.company.alop.payment.application.service.PaymentLifecycleService;
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+
+class PaymentCallbackV1ControllerTest {
+
+  @Test
+  void failsClosedWithoutSecretRejectsForgedBodyBooleanAndAcceptsValidHmac() throws Exception {
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:paycb_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("CREATE TABLE payment_order (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, payment_no VARCHAR(64) NOT NULL, customer_id BIGINT NOT NULL, channel VARCHAR(32) NOT NULL, currency CHAR(3) NOT NULL, amount DECIMAL(18,2) NOT NULL, status VARCHAR(32) NOT NULL, expire_at TIMESTAMP NULL, idempotency_key VARCHAR(128), version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
+      st.execute("CREATE TABLE payment_business_relation (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, payment_order_id BIGINT NOT NULL, business_type VARCHAR(32) NOT NULL, business_id BIGINT NOT NULL, expected_amount DECIMAL(18,2) NOT NULL)");
+      st.execute("CREATE TABLE payment_attempt (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, attempt_no VARCHAR(64) NOT NULL, payment_order_id BIGINT NOT NULL, channel VARCHAR(32) NOT NULL, payment_method VARCHAR(64) NOT NULL, merchant_config_id BIGINT NOT NULL, provider_request_no VARCHAR(128) NOT NULL, status VARCHAR(32) NOT NULL, expire_at TIMESTAMP NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
+      st.execute("CREATE TABLE payment_transaction (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, payment_order_id BIGINT NOT NULL, channel VARCHAR(32) NOT NULL, channel_trade_no VARCHAR(128) NOT NULL, transaction_type VARCHAR(32) NOT NULL, amount DECIMAL(18,2) NOT NULL, currency CHAR(3) NOT NULL, status VARCHAR(32) NOT NULL, occurred_at TIMESTAMP NOT NULL, raw_payload_hash VARCHAR(128))");
+      st.execute("CREATE TABLE payment_callback_log (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, channel VARCHAR(32) NOT NULL, payment_no VARCHAR(64), body_hash VARCHAR(128) NOT NULL, signature_valid TINYINT NOT NULL, process_result VARCHAR(64) NOT NULL, received_at TIMESTAMP NOT NULL)");
+      st.execute("CREATE TABLE tenant_payment_merchant (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, channel VARCHAR(32) NOT NULL, merchant_mode VARCHAR(32) NOT NULL, merchant_id VARCHAR(128) NOT NULL, app_id VARCHAR(128), credential_ref VARCHAR(512) NOT NULL, certificate_ref VARCHAR(512), status VARCHAR(32) NOT NULL, priority INT NOT NULL DEFAULT 100, effective_from TIMESTAMP NOT NULL, effective_to TIMESTAMP NULL, created_by BIGINT, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL, version INT NOT NULL DEFAULT 0)");
+    }
+
+    PaymentLifecycleService svc = new PaymentLifecycleService(
+        ds, new AtomicLong(1000L)::incrementAndGet, Clock.systemUTC());
+    svc.createMerchant(10L, "WECHAT", "TENANT_MERCHANT", "1600001234", "wx123", "secret://wx/key", null,
+        Instant.parse("2026-01-01T00:00:00Z"), null, 1L);
+    var intent = svc.createPaymentIntent(
+        10L, 300L, "WECHAT_MINI_PROGRAM", new BigDecimal("500.00"), "idem-cb-1",
+        List.of(new PaymentLifecycleService.BusinessTargetCmd("BILL", 1L, new BigDecimal("500.00"))));
+
+    String rawBody = "{\"paymentNo\":\"" + intent.paymentNo()
+        + "\",\"channelTradeNo\":\"WX-TRADE-1\",\"amount\":500.00,\"currency\":\"CNY\",\"signatureValid\":true}";
+
+    // 1. Unconfigured secret -> 503 fail-closed
+    PaymentCallbackV1Controller unconfigured = new PaymentCallbackV1Controller(svc);
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, unconfigured.paymentCallback("wechat", null, rawBody).getStatusCode());
+
+    // 2. Configured secret, missing/bad signature -> 403 even with signatureValid:true in body
+    String secret = "top-secret-hmac-key";
+    PaymentCallbackV1Controller controller = new PaymentCallbackV1Controller(svc, secret);
+    assertEquals(HttpStatus.FORBIDDEN, controller.paymentCallback("wechat", null, rawBody).getStatusCode());
+    assertEquals(HttpStatus.FORBIDDEN, controller.paymentCallback("wechat", "deadbeef", rawBody).getStatusCode());
+
+    // 3. Valid HMAC-SHA256 signature -> 200 OK
+    String validSig = PaymentCallbackV1Controller.hmacSha256Hex(secret, rawBody);
+    ResponseEntity<Map<String, Object>> ok = controller.paymentCallback("wechat", validSig, rawBody);
+    assertEquals(HttpStatus.OK, ok.getStatusCode());
+  }
+}

@@ -37,6 +37,7 @@ class InvoiceServiceTest {
         "INV_DEFAULT", null, 1L);
     assertEquals(1, service.listEmailDeliveries(10L, invId).size());
     assertEquals(1, service.getDeliveryInstruction(10L, deliv.instructionId()).recipients().size());
+    assertThrows(IllegalArgumentException.class, () -> service.getDeliveryInstruction(0L, deliv.instructionId()));
     assertEquals("ISSUED", service.findInvoiceStatus(10L, invId));
     assertThrows(BusinessException.class, () -> service.redFlushInvoice(10L, invId, 99, "INV-RED-001"));
     service.redFlushInvoice(10L, invId, 0, "INV-RED-001");

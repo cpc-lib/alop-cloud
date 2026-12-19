@@ -28,10 +28,14 @@ public class InvoiceInternalController {
 
   @GetMapping("/{instructionId}")
   public ResponseEntity<Map<String, Object>> getInstruction(
-      @RequestHeader(value = "X-Tenant-Id", defaultValue = "0") long tenantId,
+      @RequestHeader("X-Tenant-Id") long tenantId,
       @PathVariable("instructionId") long instructionId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    if (tenantId <= 0) {
+      return ResponseEntity.badRequest()
+          .body(Map.of("code", "INVALID_TENANT_ID", "message", "X-Tenant-Id must be positive", "traceId", tid));
+    }
     try {
       InvoiceService.DeliveryInstructionDetail detail = service.getDeliveryInstruction(tenantId, instructionId);
       Map<String, Object> body = new LinkedHashMap<>();
