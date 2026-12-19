@@ -1,0 +1,208 @@
+# ALOP Cloud（房源租赁售卖系统）架构 / 业务 / 安全审计问题清单
+
+> **审计日期**：2026-12-19  
+> **审计视角**：高级架构师 × 高级业务分析师 × 高级安全/合规审计  
+> **审计方法**：基于当前工作区真实源码、配置文件、DDL 与 K8s/Compose 清单逐项核验（不含臆测项；**所有问题均附实际文件路径与行号证据**）。  
+> **结论**：当前系统已具备可运行的多租户微服务骨架、OpenAPI 契约对齐与核心单域逻辑，但距离**真实商业上线（尤其涉及资金、多副本部署与房源售卖业务）**仍存在多项 P0/P1 阻断级缺陷，整体状态维持 **`PRODUCTION: NOT READY`**。
+
+## 汇总概览
+
+| 级别 | 数量 | 核心主题 |
+|---|---:|---|
+| **P0（阻断上线 / 资损与越权）** | 6 | 伪造支付回调、回调漏校金额币种、C 端伪造预约价格/时长/冲突组、行级 DataScope 未生效、K8s 清单不可直接启动与多副本撞库、无跨服务业务事件驱动 |
+| **P1（严重架构与业务缺陷）** | 9 | 进程内 ID 撞号、内存态组件多副本脑裂、“售卖”闭环缺位、定时补偿/对账/`UNKNOWN` 任务为 0、mTLS 缺少路径级身份隔离、回调缺商户级秘钥与防重放、租户注销无就绪适配器、Ingress 缺 TLS 与 `/callbacks/`、真实外部渠道未接入 |
+| **P2（可观测性、合规与工程治理）** | 7 | 告警规则与 Actuator/Micrometer 断链、审计日志覆盖极窄、`localStorage` 存 JWT 与缺限流/MFA、IAM 密码与密钥轮换能力不足、连接池异常时未恢复 `autoCommit`、Gateway 弃用配置键告警、仓库脏基线与文档滞后 |
+
+---
+
+## P0 — 阻断上线（资损 / 越权 / 运行断裂）
+
+### ISSUE-001 `[安全/审计][资金]` 管理端支付回调接口仍信任调用方传入的 `signatureValid` 与 `bodyHash`
+- **证据**：
+  - [PaymentV1Controller.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/interfaces/rest/PaymentV1Controller.java#L44-L61)（`POST /api/admin/v1/payments/callback`）
+  - [PaymentService.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/application/service/PaymentService.java#L86-L99)
+- **问题**：虽然公开回调 `PaymentCallbackV1Controller` 已改为强制 HMAC-SHA256 原始报文验签，但 `PaymentV1Controller` 仍暴露了 `POST /api/admin/v1/payments/callback`，且直接把请求体中的 `req.signatureValid()` 与 `req.bodyHash()` 透传给 `PaymentService.processCallback`。任意持有 `payment:query-provider` 权限的内部人员或被盗用账号均可构造 `"signatureValid": true` 伪造支付成功。
+- **风险**：内部欺诈、直接制造虚假收款/资金账实不符，严重违反审计职责分离（SoD）。
+- **修复建议**：下线 `POST /api/admin/v1/payments/callback`，或将其改为只允许触发“主动向渠道查单核验（`provider-query`）”而不接收外部 `signatureValid` 布尔值；确保所有支付结果入账仅来自经密码学验签的回调或渠道查单适配器。
+
+### ISSUE-002 `[业务][资金][安全]` 支付/退款回调未校验实付金额与币种是否匹配原订单
+- **证据**：
+  - [PaymentLifecycleService.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/application/service/PaymentLifecycleService.java#L437-L486)（`handlePaymentCallback`）
+  - [PaymentLifecycleService.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/application/service/PaymentLifecycleService.java#L496-L525)（`handleRefundCallback`）
+  - [PaymentService.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/application/service/PaymentService.java#L94-L129)
+- **问题**：`handlePaymentCallback` 仅 `SELECT id, tenant_id, status, version FROM payment_order WHERE payment_no = ?`，未读取 `amount` 与 `currency`，直接把回调传入的 `amount` 写入 `payment_transaction` 并将 `payment_order` 置为 `SUCCEEDED`；`handleRefundCallback` 存在同类问题。
+- **风险**：即使签名合法（例如异常渠道报文、金额篡改或单位分/元换算错误），`0.01 CNY` 或 `100 USD` 也能结清 `100,000 CNY` 租金/押金订单，造成重大资损。
+- **修复建议**：查询 `payment_order.amount`/`currency` 与 `refund_order.refund_amount`，强制执行 `order.amount.compareTo(callbackAmount) == 0` 且币种严格一致；不一致时记录异常回调日志、触发告警与人工稽核任务（`integration_task`），严禁推进订单为 `SUCCEEDED`。
+
+### ISSUE-003 `[业务][安全]` C 端预约接口信任客户端传入的 `quotedPrice`、`holdMinutes` 与 `conflictPeerResourceIds`
+- **证据**：
+  - [AppReservationV1Controller.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/interfaces/rest/AppReservationV1Controller.java#L37-L56)
+  - [ReservationService.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/application/service/ReservationService.java#L112-L113)、[L149-L150](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/application/service/ReservationService.java#L149-L150)、[L184](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/application/service/ReservationService.java#L184)
+- **问题**：
+  1. `conflictPeerResourceIds` 由 C 端客户端提交；恶意用户传 `[]` 即可绕过整租/分租（`WHOLE_VS_ROOM`）互斥冲突检查，造成**一房多锁/超卖**。
+  2. `quotedPrice` 直接采信客户端报文（为空甚至落 `0`），未从报价单/房源发布价权威校验。
+  3. `holdMinutes` 无上限校验（仅 `Math.max(1, req.holdMinutes())`），恶意用户可传入超大值恶意锁死房源档期数年。
+  4. 未向 `alop-asset` 校验目标房源是否处于 `ACTIVE` 可租状态或与装修期（`renovation_order`）冲突。
+- **风险**：恶性锁房占库存（拒绝服务）、整分租双租纠纷、低价锁单。
+- **修复建议**：预约创建时由服务端按 `quotationVersionId` / `offeringId` 权威回填价格与最长锁定时长（如默认 30 分钟、硬上限 1440 分钟）；由 `alop-reservation` 经内部受信任接口/同步校验从 `alop-asset` 拉取冲突组 peers、资源状态及装修期窗口。
+
+### ISSUE-004 `[安全/审计][多租户]` 行级 `DataScope`（5 种策略）在业务查询中完全未生效
+- **证据**：
+  - [PermissionDataScopeInterceptor.java](backend/alop-framework/alop-spring-boot-starter-datascope/src/main/java/com/company/alop/framework/datascope/PermissionDataScopeInterceptor.java#L63-L66)
+  - [AlopDataScopeAutoConfiguration.java](backend/alop-framework/alop-spring-boot-starter-datascope/src/main/java/com/company/alop/framework/datascope/AlopDataScopeAutoConfiguration.java#L28)
+  - 全仓 `backend/**/src/main` 扫描 `DataScopeSqlBuilder` / `DataScopeContextHolder`：除 `datascope` starter 自身外，业务服务与仓储调用次数为 **0**。
+- **问题**：`@RequirePermission` 确实在 `/api/admin/**` 被拦截器校验，且拦截器设置了 `DataScopeContextHolder`，但**没有任何业务 Service/Repository 调用 `DataScopeSqlBuilder` 或读取 `DataScopeContextHolder`**。此外，`AlopDataScopeAutoConfiguration` 仅挂载到 `/api/admin/**`（未覆盖潜在其他受保护路径）。
+- **风险**：同租户内只要具备 `crm:customer:view`、`agreement:view`、`asset:view` 等菜单权限，任何员工即可越权查看全公司所有部门、项目与业务员的客户隐私与合同金额，无法满足大中型物业/集团多门店权限隔离要求。
+- **修复建议**：在所有带 `@DataScope` 的核心列表/详情/导出 SQL 中接入 `DataScopeSqlBuilder` 与 `alop-organization` 组织树/管理团队/ResourceACL 范围条件，并补充同租户跨组织、跨团队、跨负责人的负向回归测试。
+
+### ISSUE-005 `[运维/部署][架构]` K8s 清单缺少核心运行配置，无法直接在真实集群启动
+- **证据**：
+  - [services.yaml](deployment/k8s/services.yaml)（全 21 个 Deployment，均设 `replicas: 2`）
+  - [configmap-common.yaml](deployment/k8s/configmap-common.yaml)
+- **问题**：扫描 `deployment/k8s/services.yaml` 发现完全缺失以下必需配置项（命中 **0** 处）：
+  - `SPRING_DATASOURCE_URL`（20 个 DB 服务无法确定目标库地址）
+  - `SPRING_RABBITMQ_HOST` / `SPRING_DATA_REDIS_HOST`（IAM 会话与 Outbox/MQ 无法连接）
+  - `ALOP_TENANT_WORKER_ID` / `ALOP_IAM_WORKER_ID`（`alop-tenant`、`alop-iam` 必填环境变量，缺失直接启动失败，且多副本不能共享同一固定 workerId）
+  - `ALOP_IAM_SERVER_SSL_BUNDLE`、`ALOP_TENANT_SERVER_SSL_BUNDLE` 及客户端 mTLS KeyStore/TrustStore Secret Volume 挂载
+  - 仅使用 `tcpSocket` 探针，无真实 HTTP `/readyz` / `/livez` 依赖就绪探针。
+- **风险**：`kubectl apply -f deployment/k8s/` 会大面积 `CrashLoopBackOff`，无法按预期部署。
+- **修复建议**：补齐每服务的独立 `ConfigMap`/环境变量（库 URL、Rabbit/Redis、mTLS 证书 Secret 挂载、基于 StatefulSet ordinal 或协调器分配的唯一 `worker-id`），并接入 Spring Boot Actuator 健康检查探针。
+
+### ISSUE-006 `[架构][业务]` 核心业务域跨服务 Outbox/MQ 事件链尚未贯通
+- **证据**：
+  - 全仓 `backend/**/src/main` 扫描 `@RabbitListener` 仅命中 **2 处**（均为租户开通 Saga）：
+    - [alop-iam TenantProvisioningConsumer.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/interfaces/mq/TenantProvisioningConsumer.java#L35)
+    - [alop-tenant TenantProvisioningConsumer.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/interfaces/mq/TenantProvisioningConsumer.java#L45)
+  - `AgreementLifecycleService`、`BillingService`、`PaymentLifecycleService` 扫描 `mq_outbox` / `JdbcOutboxStore` 命中 **0 处**。
+  - `alop-spring-boot-starter-outbox` 仅含 `JdbcOutboxStore` / `OutboxEvent`，无统一后台轮询投递器（Outbox Relay）。
+- **问题**：跨服务业务闭环（如 `BusinessClosureSagaIT`）目前依赖测试代码编排串联；真实运行态下，**合同签署不会自动驱动 Billing 出账，支付成功不会自动投递 `PaymentSucceeded` 给 Finance 入收款待核销，资源/合同变更也不会自动同步 `alop-search` 与发送 `alop-notification`**。
+- **风险**：各域数据在真实生产运行时处于“孤岛状态”，必须靠人工补单，无法形成自动化业财闭环。
+- **修复建议**：优先打通 `Payment -> Finance`、`Agreement -> Billing`、`Billing -> Finance` 及 `* -> Notification/Search` 的 `JdbcOutboxStore.enqueue` + 通用 Outbox Relay 后台调度 + 各域 `@RabbitListener` 幂等 `mq_inbox` 消费链路。
+
+---
+
+## P1 — 严重架构、多副本与业务缺陷
+
+### ISSUE-007 `[架构][数据一致性]` 25 处生产代码使用 `AtomicLong(System.currentTimeMillis() * 1000L)` 生成主键 ID
+- **证据**：全仓扫描命中 **25 处**，涉及 `Agreement`、`Ap`、`Asset`、`Billing`、`Crm`、`File`、`Finance`、`Iam`（`TenantRbacService`）、`Infra`、`Integration`、`Invoice`、`Notification`、`Operations` 等几乎全部业务服务；另见 [AppReservationV1Controller.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/interfaces/rest/AppReservationV1Controller.java#L53)（`"RES-" + System.currentTimeMillis()`）与 [AppWorkOrderV1Controller.java](backend/alop-operations/alop-operations-server/src/main/java/com/company/alop/operations/interfaces/rest/AppWorkOrderV1Controller.java#L55)（`"WO-" + System.currentTimeMillis()`）。
+- **问题**：在 K8s `replicas: 2`、同一毫秒并发请求、容器重启或 NTP 时钟回拨时，极易生成重复主键 ID 或重复业务单号。
+- **修复建议**：全仓统一注入已有的 `SnowflakeIdGenerator`（或数据库号段/UUIDv7 业务单号），并通过集中分配的 `workerId` 确保跨 Pod 唯一；业务单号增加唯一约束与随机后缀/序列号。
+
+### ISSUE-008 `[架构][多副本]` `alop-search` 与 `PlatformSupportSessionController` 使用进程内存 `ConcurrentHashMap` 存储状态
+- **证据**：
+  - [TenantSearchIndexService.java](backend/alop-search/alop-search-server/src/main/java/com/company/alop/search/application/service/TenantSearchIndexService.java#L15)
+  - [PlatformSupportSessionController.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/interfaces/rest/PlatformSupportSessionController.java#L31)
+- **问题**：Pod 重启即全量丢失索引与平台支持会话；在 `replicas: 2` 下不同请求命中不同 Pod 会出现搜索结果不一致、支持会话查不到/无法撤销的脑裂问题。
+- **修复建议**：`alop-search` 接入 Elasticsearch/OpenSearch（或暂时改为 MySQL 只读投影索引）；`PlatformSupportSessionController` 持久化到 `alop_iam` 的 `support_session` 表及 Redis 撤销表，并补齐过期/吊销与审计记录。
+
+### ISSUE-009 `[业务]` 名为“房源租赁售卖系统”，但“售卖（Sales）”核心业务闭环严重缺位
+- **证据**：全仓 `backend/**/src/main` 检索 `SALE_CONTRACT`、`DEED_TRANSFER`、`DOWN_PAYMENT`、`PROPERTY_SALE`、`SELL_ORDER`、`TITLE_TRANSFER`、`sellable`，仅命中 `alop-asset` 的 **4 个文件**（仅维护了 `sellable` 布尔属性）。
+- **问题**：当前实现覆盖了租赁主链路（资产→看房→报价→预约→租赁合同→账单→支付→核销→开票），但缺少售卖业务必须的：
+  - 认购书 / 定金与首付比例管控、分期付款计划、按揭/尾款节点；
+  - 购房合同、网签备案、面积误差补退差价（实测面积 vs 预售/预测面积）；
+  - 产权交接/过户状态追踪、退房违约金/退定规则、销售渠道/经纪人佣金结算。
+- **修复建议**：明确产品边界——若 V1 仅交付“租赁”，应在系统定位与文档中收敛范围；若必须支持“租售并举”，需补充售卖域模型、状态机、计费计划、契约与税费差异规则（如印花税/契税/增值税计税方式差异）。
+
+### ISSUE-010 `[架构][资金][业务]` 全仓零定时任务，缺失 `UNKNOWN` 资金核查、超期释放与账务日终调度
+- **证据**：全仓 `backend/**/src/main` 扫描 `@Scheduled` 与 `XxlJob` 命中 **0 处**。
+- **问题**：缺失关键后台自动化任务：
+  - 资金 `UNKNOWN` 主动查单（`PaymentUnknownQueryJob`、`RefundUnknownQueryJob`、`InvoiceUnknownQueryJob`、`RedFlushUnknownQueryJob`、`PayoutUnknownQueryJob`）；
+  - 业务流转：`ReservationExpireJob`（超时自动释放房源库存）、`BillingGenerateJob`（周期账单生成）、`ReceivableOverdueJob`（逾期滞纳金/状态）、`TenantExpiryJob`（到期自动 `ACTIVE -> EXPIRED`）；
+  - 一致性与修复：`ReconciliationImportJob`/`MatchJob`、Outbox 失败补偿与 `SearchRepairJob`。
+- **风险**：预约超时永不释放导致虚占库存；支付/退款/开票进入 `UNKNOWN` 后只能永久卡死等待人工发现。
+- **修复建议**：引入 XXL-JOB / 受租约保护的调度组件（严禁多副本重复执行无幂等保护的账单/扣费任务），优先实现 `ReservationExpireJob`、`PaymentUnknownQueryJob`、`RefundUnknownQueryJob` 与 `OutboxRelayJob`。
+
+### ISSUE-011 `[安全/审计][mTLS]` `:48100` 与 `:48101` 未实现按路径 X.509 / SPIFFE 客户端主体隔离
+- **证据**：全仓 `backend/**/src/main` 扫描 `x509` / `spiffe` / `X509Certificate` / `getPeerCertificates`，仅命中 RSA 公钥解析，**0 处**客户端证书主体校验。
+- **问题**：`alop-iam`（`:48101`）的 `/internal/iam/v1/membership/verify` 与 `/internal/iam/v1/platform/authorize` 及 `alop-tenant`（`:48100`）的 `/internal/tenant/v1/admission/verify`、`directory/batch-query`、`api/platform/**` 共用单个 `server.ssl.bundle`。同一信任库内任意持有合法客户端证书的服务理论上都能越权调用他方内部接口。
+- **修复建议**：在服务侧接入 Spring Security X.509 按路径 CN/SAN 白名单校验，或在 K8s 网格层通过 Istio/Linkerd `AuthorizationPolicy`（SPIFFE ID）限制调用源。
+
+### ISSUE-012 `[安全/审计][Webhook]` 回调验签缺乏多租户/多商户秘钥轮换、时间戳防重放与唯一请求日志
+- **证据**：
+  - [PaymentCallbackV1Controller.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/interfaces/rest/PaymentCallbackV1Controller.java#L42-L47)、[L112-L130](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/interfaces/rest/PaymentCallbackV1Controller.java#L112-L130)
+  - [NotificationCallbackController.java](backend/alop-notification/alop-notification-server/src/main/java/com/company/alop/notification/interfaces/rest/NotificationCallbackController.java#L41-L46)、[L64-L81](backend/alop-notification/alop-notification-server/src/main/java/com/company/alop/notification/interfaces/rest/NotificationCallbackController.java#L64-L81)
+- **问题**：
+  1. 整个平台支付/通知各自共用单一环境变量秘钥，不支持多商户（`payment_merchant_config`）独立秘钥、不支持多渠道原生非对称验签（微信支付 v3 RSA/AEAD、支付宝 RSA2）与无停机秘钥轮换（`keyId`）。
+  2. 未校验回调时间戳窗口（如 ±5 分钟）与 Nonce 防重放；截获的合法报文可被无限重放触发日志膨胀或状态干扰。
+  3. `NotificationCallbackController` 仅按 `(channel, provider_code, provider_message_id)` 更新状态，未限制租户归属与终态不可逆（已 `DELIVERED` 可能被晚到的失败回执覆写）。
+- **修复建议**：接入按商户/租户维度动态加载的渠道验签适配器（带时间戳+Nonce 窗口及 `keyId` 双秘钥平滑轮换），并在更新回执状态时增加终态保护条件 CAS。
+
+### ISSUE-013 `[业务][多租户]` 租户注销闭环缺失（无跨服务就绪检查与 `finalizeTermination` 触发入口）
+- **证据**：
+  - [FailClosedTenantTerminationReadinessChecker.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/infrastructure/security/FailClosedTenantTerminationReadinessChecker.java#L10)
+  - [TenantLifecycleService.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/application/service/TenantLifecycleService.java#L57)
+- **问题**：`POST /api/platform/v1/tenants/{tenantId}/terminate` 仅能把租户推进到 `TERMINATING`；唯一实现 `TenantTerminationReadinessPort` 的类是恒返回 `blocked()` 的默认实现，且无 `finalizeTermination` REST/任务入口。
+- **风险**：租户一旦进入 `TERMINATING` 即永久卡死在该状态，无法核验是否还有在途退款、未结清押金、未开票申请、生效合同或对账差异，无法完成合规退租与数据归档销毁。
+- **修复建议**：按业务依赖补齐跨服务只读就绪检查适配器（Contract/Billing/Payment/Finance/Invoice/AP/Reconciliation）及受审计的 `finalizeTermination` 运维入口与数据留存归档流程。
+
+### ISSUE-014 `[运维/部署][安全]` K8s `ingress.yaml` 缺失 TLS、缺失 `/callbacks/` 路由且暴露管理/平台前缀无防护
+- **证据**：[ingress.yaml](deployment/k8s/ingress.yaml#L1-L51)
+- **问题**：
+  1. 未配置 `tls:` 证书段（默认明文 HTTP 暴露登录令牌与业务数据）。
+  2. 未配置 `/callbacks/` 路由，外部 SMS/邮件回执请求发往 `admin.alop.local/callbacks/notification/...` 会落入 `alop-admin-web` 的 SPA `index.html` 而非 `alop-gateway:48080`。
+  3. `/api/platform/`（平台管理员接口）与公网 C 端/回调混在统一 Ingress 规则下，缺乏独立域名/内网 Ingress、IP 白名单与限流注解。
+- **修复建议**：强制 HTTPS + HSTS、补齐 `/callbacks/` 路由至 `alop-gateway`、将 `/api/platform/` 拆分为内网/VPN 限定 Ingress，并在 Ingress/网关层配置请求体限制与速率限制。
+
+### ISSUE-015 `[业务]` 外部关键基础设施 Provider 仍为占位或未接入
+- **证据**：
+  - [AppAuthV1Controller.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/interfaces/rest/AppAuthV1Controller.java#L90-L94)（小程序 `code` 登录固定返 `501 OAUTH_PROVIDER_NOT_CONFIGURED`）
+  - 全仓无真实微信/支付宝统一下单与查单 SDK、无真实税控开票（如诺诺）对接、无真实 SMS/SMTP 投递、无真实 MinIO 对象存储预签名直传与病毒扫描集成。
+- **风险**：现阶段仅能跑通内部状态机与本地模拟链路，无法直接承接真实 C 端小程序登录、真实收付清结算与电子发票交付。
+- **修复建议**：按上线优先级分批引入带沙箱 Mock + 真实适配器双模式的防腐层（先小程序 OAuth + 对象存储 + 支付/退款，再电子发票 + SMS/邮件），并通过 Secret Manager 注入凭据。
+
+---
+
+## P2 — 可观测性、合规、前端安全与工程治理
+
+### ISSUE-016 `[运维/部署][可观测性]` Prometheus 告警规则引用的指标在后端零接入
+- **证据**：
+  - [prometheus-alerts.yaml](deployment/k8s/prometheus-alerts.yaml#L15-L48)（引用 `http_server_requests_seconds_*`、`jvm_memory_*`）
+  - 全仓 `backend/` 扫描 `spring-boot-starter-actuator` / `micrometer` / `MeterRegistry` 命中 **0 处**。
+- **问题**：告警规则在集群部署后将长期处于 `NoData`/失效状态，网关 5xx、超时、JVM OOM、IAM 拒绝率与 Outbox 积压均无实时监控；`TASK-001` §6 要求的认证延迟/并发拒绝指标也尚未埋点。
+- **修复建议**：引入 `spring-boot-starter-actuator` + `micrometer-registry-prometheus`（仅内网管理端口暴露 `/actuator/prometheus` 与健康探针，禁止经 Gateway 公网暴露），补充认证/租户准入/Outbox 积压/资金 `UNKNOWN` 业务指标。
+
+### ISSUE-017 `[安全/审计][合规]` 不可篡改 `audit_log` 覆盖面极窄
+- **证据**：全仓 `backend/**/src/main` 扫描 `audit_log` / `AuditLog` 仅命中 `alop-integration` 的 [IntegrationTaskService.java](backend/alop-integration/alop-integration-server/src/main/java/com/company/alop/integration/application/service/IntegrationTaskService.java#L248-L273)（共 10 处）。
+- **问题**：资金核销/冲正、退费、红冲开票、合同条款变更/终止、押金扣款、租户挂起/恢复/注销、RBAC 角色赋权、秘钥轮换与平台支持会话进入租户等高敏感操作缺乏统一可追溯审计日志（谁、何时、来源 IP、traceId、变更前后快照、原因）。
+- **修复建议**：基于 `alop-spring-boot-starter-audit` 落地统一审计表/异步只追加写入与保留策略（如财务/合同类 7–10 年防篡改归档）。
+
+### ISSUE-018 `[安全/审计][前端]` `alop-admin-web` 明文 `localStorage` 存储 JWT 且网关缺限流/CORS/防暴力破解
+- **证据**：
+  - [client.ts](alop-admin-web/src/api/client.ts#L12-L31)（JWT 与 `tenantId` 写入 `localStorage`）
+  - 全仓 `backend/` 扫描 `RateLimiter` / `RequestRateLimiter` / `CorsConfiguration` 命中 **0 处**。
+- **问题**：一旦存在 XSS 漏洞，攻击者可直接窃取管理端长期有效 JWT；登录接口无按账号/IP 限流、无失败锁定、无 MFA 与真实验证码校验（`captchaToken` 仅解析不校验），易遭撞库与 DoS。
+- **修复建议**：管理端建议迁移为 `HttpOnly; Secure; SameSite=Strict` 会话 Cookie（配 CSRF 防护）或缩短 Access Token TTL 并配合安全 CSP；网关层补齐按 IP/租户/用户限流与显式白名单 CORS 策略。
+
+### ISSUE-019 `[安全/审计][IAM]` 缺少密码策略、Refresh Token、密钥轮换 REST API 与 KMS/HSM 托管
+- **证据**：
+  - [JwtTokenIssuer.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/application/service/JwtTokenIssuer.java) / [AuthV1Controller.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/interfaces/rest/AuthV1Controller.java#L38)
+  - 扫描 `rotateKey` / `SigningKeyController` 命中 **0 处**（仅 `IamSigningKeyService` 内部方法）。
+- **问题**：无 `/auth/refresh` 换新机制（用户需反复重登或被迫延长 Access Token TTL）；无密码复杂度/历史防复用/过期强制修改；`ALOP_IAM_KEY_ENCRYPTION_KEY` 仅依赖静态环境变量，缺乏 KMS/HSM 信封加密与可审计的密钥轮换运维接口/Job。
+- **修复建议**：补充密码策略与登录失败锁定、短 TTL Access Token + 单次轮换 Refresh Token、受严格平台权限保护的密钥轮换入口，并在生产环境接入 KMS/HSM。
+
+### ISSUE-020 `[架构][可靠性]` 支付服务异常处理分支未在 `finally` 恢复 JDBC `autoCommit` 状态
+- **证据**：
+  - [PaymentLifecycleService.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/application/service/PaymentLifecycleService.java#L490-L492)（`if (committed) conn.setAutoCommit(prev);`）
+  - [PaymentService.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/application/service/PaymentService.java#L139-L141)
+- **问题**：当事务抛出异常或发生 `OPTIMISTIC_LOCK_CONFLICT` 回滚后，未在 `finally` 中尝试恢复 `conn.setAutoCommit(prev)`（虽 HikariCP 默认归还连接时会 reset，但切换连接池或直连 DataSource 测试时存在事务状态污染隐患，且与 `TenantLifecycleService` 的 `committed || rolledBack` 严格恢复规范不一致）。
+- **修复建议**：参照 `TenantLifecycleService.commitCasTransition` 统一抽取事务模板（或 Spring `TransactionTemplate`），在确认 `committed || rolledBack` 后恢复 `autoCommit` 并捕获 `Error`。
+
+### ISSUE-021 `[运维/部署]` `alop-gateway` 启动日志存在 Spring Cloud Gateway 配置键弃用告警
+- **证据**：`docker-compose.local.yml` 实机启动日志输出 `spring.cloud.gateway.routes[*]` 已弃用，提示迁移为 `spring.cloud.gateway.server.webflux.routes[*]`（见 [application.yml](backend/alop-gateway/src/main/resources/application.yml#L6) 与 [application-local.yml](backend/alop-gateway/src/main/resources/application-local.yml)）。
+- **风险**：Spring Cloud Gateway 后续小/大版本升级时可能直接导致路由配置失效。
+- **修复建议**：统一迁移为 `spring.cloud.gateway.server.webflux.routes` 并保留 `GatewayApplicationYamlPolicyTest` 校验。
+
+### ISSUE-022 `[工程治理]` 仓库基线存在长期未提交脏文件、冻结注册表缺口与根目录文档滞后
+- **证据**：
+  - `git status --short` 长期存在 7 个已修改 `pom.xml` 与 11 个未跟踪核心源文件（`alop-common`、`alop-mq`、`alop-outbox`、`alop-tenant-server`），无法直接从干净 `HEAD` clone 构建复现。
+  - `spec/alop-v7.0/` 中 `TRANSACTION-LOCK-MATRIX.yaml` 缺失 `CreateTenant` 行，且 `SPEC-GAP-TASK-001-002` 未闭环。
+  - 仓库根目录 [README.md](README.md#L55-L65) 仍标注 `Business Implementation NOT STARTED / SKELETON ONLY`，与当前进度脱节。
+- **修复建议**：在切分发布分支前单独审查并归档/提交既有基线脏文件，确保干净 `git clone` 即可全绿构建；同步更新根目录 [README.md](README.md) 与 [AGENTS.md](AGENTS.md) 文档导航。
+
+---
+
+## 建议修复优先级路线
+
+1. **立即修复（发布前红线，1–3 天）**：`ISSUE-001`、`ISSUE-002`、`ISSUE-003`、`ISSUE-020`、`ISSUE-021`（直接消除资损、越权锁房与伪造回调漏洞）。
+2. **多副本与权限上线前必做（1–2 周）**：`ISSUE-004`、`ISSUE-007`、`ISSUE-008`、`ISSUE-011`、`ISSUE-012`、`ISSUE-016`、`ISSUE-005`、`ISSUE-014`。
+3. **商业闭环与合规（2–6 周）**：`ISSUE-006`、`ISSUE-010`、`ISSUE-013`、`ISSUE-015`、`ISSUE-017`、`ISSUE-018`、`ISSUE-019`、`ISSUE-022`；同步确认 `ISSUE-009`（V1 是否先收敛为租赁，二期再补售卖域）。
