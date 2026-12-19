@@ -4,9 +4,15 @@ spring:
 server:
   port: 48116
 alop:
+  notification:
+    callback:
+      secret: ${ALOP_NOTIFICATION_CALLBACK_SECRET:}
   security:
     downstream:
       jwk-set-uri: ${ALOP_JWT_JWK_SET_URI:}
       issuer: ${ALOP_JWT_ISSUER:}
       audience: ${ALOP_JWT_AUDIENCE:}
       ssl-bundle: ${ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE:}
+      public-paths:
+        - /callbacks/notification/sms/aliyun
+        - /callbacks/notification/email/aliyun

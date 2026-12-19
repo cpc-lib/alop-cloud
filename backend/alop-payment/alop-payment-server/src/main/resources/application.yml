@@ -4,9 +4,17 @@ spring:
 server:
   port: 48111
 alop:
+  payment:
+    callback:
+      secret: ${ALOP_PAYMENT_CALLBACK_SECRET:}
   security:
     downstream:
       jwk-set-uri: ${ALOP_JWT_JWK_SET_URI:}
       issuer: ${ALOP_JWT_ISSUER:}
       audience: ${ALOP_JWT_AUDIENCE:}
       ssl-bundle: ${ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE:}
+      public-paths:
+        - /api/callback/v1/payments/wechat
+        - /api/callback/v1/payments/alipay
+        - /api/callback/v1/refunds/wechat
+        - /api/callback/v1/refunds/alipay

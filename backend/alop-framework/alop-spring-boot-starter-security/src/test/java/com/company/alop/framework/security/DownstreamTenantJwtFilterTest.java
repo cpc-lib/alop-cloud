@@ -100,6 +100,12 @@ class DownstreamTenantJwtFilterTest {
       );
     }
 
+    @GetMapping("/api/app/v1/echo")
+    Map<String, Object> appEcho(
+        @RequestAttribute(DownstreamTenantJwtFilter.TENANT_CONTEXT_ATTRIBUTE) TenantContext ctx) {
+      return Map.of("tenantId", ctx.tenantId(), "userId", ctx.userId());
+    }
+
     @GetMapping("/api/admin/v1/boom")
     Map<String, Object> boom() {
       throw new IllegalStateException("downstream-boom");
@@ -226,6 +232,37 @@ class DownstreamTenantJwtFilterTest {
     assertThrows(Exception.class, () -> mvc.perform(get("/api/admin/v1/boom")
         .header("Authorization", "Bearer " + validToken)
         .header("X-Tenant-Id", "100")));
+    assertTrue(TenantContextHolder.get().isEmpty());
+  }
+
+  @Test
+  void defaultProtectedPathPrefixCoversAdminAndAppApiRoutes() throws Exception {
+    DownstreamJwtSecurityProperties defaults = new DownstreamJwtSecurityProperties();
+    assertEquals("/api/", defaults.getProtectedPathPrefix());
+
+    DownstreamTenantJwtFilter filter = new DownstreamTenantJwtFilter(
+        decoder, ISSUER, AUDIENCE, defaults.getProtectedPathPrefix(),
+        List.of("/api/admin/v1/auth/login"), Clock.systemUTC());
+    MockMvc mvc = MockMvcBuilders.standaloneSetup(new EchoController()).addFilters(filter).build();
+
+    // Unauthenticated /api/app/v1/** must fail closed with 401
+    mvc.perform(get("/api/app/v1/echo"))
+        .andExpect(status().isUnauthorized());
+
+    // Valid RS256 token + matching X-Tenant-Id populates TenantContext on /api/app/v1/**
+    String token = signToken(new JWTClaimsSet.Builder()
+        .issuer(ISSUER).audience(AUDIENCE).subject("1001")
+        .claim("tenantId", 100L).claim("membershipId", 42L)
+        .expirationTime(Date.from(Instant.now().plusSeconds(300)))
+        .build());
+    MvcResult res = mvc.perform(get("/api/app/v1/echo")
+            .header("Authorization", "Bearer " + token)
+            .header("X-Tenant-Id", "100"))
+        .andExpect(status().isOk())
+        .andReturn();
+    JsonNode body = mapper.readTree(res.getResponse().getContentAsString());
+    assertEquals(100L, body.path("tenantId").asLong());
+    assertEquals(1001L, body.path("userId").asLong());
     assertTrue(TenantContextHolder.get().isEmpty());
   }
 

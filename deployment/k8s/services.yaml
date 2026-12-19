@@ -79,6 +79,12 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: ALOP_IAM_KEY_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: ALOP_IAM_KEY_ENCRYPTION_KEY
           readinessProbe:
             tcpSocket:
               port: 48101
@@ -639,6 +645,12 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: ALOP_PAYMENT_CALLBACK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: ALOP_PAYMENT_CALLBACK_SECRET
           readinessProbe:
             tcpSocket:
               port: 48111
@@ -919,6 +931,12 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: ALOP_NOTIFICATION_CALLBACK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: ALOP_NOTIFICATION_CALLBACK_SECRET
           readinessProbe:
             tcpSocket:
               port: 48116

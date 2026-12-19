@@ -21,7 +21,7 @@ public class DownstreamJwtSecurityProperties {
   private String audience;
   private String sslBundle;
   private Duration jwkTimeout = Duration.ofSeconds(3);
-  private String protectedPathPrefix = "/api/admin/";
+  private String protectedPathPrefix = "/api/";
   private List<String> publicPaths = new ArrayList<>();
 
   public boolean isEnabled() {
