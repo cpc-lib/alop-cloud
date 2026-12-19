@@ -1947,7 +1947,7 @@ spec:
     targetPort: 48117
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alop-search
   namespace: alop-cloud
@@ -1978,6 +1978,8 @@ spec:
         - configMapRef:
             name: alop-common-config
         env:
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_search?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
         - name: SPRING_DATASOURCE_USERNAME
           valueFrom:
             secretKeyRef:
@@ -1997,6 +1999,18 @@ spec:
           value: search-client
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"search-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+        - name: SPRING_RABBITMQ_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_USERNAME
+        - name: SPRING_RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_PASSWORD
+        - name: ALOP_SEARCH_CONSUMER_ENABLED
+          value: 'true'
         readinessProbe:
           httpGet:
             path: /actuator/health/readiness
@@ -2020,10 +2034,16 @@ spec:
         - name: mtls-certs
           mountPath: /certs
           readOnly: true
+        command:
+        - sh
+        - -c
+        - ORD="${HOSTNAME##*-}"; export ALOP_SEARCH_WORKER_ID="$((ORD + 36))"; exec
+          java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
           secretName: alop-mtls-certs
+  serviceName: alop-search
 ---
 apiVersion: v1
 kind: Service

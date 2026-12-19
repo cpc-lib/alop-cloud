@@ -143,6 +143,22 @@ CREATE TABLE IF NOT EXISTS file_binding (
   created_at TIMESTAMP NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 """,
+    "alop_search": """
+CREATE TABLE IF NOT EXISTS search_document (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  doc_type VARCHAR(64) NOT NULL,
+  doc_id BIGINT NOT NULL,
+  title VARCHAR(512) NOT NULL,
+  keywords TEXT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'ACTIVE',
+  source_event_id VARCHAR(64) NULL,
+  source_version BIGINT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMP(3) NOT NULL,
+  UNIQUE KEY uk_search_doc (tenant_id, doc_type, doc_id),
+  KEY idx_search_doc_tenant_type (tenant_id, doc_type, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+""",
 }
 
 

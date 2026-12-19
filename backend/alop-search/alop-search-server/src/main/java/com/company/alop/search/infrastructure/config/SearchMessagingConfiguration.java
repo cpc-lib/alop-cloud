@@ -1,0 +1,87 @@
+package com.company.alop.search.infrastructure.config;
+
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
+import com.company.alop.framework.common.messaging.InternalEventContext;
+import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
+import com.company.alop.search.infrastructure.persistence.repository.JdbcSearchDocumentRepository;
+import com.company.alop.search.interfaces.mq.SearchProjectionConsumer;
+import javax.sql.DataSource;
+import org.springframework.amqp.core.Binding;
+import org.springframework.amqp.core.BindingBuilder;
+import org.springframework.amqp.core.Queue;
+import org.springframework.amqp.core.TopicExchange;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Opt-in RabbitMQ consumer wiring for {@code agreement.agreement.closed.v1},
+ * {@code finance.collection.created.v1}, and {@code asset.resource.sold.v1}
+ * projections into {@code alop_search.search_document}.
+ */
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(prefix = "alop.search.consumer", name = "enabled", havingValue = "true")
+public class SearchMessagingConfiguration {
+
+  @Bean
+  TopicExchange searchEventsExchange(
+      @Value("${alop.search.consumer.exchange:alop.events}") String exchange) {
+    return new TopicExchange(exchange, true, false);
+  }
+
+  @Bean
+  Queue agreementClosedSearchQueue(
+      @Value("${alop.search.consumer.agreement-closed-queue:alop-search.agreement-closed}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding agreementClosedSearchBinding(
+      Queue agreementClosedSearchQueue, TopicExchange searchEventsExchange) {
+    return BindingBuilder.bind(agreementClosedSearchQueue)
+        .to(searchEventsExchange)
+        .with(SearchProjectionConsumer.AGREEMENT_CLOSED_EVENT);
+  }
+
+  @Bean
+  Queue collectionCreatedSearchQueue(
+      @Value("${alop.search.consumer.collection-created-queue:alop-search.collection-created}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding collectionCreatedSearchBinding(
+      Queue collectionCreatedSearchQueue, TopicExchange searchEventsExchange) {
+    return BindingBuilder.bind(collectionCreatedSearchQueue)
+        .to(searchEventsExchange)
+        .with(SearchProjectionConsumer.COLLECTION_CREATED_EVENT);
+  }
+
+  @Bean
+  Queue resourceSoldSearchQueue(
+      @Value("${alop.search.consumer.resource-sold-queue:alop-search.resource-sold}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding resourceSoldSearchBinding(
+      Queue resourceSoldSearchQueue, TopicExchange searchEventsExchange) {
+    return BindingBuilder.bind(resourceSoldSearchQueue)
+        .to(searchEventsExchange)
+        .with(SearchProjectionConsumer.RESOURCE_SOLD_EVENT);
+  }
+
+  @Bean
+  SearchProjectionConsumer searchProjectionConsumer(
+      DataSource dataSource,
+      SnowflakeIdGenerator ids,
+      JdbcSearchDocumentRepository repository,
+      InternalEventContext.Provider internalContextProvider) {
+    return new SearchProjectionConsumer(
+        dataSource,
+        new JdbcInboxDeduplicator(ids),
+        repository,
+        internalContextProvider);
+  }
+}
