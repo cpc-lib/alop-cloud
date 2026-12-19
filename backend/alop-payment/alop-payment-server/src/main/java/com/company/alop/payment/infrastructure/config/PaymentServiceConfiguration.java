@@ -1,13 +1,14 @@
 package com.company.alop.payment.infrastructure.config;
 
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import com.company.alop.payment.application.service.PaymentLifecycleService;
 import com.company.alop.payment.application.service.PaymentService;
 import java.time.Clock;
-import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -20,18 +21,24 @@ public class PaymentServiceConfiguration {
   }
 
   @Bean
-  PaymentService paymentService(DataSource dataSource) {
-    return new PaymentService(dataSource);
+  SnowflakeIdGenerator paymentIdGenerator(@Value("${alop.payment.worker-id:11}") long workerId) {
+    return new SnowflakeIdGenerator(workerId);
+  }
+
+  @Bean
+  PaymentService paymentService(DataSource dataSource, SnowflakeIdGenerator ids) {
+    return new PaymentService(dataSource, ids::nextId, Clock.systemUTC());
   }
 
   @Bean
   PaymentLifecycleService paymentLifecycleService(
       DataSource dataSource,
+      SnowflakeIdGenerator ids,
       JdbcOutboxStore outboxStore,
       ObjectProvider<InternalEventContext.Provider> internalContextProvider) {
     return new PaymentLifecycleService(
         dataSource,
-        new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet,
+        ids::nextId,
         Clock.systemUTC(),
         outboxStore,
         internalContextProvider.getIfAvailable());

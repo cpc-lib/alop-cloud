@@ -12,7 +12,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
 
@@ -33,8 +33,10 @@ public class FileStorageService {
   public record FileBindingRecord(
       long id, long tenantId, long fileId, String businessType, long businessId, String tag, long boundBy) {}
 
+  private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(21);
+
   public FileStorageService(DataSource dataSource) {
-    this(dataSource, new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet, Clock.systemUTC());
+    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC());
   }
 
   public FileStorageService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {

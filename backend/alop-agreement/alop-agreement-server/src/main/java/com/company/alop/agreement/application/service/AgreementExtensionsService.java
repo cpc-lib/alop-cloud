@@ -14,7 +14,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
 
@@ -31,8 +31,10 @@ public class AgreementExtensionsService {
   private final LongSupplier idGenerator;
   private final Clock clock;
 
+  private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(13);
+
   public AgreementExtensionsService(DataSource dataSource) {
-    this(dataSource, new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet, Clock.systemUTC());
+    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC());
   }
 
   public AgreementExtensionsService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {

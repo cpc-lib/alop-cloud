@@ -1,9 +1,10 @@
 package com.company.alop.tax.infrastructure.config;
 
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.tax.application.service.TaxRuleService;
 import java.time.Clock;
-import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -11,7 +12,9 @@ import org.springframework.context.annotation.Configuration;
 public class TaxServiceConfiguration {
 
   @Bean
-  TaxRuleService taxRuleService(DataSource dataSource) {
-    return new TaxRuleService(dataSource, new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet, Clock.systemUTC());
+  TaxRuleService taxRuleService(
+      DataSource dataSource, @Value("${alop.tax.worker-id:34}") long workerId) {
+    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+    return new TaxRuleService(dataSource, ids::nextId, Clock.systemUTC());
   }
 }

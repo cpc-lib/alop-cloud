@@ -52,7 +52,8 @@ public class AppWorkOrderV1Controller {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
     String woNo = (req.workOrderNo() != null && !req.workOrderNo().isBlank())
-        ? req.workOrderNo().trim() : "WO-" + System.currentTimeMillis();
+        ? req.workOrderNo().trim()
+        : "WO-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase();
     String type = (req.workOrderType() != null && !req.workOrderType().isBlank())
         ? req.workOrderType().trim().toUpperCase() : "REPAIR";
     String priority = (req.priority() != null && !req.priority().isBlank())

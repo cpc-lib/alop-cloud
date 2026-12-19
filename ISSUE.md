@@ -9,9 +9,9 @@
 
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
-| **P0（阻断上线 / 资损与越权）** | 6（2 已闭环、4 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种（已闭环）、C 端伪造预约价格/时长/冲突组（部分闭环）、行级 DataScope 未生效（部分闭环）、K8s 清单不可直接启动（部分闭环）、跨服务业务事件驱动（部分闭环：已通 `Payment -> Finance`） |
-| **P1（严重架构与业务缺陷）** | 9 | 进程内 ID 撞号、内存态组件多副本脑裂、“售卖”闭环缺位、定时补偿/对账/`UNKNOWN` 任务为 0、mTLS 缺少路径级身份隔离、回调缺商户级秘钥与防重放、租户注销无就绪适配器、Ingress 缺 TLS 与 `/callbacks/`、真实外部渠道未接入 |
-| **P2（可观测性、合规与工程治理）** | 7 | 告警规则与 Actuator/Micrometer 断链、审计日志覆盖极窄、`localStorage` 存 JWT 与缺限流/MFA、IAM 密码与密钥轮换能力不足、连接池异常时未恢复 `autoCommit`、Gateway 弃用配置键告警、仓库脏基线与文档滞后 |
+| **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端伪造预约价格/时长/冲突组（部分闭环）、行级 DataScope 未生效（部分闭环）、K8s 清单不可直接启动（部分闭环）、跨服务业务事件驱动（部分闭环：已通 `Payment -> Finance`） |
+| **P1（严重架构与业务缺陷）** | 9（2 部分闭环、7 待处理） | 进程内时间戳 `AtomicLong` 已清零改用 `SnowflakeIdGenerator`（多副本 `workerId` 分配待补）、Ingress 已补 TLS/HSTS/回调路由/平台入口（待前端迁域后阻断 `admin` 下 `/api/platform/`）；其余 7 项待处理 |
+| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；其余 5 项待处理 |
 
 ---
 
@@ -27,7 +27,7 @@
 - **修复建议**：下线 `POST /api/admin/v1/payments/callback`，或将其改为只允许触发“主动向渠道查单核验（`provider-query`）”而不接收外部 `signatureValid` 布尔值；确保所有支付结果入账仅来自经密码学验签的回调或渠道查单适配器。
 
 ### ISSUE-002 `[业务][资金][安全]` 支付/退款回调未校验实付金额与币种是否匹配原订单 — **✅ 已修复**
-- **修复记录（2026-12-19）**：`PaymentLifecycleService`（`handlePaymentCallback` / `handleRefundCallback`）与 `PaymentService` 均已改为读取 `payment_order.{amount,currency}` / `refund_order.refund_amount`，强制校验金额与币种严格一致（新增 `409 PAYMENT_CURRENCY_MISMATCH`，失配记录 `REJECTED_AMOUNT_MISMATCH` / `REJECTED_CURRENCY_MISMATCH` 且不推进状态）；同步修复 `ISSUE-020`（`finally` 中在 `committed || rolledBack` 后恢复 `autoCommit` 并捕获 `Error`）。已由 `PaymentLifecycleServiceTest`、`PaymentServiceTest` 覆盖验证。注：待补 `integration_task` 自动人工稽核单创建与真实 MySQL IT 复验。
+- **修复记录（2026-12-19）**：`PaymentLifecycleService`（`handlePaymentCallback` / `handleRefundCallback`）与 `PaymentService` 均已改为读取 `payment_order.{amount,currency}` / `refund_order.refund_amount`，强制校验金额与币种严格一致（新增 `409 PAYMENT_CURRENCY_MISMATCH`，失配记录 `REJECTED_AMOUNT_MISMATCH` / `REJECTED_CURRENCY_MISMATCH` 并向 `integration_task` 写入 `PAYMENT_CALLBACK_MISMATCH` 人工稽核单，`manual_required=1`）；同步修复 `ISSUE-020`。已由 `PaymentLifecycleServiceTest`（验证 3 条稽核任务）、`PaymentServiceTest` 覆盖。注：待 Docker 启动后复验真实 MySQL IT。
 - **证据**：
   - [PaymentLifecycleService.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/application/service/PaymentLifecycleService.java#L437-L486)（`handlePaymentCallback`）
   - [PaymentLifecycleService.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/application/service/PaymentLifecycleService.java#L496-L525)（`handleRefundCallback`）
@@ -93,7 +93,9 @@
 
 ## P1 — 严重架构、多副本与业务缺陷
 
-### ISSUE-007 `[架构][数据一致性]` 25 处生产代码使用 `AtomicLong(System.currentTimeMillis() * 1000L)` 生成主键 ID
+### ISSUE-007 `[架构][数据一致性]` 25 处生产代码使用 `AtomicLong(System.currentTimeMillis() * 1000L)` 生成主键 ID — **⚠️ 部分修复（进程内时间戳生成器已清零）**
+- **修复记录（2026-12-19）**：已清除 `src/main` 全部 26 处 `new AtomicLong(System.currentTimeMillis() * 1000L)` 以及 `AppReservationV1Controller` 的 `RES-<ms>`、`AppWorkOrderV1Controller` 的 `WO-<ms>`，统一替换为共享 `SnowflakeIdGenerator`（6 个 `*ServiceConfiguration` 支持 `@Value("${alop.<svc>.worker-id:...}")` 注入）与 `UUID` 16 位十六进制随机单号。全仓 `src/main` 扫描确认 `ZERO_TIMESTAMP_ID_GENS`。
+- **剩余缺口**：除 `alop-tenant`/`alop-iam` 已改为 `StatefulSet` 按 Pod ordinal 派生 `WORKER_ID` 外，其余多副本 Deployment 尚未集中分配跨 Pod 唯一 `worker-id`（当前使用各服务独立默认 `workerId`）。
 - **证据**：全仓扫描命中 **25 处**，涉及 `Agreement`、`Ap`、`Asset`、`Billing`、`Crm`、`File`、`Finance`、`Iam`（`TenantRbacService`）、`Infra`、`Integration`、`Invoice`、`Notification`、`Operations` 等几乎全部业务服务；另见 [AppReservationV1Controller.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/interfaces/rest/AppReservationV1Controller.java#L53)（`"RES-" + System.currentTimeMillis()`）与 [AppWorkOrderV1Controller.java](backend/alop-operations/alop-operations-server/src/main/java/com/company/alop/operations/interfaces/rest/AppWorkOrderV1Controller.java#L55)（`"WO-" + System.currentTimeMillis()`）。
 - **问题**：在 K8s `replicas: 2`、同一毫秒并发请求、容器重启或 NTP 时钟回拨时，极易生成重复主键 ID 或重复业务单号。
 - **修复建议**：全仓统一注入已有的 `SnowflakeIdGenerator`（或数据库号段/UUIDv7 业务单号），并通过集中分配的 `workerId` 确保跨 Pod 唯一；业务单号增加唯一约束与随机后缀/序列号。
@@ -145,7 +147,9 @@
 - **风险**：租户一旦进入 `TERMINATING` 即永久卡死在该状态，无法核验是否还有在途退款、未结清押金、未开票申请、生效合同或对账差异，无法完成合规退租与数据归档销毁。
 - **修复建议**：按业务依赖补齐跨服务只读就绪检查适配器（Contract/Billing/Payment/Finance/Invoice/AP/Reconciliation）及受审计的 `finalizeTermination` 运维入口与数据留存归档流程。
 
-### ISSUE-014 `[运维/部署][安全]` K8s `ingress.yaml` 缺失 TLS、缺失 `/callbacks/` 路由且暴露管理/平台前缀无防护
+### ISSUE-014 `[运维/部署][安全]` K8s `ingress.yaml` 缺失 TLS、缺失 `/callbacks/` 路由且暴露管理/平台前缀无防护 — **⚠️ 部分修复（待前端迁域）**
+- **修复记录（2026-12-19）**：[ingress.yaml](deployment/k8s/ingress.yaml) 已补齐 `tls:`（`alop-admin-tls`/`alop-app-tls`/`alop-platform-tls` 占位 Secret）、`ssl-redirect`/`force-ssl-redirect`/HSTS 注解、`admin.alop.local/callbacks/` 转发至 `alop-gateway:48080`，并拆分独立的 `alop-platform-ingress`（`platform.alop.local` + CIDR 白名单占位），通过 PyYAML 双文档校验。
+- **剩余缺口**：因 `alop-admin-web/src/api/operations.ts` 仍向当前域发起 `/api/platform/v1/tenants/**` 请求，暂未在 `admin.alop.local` 上直接阻断 `/api/platform/`；待前端迁至 `platform.alop.local` 后方可彻底收口。
 - **证据**：[ingress.yaml](deployment/k8s/ingress.yaml#L1-L51)
 - **问题**：
   1. 未配置 `tls:` 证书段（默认明文 HTTP 暴露登录令牌与业务数据）。
@@ -198,7 +202,8 @@
 - **问题**：当事务抛出异常或发生 `OPTIMISTIC_LOCK_CONFLICT` 回滚后，未在 `finally` 中尝试恢复 `conn.setAutoCommit(prev)`（虽 HikariCP 默认归还连接时会 reset，但切换连接池或直连 DataSource 测试时存在事务状态污染隐患，且与 `TenantLifecycleService` 的 `committed || rolledBack` 严格恢复规范不一致）。
 - **修复建议**：参照 `TenantLifecycleService.commitCasTransition` 统一抽取事务模板（或 Spring `TransactionTemplate`），在确认 `committed || rolledBack` 后恢复 `autoCommit` 并捕获 `Error`。
 
-### ISSUE-021 `[运维/部署]` `alop-gateway` 启动日志存在 Spring Cloud Gateway 配置键弃用告警
+### ISSUE-021 `[运维/部署]` `alop-gateway` 启动日志存在 Spring Cloud Gateway 配置键弃用告警 — **✅ 已修复**
+- **修复记录（2026-12-19）**：已将 [application.yml](backend/alop-gateway/src/main/resources/application.yml) 与 [application-local.yml](backend/alop-gateway/src/main/resources/application-local.yml) 的 `spring.cloud.gateway.routes` 迁移为 `spring.cloud.gateway.server.webflux.routes`，并在 `GatewayApplicationYamlPolicyTest` 增加回归断言（禁用旧键、必须定义新键）。注：待 Docker 启动后复核启动日志零弃用告警。
 - **证据**：`docker-compose.local.yml` 实机启动日志输出 `spring.cloud.gateway.routes[*]` 已弃用，提示迁移为 `spring.cloud.gateway.server.webflux.routes[*]`（见 [application.yml](backend/alop-gateway/src/main/resources/application.yml#L6) 与 [application-local.yml](backend/alop-gateway/src/main/resources/application-local.yml)）。
 - **风险**：Spring Cloud Gateway 后续小/大版本升级时可能直接导致路由配置失效。
 - **修复建议**：统一迁移为 `spring.cloud.gateway.server.webflux.routes` 并保留 `GatewayApplicationYamlPolicyTest` 校验。

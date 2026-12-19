@@ -9,7 +9,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicLong;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 
 /**
@@ -20,8 +20,10 @@ public class OrganizationDataScopeService {
   private final JdbcOrganizationRepository repository;
   private final LongSupplier idGenerator;
 
+  private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(30);
+
   public OrganizationDataScopeService(JdbcOrganizationRepository repository) {
-    this(repository, new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet);
+    this(repository, DEFAULT_IDS::nextId);
   }
 
   public OrganizationDataScopeService(JdbcOrganizationRepository repository, LongSupplier idGenerator) {

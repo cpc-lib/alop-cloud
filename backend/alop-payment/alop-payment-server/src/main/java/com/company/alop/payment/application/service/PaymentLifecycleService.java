@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicLong;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
 
@@ -47,8 +47,10 @@ public class PaymentLifecycleService {
   private final JdbcOutboxStore outboxStore;
   private final InternalEventContext.Provider internalContextProvider;
 
+  private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(11);
+
   public PaymentLifecycleService(DataSource dataSource) {
-    this(dataSource, new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet, Clock.systemUTC(), null, null);
+    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC(), null, null);
   }
 
   public PaymentLifecycleService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {

@@ -1,8 +1,9 @@
 package com.company.alop.operations.infrastructure.config;
 
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.operations.application.service.OperationsWorkOrderService;
-import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -10,7 +11,9 @@ import org.springframework.context.annotation.Configuration;
 public class OperationsServiceConfiguration {
 
   @Bean
-  OperationsWorkOrderService operationsWorkOrderService(DataSource dataSource) {
-    return new OperationsWorkOrderService(dataSource, new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet);
+  OperationsWorkOrderService operationsWorkOrderService(
+      DataSource dataSource, @Value("${alop.operations.worker-id:29}") long workerId) {
+    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+    return new OperationsWorkOrderService(dataSource, ids::nextId);
   }
 }

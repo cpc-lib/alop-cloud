@@ -1,10 +1,11 @@
 package com.company.alop.notification.infrastructure.config;
 
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.notification.application.service.NotificationDispatchService;
 import com.company.alop.notification.application.service.NotificationManagementService;
 import java.time.Clock;
-import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -12,12 +13,18 @@ import org.springframework.context.annotation.Configuration;
 public class NotificationServiceConfiguration {
 
   @Bean
-  NotificationDispatchService notificationDispatchService(DataSource dataSource) {
-    return new NotificationDispatchService(dataSource, new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet, Clock.systemUTC());
+  SnowflakeIdGenerator notificationIdGenerator(
+      @Value("${alop.notification.worker-id:28}") long workerId) {
+    return new SnowflakeIdGenerator(workerId);
   }
 
   @Bean
-  NotificationManagementService notificationManagementService(DataSource dataSource) {
-    return new NotificationManagementService(dataSource);
+  NotificationDispatchService notificationDispatchService(DataSource dataSource, SnowflakeIdGenerator ids) {
+    return new NotificationDispatchService(dataSource, ids::nextId, Clock.systemUTC());
+  }
+
+  @Bean
+  NotificationManagementService notificationManagementService(DataSource dataSource, SnowflakeIdGenerator ids) {
+    return new NotificationManagementService(dataSource, ids::nextId, Clock.systemUTC());
   }
 }

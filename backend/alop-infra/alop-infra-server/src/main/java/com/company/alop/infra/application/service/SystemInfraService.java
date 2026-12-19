@@ -14,7 +14,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
 
@@ -48,8 +48,10 @@ public class SystemInfraService {
       String serviceName, String activeProfile, String javaVersion, String osName,
       long uptimeSeconds, Instant serverTimeUtc) {}
 
+  private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(24);
+
   public SystemInfraService(DataSource dataSource, String serviceName, String activeProfile) {
-    this(dataSource, new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet,
+    this(dataSource, DEFAULT_IDS::nextId,
         Clock.systemUTC(), serviceName, activeProfile);
   }
 

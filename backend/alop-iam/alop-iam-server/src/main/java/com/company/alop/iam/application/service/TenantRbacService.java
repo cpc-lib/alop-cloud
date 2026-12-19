@@ -9,7 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -24,9 +24,10 @@ public class TenantRbacService {
   private final PasswordEncoder passwordEncoder;
   private final LongSupplier idGenerator;
 
+  private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(23);
+
   public TenantRbacService(TenantRbacRepository rbacRepository, AuthRepository authRepository) {
-    this(rbacRepository, authRepository, new BCryptPasswordEncoder(),
-        new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet);
+    this(rbacRepository, authRepository, new BCryptPasswordEncoder(), DEFAULT_IDS::nextId);
   }
 
   public TenantRbacService(

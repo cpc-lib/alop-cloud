@@ -9,7 +9,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicLong;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 
 /**
@@ -22,8 +22,10 @@ public class AssetHierarchyService {
   private final LongSupplier idGenerator;
   private final Clock clock;
 
+  private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(16);
+
   public AssetHierarchyService(JdbcAssetRepository repository) {
-    this(repository, new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet, Clock.systemUTC());
+    this(repository, DEFAULT_IDS::nextId, Clock.systemUTC());
   }
 
   public AssetHierarchyService(JdbcAssetRepository repository, LongSupplier idGenerator, Clock clock) {

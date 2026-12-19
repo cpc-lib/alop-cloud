@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicLong;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import javax.sql.DataSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -34,7 +34,8 @@ public class AppCrmV1Controller {
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
   private final DataSource dataSource;
-  private final AtomicLong idGen = new AtomicLong(System.currentTimeMillis() * 1000L);
+  private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(20);
+  private final SnowflakeIdGenerator idGen = DEFAULT_IDS;
 
   public AppCrmV1Controller(DataSource dataSource) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
@@ -52,7 +53,7 @@ public class AppCrmV1Controller {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
     long customerId = actor.userId();
-    long viewingId = idGen.incrementAndGet();
+    long viewingId = idGen.nextId();
     String viewingNo = "VW-" + viewingId;
     Instant appt = req.appointmentTime() != null ? req.appointmentTime() : Instant.now().plusSeconds(86400);
     long advisorId = req.advisorId() != null ? req.advisorId() : 1L;

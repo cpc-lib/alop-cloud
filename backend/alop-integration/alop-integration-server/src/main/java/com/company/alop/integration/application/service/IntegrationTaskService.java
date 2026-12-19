@@ -12,7 +12,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
 
@@ -34,8 +34,10 @@ public class IntegrationTaskService {
   public record ImportTaskRecord(long id, long tenantId, String taskNo, String importType, long sourceFileId, String status) {}
   public record AuditLogRecord(long id, long tenantId, Long operatorId, String businessType, long businessId, String action, String reason, String traceId) {}
 
+  private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(25);
+
   public IntegrationTaskService(DataSource dataSource) {
-    this(dataSource, new AtomicLong(System.currentTimeMillis() * 1000L)::incrementAndGet, Clock.systemUTC());
+    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC());
   }
 
   public IntegrationTaskService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
