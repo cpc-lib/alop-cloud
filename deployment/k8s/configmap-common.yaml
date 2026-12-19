@@ -18,4 +18,6 @@ data:
   SPRING_RABBITMQ_PORT: "5672"
   SPRING_DATA_REDIS_HOST: "redis.alop-cloud.svc.cluster.local"
   SPRING_DATA_REDIS_PORT: "6379"
+  ALOP_PAYMENT_CALLBACK_REQUIRE_TIMESTAMP: "true"
+  ALOP_NOTIFICATION_CALLBACK_REQUIRE_TIMESTAMP: "true"
   JAVA_OPTS: "-XX:+UseG1GC -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom"

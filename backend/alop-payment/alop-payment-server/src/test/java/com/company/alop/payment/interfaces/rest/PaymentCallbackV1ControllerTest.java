@@ -57,5 +57,22 @@ class PaymentCallbackV1ControllerTest {
     String validSig = PaymentCallbackV1Controller.hmacSha256Hex(secret, rawBody);
     ResponseEntity<Map<String, Object>> ok = controller.paymentCallback("wechat", validSig, rawBody);
     assertEquals(HttpStatus.OK, ok.getStatusCode());
+
+    // 4. Timestamp + Nonce replay protection (required mode)
+    Instant fixedNow = Instant.parse("2026-12-19T12:00:00Z");
+    PaymentCallbackV1Controller strict = new PaymentCallbackV1Controller(
+        svc, secret, true, 300L, Clock.fixed(fixedNow, java.time.ZoneOffset.UTC));
+    assertEquals(HttpStatus.FORBIDDEN, strict.paymentCallback("wechat", validSig, null, null, rawBody).getStatusCode());
+    String oldTs = Long.toString(fixedNow.getEpochSecond() - 600L);
+    String oldSig = PaymentCallbackV1Controller.hmacSha256Hex(secret, oldTs + ".n1." + rawBody);
+    assertEquals(HttpStatus.FORBIDDEN, strict.paymentCallback("wechat", oldSig, oldTs, "n1", rawBody).getStatusCode());
+    String freshTs = Long.toString(fixedNow.getEpochSecond());
+    String freshSig = PaymentCallbackV1Controller.hmacSha256Hex(secret, freshTs + ".nonce-1." + rawBody);
+    assertEquals(HttpStatus.OK, strict.paymentCallback("wechat", freshSig, freshTs, "nonce-1", rawBody).getStatusCode());
+    ResponseEntity<Map<String, Object>> replay = strict.paymentCallback("wechat", freshSig, freshTs, "nonce-1", rawBody);
+    assertEquals(HttpStatus.FORBIDDEN, replay.getStatusCode());
+    assertEquals("REPLAY_DETECTED", replay.getBody().get("code"));
+    // Nonce without timestamp must be rejected
+    assertEquals(HttpStatus.FORBIDDEN, strict.paymentCallback("wechat", freshSig, null, "nonce-2", rawBody).getStatusCode());
   }
 }

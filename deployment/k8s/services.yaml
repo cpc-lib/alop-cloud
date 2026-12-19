@@ -590,6 +590,8 @@ spec:
               key: ALOP_MTLS_STORE_PASSWORD
         - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
           value: reservation-client
+        - name: ALOP_RESERVATION_EXPIRE_JOB_ENABLED
+          value: "true"
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"reservation-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:

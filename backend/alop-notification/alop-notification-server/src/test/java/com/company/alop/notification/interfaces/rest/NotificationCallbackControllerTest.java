@@ -37,5 +37,30 @@ class NotificationCallbackControllerTest {
 
     String validSig = NotificationCallbackController.hmacSha256Hex(secret, body);
     assertEquals(HttpStatus.OK, controller.smsCallback("ALI_SMS", validSig, body).getStatusCode());
+
+    // Terminal-state protection: late FAILED receipt must NOT overwrite DELIVERED
+    String failedBody = "{\"providerMessageId\":\"pm-cb-1\",\"status\":\"FAILED\"}";
+    String failedSig = NotificationCallbackController.hmacSha256Hex(secret, failedBody);
+    var lateFailed = controller.smsCallback("ALI_SMS", failedSig, failedBody);
+    assertEquals(HttpStatus.OK, lateFailed.getStatusCode());
+    assertEquals(false, lateFailed.getBody().get("updated"));
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         java.sql.ResultSet rs = st.executeQuery("SELECT status FROM notification_delivery WHERE id = 10")) {
+      rs.next();
+      assertEquals("DELIVERED", rs.getString(1));
+    }
+
+    // Timestamp + Nonce replay protection
+    java.time.Instant fixedNow = java.time.Instant.parse("2026-12-19T12:00:00Z");
+    NotificationCallbackController strict = new NotificationCallbackController(
+        svc, secret, true, 300L, Clock.fixed(fixedNow, java.time.ZoneOffset.UTC));
+    assertEquals(HttpStatus.FORBIDDEN, strict.smsCallback("ALI_SMS", validSig, null, null, body).getStatusCode());
+    String ts = Long.toString(fixedNow.getEpochSecond());
+    String tsSig = NotificationCallbackController.hmacSha256Hex(secret, ts + ".n-1." + body);
+    assertEquals(HttpStatus.OK, strict.smsCallback("ALI_SMS", tsSig, ts, "n-1", body).getStatusCode());
+    var replay = strict.smsCallback("ALI_SMS", tsSig, ts, "n-1", body);
+    assertEquals(HttpStatus.FORBIDDEN, replay.getStatusCode());
+    assertEquals("REPLAY_DETECTED", replay.getBody().get("code"));
   }
 }

@@ -452,22 +452,30 @@ public class NotificationManagementService {
     String normChannel = channel.trim().toUpperCase();
     String targetStatus = (eventStatus != null && (eventStatus.equalsIgnoreCase("BOUNCE")
         || eventStatus.equalsIgnoreCase("FAILED"))) ? "FAILED" : "DELIVERED";
+    int updated = 0;
     try (Connection conn = dataSource.getConnection()) {
       if (providerMessageId != null && !providerMessageId.isBlank()) {
+        // Terminal-state CAS guard: once DELIVERED, late FAILED/BOUNCE or duplicate receipts cannot regress it.
         try (PreparedStatement upd = conn.prepareStatement(
             "UPDATE notification_delivery SET status = ?, delivered_at = ?, updated_at = ?, version = version + 1 "
-                + "WHERE channel = ? AND provider_code = ? AND provider_message_id = ?")) {
+                + "WHERE channel = ? AND provider_code = ? AND provider_message_id = ? "
+                + "AND status <> 'DELIVERED'")) {
           upd.setString(1, targetStatus);
           upd.setTimestamp(2, "DELIVERED".equals(targetStatus) ? Timestamp.from(now) : null);
           upd.setTimestamp(3, Timestamp.from(now));
           upd.setString(4, normChannel);
           upd.setString(5, providerCode);
           upd.setString(6, providerMessageId.trim());
-          upd.executeUpdate();
+          updated = upd.executeUpdate();
         }
       }
     }
-    return Map.of("ack", "OK", "channel", normChannel, "providerCode", providerCode, "status", targetStatus);
+    return Map.of(
+        "ack", "OK",
+        "channel", normChannel,
+        "providerCode", providerCode,
+        "status", targetStatus,
+        "updated", updated > 0);
   }
 
   private static String render(String template, Map<String, Object> vars) {

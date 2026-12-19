@@ -6,9 +6,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,40 +31,73 @@ public class NotificationCallbackController {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
   public static final String SIGNATURE_HEADER = "X-Callback-Signature";
+  public static final String TIMESTAMP_HEADER = "X-Callback-Timestamp";
+  public static final String NONCE_HEADER = "X-Callback-Nonce";
+  private static final int MAX_SEEN_NONCES = 10_000;
 
   private final NotificationManagementService managementService;
   private final String callbackSecret;
+  private final boolean requireTimestamp;
+  private final long toleranceSeconds;
+  private final Clock clock;
+  private final ConcurrentHashMap<String, Long> seenNonces = new ConcurrentHashMap<>();
 
   public NotificationCallbackController(NotificationManagementService managementService) {
-    this(managementService, "");
+    this(managementService, "", false, 300L, Clock.systemUTC());
+  }
+
+  public NotificationCallbackController(NotificationManagementService managementService, String callbackSecret) {
+    this(managementService, callbackSecret, false, 300L, Clock.systemUTC());
   }
 
   @Autowired
   public NotificationCallbackController(
       NotificationManagementService managementService,
-      @Value("${alop.notification.callback.secret:}") String callbackSecret) {
+      @Value("${alop.notification.callback.secret:}") String callbackSecret,
+      @Value("${alop.notification.callback.require-timestamp:false}") boolean requireTimestamp,
+      @Value("${alop.notification.callback.tolerance-seconds:300}") long toleranceSeconds) {
+    this(managementService, callbackSecret, requireTimestamp, toleranceSeconds, Clock.systemUTC());
+  }
+
+  NotificationCallbackController(
+      NotificationManagementService managementService,
+      String callbackSecret,
+      boolean requireTimestamp,
+      long toleranceSeconds,
+      Clock clock) {
     this.managementService = Objects.requireNonNull(managementService, "managementService must not be null");
     this.callbackSecret = callbackSecret == null ? "" : callbackSecret.trim();
+    this.requireTimestamp = requireTimestamp;
+    this.toleranceSeconds = Math.max(1L, toleranceSeconds);
+    this.clock = Objects.requireNonNull(clock, "clock must not be null");
   }
 
   @PostMapping("/sms/{providerCode}")
   public ResponseEntity<Map<String, Object>> smsCallback(
       @PathVariable("providerCode") String providerCode,
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
+      @RequestHeader(value = TIMESTAMP_HEADER, required = false) String timestamp,
+      @RequestHeader(value = NONCE_HEADER, required = false) String nonce,
       @RequestBody String rawBody) {
-    return handle("SMS", providerCode, signature, rawBody);
+    return handle("SMS", providerCode, signature, timestamp, nonce, rawBody);
+  }
+
+  ResponseEntity<Map<String, Object>> smsCallback(String providerCode, String signature, String rawBody) {
+    return handle("SMS", providerCode, signature, null, null, rawBody);
   }
 
   @PostMapping("/email/{providerCode}")
   public ResponseEntity<Map<String, Object>> emailCallback(
       @PathVariable("providerCode") String providerCode,
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
+      @RequestHeader(value = TIMESTAMP_HEADER, required = false) String timestamp,
+      @RequestHeader(value = NONCE_HEADER, required = false) String nonce,
       @RequestBody String rawBody) {
-    return handle("EMAIL", providerCode, signature, rawBody);
+    return handle("EMAIL", providerCode, signature, timestamp, nonce, rawBody);
   }
 
   private ResponseEntity<Map<String, Object>> handle(
-      String channel, String providerCode, String signature, String rawBody) {
+      String channel, String providerCode, String signature, String timestamp, String nonce, String rawBody) {
     if (callbackSecret.isEmpty()) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "CALLBACK_VERIFIER_NOT_CONFIGURED",
@@ -72,12 +107,38 @@ public class NotificationCallbackController {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(Map.of("code", "INVALID_SIGNATURE", "message", "Missing callback signature"));
     }
-    String expected = hmacSha256Hex(callbackSecret, rawBody);
+    String tsTrim = timestamp == null ? "" : timestamp.trim();
+    String nonceTrim = nonce == null ? "" : nonce.trim();
+    if (tsTrim.isEmpty() && (!nonceTrim.isEmpty() || requireTimestamp)) {
+      return ResponseEntity.status(HttpStatus.FORBIDDEN)
+          .body(Map.of("code", "TIMESTAMP_REQUIRED", "message", "Callback timestamp header is required"));
+    }
+    String signedPayload = rawBody;
+    long nowSec = clock.instant().getEpochSecond();
+    if (!tsTrim.isEmpty()) {
+      if (!tsTrim.matches("[0-9]{1,18}")) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+            .body(Map.of("code", "TIMESTAMP_EXPIRED", "message", "Invalid callback timestamp"));
+      }
+      long tsSec = Long.parseLong(tsTrim);
+      if (Math.abs(nowSec - tsSec) > toleranceSeconds) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+            .body(Map.of("code", "TIMESTAMP_EXPIRED", "message", "Callback timestamp outside allowed window"));
+      }
+      signedPayload = nonceTrim.isEmpty()
+          ? tsTrim + "." + rawBody
+          : tsTrim + "." + nonceTrim + "." + rawBody;
+    }
+    String expected = hmacSha256Hex(callbackSecret, signedPayload);
     byte[] actualBytes = signature.trim().toLowerCase().getBytes(StandardCharsets.UTF_8);
     byte[] expectedBytes = expected.getBytes(StandardCharsets.UTF_8);
     if (!MessageDigest.isEqual(expectedBytes, actualBytes)) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(Map.of("code", "INVALID_SIGNATURE", "message", "Callback signature verification failed"));
+    }
+    if (!nonceTrim.isEmpty() && !recordNonce(nonceTrim, nowSec)) {
+      return ResponseEntity.status(HttpStatus.FORBIDDEN)
+          .body(Map.of("code", "REPLAY_DETECTED", "message", "Duplicate callback nonce"));
     }
     try {
       Map<String, Object> payload = MAPPER.readValue(rawBody, new TypeReference<>() {});
@@ -95,6 +156,21 @@ public class NotificationCallbackController {
       return ResponseEntity.badRequest()
           .body(Map.of("code", "INVALID_PAYLOAD", "message", "Malformed callback payload"));
     }
+  }
+
+  private boolean recordNonce(String nonce, long nowSec) {
+    if (seenNonces.size() >= MAX_SEEN_NONCES) {
+      seenNonces.entrySet().removeIf(e -> e.getValue() < nowSec);
+    }
+    Long expiresAt = nowSec + toleranceSeconds;
+    Long existing = seenNonces.putIfAbsent(nonce, expiresAt);
+    if (existing == null) {
+      return true;
+    }
+    if (existing < nowSec) {
+      return seenNonces.replace(nonce, existing, expiresAt);
+    }
+    return false;
   }
 
   static String hmacSha256Hex(String secret, String payload) {

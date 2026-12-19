@@ -7,9 +7,11 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,20 +32,45 @@ public class PaymentCallbackV1Controller {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
   public static final String SIGNATURE_HEADER = "X-Callback-Signature";
+  public static final String TIMESTAMP_HEADER = "X-Callback-Timestamp";
+  public static final String NONCE_HEADER = "X-Callback-Nonce";
+  private static final int MAX_SEEN_NONCES = 10_000;
 
   private final PaymentLifecycleService lifecycleService;
   private final String callbackSecret;
+  private final boolean requireTimestamp;
+  private final long toleranceSeconds;
+  private final Clock clock;
+  private final ConcurrentHashMap<String, Long> seenNonces = new ConcurrentHashMap<>();
 
   public PaymentCallbackV1Controller(PaymentLifecycleService lifecycleService) {
-    this(lifecycleService, "");
+    this(lifecycleService, "", false, 300L, Clock.systemUTC());
+  }
+
+  public PaymentCallbackV1Controller(PaymentLifecycleService lifecycleService, String callbackSecret) {
+    this(lifecycleService, callbackSecret, false, 300L, Clock.systemUTC());
   }
 
   @Autowired
   public PaymentCallbackV1Controller(
       PaymentLifecycleService lifecycleService,
-      @Value("${alop.payment.callback.secret:}") String callbackSecret) {
+      @Value("${alop.payment.callback.secret:}") String callbackSecret,
+      @Value("${alop.payment.callback.require-timestamp:false}") boolean requireTimestamp,
+      @Value("${alop.payment.callback.tolerance-seconds:300}") long toleranceSeconds) {
+    this(lifecycleService, callbackSecret, requireTimestamp, toleranceSeconds, Clock.systemUTC());
+  }
+
+  PaymentCallbackV1Controller(
+      PaymentLifecycleService lifecycleService,
+      String callbackSecret,
+      boolean requireTimestamp,
+      long toleranceSeconds,
+      Clock clock) {
     this.lifecycleService = Objects.requireNonNull(lifecycleService, "lifecycleService must not be null");
     this.callbackSecret = callbackSecret == null ? "" : callbackSecret.trim();
+    this.requireTimestamp = requireTimestamp;
+    this.toleranceSeconds = Math.max(1L, toleranceSeconds);
+    this.clock = Objects.requireNonNull(clock, "clock must not be null");
   }
 
   public record PaymentCbReq(
@@ -58,8 +85,20 @@ public class PaymentCallbackV1Controller {
   public ResponseEntity<Map<String, Object>> paymentCallback(
       @PathVariable("channel") String channel,
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
+      @RequestHeader(value = TIMESTAMP_HEADER, required = false) String timestamp,
+      @RequestHeader(value = NONCE_HEADER, required = false) String nonce,
       @RequestBody String rawBody) {
-    ResponseEntity<Map<String, Object>> denied = verifySignature(rawBody, signature);
+    return paymentCallbackInternal(channel, signature, timestamp, nonce, rawBody);
+  }
+
+  ResponseEntity<Map<String, Object>> paymentCallback(
+      String channel, String signature, String rawBody) {
+    return paymentCallbackInternal(channel, signature, null, null, rawBody);
+  }
+
+  private ResponseEntity<Map<String, Object>> paymentCallbackInternal(
+      String channel, String signature, String timestamp, String nonce, String rawBody) {
+    ResponseEntity<Map<String, Object>> denied = verifySignature(rawBody, signature, timestamp, nonce);
     if (denied != null) {
       return denied;
     }
@@ -86,8 +125,20 @@ public class PaymentCallbackV1Controller {
   public ResponseEntity<Map<String, Object>> refundCallback(
       @PathVariable("channel") String channel,
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
+      @RequestHeader(value = TIMESTAMP_HEADER, required = false) String timestamp,
+      @RequestHeader(value = NONCE_HEADER, required = false) String nonce,
       @RequestBody String rawBody) {
-    ResponseEntity<Map<String, Object>> denied = verifySignature(rawBody, signature);
+    return refundCallbackInternal(channel, signature, timestamp, nonce, rawBody);
+  }
+
+  ResponseEntity<Map<String, Object>> refundCallback(
+      String channel, String signature, String rawBody) {
+    return refundCallbackInternal(channel, signature, null, null, rawBody);
+  }
+
+  private ResponseEntity<Map<String, Object>> refundCallbackInternal(
+      String channel, String signature, String timestamp, String nonce, String rawBody) {
+    ResponseEntity<Map<String, Object>> denied = verifySignature(rawBody, signature, timestamp, nonce);
     if (denied != null) {
       return denied;
     }
@@ -109,7 +160,8 @@ public class PaymentCallbackV1Controller {
     }
   }
 
-  private ResponseEntity<Map<String, Object>> verifySignature(String rawBody, String signature) {
+  private ResponseEntity<Map<String, Object>> verifySignature(
+      String rawBody, String signature, String timestamp, String nonce) {
     if (callbackSecret.isEmpty()) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "CALLBACK_VERIFIER_NOT_CONFIGURED",
@@ -119,14 +171,55 @@ public class PaymentCallbackV1Controller {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(Map.of("code", "INVALID_SIGNATURE", "message", "Missing callback signature"));
     }
-    String expected = hmacSha256Hex(callbackSecret, rawBody);
+    String tsTrim = timestamp == null ? "" : timestamp.trim();
+    String nonceTrim = nonce == null ? "" : nonce.trim();
+    if (tsTrim.isEmpty() && (!nonceTrim.isEmpty() || requireTimestamp)) {
+      return ResponseEntity.status(HttpStatus.FORBIDDEN)
+          .body(Map.of("code", "TIMESTAMP_REQUIRED", "message", "Callback timestamp header is required"));
+    }
+    String signedPayload = rawBody;
+    long nowSec = clock.instant().getEpochSecond();
+    if (!tsTrim.isEmpty()) {
+      if (!tsTrim.matches("[0-9]{1,18}")) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+            .body(Map.of("code", "TIMESTAMP_EXPIRED", "message", "Invalid callback timestamp"));
+      }
+      long tsSec = Long.parseLong(tsTrim);
+      if (Math.abs(nowSec - tsSec) > toleranceSeconds) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+            .body(Map.of("code", "TIMESTAMP_EXPIRED", "message", "Callback timestamp outside allowed window"));
+      }
+      signedPayload = nonceTrim.isEmpty()
+          ? tsTrim + "." + rawBody
+          : tsTrim + "." + nonceTrim + "." + rawBody;
+    }
+    String expected = hmacSha256Hex(callbackSecret, signedPayload);
     byte[] actualBytes = signature.trim().toLowerCase().getBytes(StandardCharsets.UTF_8);
     byte[] expectedBytes = expected.getBytes(StandardCharsets.UTF_8);
     if (!MessageDigest.isEqual(expectedBytes, actualBytes)) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(Map.of("code", "INVALID_SIGNATURE", "message", "Callback signature verification failed"));
     }
+    if (!nonceTrim.isEmpty() && !recordNonce(nonceTrim, nowSec)) {
+      return ResponseEntity.status(HttpStatus.FORBIDDEN)
+          .body(Map.of("code", "REPLAY_DETECTED", "message", "Duplicate callback nonce"));
+    }
     return null;
+  }
+
+  private boolean recordNonce(String nonce, long nowSec) {
+    if (seenNonces.size() >= MAX_SEEN_NONCES) {
+      seenNonces.entrySet().removeIf(e -> e.getValue() < nowSec);
+    }
+    Long expiresAt = nowSec + toleranceSeconds;
+    Long existing = seenNonces.putIfAbsent(nonce, expiresAt);
+    if (existing == null) {
+      return true;
+    }
+    if (existing < nowSec) {
+      return seenNonces.replace(nonce, existing, expiresAt);
+    }
+    return false;
   }
 
   static String hmacSha256Hex(String secret, String payload) {

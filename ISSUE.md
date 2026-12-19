@@ -9,8 +9,8 @@
 
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
-| **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端伪造预约价格/时长/冲突组（部分闭环）、行级 DataScope 未生效（部分闭环）、K8s 清单不可直接启动（部分闭环）、跨服务业务事件驱动（部分闭环：已通 `Payment -> Finance`） |
-| **P1（严重架构与业务缺陷）** | 9（2 部分闭环、7 待处理） | 进程内时间戳 `AtomicLong` 已清零改用 `SnowflakeIdGenerator`（多副本 `workerId` 分配待补）、Ingress 已补 TLS/HSTS/回调路由/平台入口（待前端迁域后阻断 `admin` 下 `/api/platform/`）；其余 7 项待处理 |
+| **P0（阻断上线 / 资损与越权）** | 6（2 已闭环、4 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端伪造预约价格/时长/冲突组（部分闭环）、行级 DataScope 未生效（部分闭环）、K8s 清单不可直接启动（部分闭环）、跨服务业务事件驱动（部分闭环：已通 `Payment -> Finance`） |
+| **P1（严重架构与业务缺陷）** | 9（4 部分闭环、5 待处理） | 进程内时间戳 `AtomicLong` 已清零（`ISSUE-007`）、首个定时任务 `ReservationExpireJob` 已落盘（`ISSUE-010`）、回调时间戳/Nonce 防重放与通知终态 CAS 已落盘（`ISSUE-012`）、Ingress 已补 TLS/HSTS/回调路由/平台入口（`ISSUE-014`）；其余 5 项待处理 |
 | **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；其余 5 项待处理 |
 
 ---
@@ -115,7 +115,9 @@
   - 产权交接/过户状态追踪、退房违约金/退定规则、销售渠道/经纪人佣金结算。
 - **修复建议**：明确产品边界——若 V1 仅交付“租赁”，应在系统定位与文档中收敛范围；若必须支持“租售并举”，需补充售卖域模型、状态机、计费计划、契约与税费差异规则（如印花税/契税/增值税计税方式差异）。
 
-### ISSUE-010 `[架构][资金][业务]` 全仓零定时任务，缺失 `UNKNOWN` 资金核查、超期释放与账务日终调度
+### ISSUE-010 `[架构][资金][业务]` 全仓零定时任务，缺失 `UNKNOWN` 资金核查、超期释放与账务日终调度 — **⚠️ 部分修复（已落盘 `ReservationExpireJob`）**
+- **修复记录（2026-12-19）**：`ReservationService` 新增无锁批量过期 `expireOverdueReservations(int batchSize)`（乐观 CAS 逐条处理、多副本冲突自动跳过）并修复 `autoCommit` 异常恢复；新增可选启用调度配置 [ReservationExpireJobConfiguration.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/infrastructure/config/ReservationExpireJobConfiguration.java)，并在 [services.yaml](deployment/k8s/services.yaml) 对 `alop-reservation` 启用 `ALOP_RESERVATION_EXPIRE_JOB_ENABLED=true`。已由 `ReservationServiceTest` 覆盖验证。
+- **剩余缺口**：资金 `UNKNOWN` 主动查单（支付/退款/开票/红冲/出款）、周期账单生成、逾期状态与租户到期自动切换尚未实现；调度未接入分布式任务中心/租约锁（当前靠 CAS 幂等保障）。
 - **证据**：全仓 `backend/**/src/main` 扫描 `@Scheduled` 与 `XxlJob` 命中 **0 处**。
 - **问题**：缺失关键后台自动化任务：
   - 资金 `UNKNOWN` 主动查单（`PaymentUnknownQueryJob`、`RefundUnknownQueryJob`、`InvoiceUnknownQueryJob`、`RedFlushUnknownQueryJob`、`PayoutUnknownQueryJob`）；
@@ -129,7 +131,9 @@
 - **问题**：`alop-iam`（`:48101`）的 `/internal/iam/v1/membership/verify` 与 `/internal/iam/v1/platform/authorize` 及 `alop-tenant`（`:48100`）的 `/internal/tenant/v1/admission/verify`、`directory/batch-query`、`api/platform/**` 共用单个 `server.ssl.bundle`。同一信任库内任意持有合法客户端证书的服务理论上都能越权调用他方内部接口。
 - **修复建议**：在服务侧接入 Spring Security X.509 按路径 CN/SAN 白名单校验，或在 K8s 网格层通过 Istio/Linkerd `AuthorizationPolicy`（SPIFFE ID）限制调用源。
 
-### ISSUE-012 `[安全/审计][Webhook]` 回调验签缺乏多租户/多商户秘钥轮换、时间戳防重放与唯一请求日志
+### ISSUE-012 `[安全/审计][Webhook]` 回调验签缺乏多租户/多商户秘钥轮换、时间戳防重放与唯一请求日志 — **⚠️ 部分修复（已补防重放与终态保护 CAS）**
+- **修复记录（2026-12-19）**：`PaymentCallbackV1Controller` 与 `NotificationCallbackController` 均已支持 `X-Callback-Timestamp`（默认 ±300s 窗口）与 `X-Callback-Nonce`（验签通过后写入有界过期缓存防重放，禁止仅传 Nonce 不传时间戳；支持 `require-timestamp` 开关，并在 [configmap-common.yaml](deployment/k8s/configmap-common.yaml) 启用必填）；`NotificationManagementService.processProviderCallback` 增加 `status <> 'DELIVERED'` 终态保护 CAS，防止晚到 `FAILED`/`BOUNCE` 回执覆写已送达状态。已由 `PaymentCallbackV1ControllerTest` 与 `NotificationCallbackControllerTest` 覆盖验证。
+- **剩余缺口**：Nonce 缓存当前为进程内有界 `ConcurrentHashMap`（多副本需接入 Redis `SET NX EX`）；多商户/多租户独立秘钥、非对称渠道验签（微信 v3 / 支付宝 RSA2）与 `keyId` 秘钥轮换仍待接入。
 - **证据**：
   - [PaymentCallbackV1Controller.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/interfaces/rest/PaymentCallbackV1Controller.java#L42-L47)、[L112-L130](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/interfaces/rest/PaymentCallbackV1Controller.java#L112-L130)
   - [NotificationCallbackController.java](backend/alop-notification/alop-notification-server/src/main/java/com/company/alop/notification/interfaces/rest/NotificationCallbackController.java#L41-L46)、[L64-L81](backend/alop-notification/alop-notification-server/src/main/java/com/company/alop/notification/interfaces/rest/NotificationCallbackController.java#L64-L81)

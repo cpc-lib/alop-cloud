@@ -67,5 +67,18 @@ class ReservationServiceTest {
         10L, "RES-004", 503L, 603L, expire,
         List.of(new ReservationService.ReservationItemCmd(101L, 701L, start, end, new BigDecimal("5000.00"), Set.of())));
     assertEquals("EXPIRED", service.expireReservation(10L, r3.reservationId(), "job-expire-1", 0).status());
+
+    // 5. Batch expiry job expires only overdue HELD reservations and leaves future holds untouched
+    Instant pastHold = Instant.now().minusSeconds(60);
+    Instant futureHold = Instant.now().plusSeconds(3600);
+    ReservationService.ReservationResult overdue = service.createReservation(
+        10L, "RES-005", 504L, 604L, pastHold,
+        List.of(new ReservationService.ReservationItemCmd(102L, 702L, start, end, new BigDecimal("3000.00"), Set.of())));
+    ReservationService.ReservationResult active = service.createReservation(
+        10L, "RES-006", 505L, 605L, futureHold,
+        List.of(new ReservationService.ReservationItemCmd(103L, 703L, start, end, new BigDecimal("3000.00"), Set.of())));
+    assertEquals(1, service.expireOverdueReservations(10));
+    assertEquals("EXPIRED", service.findReservation(10L, overdue.reservationId()).orElseThrow().reservation().status());
+    assertEquals("HELD", service.findReservation(10L, active.reservationId()).orElseThrow().reservation().status());
   }
 }

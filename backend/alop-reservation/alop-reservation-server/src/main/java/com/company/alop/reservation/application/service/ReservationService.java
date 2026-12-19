@@ -411,6 +411,40 @@ public class ReservationService {
         "RELEASED");
   }
 
+  /**
+   * Lock-free batch expiry for overdue HELD reservations (safe under concurrent pods via optimistic CAS).
+   */
+  public int expireOverdueReservations(int batchSize) throws SQLException {
+    int limit = Math.max(1, Math.min(500, batchSize));
+    Instant now = clock.instant();
+    List<long[]> candidates = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT tenant_id, id, version FROM reservation "
+                 + "WHERE status = 'HELD' AND hold_expire_at <= ? "
+                 + "ORDER BY hold_expire_at ASC LIMIT ?")) {
+      ps.setTimestamp(1, Timestamp.from(now));
+      ps.setInt(2, limit);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          candidates.add(new long[] {rs.getLong("tenant_id"), rs.getLong("id"), rs.getInt("version")});
+        }
+      }
+    }
+    int expired = 0;
+    for (long[] row : candidates) {
+      try {
+        expireReservation(row[0], row[1], "reservation-expire-job", (int) row[2]);
+        expired++;
+      } catch (BusinessException ex) {
+        if (!CommonErrors.OPTIMISTIC_LOCK_CONFLICT.code().equals(ex.error().code())) {
+          throw ex;
+        }
+      }
+    }
+    return expired;
+  }
+
   private ReservationResult transitionReservation(
       long tenantId,
       long reservationId,
@@ -424,14 +458,17 @@ public class ReservationService {
       boolean prev = conn.getAutoCommit();
       conn.setAutoCommit(false);
       boolean committed = false;
+      boolean rolledBack = false;
       try {
         ReservationSummary current = querySummary(conn, tenantId, reservationId);
         if (current == null) {
           conn.rollback();
+          rolledBack = true;
           throw new BusinessException(RESERVATION_NOT_FOUND);
         }
         if (!allowedFromStatuses.contains(current.status())) {
           conn.rollback();
+          rolledBack = true;
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
         int versionToMatch = expectedVersion != null ? expectedVersion : current.version();
@@ -457,6 +494,7 @@ public class ReservationService {
         }
         if (updated != 1) {
           conn.rollback();
+          rolledBack = true;
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
 
@@ -481,11 +519,13 @@ public class ReservationService {
         committed = true;
         return new ReservationResult(reservationId, current.reservationNo(), targetStatus);
       } catch (SQLException | RuntimeException | Error ex) {
-        rollbackQuietly(conn);
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
         throw ex;
       } finally {
-        if (committed) {
-          conn.setAutoCommit(prev);
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
         }
       }
     }
