@@ -4,7 +4,7 @@
 
 ## 当前已验证快照
 
-- **契约覆盖**：`spec/alop-v7.0/04-openapi/*.yaml` **21/21** 份契约、**156/156** 端点精确对齐（见 [OPENAPI-COVERAGE-AUDIT.md](development/implementation/OPENAPI-COVERAGE-AUDIT.md)）。
+- **契约覆盖**：`spec/alop-v7.0/04-openapi/*.yaml` **21/21** 份契约、**156/156** 端点精确对齐（见 [implementation/README.md](development/implementation/README.md#1-openapi-端点覆盖审计156156)）。
 - **后端构建与测试**：85 个 Maven 模块、**22/22** 个可执行 Fat JAR；单元测试 **435/435** PASS；真实 MySQL 8.4 + RabbitMQ 3.13 + Redis 7 集成测试 **47/47** PASS。
 - **容器与前端验证**：14 容器本地 Compose + HMAC 回调 + 无头 Chrome CDP E2E PASS；`docker-compose.full.yml` 全部 **27/27** 服务（22 Java 服务 + 3 中间件 + 2 前端）均已实机启动达 `running/healthy`。
 - **生产就绪度**：**NOT READY**（待外部环境完成微信开发者工具真机联调、K8s 实集群部署压测与真实 OAuth/HMAC 秘钥注入）。
@@ -17,15 +17,7 @@
 ### 2. 开发规范与实现报告（`docs/development/`）
 - [AI-CODING-RULES.md](development/AI-CODING-RULES.md) — 编码红线与仓内强制安全/工程规范
 - [DDD-PACKAGE-GUIDE.md](development/DDD-PACKAGE-GUIDE.md) — 四层包结构、装配规范与 `exec` classifier 约定
-- [OPENAPI-COVERAGE-AUDIT.md](development/implementation/OPENAPI-COVERAGE-AUDIT.md) — 全量 21 份 OpenAPI 契约 156/156 对齐核查
-- 分阶段实现报告：
-  - [TASK-001-IAM-GATEWAY-BRIDGE.md](development/implementation/TASK-001-IAM-GATEWAY-BRIDGE.md)
-  - [TASK-002-TENANT-LIFECYCLE-ADMISSION.md](development/implementation/TASK-002-TENANT-LIFECYCLE-ADMISSION.md)
-  - [TASK-003-IAM-PLATFORM-AUTHORIZATION.md](development/implementation/TASK-003-IAM-PLATFORM-AUTHORIZATION.md)
-  - [TASK-004-TENANT-PROVISIONING.md](development/implementation/TASK-004-TENANT-PROVISIONING.md)
-  - [WORKSTREAM-B-IAM-AUTH-JWKS.md](development/implementation/WORKSTREAM-B-IAM-AUTH-JWKS.md)
-  - [WORKSTREAM-C-RBAC-ORG-DATASCOPE.md](development/implementation/WORKSTREAM-C-RBAC-ORG-DATASCOPE.md)
-  - [WORKSTREAM-D-ASSET-HIERARCHY.md](development/implementation/WORKSTREAM-D-ASSET-HIERARCHY.md)
+- [implementation/README.md](development/implementation/README.md) — **实现与审计报告汇总**（OpenAPI 156/156 覆盖审计 + `TASK-001`–`TASK-004` + `Workstream B/C/D`）
 
 ### 3. 运维与本地联调（`docs/operations/`）
 - [RUNBOOK-LOCAL-AND-K8S.md](operations/RUNBOOK-LOCAL-AND-K8S.md) — 构建、单测、Docker IT、14/27 容器联调与 K8s 秘钥部署说明

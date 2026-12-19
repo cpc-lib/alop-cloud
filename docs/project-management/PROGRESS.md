@@ -27,7 +27,7 @@ PRODUCTION               NOT READY (awaiting real-device WeChat test, K8s cluste
 
 ### TASK-004: Tenant v2 Provisioning Saga (2026-12-17)
 
-详细证据：[TASK-004-TENANT-PROVISIONING.md](../development/implementation/TASK-004-TENANT-PROVISIONING.md)。
+详细证据：[implementation/README.md §2](../development/implementation/README.md#2-task-004tenant-v2-provisioning-saga)。
 
 - [x] 可信内部事件执行上下文（`InternalEventContext` + Outbox/Inbox/RabbitMQ 消费链路）。
 - [x] V7.0 租户创建与初始化事件契约与 JSON Schema（`tenant.provisioning.requested.v1`、`iam.tenant.provisioning.completed.v1`、`iam.tenant.provisioning.failed.v1`、`tenant.tenant.created.v1`）。
@@ -36,7 +36,7 @@ PRODUCTION               NOT READY (awaiting real-device WeChat test, K8s cluste
 
 ### TASK-003: IAM Platform Authorization (2026-12-18)
 
-详细证据：[TASK-003-IAM-PLATFORM-AUTHORIZATION.md](../development/implementation/TASK-003-IAM-PLATFORM-AUTHORIZATION.md)。
+详细证据：[implementation/README.md §3](../development/implementation/README.md#3-task-003iam-平台级授权platform-authorization)。
 
 - [x] IAM V2 独立平台授权表迁移（无 `tenant_id`，无默认绑定）与 `iam-internal.yaml` `POST /internal/iam/v1/platform/authorize` 内部 mTLS 合约。
 - [x] RS256 无租户 claim 平台 JWT 校验器与 5 表实时 `ACTIVE` RBAC 鉴权，`server.ssl.client-auth: need` 启动强校验。
@@ -44,7 +44,7 @@ PRODUCTION               NOT READY (awaiting real-device WeChat test, K8s cluste
 
 ### TASK-001: JWT / IAM / Gateway Membership Bridge (2026-12-18)
 
-详细证据：[TASK-001-IAM-GATEWAY-BRIDGE.md](../development/implementation/TASK-001-IAM-GATEWAY-BRIDGE.md)。
+详细证据：[implementation/README.md §4](../development/implementation/README.md#4-task-001jwt--iam--gateway-实时-membership-核验桥接)。
 
 - [x] 接受 ADR-002 内部核验契约（`POST /internal/iam/v1/membership/verify`），`alop-iam-server` 实时核验 `platform_user` + `tenant_user_membership`。
 - [x] `alop-gateway` 失败闭环过滤器、防伪头清洗、500ms 超时与 128 有界并发（零重试、零正向缓存）。
@@ -52,7 +52,7 @@ PRODUCTION               NOT READY (awaiting real-device WeChat test, K8s cluste
 
 ### TASK-002: Tenant Lifecycle (Optimistic CAS) & Gateway Admission (2026-12-18)
 
-详细证据：[TASK-002-TENANT-LIFECYCLE-ADMISSION.md](../development/implementation/TASK-002-TENANT-LIFECYCLE-ADMISSION.md)。
+详细证据：[implementation/README.md §5](../development/implementation/README.md#5-task-002租户生命周期乐观-cas与网关实时准入)。
 
 - [x] 零 `SELECT ... FOR UPDATE` 两阶段乐观 CAS 生命周期编排（`/api/platform/v1/tenants/{tenantId}/{suspend,resume,terminate}`）与 `FailClosedTenantTerminationReadinessChecker`。
 - [x] `alop-tenant-server` 内部 mTLS 准入端点（`POST /internal/tenant/v1/admission/verify`）与 `alop-gateway` 并行 `Mono.zip` 实时准入（IAM 优先、精确 `bypass-paths`）。
@@ -60,7 +60,7 @@ PRODUCTION               NOT READY (awaiting real-device WeChat test, K8s cluste
 
 ### Workstream B: IAM Login, Encrypted RS256 Keys, JWKS & Redis Sessions (2026-12-18)
 
-详细证据：[WORKSTREAM-B-IAM-AUTH-JWKS.md](../development/implementation/WORKSTREAM-B-IAM-AUTH-JWKS.md)。
+详细证据：[implementation/README.md §6](../development/implementation/README.md#6-workstream-biam-登录加密-rs256-密钥jwks-与-redis-会话)。
 
 - [x] `iam/V4__iam_signing_key.sql` DB AES-256-GCM 加密 RSA 密钥对乐观锁轮换与只读 `GET /.well-known/jwks.json`。
 - [x] `POST /internal/tenant/v1/directory/batch-query` 无锁批量目录查询（零跨库读）。
@@ -68,14 +68,14 @@ PRODUCTION               NOT READY (awaiting real-device WeChat test, K8s cluste
 
 ### Workstream C: Tenant RBAC & Organization / DataScope / ResourceACL (2026-12-18)
 
-详细证据：[WORKSTREAM-C-RBAC-ORG-DATASCOPE.md](../development/implementation/WORKSTREAM-C-RBAC-ORG-DATASCOPE.md)。
+详细证据：[implementation/README.md §7](../development/implementation/README.md#7-workstream-c租户内-rbac-与-organization--datascope--resourceacl)。
 
 - [x] `alop-iam-server` 租户内 RBAC（用户/角色/权限树/成员管理与乐观锁禁用）。
 - [x] `alop-organization-server` 组织树（物化路径）、管理团队、`resource_acl`、`ownership_history` 与 5 模行级 DataScope 评估引擎。
 
 ### Workstream D & Core Business Domains (21/21 Servers)
 
-资产域报告见 [WORKSTREAM-D-ASSET-HIERARCHY.md](../development/implementation/WORKSTREAM-D-ASSET-HIERARCHY.md)。
+资产域报告见 [implementation/README.md §8](../development/implementation/README.md#8-workstream-dp1-资产与资源层级alop-asset-server)。
 
 - [x] `alop-asset-server`：资产 → 空间 → 资源层级、冲突组与装修改造拦截。
 - [x] `alop-reservation-server`：规范排序乐观 CAS + `resource_occupancy` 重叠防重（含千并发 IT）。
@@ -88,7 +88,7 @@ PRODUCTION               NOT READY (awaiting real-device WeChat test, K8s cluste
 
 ### OpenAPI Parity & Frontends
 
-详细审计见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)。
+详细审计见 [implementation/README.md §1](../development/implementation/README.md#1-openapi-端点覆盖审计156156)。
 
 - [x] 全仓 **21/21** 份 OpenAPI 契约共 **156/156（100%）** 端点精确对齐，另含 50 个扩展/基础设施端点。
 - [x] `alop-admin-web`（React + Vite）：统一 `@/` 别名，集成 11 个业务控制台与 `PermissionGuard` 按钮级权限联动。

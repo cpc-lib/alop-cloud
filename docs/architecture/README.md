@@ -106,7 +106,7 @@ Inbox + Consumer Local TX (幂等消费 + 死信/人工任务兜底)
 主要内容：
 - `00-master/`、`01-architecture/`（ADR）、`02-domain/`（领域规约）
 - `03-database/`（16 个域库 Flyway SQL、数据字典与表目录）
-- `04-openapi/`（21 份 OpenAPI 契约，当前 **156/156** 精确对齐，详见 [OPENAPI-COVERAGE-AUDIT.md](../development/implementation/OPENAPI-COVERAGE-AUDIT.md)）
+- `04-openapi/`（21 份 OpenAPI 契约，当前 **156/156** 精确对齐，详见 [implementation/README.md](../development/implementation/README.md#1-openapi-端点覆盖审计156156)）
 - `05-events/`（Event JSON Schema）、`06-state-machines/`（状态机与 BPMN）
 - `07-registries/`、`08-tests/`（测试/并发/混沌方案）、`09-operations/`（Runbook）
 - `10-codegen/`、`11-test-data/`、`12-task-bundles/`（33 个任务上下文包）、`13-acceptance/`（Release Gates）、`tasks/`
@@ -224,7 +224,7 @@ alop-admin-web/src/
 
 ## 7. ADR-002：内部 JWT / IAM / Gateway 实时 Membership 核验桥接
 
-- **状态**：`ACCEPTED`（仅针对内部桥接契约；公开登录与 Token 生命周期另见 `WORKSTREAM-B-IAM-AUTH-JWKS.md`）。
+- **状态**：`ACCEPTED`（仅针对内部桥接契约；公开登录与 Token 生命周期另见 [implementation/README.md §6](../development/implementation/README.md#6-workstream-biam-登录加密-rs256-密钥jwks-与-redis-会话)）。
 - **端点**：`POST /internal/iam/v1/membership/verify`
 - **传输**：mTLS；调用方身份为 `alop-gateway`；用户原始令牌保留在 `Authorization` 请求头中。
 - **请求**：`Authorization` + `X-Selected-Tenant-Id`；无 JSON 请求体。
