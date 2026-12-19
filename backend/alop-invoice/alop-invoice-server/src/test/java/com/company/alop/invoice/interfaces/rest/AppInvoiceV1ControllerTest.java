@@ -27,6 +27,7 @@ class AppInvoiceV1ControllerTest {
       st.execute("CREATE TABLE invoice_application (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, application_no VARCHAR(64) NOT NULL, customer_id BIGINT NOT NULL, invoice_type VARCHAR(32) NOT NULL, title VARCHAR(256) NOT NULL, requested_amount DECIMAL(18,2) NOT NULL, status VARCHAR(32) NOT NULL, submitted_by BIGINT NULL, submitted_at TIMESTAMP NULL, version INT NOT NULL DEFAULT 0)");
       st.execute("CREATE TABLE invoice (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, invoice_no VARCHAR(128) NOT NULL, application_id BIGINT NOT NULL, provider VARCHAR(32) NOT NULL, invoice_type VARCHAR(32) NOT NULL, blue_or_red VARCHAR(8) NOT NULL, amount DECIMAL(18,2) NOT NULL, tax_amount DECIMAL(18,2) NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL, issued_at TIMESTAMP NULL, pdf_file_id BIGINT NULL, ofd_file_id BIGINT NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
       st.execute("INSERT INTO invoice VALUES (801, 10, 'INV-801', 1, 'BAIWANG', 'VAT_NORMAL', 'BLUE', 1000.00, 60.00, 'ISSUED', CURRENT_TIMESTAMP, NULL, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+      st.execute("INSERT INTO invoice_application VALUES (1, 10, 'INVAPP-SEED', 300, 'VAT_NORMAL', 'Acme Ltd', 1000.00, 'ISSUED', 300, CURRENT_TIMESTAMP, 0)");
     }
 
     InvoiceService service = new InvoiceService(ds, new AtomicLong(100L)::incrementAndGet, Clock.systemUTC());
@@ -48,5 +49,11 @@ class AppInvoiceV1ControllerTest {
     List<Map<String, Object>> items = (List<Map<String, Object>>) list.getBody().get("data");
     assertEquals(1, items.size());
     assertEquals("INV-801", items.get(0).get("invoiceNo"));
+
+    // Same-tenant different customer MUST NOT see another customer's invoices
+    TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> otherItems = (List<Map<String, Object>>) controller.listMyInvoices(otherSameTenant, "t3").getBody().get("data");
+    assertEquals(0, otherItems.size());
   }
 }

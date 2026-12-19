@@ -36,6 +36,7 @@ class AppReservationV1ControllerTest {
     AppReservationV1Controller controller = new AppReservationV1Controller(service);
 
     TenantContext t10 = new TenantContext(10L, 100L, 501L);
+    TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
     ResponseEntity<Map<String, Object>> created = controller.create(
         t10,
         new AppReservationV1Controller.AppCreateReservationReq(
@@ -53,6 +54,13 @@ class AppReservationV1ControllerTest {
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> list = (List<Map<String, Object>>) mine.getBody().get("data");
     assertEquals(1, list.size());
+
+    // Same-tenant different customer MUST NOT list or cancel another customer's reservation
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> otherMine = (List<Map<String, Object>>) controller.listMine(otherSameTenant, "t2b").getBody().get("data");
+    assertEquals(0, otherMine.size());
+    assertEquals(HttpStatus.NOT_FOUND, controller.cancelMine(
+        otherSameTenant, rr.reservationId(), new AppReservationV1Controller.AppCancelReq("idor", 0), "t2c").getStatusCode());
 
     ResponseEntity<Map<String, Object>> cancelled = controller.cancelMine(
         t10, rr.reservationId(), new AppReservationV1Controller.AppCancelReq("changed mind", 0), "t3");

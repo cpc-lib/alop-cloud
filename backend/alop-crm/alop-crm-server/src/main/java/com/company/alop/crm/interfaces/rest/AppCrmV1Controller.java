@@ -51,7 +51,7 @@ public class AppCrmV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
-    long customerId = req.customerId() != null ? req.customerId() : actor.userId();
+    long customerId = actor.userId();
     long viewingId = idGen.incrementAndGet();
     String viewingNo = "VW-" + viewingId;
     Instant appt = req.appointmentTime() != null ? req.appointmentTime() : Instant.now().plusSeconds(86400);
@@ -114,8 +114,9 @@ public class AppCrmV1Controller {
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "SELECT id, viewing_no, customer_id, appointment_time, advisor_id, status, intention_level "
-                 + "FROM viewing_appointment WHERE tenant_id = ? ORDER BY id DESC LIMIT 50")) {
+                 + "FROM viewing_appointment WHERE tenant_id = ? AND customer_id = ? ORDER BY id DESC LIMIT 50")) {
       ps.setLong(1, tenantId);
+      ps.setLong(2, actor.userId());
       List<Map<String, Object>> items = new ArrayList<>();
       try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
@@ -150,9 +151,10 @@ public class AppCrmV1Controller {
                  + "v.id AS version_id, v.currency, v.valid_from, v.valid_until, v.total_amount, v.deposit_amount "
                  + "FROM quotation q LEFT JOIN quotation_version v ON q.id = v.quotation_id "
                  + "AND q.current_version_no = v.version_no AND q.tenant_id = v.tenant_id "
-                 + "WHERE q.tenant_id = ? AND q.id = ?")) {
+                 + "WHERE q.tenant_id = ? AND q.id = ? AND q.customer_id = ?")) {
       ps.setLong(1, tenantId);
       ps.setLong(2, quotationId);
+      ps.setLong(3, actor.userId());
       try (ResultSet rs = ps.executeQuery()) {
         if (!rs.next()) {
           return ResponseEntity.status(HttpStatus.NOT_FOUND)

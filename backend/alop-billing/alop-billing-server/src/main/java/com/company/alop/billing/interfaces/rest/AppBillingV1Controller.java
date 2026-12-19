@@ -47,7 +47,7 @@ public class AppBillingV1Controller {
     long tenantId = actor.tenantId();
     StringBuilder sql = new StringBuilder(
         "SELECT id, bill_no, agreement_id, customer_id, payable_amount, due_date, status, version "
-            + "FROM bill WHERE tenant_id = ?");
+            + "FROM bill WHERE tenant_id = ? AND customer_id = ?");
     if (status != null && !status.isBlank()) {
       sql.append(" AND status = ?");
     }
@@ -55,8 +55,9 @@ public class AppBillingV1Controller {
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(sql.toString())) {
       ps.setLong(1, tenantId);
+      ps.setLong(2, actor.userId());
       if (status != null && !status.isBlank()) {
-        ps.setString(2, status.trim());
+        ps.setString(3, status.trim());
       }
       List<Map<String, Object>> items = new ArrayList<>();
       try (ResultSet rs = ps.executeQuery()) {
@@ -89,7 +90,7 @@ public class AppBillingV1Controller {
     long tenantId = actor.tenantId();
     try {
       BillingService.BillRecord bill = billingService.findBill(tenantId, billId).orElse(null);
-      if (bill == null) {
+      if (bill == null || bill.customerId() != actor.userId()) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(Map.of("code", "BILL_NOT_FOUND", "message", "Bill not found", "traceId", tid));
       }

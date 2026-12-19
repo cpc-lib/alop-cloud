@@ -41,6 +41,7 @@ class AppCrmV1ControllerTest {
     AppCrmV1Controller controller = new AppCrmV1Controller(ds);
 
     TenantContext t10 = new TenantContext(10L, 100L, 501L);
+    TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
     TenantContext t20 = new TenantContext(20L, 200L, 502L);
     ResponseEntity<Map<String, Object>> created = controller.createViewing(
         t10,
@@ -62,5 +63,9 @@ class AppCrmV1ControllerTest {
     assertEquals("QT-301", qData.get("quotationNo"));
 
     assertEquals(HttpStatus.NOT_FOUND, controller.getQuotation(t20, 301L, "t4").getStatusCode());
+    assertEquals(HttpStatus.NOT_FOUND, controller.getQuotation(otherSameTenant, 301L, "t5").getStatusCode());
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> otherViewings = (List<Map<String, Object>>) controller.listMyViewings(otherSameTenant, "t6").getBody().get("data");
+    assertEquals(0, otherViewings.size());
   }
 }

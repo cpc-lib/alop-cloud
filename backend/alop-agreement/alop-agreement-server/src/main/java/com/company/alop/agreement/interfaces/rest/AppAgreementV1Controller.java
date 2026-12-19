@@ -51,8 +51,10 @@ public class AppAgreementV1Controller {
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "SELECT id, agreement_no, agreement_type, customer_id, start_time, end_time, currency, "
-                 + "total_amount, deposit_amount, status, version FROM agreement WHERE tenant_id = ? ORDER BY id DESC LIMIT 50")) {
+                 + "total_amount, deposit_amount, status, version FROM agreement "
+                 + "WHERE tenant_id = ? AND customer_id = ? ORDER BY id DESC LIMIT 50")) {
       ps.setLong(1, tenantId);
+      ps.setLong(2, actor.userId());
       List<Map<String, Object>> items = new ArrayList<>();
       try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
@@ -88,7 +90,7 @@ public class AppAgreementV1Controller {
     try {
       AgreementLifecycleService.AgreementRecord rec = lifecycleService.findAgreement(tenantId, agreementId)
           .orElse(null);
-      if (rec == null) {
+      if (rec == null || rec.customerId() != actor.userId()) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(Map.of("code", "AGREEMENT_NOT_FOUND", "message", "Agreement not found", "traceId", tid));
       }
@@ -111,6 +113,12 @@ public class AppAgreementV1Controller {
     String reqId = (req != null && req.requestId() != null && !req.requestId().isBlank())
         ? req.requestId() : UUID.randomUUID().toString();
     try {
+      AgreementLifecycleService.AgreementRecord rec = lifecycleService.findAgreement(tenantId, agreementId)
+          .orElse(null);
+      if (rec == null || rec.customerId() != actor.userId()) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(Map.of("code", "AGREEMENT_NOT_FOUND", "message", "Agreement not found", "traceId", tid));
+      }
       lifecycleService.sign(tenantId, agreementId, version, reqId);
       return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid,
           "data", Map.of("agreementId", agreementId, "status", "SIGNED")));
@@ -132,10 +140,13 @@ public class AppAgreementV1Controller {
     long tenantId = actor.tenantId();
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, handover_no, agreement_id, handover_type, planned_at, completed_at, status, signed_file_id "
-                 + "FROM handover_order WHERE tenant_id = ? AND id = ?")) {
+             "SELECT h.id, h.handover_no, h.agreement_id, h.handover_type, h.planned_at, h.completed_at, "
+                 + "h.status, h.signed_file_id "
+                 + "FROM handover_order h JOIN agreement a ON a.id = h.agreement_id AND a.tenant_id = h.tenant_id "
+                 + "WHERE h.tenant_id = ? AND h.id = ? AND a.customer_id = ?")) {
       ps.setLong(1, tenantId);
       ps.setLong(2, handoverId);
+      ps.setLong(3, actor.userId());
       try (ResultSet rs = ps.executeQuery()) {
         if (!rs.next()) {
           return ResponseEntity.status(HttpStatus.NOT_FOUND)

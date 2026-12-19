@@ -44,12 +44,22 @@ class AppAgreementV1ControllerTest {
     AppAgreementV1Controller controller = new AppAgreementV1Controller(lifecycle, ds);
 
     TenantContext t10 = new TenantContext(10L, 100L, 501L);
+    TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
     TenantContext t20 = new TenantContext(20L, 200L, 502L);
     ResponseEntity<Map<String, Object>> listed = controller.listMyAgreements(t10, "t1");
     assertEquals(HttpStatus.OK, listed.getStatusCode());
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> items = (List<Map<String, Object>>) listed.getBody().get("data");
     assertEquals(1, items.size());
+
+    // Same-tenant different customer MUST NOT list, read, sign, or view handover
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> otherList = (List<Map<String, Object>>) controller.listMyAgreements(otherSameTenant, "t1b").getBody().get("data");
+    assertEquals(0, otherList.size());
+    assertEquals(HttpStatus.NOT_FOUND, controller.getMyAgreement(otherSameTenant, ag.id(), "t2b").getStatusCode());
+    assertEquals(HttpStatus.NOT_FOUND, controller.signMyAgreement(
+        otherSameTenant, ag.id(), new AppAgreementV1Controller.AppSignReq(1, "idor-sign"), "t3b").getStatusCode());
+    assertEquals(HttpStatus.NOT_FOUND, controller.getHandover(otherSameTenant, 901L, "t4b").getStatusCode());
 
     ResponseEntity<Map<String, Object>> detail = controller.getMyAgreement(t10, ag.id(), "t2");
     assertEquals(HttpStatus.OK, detail.getStatusCode());

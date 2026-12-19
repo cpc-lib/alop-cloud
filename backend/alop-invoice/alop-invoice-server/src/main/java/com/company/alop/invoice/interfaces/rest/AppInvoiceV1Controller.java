@@ -52,7 +52,7 @@ public class AppInvoiceV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
-    long customerId = req.customerId() != null ? req.customerId() : actor.userId();
+    long customerId = actor.userId();
     String appNo = (req.applicationNo() != null && !req.applicationNo().isBlank())
         ? req.applicationNo().trim() : "INVAPP-" + System.currentTimeMillis();
     BigDecimal amount = req.requestedAmount();
@@ -83,9 +83,12 @@ public class AppInvoiceV1Controller {
     long tenantId = actor.tenantId();
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, invoice_no, application_id, invoice_type, blue_or_red, amount, tax_amount, status, issued_at "
-                 + "FROM invoice WHERE tenant_id = ? ORDER BY id DESC LIMIT 50")) {
+             "SELECT i.id, i.invoice_no, i.application_id, i.invoice_type, i.blue_or_red, i.amount, "
+                 + "i.tax_amount, i.status, i.issued_at "
+                 + "FROM invoice i JOIN invoice_application a ON a.id = i.application_id AND a.tenant_id = i.tenant_id "
+                 + "WHERE i.tenant_id = ? AND a.customer_id = ? ORDER BY i.id DESC LIMIT 50")) {
       ps.setLong(1, tenantId);
+      ps.setLong(2, actor.userId());
       List<Map<String, Object>> items = new ArrayList<>();
       try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {

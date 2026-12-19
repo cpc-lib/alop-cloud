@@ -41,12 +41,19 @@ class AppBillingV1ControllerTest {
     AppBillingV1Controller controller = new AppBillingV1Controller(service, ds);
 
     TenantContext t10 = new TenantContext(10L, 100L, 300L);
+    TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
     TenantContext t20 = new TenantContext(20L, 200L, 301L);
     ResponseEntity<Map<String, Object>> listResp = controller.listMyBills(t10, null, "t1");
     assertEquals(HttpStatus.OK, listResp.getStatusCode());
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> items = (List<Map<String, Object>>) listResp.getBody().get("data");
     assertEquals(1, items.size());
+
+    // Same-tenant different customer MUST NOT see another customer's bills
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> otherItems = (List<Map<String, Object>>) controller.listMyBills(otherSameTenant, null, "t1b").getBody().get("data");
+    assertEquals(0, otherItems.size());
+    assertEquals(HttpStatus.NOT_FOUND, controller.getMyBill(otherSameTenant, bill.id(), "t2b").getStatusCode());
 
     assertEquals(HttpStatus.OK, controller.getMyBill(t10, bill.id(), "t2").getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.getMyBill(t20, bill.id(), "t3").getStatusCode());

@@ -58,7 +58,13 @@ public class PaymentAppV1Controller {
       @PathVariable("paymentNo") String paymentNo,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     long tenantId = actor.tenantId();
-    return execute(traceId, () -> lifecycleService.getPaymentDetail(tenantId, paymentNo));
+    return execute(traceId, () -> {
+      var detail = lifecycleService.getPaymentDetail(tenantId, paymentNo);
+      if (detail.customerId() != actor.userId()) {
+        throw new BusinessException(PaymentLifecycleService.PAYMENT_NOT_FOUND);
+      }
+      return detail;
+    });
   }
 
   @PostMapping("/{paymentNo}/attempts")
@@ -68,7 +74,13 @@ public class PaymentAppV1Controller {
       @RequestBody AppCreateAttemptReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     long tenantId = actor.tenantId();
-    return execute(traceId, () -> lifecycleService.createPaymentAttempt(tenantId, paymentNo, req.paymentMethod()));
+    return execute(traceId, () -> {
+      var detail = lifecycleService.getPaymentDetail(tenantId, paymentNo);
+      if (detail.customerId() != actor.userId()) {
+        throw new BusinessException(PaymentLifecycleService.PAYMENT_NOT_FOUND);
+      }
+      return lifecycleService.createPaymentAttempt(tenantId, paymentNo, req.paymentMethod());
+    });
   }
 
   @FunctionalInterface

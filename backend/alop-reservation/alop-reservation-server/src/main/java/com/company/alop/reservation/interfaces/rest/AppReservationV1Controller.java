@@ -46,7 +46,7 @@ public class AppReservationV1Controller {
       @RequestBody AppCreateReservationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     long tenantId = actor.tenantId();
-    long customerId = req.customerId() != null ? req.customerId() : actor.userId();
+    long customerId = actor.userId();
     int mins = req.holdMinutes() != null ? Math.max(1, req.holdMinutes()) : 1440;
     Instant expireAt = Instant.now().plusSeconds(mins * 60L);
     String resNo = (req.reservationNo() != null && !req.reservationNo().isBlank())
@@ -60,7 +60,7 @@ public class AppReservationV1Controller {
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     long tenantId = actor.tenantId();
-    return execute(traceId, () -> service.listReservations(tenantId, null, null, 1, 50).items());
+    return execute(traceId, () -> service.listReservations(tenantId, actor.userId(), null, 1, 50).items());
   }
 
   @PostMapping("/{reservationId}/cancel")
@@ -71,10 +71,23 @@ public class AppReservationV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     long tenantId = actor.tenantId();
     int version = (req != null && req.version() != null) ? req.version() : 0;
-    return execute(traceId, () -> {
+    String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    try {
+      ReservationService.ReservationDetail detail = service.findReservation(tenantId, reservationId).orElse(null);
+      if (detail == null || detail.reservation().customerId() != actor.userId()) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(Map.of("code", "RESERVATION_NOT_FOUND", "message", "Reservation not found", "traceId", tid));
+      }
       service.cancelReservation(tenantId, reservationId, version);
-      return Map.of("reservationId", reservationId, "status", "CANCELLED");
-    });
+      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid,
+          "data", Map.of("reservationId", reservationId, "status", "CANCELLED")));
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+    } catch (SQLException | RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(Map.of("code", "RESERVATION_UNAVAILABLE", "message", "App reservation unavailable", "traceId", tid));
+    }
   }
 
   @FunctionalInterface
