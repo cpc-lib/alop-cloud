@@ -18,8 +18,8 @@
 - [AGENTS.md](../AGENTS.md) — **AI 编码红线、强制安全/工程规范与 DDD 四层包结构约定**（原 `AI-CODING-RULES.md` 与 `DDD-PACKAGE-GUIDE.md` 已合并至根目录）
 - [implementation/README.md](development/implementation/README.md) — **实现与审计报告汇总**（OpenAPI 156/156 覆盖审计 + `TASK-001`–`TASK-004` + `Workstream B/C/D`）
 
-### 3. 运维与本地联调（`docs/operations/`）
-- [RUNBOOK-LOCAL-AND-K8S.md](operations/RUNBOOK-LOCAL-AND-K8S.md) — 构建、单测、Docker IT、14/27 容器联调与 K8s 秘钥部署说明
+### 3. 运维与本地联调
+- [AGENTS.md#本地联调测试与-k8s-部署手册](../AGENTS.md#本地联调测试与-k8s-部署手册) — 构建、单测、Docker IT、14/27 容器联调与 K8s 秘钥部署说明（原 `docs/operations/RUNBOOK-LOCAL-AND-K8S.md` 已合并至根目录）
 
 ### 4. 项目管理（`docs/project-management/`）
 - [PROGRESS.md](project-management/PROGRESS.md) — **当前真实进度唯一台账**
