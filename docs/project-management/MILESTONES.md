@@ -1,5 +1,7 @@
 # ALOP V1.0 Milestones — Single Developer + AI
 
+> 说明：本文件定义初始里程碑验收基线。当前真实完成度与已通过验证项请以 [PROGRESS.md](PROGRESS.md) 为准。
+
 | Milestone | Target | Acceptance |
 |---|---:|---|
 | M0 | Week 6 | Framework / Tenant / IAM / React + UniApp base |
@@ -19,18 +21,8 @@
 Week 32 应至少完整演示：
 
 ```text
-Asset
-→ Listing
-→ CRM Lead
-→ Viewing
-→ Quotation
-→ Reservation
-→ Agreement
-→ Approval
-→ Signature
-→ EFFECTIVE
-→ Handover
-→ Occupancy
+Asset → Listing → CRM Lead → Viewing → Quotation → Reservation
+→ Agreement → Approval → Signature → EFFECTIVE → Handover → Occupancy
 ```
 
 ## M6 Financial Closure
@@ -38,15 +30,8 @@ Asset
 Week 64 应至少完整证明：
 
 ```text
-BillingRule
-→ Bill
-→ Receivable
-→ PaymentOrder/Attempt/Transaction
-→ Collection
-→ Allocation
-→ Ledger
-→ Invoice
-→ Reconciliation
+BillingRule → Bill → Receivable → PaymentOrder/Attempt/Transaction
+→ Collection → Allocation → Ledger → Invoice → Reconciliation
 ```
 
 金额差 `0.01 CNY` 仍必须作为异常。

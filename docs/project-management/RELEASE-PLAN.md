@@ -1,5 +1,7 @@
 # ALOP Release Plan
 
+> 说明：本文件为初始版本发布规划基线。当前真实进度与待办生产门禁请以 [PROGRESS.md](PROGRESS.md) 为准。
+
 | Version | Target | Scope |
 |---|---:|---|
 | V0.1 | W6 | Foundation / Tenant / IAM / frontend base |
