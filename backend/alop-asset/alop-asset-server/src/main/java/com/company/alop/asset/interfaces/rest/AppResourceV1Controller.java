@@ -38,8 +38,7 @@ public class AppResourceV1Controller {
 
   @GetMapping
   public ResponseEntity<Map<String, Object>> listResources(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "resourceType", required = false) String resourceType,
       @RequestParam(value = "areaMin", required = false) BigDecimal areaMin,
       @RequestParam(value = "areaMax", required = false) BigDecimal areaMax,
@@ -48,7 +47,7 @@ public class AppResourceV1Controller {
       @RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     int safePage = Math.max(1, pageNo);
     int safeSize = Math.min(100, Math.max(1, pageSize));
     int offset = (safePage - 1) * safeSize;
@@ -111,12 +110,11 @@ public class AppResourceV1Controller {
 
   @GetMapping("/{resourceId}")
   public ResponseEntity<Map<String, Object>> getResource(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("resourceId") long resourceId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "SELECT id, asset_id, space_id, resource_code, resource_name, resource_type, "

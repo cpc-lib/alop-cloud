@@ -46,13 +46,12 @@ public class AppCrmV1Controller {
 
   @PostMapping("/viewings")
   public ResponseEntity<Map<String, Object>> createViewing(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateViewingReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
-    long customerId = req.customerId() != null ? req.customerId() : (actor != null ? actor.userId() : 0L);
+    long tenantId = actor.tenantId();
+    long customerId = req.customerId() != null ? req.customerId() : actor.userId();
     long viewingId = idGen.incrementAndGet();
     String viewingNo = "VW-" + viewingId;
     Instant appt = req.appointmentTime() != null ? req.appointmentTime() : Instant.now().plusSeconds(86400);
@@ -108,11 +107,10 @@ public class AppCrmV1Controller {
 
   @GetMapping("/viewings/me")
   public ResponseEntity<Map<String, Object>> listMyViewings(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "SELECT id, viewing_no, customer_id, appointment_time, advisor_id, status, intention_level "
@@ -141,12 +139,11 @@ public class AppCrmV1Controller {
 
   @GetMapping("/quotations/{quotationId}")
   public ResponseEntity<Map<String, Object>> getQuotation(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("quotationId") long quotationId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "SELECT q.id, q.quotation_no, q.customer_id, q.opportunity_id, q.current_version_no, q.status, "

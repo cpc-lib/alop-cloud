@@ -2,6 +2,7 @@ package com.company.alop.reservation.interfaces.rest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.reservation.application.service.ReservationService;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -34,8 +35,9 @@ class AppReservationV1ControllerTest {
     ReservationService service = new ReservationService(ds, new AtomicLong(1000L)::incrementAndGet, Clock.systemUTC());
     AppReservationV1Controller controller = new AppReservationV1Controller(service);
 
+    TenantContext t10 = new TenantContext(10L, 100L, 501L);
     ResponseEntity<Map<String, Object>> created = controller.create(
-        null, 10L,
+        t10,
         new AppReservationV1Controller.AppCreateReservationReq(
             "RES-APP-01", 501L, 601L, 60,
             List.of(new ReservationService.ReservationItemCmd(
@@ -46,14 +48,14 @@ class AppReservationV1ControllerTest {
     ReservationService.ReservationResult rr = (ReservationService.ReservationResult) created.getBody().get("data");
     assertEquals("HELD", rr.status());
 
-    ResponseEntity<Map<String, Object>> mine = controller.listMine(null, 10L, "t2");
+    ResponseEntity<Map<String, Object>> mine = controller.listMine(t10, "t2");
     assertEquals(HttpStatus.OK, mine.getStatusCode());
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> list = (List<Map<String, Object>>) mine.getBody().get("data");
     assertEquals(1, list.size());
 
     ResponseEntity<Map<String, Object>> cancelled = controller.cancelMine(
-        null, 10L, rr.reservationId(), new AppReservationV1Controller.AppCancelReq("changed mind", 0), "t3");
+        t10, rr.reservationId(), new AppReservationV1Controller.AppCancelReq("changed mind", 0), "t3");
     assertEquals(HttpStatus.OK, cancelled.getStatusCode());
   }
 }

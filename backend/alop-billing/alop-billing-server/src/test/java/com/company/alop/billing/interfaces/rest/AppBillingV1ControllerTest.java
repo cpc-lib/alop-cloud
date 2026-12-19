@@ -3,6 +3,7 @@ package com.company.alop.billing.interfaces.rest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.company.alop.billing.application.service.BillingService;
+import com.company.alop.framework.common.tenant.TenantContext;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Statement;
@@ -39,13 +40,15 @@ class AppBillingV1ControllerTest {
 
     AppBillingV1Controller controller = new AppBillingV1Controller(service, ds);
 
-    ResponseEntity<Map<String, Object>> listResp = controller.listMyBills(null, 10L, null, "t1");
+    TenantContext t10 = new TenantContext(10L, 100L, 300L);
+    TenantContext t20 = new TenantContext(20L, 200L, 301L);
+    ResponseEntity<Map<String, Object>> listResp = controller.listMyBills(t10, null, "t1");
     assertEquals(HttpStatus.OK, listResp.getStatusCode());
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> items = (List<Map<String, Object>>) listResp.getBody().get("data");
     assertEquals(1, items.size());
 
-    assertEquals(HttpStatus.OK, controller.getMyBill(null, 10L, bill.id(), "t2").getStatusCode());
-    assertEquals(HttpStatus.NOT_FOUND, controller.getMyBill(null, 20L, bill.id(), "t3").getStatusCode());
+    assertEquals(HttpStatus.OK, controller.getMyBill(t10, bill.id(), "t2").getStatusCode());
+    assertEquals(HttpStatus.NOT_FOUND, controller.getMyBill(t20, bill.id(), "t3").getStatusCode());
   }
 }

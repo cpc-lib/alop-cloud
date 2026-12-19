@@ -40,12 +40,11 @@ public class AppNotificationV1Controller {
 
   @GetMapping("/me")
   public ResponseEntity<Map<String, Object>> listMyNotifications(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "unreadOnly", required = false) Boolean unreadOnly,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     String sql = "SELECT id, message_no, category, business_type, business_id, rule_code, status, created_at "
         + "FROM notification_message WHERE tenant_id = ?"
         + (Boolean.TRUE.equals(unreadOnly) ? " AND status <> 'READ'" : "")
@@ -77,12 +76,11 @@ public class AppNotificationV1Controller {
 
   @PostMapping("/{notificationId}/read")
   public ResponseEntity<Map<String, Object>> markRead(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("notificationId") long notificationId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     Instant now = Instant.now();
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(

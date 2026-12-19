@@ -2,6 +2,7 @@ package com.company.alop.notification.interfaces.rest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.company.alop.framework.common.tenant.TenantContext;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.List;
@@ -30,20 +31,22 @@ class AppNotificationV1ControllerTest {
 
     AppNotificationV1Controller controller = new AppNotificationV1Controller(ds);
 
-    ResponseEntity<Map<String, Object>> unreadBefore = controller.listMyNotifications(null, 10L, true, "t1");
+    TenantContext t10 = new TenantContext(10L, 100L, 300L);
+    TenantContext t20 = new TenantContext(20L, 200L, 301L);
+    ResponseEntity<Map<String, Object>> unreadBefore = controller.listMyNotifications(t10, true, "t1");
     assertEquals(HttpStatus.OK, unreadBefore.getStatusCode());
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> listBefore = (List<Map<String, Object>>) unreadBefore.getBody().get("data");
     assertEquals(1, listBefore.size());
 
-    ResponseEntity<Map<String, Object>> readResp = controller.markRead(null, 10L, 901L, "t2");
+    ResponseEntity<Map<String, Object>> readResp = controller.markRead(t10, 901L, "t2");
     assertEquals(HttpStatus.OK, readResp.getStatusCode());
 
-    ResponseEntity<Map<String, Object>> unreadAfter = controller.listMyNotifications(null, 10L, true, "t3");
+    ResponseEntity<Map<String, Object>> unreadAfter = controller.listMyNotifications(t10, true, "t3");
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> listAfter = (List<Map<String, Object>>) unreadAfter.getBody().get("data");
     assertEquals(0, listAfter.size());
 
-    assertEquals(HttpStatus.NOT_FOUND, controller.markRead(null, 20L, 901L, "t4").getStatusCode());
+    assertEquals(HttpStatus.NOT_FOUND, controller.markRead(t20, 901L, "t4").getStatusCode());
   }
 }

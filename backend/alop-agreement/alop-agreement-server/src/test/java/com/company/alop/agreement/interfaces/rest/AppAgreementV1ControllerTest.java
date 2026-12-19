@@ -3,6 +3,7 @@ package com.company.alop.agreement.interfaces.rest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.company.alop.agreement.application.service.AgreementLifecycleService;
+import com.company.alop.framework.common.tenant.TenantContext;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Statement;
@@ -42,22 +43,24 @@ class AppAgreementV1ControllerTest {
 
     AppAgreementV1Controller controller = new AppAgreementV1Controller(lifecycle, ds);
 
-    ResponseEntity<Map<String, Object>> listed = controller.listMyAgreements(null, 10L, "t1");
+    TenantContext t10 = new TenantContext(10L, 100L, 501L);
+    TenantContext t20 = new TenantContext(20L, 200L, 502L);
+    ResponseEntity<Map<String, Object>> listed = controller.listMyAgreements(t10, "t1");
     assertEquals(HttpStatus.OK, listed.getStatusCode());
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> items = (List<Map<String, Object>>) listed.getBody().get("data");
     assertEquals(1, items.size());
 
-    ResponseEntity<Map<String, Object>> detail = controller.getMyAgreement(null, 10L, ag.id(), "t2");
+    ResponseEntity<Map<String, Object>> detail = controller.getMyAgreement(t10, ag.id(), "t2");
     assertEquals(HttpStatus.OK, detail.getStatusCode());
 
     ResponseEntity<Map<String, Object>> signed = controller.signMyAgreement(
-        null, 10L, ag.id(), new AppAgreementV1Controller.AppSignReq(1, "app-sign-1"), "t3");
+        t10, ag.id(), new AppAgreementV1Controller.AppSignReq(1, "app-sign-1"), "t3");
     assertEquals(HttpStatus.OK, signed.getStatusCode());
     assertEquals("SIGNED", lifecycle.findAgreement(10L, ag.id()).orElseThrow().status());
 
-    ResponseEntity<Map<String, Object>> ho = controller.getHandover(null, 10L, 901L, "t4");
+    ResponseEntity<Map<String, Object>> ho = controller.getHandover(t10, 901L, "t4");
     assertEquals(HttpStatus.OK, ho.getStatusCode());
-    assertEquals(HttpStatus.NOT_FOUND, controller.getHandover(null, 20L, 901L, "t5").getStatusCode());
+    assertEquals(HttpStatus.NOT_FOUND, controller.getHandover(t20, 901L, "t5").getStatusCode());
   }
 }

@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-admin-web
+  namespace: alop-cloud
+  labels:
+    app: alop-admin-web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-admin-web
+  template:
+    metadata:
+      labels:
+        app: alop-admin-web
+    spec:
+      containers:
+        - name: alop-admin-web
+          image: ghcr.io/alop-cloud/alop-admin-web:7.0
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            tcpSocket:
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "128Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-admin-web
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-admin-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-miniapp-h5
+  namespace: alop-cloud
+  labels:
+    app: alop-miniapp-h5
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-miniapp-h5
+  template:
+    metadata:
+      labels:
+        app: alop-miniapp-h5
+    spec:
+      containers:
+        - name: alop-miniapp-h5
+          image: ghcr.io/alop-cloud/alop-miniapp-h5:7.0
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            tcpSocket:
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "128Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-miniapp-h5
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-miniapp-h5
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80

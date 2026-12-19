@@ -2,6 +2,7 @@ package com.company.alop.asset.interfaces.rest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.company.alop.framework.common.tenant.TenantContext;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.List;
@@ -31,8 +32,9 @@ class AppResourceV1ControllerTest {
 
     AppResourceV1Controller controller = new AppResourceV1Controller(ds);
 
+    TenantContext t10 = new TenantContext(10L, 100L, 501L);
     ResponseEntity<Map<String, Object>> listResp = controller.listResources(
-        null, 10L, null, null, null, "Suite", 1, 20, "trace-res-1");
+        t10, null, null, null, "Suite", 1, 20, "trace-res-1");
     assertEquals(HttpStatus.OK, listResp.getStatusCode());
     assertEquals("0", listResp.getBody().get("code"));
     @SuppressWarnings("unchecked")
@@ -40,7 +42,7 @@ class AppResourceV1ControllerTest {
     assertEquals(1, items.size());
     assertEquals("ROOM-101", items.get(0).get("resourceCode"));
 
-    ResponseEntity<Map<String, Object>> missResp = controller.getResource(null, 10L, 702L, "trace-res-2");
+    ResponseEntity<Map<String, Object>> missResp = controller.getResource(t10, 702L, "trace-res-2");
     assertEquals(HttpStatus.NOT_FOUND, missResp.getStatusCode());
     assertEquals("RESOURCE_NOT_FOUND", missResp.getBody().get("code"));
   }

@@ -46,12 +46,11 @@ public class AppWorkOrderV1Controller {
 
   @PostMapping
   public ResponseEntity<Map<String, Object>> createWorkOrder(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody AppCreateWorkOrderReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     String woNo = (req.workOrderNo() != null && !req.workOrderNo().isBlank())
         ? req.workOrderNo().trim() : "WO-" + System.currentTimeMillis();
     String type = (req.workOrderType() != null && !req.workOrderType().isBlank())
@@ -72,11 +71,10 @@ public class AppWorkOrderV1Controller {
 
   @GetMapping("/me")
   public ResponseEntity<Map<String, Object>> listMyWorkOrders(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "SELECT id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description "
@@ -105,12 +103,11 @@ public class AppWorkOrderV1Controller {
 
   @GetMapping("/{workOrderId}")
   public ResponseEntity<Map<String, Object>> getMyWorkOrder(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("workOrderId") long workOrderId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "SELECT id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description "

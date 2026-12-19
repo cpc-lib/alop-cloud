@@ -2,6 +2,7 @@ package com.company.alop.crm.interfaces.rest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.company.alop.framework.common.tenant.TenantContext;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Instant;
@@ -39,25 +40,27 @@ class AppCrmV1ControllerTest {
 
     AppCrmV1Controller controller = new AppCrmV1Controller(ds);
 
+    TenantContext t10 = new TenantContext(10L, 100L, 501L);
+    TenantContext t20 = new TenantContext(20L, 200L, 502L);
     ResponseEntity<Map<String, Object>> created = controller.createViewing(
-        null, 10L,
+        t10,
         new AppCrmV1Controller.CreateViewingReq(501L, 601L, Instant.parse("2026-12-22T02:00:00Z"), 9L, "HIGH", List.of(701L)),
         "t1");
     assertEquals(HttpStatus.OK, created.getStatusCode());
     assertEquals("0", created.getBody().get("code"));
 
-    ResponseEntity<Map<String, Object>> listed = controller.listMyViewings(null, 10L, "t2");
+    ResponseEntity<Map<String, Object>> listed = controller.listMyViewings(t10, "t2");
     assertEquals(HttpStatus.OK, listed.getStatusCode());
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> rows = (List<Map<String, Object>>) listed.getBody().get("data");
     assertEquals(1, rows.size());
 
-    ResponseEntity<Map<String, Object>> qt = controller.getQuotation(null, 10L, 301L, "t3");
+    ResponseEntity<Map<String, Object>> qt = controller.getQuotation(t10, 301L, "t3");
     assertEquals(HttpStatus.OK, qt.getStatusCode());
     @SuppressWarnings("unchecked")
     Map<String, Object> qData = (Map<String, Object>) qt.getBody().get("data");
     assertEquals("QT-301", qData.get("quotationNo"));
 
-    assertEquals(HttpStatus.NOT_FOUND, controller.getQuotation(null, 20L, 301L, "t4").getStatusCode());
+    assertEquals(HttpStatus.NOT_FOUND, controller.getQuotation(t20, 301L, "t4").getStatusCode());
   }
 }

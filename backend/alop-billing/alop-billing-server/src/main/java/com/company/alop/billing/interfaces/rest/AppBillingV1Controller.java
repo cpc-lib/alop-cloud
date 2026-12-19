@@ -40,12 +40,11 @@ public class AppBillingV1Controller {
 
   @GetMapping("/me")
   public ResponseEntity<Map<String, Object>> listMyBills(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "status", required = false) String status,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     StringBuilder sql = new StringBuilder(
         "SELECT id, bill_no, agreement_id, customer_id, payable_amount, due_date, status, version "
             + "FROM bill WHERE tenant_id = ?");
@@ -83,12 +82,11 @@ public class AppBillingV1Controller {
 
   @GetMapping("/{billId}")
   public ResponseEntity<Map<String, Object>> getMyBill(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("billId") long billId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     try {
       BillingService.BillRecord bill = billingService.findBill(tenantId, billId).orElse(null);
       if (bill == null) {

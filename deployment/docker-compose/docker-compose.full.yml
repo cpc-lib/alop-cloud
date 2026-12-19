@@ -7,6 +7,8 @@ services:
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --max-connections=1000
     ports:
       - "43306:3306"
+    volumes:
+      - ./.generated/init-full.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-proot123456"]
       interval: 5s
@@ -57,6 +59,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: tenant-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"tenant-server":{"keystore":{"location":"file:/certs/tenant-server.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}},"tenant-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
       ALOP_IAM_BASE_URL: https://alop-iam:48101
       ALOP_IAM_CLIENT_SSL_BUNDLE: tenant-client
       ALOP_TENANT_WORKER_ID: "1"
@@ -96,6 +99,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: iam-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"iam-server":{"keystore":{"location":"file:/certs/iam-server.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}},"iam-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
       ALOP_TENANT_BASE_URL: https://alop-tenant:48100
@@ -135,6 +139,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: organization-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"organization-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48102:48102"
@@ -167,6 +172,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: infra-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"infra-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48103:48103"
@@ -199,6 +205,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: workflow-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"workflow-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48104:48104"
@@ -231,6 +238,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: asset-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"asset-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48105:48105"
@@ -263,6 +271,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: reservation-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"reservation-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48106:48106"
@@ -295,6 +304,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: crm-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"crm-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48107:48107"
@@ -327,6 +337,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: agreement-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"agreement-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48108:48108"
@@ -359,6 +370,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: billing-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"billing-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48109:48109"
@@ -391,6 +403,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: tax-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"tax-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48110:48110"
@@ -423,6 +436,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: payment-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"payment-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48111:48111"
@@ -455,6 +469,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: finance-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"finance-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48112:48112"
@@ -487,6 +502,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: invoice-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"invoice-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48113:48113"
@@ -519,6 +535,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: ap-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"ap-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48114:48114"
@@ -551,6 +568,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: owner-settlement-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"owner-settlement-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48115:48115"
@@ -583,6 +601,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: notification-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"notification-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48116:48116"
@@ -615,6 +634,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: operations-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"operations-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48117:48117"
@@ -647,6 +667,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: search-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"search-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48118:48118"
@@ -679,6 +700,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: file-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"file-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48119:48119"
@@ -711,6 +733,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: integration-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"integration-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48120:48120"
@@ -731,6 +754,7 @@ services:
       - ../../backend/alop-gateway/target/alop-gateway-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
       - ./.local-certs:/certs:ro
     environment:
+      JAVA_TOOL_OPTIONS: -XX:+UseG1GC -XX:MaxRAMPercentage=75.0 -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
       SPRING_PROFILES_ACTIVE: local
       ALOP_GATEWAY_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_GATEWAY_JWT_ISSUER: https://iam.alop.local
@@ -739,6 +763,7 @@ services:
       ALOP_IAM_CLIENT_SSL_BUNDLE: iam-client
       ALOP_TENANT_BASE_URL: https://alop-tenant:48100
       ALOP_TENANT_CLIENT_SSL_BUNDLE: tenant-client
+      SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"iam-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}},"tenant-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48080:48080"

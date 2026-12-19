@@ -2,6 +2,7 @@ package com.company.alop.invoice.interfaces.rest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.invoice.application.service.InvoiceService;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -31,8 +32,9 @@ class AppInvoiceV1ControllerTest {
     InvoiceService service = new InvoiceService(ds, new AtomicLong(100L)::incrementAndGet, Clock.systemUTC());
     AppInvoiceV1Controller controller = new AppInvoiceV1Controller(service, ds);
 
+    TenantContext t10 = new TenantContext(10L, 100L, 300L);
     ResponseEntity<Map<String, Object>> applied = controller.applyInvoice(
-        null, 10L,
+        t10,
         new AppInvoiceV1Controller.AppInvoiceApplicationReq(
             "INVAPP-APP-01", 300L, "VAT_NORMAL", "Acme Ltd", null,
             List.of(new AppInvoiceV1Controller.AppInvoiceItemReq(1L, new BigDecimal("1000.00")))),
@@ -40,7 +42,7 @@ class AppInvoiceV1ControllerTest {
     assertEquals(HttpStatus.OK, applied.getStatusCode());
     assertEquals("0", applied.getBody().get("code"));
 
-    ResponseEntity<Map<String, Object>> list = controller.listMyInvoices(null, 10L, "t2");
+    ResponseEntity<Map<String, Object>> list = controller.listMyInvoices(t10, "t2");
     assertEquals(HttpStatus.OK, list.getStatusCode());
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> items = (List<Map<String, Object>>) list.getBody().get("data");

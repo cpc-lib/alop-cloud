@@ -42,12 +42,11 @@ public class AppReservationV1Controller {
 
   @PostMapping
   public ResponseEntity<Map<String, Object>> create(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody AppCreateReservationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
-    long customerId = req.customerId() != null ? req.customerId() : (actor != null ? actor.userId() : 0L);
+    long tenantId = actor.tenantId();
+    long customerId = req.customerId() != null ? req.customerId() : actor.userId();
     int mins = req.holdMinutes() != null ? Math.max(1, req.holdMinutes()) : 1440;
     Instant expireAt = Instant.now().plusSeconds(mins * 60L);
     String resNo = (req.reservationNo() != null && !req.reservationNo().isBlank())
@@ -58,21 +57,19 @@ public class AppReservationV1Controller {
 
   @GetMapping("/me")
   public ResponseEntity<Map<String, Object>> listMine(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     return execute(traceId, () -> service.listReservations(tenantId, null, null, 1, 50).items());
   }
 
   @PostMapping("/{reservationId}/cancel")
   public ResponseEntity<Map<String, Object>> cancelMine(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("reservationId") long reservationId,
       @RequestBody(required = false) AppCancelReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     int version = (req != null && req.version() != null) ? req.version() : 0;
     return execute(traceId, () -> {
       service.cancelReservation(tenantId, reservationId, version);

@@ -44,11 +44,10 @@ public class AppAgreementV1Controller {
 
   @GetMapping("/agreements/me")
   public ResponseEntity<Map<String, Object>> listMyAgreements(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "SELECT id, agreement_no, agreement_type, customer_id, start_time, end_time, currency, "
@@ -81,12 +80,11 @@ public class AppAgreementV1Controller {
 
   @GetMapping("/agreements/{agreementId}")
   public ResponseEntity<Map<String, Object>> getMyAgreement(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     try {
       AgreementLifecycleService.AgreementRecord rec = lifecycleService.findAgreement(tenantId, agreementId)
           .orElse(null);
@@ -103,13 +101,12 @@ public class AppAgreementV1Controller {
 
   @PostMapping("/agreements/{agreementId}/sign")
   public ResponseEntity<Map<String, Object>> signMyAgreement(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestBody(required = false) AppSignReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     int version = (req != null && req.version() != null) ? req.version() : 0;
     String reqId = (req != null && req.requestId() != null && !req.requestId().isBlank())
         ? req.requestId() : UUID.randomUUID().toString();
@@ -128,12 +125,11 @@ public class AppAgreementV1Controller {
 
   @GetMapping("/handovers/{handoverId}")
   public ResponseEntity<Map<String, Object>> getHandover(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("handoverId") long handoverId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "SELECT id, handover_no, agreement_id, handover_type, planned_at, completed_at, status, signed_file_id "

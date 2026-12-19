@@ -42,35 +42,32 @@ public class PaymentAppV1Controller {
 
   @PostMapping
   public ResponseEntity<Map<String, Object>> createPayment(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
       @RequestBody AppCreatePaymentReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
-    long customerId = actor != null ? actor.userId() : 0L;
+    long tenantId = actor.tenantId();
+    long customerId = actor.userId();
     return execute(traceId, () -> lifecycleService.createPaymentIntent(
         tenantId, customerId, req.paymentMethod(), req.expectedTotalAmount(), idempotencyKey, req.targets()));
   }
 
   @GetMapping("/{paymentNo}")
   public ResponseEntity<Map<String, Object>> getPayment(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("paymentNo") String paymentNo,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     return execute(traceId, () -> lifecycleService.getPaymentDetail(tenantId, paymentNo));
   }
 
   @PostMapping("/{paymentNo}/attempts")
   public ResponseEntity<Map<String, Object>> createAttempt(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("paymentNo") String paymentNo,
       @RequestBody AppCreateAttemptReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     return execute(traceId, () -> lifecycleService.createPaymentAttempt(tenantId, paymentNo, req.paymentMethod()));
   }
 

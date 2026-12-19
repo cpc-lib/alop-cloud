@@ -2,6 +2,7 @@ package com.company.alop.operations.interfaces.rest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.operations.application.service.OperationsWorkOrderService;
 import java.sql.Connection;
 import java.sql.Statement;
@@ -28,8 +29,10 @@ class AppWorkOrderV1ControllerTest {
     OperationsWorkOrderService service = new OperationsWorkOrderService(ds, new AtomicLong(500L)::incrementAndGet);
     AppWorkOrderV1Controller controller = new AppWorkOrderV1Controller(service, ds);
 
+    TenantContext t10 = new TenantContext(10L, 100L, 300L);
+    TenantContext t20 = new TenantContext(20L, 200L, 301L);
     ResponseEntity<Map<String, Object>> created = controller.createWorkOrder(
-        null, 10L,
+        t10,
         new AppWorkOrderV1Controller.AppCreateWorkOrderReq(
             "WO-APP-01", "REPAIR", 701L, "HIGH", Instant.now().plusSeconds(3600), "Light bulb replacement"),
         "t1");
@@ -38,12 +41,12 @@ class AppWorkOrderV1ControllerTest {
     Map<String, Object> cData = (Map<String, Object>) created.getBody().get("data");
     long woId = ((Number) cData.get("workOrderId")).longValue();
 
-    ResponseEntity<Map<String, Object>> list = controller.listMyWorkOrders(null, 10L, "t2");
+    ResponseEntity<Map<String, Object>> list = controller.listMyWorkOrders(t10, "t2");
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> rows = (List<Map<String, Object>>) list.getBody().get("data");
     assertEquals(1, rows.size());
 
-    assertEquals(HttpStatus.OK, controller.getMyWorkOrder(null, 10L, woId, "t3").getStatusCode());
-    assertEquals(HttpStatus.NOT_FOUND, controller.getMyWorkOrder(null, 20L, woId, "t4").getStatusCode());
+    assertEquals(HttpStatus.OK, controller.getMyWorkOrder(t10, woId, "t3").getStatusCode());
+    assertEquals(HttpStatus.NOT_FOUND, controller.getMyWorkOrder(t20, woId, "t4").getStatusCode());
   }
 }

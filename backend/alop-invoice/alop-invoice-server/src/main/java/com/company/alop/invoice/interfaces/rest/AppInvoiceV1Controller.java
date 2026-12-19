@@ -47,13 +47,12 @@ public class AppInvoiceV1Controller {
 
   @PostMapping("/applications")
   public ResponseEntity<Map<String, Object>> applyInvoice(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody AppInvoiceApplicationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
-    long customerId = req.customerId() != null ? req.customerId() : (actor != null ? actor.userId() : 0L);
+    long tenantId = actor.tenantId();
+    long customerId = req.customerId() != null ? req.customerId() : actor.userId();
     String appNo = (req.applicationNo() != null && !req.applicationNo().isBlank())
         ? req.applicationNo().trim() : "INVAPP-" + System.currentTimeMillis();
     BigDecimal amount = req.requestedAmount();
@@ -78,11 +77,10 @@ public class AppInvoiceV1Controller {
 
   @GetMapping("/me")
   public ResponseEntity<Map<String, Object>> listMyInvoices(
-      @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
-      @RequestHeader(value = "X-Tenant-Id", required = false) Long headerTenantId,
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor != null ? actor.tenantId() : (headerTenantId != null ? headerTenantId : 0L);
+    long tenantId = actor.tenantId();
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
              "SELECT id, invoice_no, application_id, invoice_type, blue_or_red, amount, tax_amount, status, issued_at "
