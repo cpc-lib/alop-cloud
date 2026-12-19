@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-gateway
+  namespace: alop-cloud
+  labels:
+    app: alop-gateway
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-gateway
+  template:
+    metadata:
+      labels:
+        app: alop-gateway
+    spec:
+      containers:
+        - name: alop-gateway
+          image: ghcr.io/alop-cloud/alop-gateway:7.0
+          ports:
+            - containerPort: 48080
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48080
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48080
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-gateway
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-gateway
+  ports:
+    - name: http
+      port: 48080
+      targetPort: 48080
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: alop-gateway-hpa
+  namespace: alop-cloud
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: alop-gateway
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alop-common-config
+  namespace: alop-cloud
+data:
+  SPRING_PROFILES_ACTIVE: "prod"
+  ALOP_JWT_ISSUER: "https://iam.alop.local"
+  ALOP_JWT_AUDIENCE: "alop-api"
+  ALOP_JWT_JWK_SET_URI: "https://alop-iam.alop-cloud.svc.cluster.local:48101/.well-known/jwks.json"
+  ALOP_IAM_BASE_URL: "https://alop-iam.alop-cloud.svc.cluster.local:48101"
+  ALOP_TENANT_BASE_URL: "https://alop-tenant.alop-cloud.svc.cluster.local:48100"
+  ALOP_IAM_VERIFY_TIMEOUT: "500ms"
+  ALOP_TENANT_VERIFY_TIMEOUT: "500ms"
+  JAVA_OPTS: "-XX:+UseG1GC -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom"

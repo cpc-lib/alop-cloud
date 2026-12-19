@@ -1,0 +1,13 @@
+FROM eclipse-temurin:21-jre-alpine
+
+ARG SERVICE_JAR
+ENV JAVA_OPTS="-XX:+UseG1GC -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom"
+
+RUN addgroup -S alop && adduser -S alop -G alop
+WORKDIR /app
+
+COPY ${SERVICE_JAR} /app/app.jar
+RUN chown alop:alop /app/app.jar
+
+USER alop
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

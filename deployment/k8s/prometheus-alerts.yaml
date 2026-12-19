@@ -1,0 +1,53 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: alop-cloud-alerts
+  namespace: alop-cloud
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: alop.gateway.slo
+      rules:
+        - alert: AlopGatewayHigh5xxRate
+          expr: |
+            (
+              sum(rate(http_server_requests_seconds_count{application="alop-gateway",status=~"5.."}[5m]))
+              /
+              clamp_min(sum(rate(http_server_requests_seconds_count{application="alop-gateway"}[5m])), 1)
+            ) > 0.02
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "ALOP Gateway 5xx error rate exceeds 2%"
+            description: "Check IAM/Tenant mTLS admission endpoints and downstream health."
+        - alert: AlopGatewayAdmissionLatencyHigh
+          expr: |
+            histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket{application="alop-gateway"}[5m])) by (le)) > 0.8
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ALOP Gateway p95 latency > 800ms"
+    - name: alop.runtime.health
+      rules:
+        - alert: AlopPodFrequentRestarts
+          expr: increase(kube_pod_container_status_restarts_total{namespace="alop-cloud"}[15m]) > 3
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ALOP container restarting frequently"
+        - alert: AlopJvmHeapPressure
+          expr: |
+            (
+              sum by (application, instance) (jvm_memory_used_bytes{area="heap",namespace="alop-cloud"})
+              /
+              clamp_min(sum by (application, instance) (jvm_memory_max_bytes{area="heap",namespace="alop-cloud"}), 1)
+            ) > 0.85
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ALOP service JVM heap usage exceeds 85%"

@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: alop-cloud
+  labels:
+    app.kubernetes.io/part-of: alop-cloud
+    app.kubernetes.io/version: "7.0"

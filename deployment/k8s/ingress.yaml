@@ -1,0 +1,51 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: alop-ingress
+  namespace: alop-cloud
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "32m"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: admin.alop.local
+      http:
+        paths:
+          - path: /api/
+            pathType: Prefix
+            backend:
+              service:
+                name: alop-gateway
+                port:
+                  number: 48080
+          - path: /.well-known/
+            pathType: Prefix
+            backend:
+              service:
+                name: alop-gateway
+                port:
+                  number: 48080
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: alop-admin-web
+                port:
+                  number: 80
+    - host: app.alop.local
+      http:
+        paths:
+          - path: /api/
+            pathType: Prefix
+            backend:
+              service:
+                name: alop-gateway
+                port:
+                  number: 48080
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: alop-miniapp-h5
+                port:
+                  number: 80

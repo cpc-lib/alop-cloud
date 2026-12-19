@@ -1,0 +1,1175 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-tenant
+  namespace: alop-cloud
+  labels:
+    app: alop-tenant
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-tenant
+  template:
+    metadata:
+      labels:
+        app: alop-tenant
+    spec:
+      containers:
+        - name: alop-tenant
+          image: ghcr.io/alop-cloud/alop-tenant:7.0
+          ports:
+            - containerPort: 48100
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48100
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48100
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-tenant
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-tenant
+  ports:
+    - name: service
+      port: 48100
+      targetPort: 48100
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-iam
+  namespace: alop-cloud
+  labels:
+    app: alop-iam
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-iam
+  template:
+    metadata:
+      labels:
+        app: alop-iam
+    spec:
+      containers:
+        - name: alop-iam
+          image: ghcr.io/alop-cloud/alop-iam:7.0
+          ports:
+            - containerPort: 48101
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48101
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48101
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-iam
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-iam
+  ports:
+    - name: service
+      port: 48101
+      targetPort: 48101
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-organization
+  namespace: alop-cloud
+  labels:
+    app: alop-organization
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-organization
+  template:
+    metadata:
+      labels:
+        app: alop-organization
+    spec:
+      containers:
+        - name: alop-organization
+          image: ghcr.io/alop-cloud/alop-organization:7.0
+          ports:
+            - containerPort: 48102
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48102
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48102
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-organization
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-organization
+  ports:
+    - name: service
+      port: 48102
+      targetPort: 48102
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-infra
+  namespace: alop-cloud
+  labels:
+    app: alop-infra
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-infra
+  template:
+    metadata:
+      labels:
+        app: alop-infra
+    spec:
+      containers:
+        - name: alop-infra
+          image: ghcr.io/alop-cloud/alop-infra:7.0
+          ports:
+            - containerPort: 48103
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48103
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48103
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-infra
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-infra
+  ports:
+    - name: service
+      port: 48103
+      targetPort: 48103
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-workflow
+  namespace: alop-cloud
+  labels:
+    app: alop-workflow
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-workflow
+  template:
+    metadata:
+      labels:
+        app: alop-workflow
+    spec:
+      containers:
+        - name: alop-workflow
+          image: ghcr.io/alop-cloud/alop-workflow:7.0
+          ports:
+            - containerPort: 48104
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48104
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48104
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-workflow
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-workflow
+  ports:
+    - name: service
+      port: 48104
+      targetPort: 48104
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-asset
+  namespace: alop-cloud
+  labels:
+    app: alop-asset
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-asset
+  template:
+    metadata:
+      labels:
+        app: alop-asset
+    spec:
+      containers:
+        - name: alop-asset
+          image: ghcr.io/alop-cloud/alop-asset:7.0
+          ports:
+            - containerPort: 48105
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48105
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48105
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-asset
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-asset
+  ports:
+    - name: service
+      port: 48105
+      targetPort: 48105
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-reservation
+  namespace: alop-cloud
+  labels:
+    app: alop-reservation
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-reservation
+  template:
+    metadata:
+      labels:
+        app: alop-reservation
+    spec:
+      containers:
+        - name: alop-reservation
+          image: ghcr.io/alop-cloud/alop-reservation:7.0
+          ports:
+            - containerPort: 48106
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48106
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48106
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-reservation
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-reservation
+  ports:
+    - name: service
+      port: 48106
+      targetPort: 48106
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-crm
+  namespace: alop-cloud
+  labels:
+    app: alop-crm
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-crm
+  template:
+    metadata:
+      labels:
+        app: alop-crm
+    spec:
+      containers:
+        - name: alop-crm
+          image: ghcr.io/alop-cloud/alop-crm:7.0
+          ports:
+            - containerPort: 48107
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48107
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48107
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-crm
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-crm
+  ports:
+    - name: service
+      port: 48107
+      targetPort: 48107
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-agreement
+  namespace: alop-cloud
+  labels:
+    app: alop-agreement
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-agreement
+  template:
+    metadata:
+      labels:
+        app: alop-agreement
+    spec:
+      containers:
+        - name: alop-agreement
+          image: ghcr.io/alop-cloud/alop-agreement:7.0
+          ports:
+            - containerPort: 48108
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48108
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48108
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-agreement
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-agreement
+  ports:
+    - name: service
+      port: 48108
+      targetPort: 48108
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-billing
+  namespace: alop-cloud
+  labels:
+    app: alop-billing
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-billing
+  template:
+    metadata:
+      labels:
+        app: alop-billing
+    spec:
+      containers:
+        - name: alop-billing
+          image: ghcr.io/alop-cloud/alop-billing:7.0
+          ports:
+            - containerPort: 48109
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48109
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48109
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-billing
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-billing
+  ports:
+    - name: service
+      port: 48109
+      targetPort: 48109
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-tax
+  namespace: alop-cloud
+  labels:
+    app: alop-tax
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-tax
+  template:
+    metadata:
+      labels:
+        app: alop-tax
+    spec:
+      containers:
+        - name: alop-tax
+          image: ghcr.io/alop-cloud/alop-tax:7.0
+          ports:
+            - containerPort: 48110
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48110
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48110
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-tax
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-tax
+  ports:
+    - name: service
+      port: 48110
+      targetPort: 48110
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-payment
+  namespace: alop-cloud
+  labels:
+    app: alop-payment
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-payment
+  template:
+    metadata:
+      labels:
+        app: alop-payment
+    spec:
+      containers:
+        - name: alop-payment
+          image: ghcr.io/alop-cloud/alop-payment:7.0
+          ports:
+            - containerPort: 48111
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48111
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48111
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-payment
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-payment
+  ports:
+    - name: service
+      port: 48111
+      targetPort: 48111
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-finance
+  namespace: alop-cloud
+  labels:
+    app: alop-finance
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-finance
+  template:
+    metadata:
+      labels:
+        app: alop-finance
+    spec:
+      containers:
+        - name: alop-finance
+          image: ghcr.io/alop-cloud/alop-finance:7.0
+          ports:
+            - containerPort: 48112
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48112
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48112
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-finance
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-finance
+  ports:
+    - name: service
+      port: 48112
+      targetPort: 48112
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-invoice
+  namespace: alop-cloud
+  labels:
+    app: alop-invoice
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-invoice
+  template:
+    metadata:
+      labels:
+        app: alop-invoice
+    spec:
+      containers:
+        - name: alop-invoice
+          image: ghcr.io/alop-cloud/alop-invoice:7.0
+          ports:
+            - containerPort: 48113
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48113
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48113
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-invoice
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-invoice
+  ports:
+    - name: service
+      port: 48113
+      targetPort: 48113
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-ap
+  namespace: alop-cloud
+  labels:
+    app: alop-ap
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-ap
+  template:
+    metadata:
+      labels:
+        app: alop-ap
+    spec:
+      containers:
+        - name: alop-ap
+          image: ghcr.io/alop-cloud/alop-ap:7.0
+          ports:
+            - containerPort: 48114
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48114
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48114
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-ap
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-ap
+  ports:
+    - name: service
+      port: 48114
+      targetPort: 48114
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-owner-settlement
+  namespace: alop-cloud
+  labels:
+    app: alop-owner-settlement
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-owner-settlement
+  template:
+    metadata:
+      labels:
+        app: alop-owner-settlement
+    spec:
+      containers:
+        - name: alop-owner-settlement
+          image: ghcr.io/alop-cloud/alop-owner-settlement:7.0
+          ports:
+            - containerPort: 48115
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48115
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48115
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-owner-settlement
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-owner-settlement
+  ports:
+    - name: service
+      port: 48115
+      targetPort: 48115
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-notification
+  namespace: alop-cloud
+  labels:
+    app: alop-notification
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-notification
+  template:
+    metadata:
+      labels:
+        app: alop-notification
+    spec:
+      containers:
+        - name: alop-notification
+          image: ghcr.io/alop-cloud/alop-notification:7.0
+          ports:
+            - containerPort: 48116
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48116
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48116
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-notification
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-notification
+  ports:
+    - name: service
+      port: 48116
+      targetPort: 48116
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-operations
+  namespace: alop-cloud
+  labels:
+    app: alop-operations
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-operations
+  template:
+    metadata:
+      labels:
+        app: alop-operations
+    spec:
+      containers:
+        - name: alop-operations
+          image: ghcr.io/alop-cloud/alop-operations:7.0
+          ports:
+            - containerPort: 48117
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48117
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48117
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-operations
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-operations
+  ports:
+    - name: service
+      port: 48117
+      targetPort: 48117
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-search
+  namespace: alop-cloud
+  labels:
+    app: alop-search
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-search
+  template:
+    metadata:
+      labels:
+        app: alop-search
+    spec:
+      containers:
+        - name: alop-search
+          image: ghcr.io/alop-cloud/alop-search:7.0
+          ports:
+            - containerPort: 48118
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48118
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48118
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-search
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-search
+  ports:
+    - name: service
+      port: 48118
+      targetPort: 48118
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-file
+  namespace: alop-cloud
+  labels:
+    app: alop-file
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-file
+  template:
+    metadata:
+      labels:
+        app: alop-file
+    spec:
+      containers:
+        - name: alop-file
+          image: ghcr.io/alop-cloud/alop-file:7.0
+          ports:
+            - containerPort: 48119
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48119
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48119
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-file
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-file
+  ports:
+    - name: service
+      port: 48119
+      targetPort: 48119
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alop-integration
+  namespace: alop-cloud
+  labels:
+    app: alop-integration
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alop-integration
+  template:
+    metadata:
+      labels:
+        app: alop-integration
+    spec:
+      containers:
+        - name: alop-integration
+          image: ghcr.io/alop-cloud/alop-integration:7.0
+          ports:
+            - containerPort: 48120
+          envFrom:
+            - configMapRef:
+                name: alop-common-config
+          readinessProbe:
+            tcpSocket:
+              port: 48120
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 48120
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alop-integration
+  namespace: alop-cloud
+spec:
+  selector:
+    app: alop-integration
+  ports:
+    - name: service
+      port: 48120
+      targetPort: 48120

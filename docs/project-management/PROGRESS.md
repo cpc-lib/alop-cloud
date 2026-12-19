@@ -129,4 +129,5 @@ PRODUCTION               NOT READY
 - [x] `app-portal.yaml`（24）、`iam.yaml`（2）与 `tenant.yaml`（1）最后 27 个缺失契约端点按“领域自治不跨库”落盘各所属微服务并补齐网关路由与 `alop-miniapp`（`@/` 别名、`Idempotency-Key`、12 个 `/api/app/v1/**` API 模块及 `pages/login/index.vue`），全仓 21 份 OpenAPI 契约达 **156/156（100%）** 端点对齐，全仓 85 模块 418 项单测 PASS
 - [x] 补齐 `alop-admin-web` 其余 5 个控制台（CRM/预约、支付/退款、开票/税务、AP/业主结算、通知/平台租户）集成至 11 标签主界面；修复 `alop-gateway` `public-paths` 精确回调路径策略与 `alop-miniapp/src/config/env.ts` H5 同源代理；扩展 12 容器 Docker Compose 联调栈（新增 `alop-crm`/`alop-reservation`/`alop-billing`/`alop-miniapp-h5:5174`）并跑通 HTTP 与无头 Chrome 真机浏览器全链路（`5173` Admin 创审与切租户权限 + `5174` MiniApp 登录与实时房源），容器零残留
 - [x] 全仓 21 个 `*-server` + `alop-gateway` 共 **22/22** 个模块补齐 Spring Boot `repackage` 可执行 Fat JAR（对跨模块 IT 引用的 `agreement`/`billing`/`payment`/`reservation` 采用 `<classifier>exec</classifier>` 兼容库 JAR）；新增 `GatewayApplicationYamlPolicyTest` 防回归；`alop-miniapp` 微信小程序包 `build:mp-weixin` 构建通过；全仓 85 模块 `mvn package -B` **427/427** 单测与打包 PASS
-- [ ] 微信小程序开发者工具真机联调及整体 V7.0 生产发布就绪尚未完成
+- [x] 补齐容器化与编排交付基线：`deployment/Dockerfile.service`、27 容器全量 `deployment/docker-compose/docker-compose.full.yml` 与 `deployment/k8s/*.yaml`（49 份合法清单，含 HPA/Ingress/`PrometheusRule` 告警规则，22/22 服务端口与实际 Fat JAR 路径全量校验通过）
+- [ ] 微信小程序开发者工具真机联调、生产集群实部署与整体 V7.0 生产发布就绪尚未完成
