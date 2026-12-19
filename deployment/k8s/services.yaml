@@ -23,6 +23,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48100
@@ -80,6 +91,16 @@ spec:
             - configMapRef:
                 name: alop-common-config
           env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
             - name: ALOP_IAM_KEY_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
@@ -141,6 +162,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48102
@@ -197,6 +229,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48103
@@ -253,6 +296,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48104
@@ -309,6 +363,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48105
@@ -365,6 +430,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48106
@@ -421,6 +497,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48107
@@ -477,6 +564,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48108
@@ -533,6 +631,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48109
@@ -589,6 +698,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48110
@@ -646,6 +766,16 @@ spec:
             - configMapRef:
                 name: alop-common-config
           env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
             - name: ALOP_PAYMENT_CALLBACK_SECRET
               valueFrom:
                 secretKeyRef:
@@ -707,6 +837,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48112
@@ -763,6 +904,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48113
@@ -819,6 +971,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48114
@@ -875,6 +1038,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48115
@@ -932,6 +1106,16 @@ spec:
             - configMapRef:
                 name: alop-common-config
           env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
             - name: ALOP_NOTIFICATION_CALLBACK_SECRET
               valueFrom:
                 secretKeyRef:
@@ -993,6 +1177,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48117
@@ -1049,6 +1244,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48118
@@ -1105,6 +1311,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48119
@@ -1161,6 +1378,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_USERNAME
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATASOURCE_PASSWORD
           readinessProbe:
             tcpSocket:
               port: 48120

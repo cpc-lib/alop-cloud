@@ -301,11 +301,31 @@ def wait_and_verify_e2e(admin_url: str = "http://127.0.0.1:5173", miniapp_url: s
     assert code == 200 and submitted["data"]["status"] == "ACTIVE", f"Submit asset failed: {code} {submitted}"
 
     # 2. MiniApp H5 (5174) -> /api/app/v1/** C-Portal Real Flow (IAM -> Asset -> CRM -> Reservation -> Billing)
+    # 2a. Negative security checks: fail-closed passwordless OAuth code & unauthenticated / cross-tenant /api/app/v1/**
+    code, oauth_resp = http_json(f"{miniapp_url}/api/app/v1/auth/login", method="POST",
+                                 payload={"code": "unverified-mini-code"})
+    assert code == 501 and oauth_resp.get("code") == "OAUTH_PROVIDER_NOT_CONFIGURED", (
+        f"Expected 501 OAUTH_PROVIDER_NOT_CONFIGURED for passwordless code login, got {code} {oauth_resp}"
+    )
+    code, unauth_res = http_json(f"{miniapp_url}/api/app/v1/resources",
+                                 headers={"X-Tenant-Id": str(tenant_id), "X-User-Id": "1001"})
+    assert code == 401, f"Expected 401 for unauthenticated /api/app/v1/resources, got {code} {unauth_res}"
+    code, unauth_me = http_json(f"{miniapp_url}/api/app/v1/me",
+                                headers={"X-Tenant-Id": str(tenant_id)})
+    assert code == 401, f"Expected 401 for unauthenticated /api/app/v1/me, got {code} {unauth_me}"
+
     code, app_login = http_json(f"{miniapp_url}/api/app/v1/auth/login", method="POST",
                                 payload={"account": "alice", "password": "DemoPass#2026"})
     assert code == 200 and app_login.get("code") == "0", f"App login failed: {code} {app_login}"
     app_token = app_login["data"]["token"]
     app_headers = {"Authorization": f"Bearer {app_token}", "X-Tenant-Id": str(tenant_id)}
+
+    code, app_me = http_json(f"{miniapp_url}/api/app/v1/me", headers=app_headers)
+    assert code == 200 and app_me.get("code") == "0", f"App /me failed: {code} {app_me}"
+
+    code, cross_tenant = http_json(f"{miniapp_url}/api/app/v1/resources",
+                                   headers={"Authorization": f"Bearer {app_token}", "X-Tenant-Id": "101"})
+    assert code == 403, f"Expected 403 for cross-tenant X-Tenant-Id mismatch, got {code} {cross_tenant}"
 
     code, app_res = http_json(f"{miniapp_url}/api/app/v1/resources", headers=app_headers)
     assert code == 200 and any(r["resourceCode"] == res_code for r in app_res["data"]), f"App resources failed: {code} {app_res}"

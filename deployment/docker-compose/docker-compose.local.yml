@@ -43,7 +43,7 @@ services:
       rabbitmq:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-tenant/alop-tenant-server/target/alop-tenant-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+      - ../../backend/alop-tenant/alop-tenant-server/target/alop-tenant-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
       - ./.local-certs:/certs:ro
     environment:
       JAVA_TOOL_OPTIONS: >-
@@ -99,7 +99,7 @@ services:
       alop-tenant:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-iam/alop-iam-server/target/alop-iam-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+      - ../../backend/alop-iam/alop-iam-server/target/alop-iam-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
       - ./.local-certs:/certs:ro
     environment:
       JAVA_TOOL_OPTIONS: >-
