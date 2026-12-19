@@ -11,92 +11,92 @@ spring:
           httpclient:
             ssl:
               ssl-bundle: iam-client
-      routes:
-        - id: alop-iam-auth-public
-          uri: https://alop-iam:48101
-          predicates:
-            - Path=/api/admin/v1/auth/**,/.well-known/jwks.json
-        - id: alop-iam-rbac
-          uri: https://alop-iam:48101
-          predicates:
-            - Path=/api/admin/v1/users/**,/api/admin/v1/roles/**,/api/admin/v1/permissions/**,/api/admin/v1/tenants/*/memberships/**,/api/platform/v1/support-sessions/**,/api/app/v1/auth/**,/api/app/v1/me/**,/api/app/v1/me
-        - id: alop-tenant-platform
-          uri: https://alop-tenant:48100
-          predicates:
-            - Path=/api/platform/v1/tenants/**,/api/platform/v2/tenants/**
-        - id: alop-asset
-          uri: http://alop-asset:48105
-          predicates:
-            - Path=/api/admin/v1/assets/**,/api/admin/v1/resources/**,/api/admin/v1/parking-spaces/**,/api/admin/v1/conflict-groups/**,/api/admin/v1/renovations/**,/api/admin/v1/utility-meters/**,/api/admin/v1/utility-readings/**,/api/app/v1/resources/**
-        - id: alop-organization
-          uri: http://alop-organization:48102
-          predicates:
-            - Path=/api/admin/v1/organizations/**,/api/admin/v1/management-teams/**,/api/admin/v1/resource-acls/**,/api/admin/v1/data-scope/**
-        - id: alop-reservation
-          uri: http://alop-reservation:48106
-          predicates:
-            - Path=/api/admin/v1/reservations/**,/api/app/v1/reservations/**
-        - id: alop-crm
-          uri: http://alop-crm:48107
-          predicates:
-            - Path=/api/admin/v1/leads/**,/api/admin/v1/customers/**,/api/admin/v1/opportunities/**,/api/admin/v1/quotations/**,/api/app/v1/viewings/**,/api/app/v1/quotations/**
-        - id: alop-agreement
-          uri: http://alop-agreement:48108
-          predicates:
-            - Path=/api/admin/v1/agreements/**,/api/admin/v1/resource-transfers/**,/api/app/v1/agreements/**,/api/app/v1/handovers/**
-        - id: alop-billing
-          uri: http://alop-billing:48109
-          predicates:
-            - Path=/api/admin/v1/bills/**,/api/admin/v1/billing/**,/api/admin/v1/utility-tariffs/**,/api/app/v1/bills/**
-        - id: alop-payment
-          uri: http://alop-payment:48111
-          predicates:
-            - Path=/api/admin/v1/payments/**,/api/admin/v1/refunds/**,/api/admin/v1/payment-merchants/**,/api/app/v1/payments/**,/api/callback/v1/**
-        - id: alop-finance
-          uri: http://alop-finance:48112
-          predicates:
-            - Path=/api/admin/v1/finance/**,/api/admin/v1/collections/**,/api/admin/v1/receivables/**,/api/admin/v1/allocations/**,/api/admin/v1/reconciliation/**,/api/admin/v1/security-deposits/**
-        - id: alop-invoice
-          uri: http://alop-invoice:48113
-          predicates:
-            - Path=/api/admin/v1/invoices/**,/api/admin/v1/invoice-applications/**,/api/app/v1/invoices/**
-        - id: alop-ap
-          uri: http://alop-ap:48114
-          predicates:
-            - Path=/api/admin/v1/ap/**,/api/admin/v1/suppliers/**,/api/admin/v1/payables/**,/api/admin/v1/payment-requests/**
-        - id: alop-owner-settlement
-          uri: http://alop-owner-settlement:48115
-          predicates:
-            - Path=/api/admin/v1/owner-settlements/**,/api/admin/v1/property-owners/**
-        - id: alop-tax
-          uri: http://alop-tax:48110
-          predicates:
-            - Path=/api/admin/v1/tax/**
-        - id: alop-notification
-          uri: http://alop-notification:48116
-          predicates:
-            - Path=/api/admin/v1/notifications/**,/api/admin/v1/notification-rules/**,/api/admin/v1/notification-templates/**,/api/admin/v1/notification-provider-configs/**,/api/admin/v1/notification-deliveries/**,/api/admin/v1/notification-preferences/**,/callbacks/notification/**,/api/app/v1/notifications/**
-        - id: alop-operations
-          uri: http://alop-operations:48117
-          predicates:
-            - Path=/api/admin/v1/work-orders/**,/api/app/v1/work-orders/**
-        - id: alop-search
-          uri: http://alop-search:48118
-          predicates:
-            - Path=/api/admin/v1/search/**
-        - id: alop-file
-          uri: http://alop-file:48119
-          predicates:
-            - Path=/api/admin/v1/files/**
-        - id: alop-workflow
-          uri: http://alop-workflow:48104
-          predicates:
-            - Path=/api/admin/v1/workflow/**
-        - id: alop-integration
-          uri: http://alop-integration:48120
-          predicates:
-            - Path=/api/admin/v1/integration/**
-        - id: alop-infra
-          uri: http://alop-infra:48103
-          predicates:
-            - Path=/api/admin/v1/infra/**
+          routes:
+            - id: alop-iam-auth-public
+              uri: https://alop-iam:48101
+              predicates:
+                - Path=/api/admin/v1/auth/**,/.well-known/jwks.json
+            - id: alop-iam-rbac
+              uri: https://alop-iam:48101
+              predicates:
+                - Path=/api/admin/v1/users/**,/api/admin/v1/roles/**,/api/admin/v1/permissions/**,/api/admin/v1/tenants/*/memberships/**,/api/platform/v1/support-sessions/**,/api/app/v1/auth/**,/api/app/v1/me/**,/api/app/v1/me
+            - id: alop-tenant-platform
+              uri: https://alop-tenant:48100
+              predicates:
+                - Path=/api/platform/v1/tenants/**,/api/platform/v2/tenants/**
+            - id: alop-asset
+              uri: http://alop-asset:48105
+              predicates:
+                - Path=/api/admin/v1/assets/**,/api/admin/v1/resources/**,/api/admin/v1/parking-spaces/**,/api/admin/v1/conflict-groups/**,/api/admin/v1/renovations/**,/api/admin/v1/utility-meters/**,/api/admin/v1/utility-readings/**,/api/app/v1/resources/**
+            - id: alop-organization
+              uri: http://alop-organization:48102
+              predicates:
+                - Path=/api/admin/v1/organizations/**,/api/admin/v1/management-teams/**,/api/admin/v1/resource-acls/**,/api/admin/v1/data-scope/**
+            - id: alop-reservation
+              uri: http://alop-reservation:48106
+              predicates:
+                - Path=/api/admin/v1/reservations/**,/api/app/v1/reservations/**
+            - id: alop-crm
+              uri: http://alop-crm:48107
+              predicates:
+                - Path=/api/admin/v1/leads/**,/api/admin/v1/customers/**,/api/admin/v1/opportunities/**,/api/admin/v1/quotations/**,/api/app/v1/viewings/**,/api/app/v1/quotations/**
+            - id: alop-agreement
+              uri: http://alop-agreement:48108
+              predicates:
+                - Path=/api/admin/v1/agreements/**,/api/admin/v1/resource-transfers/**,/api/app/v1/agreements/**,/api/app/v1/handovers/**
+            - id: alop-billing
+              uri: http://alop-billing:48109
+              predicates:
+                - Path=/api/admin/v1/bills/**,/api/admin/v1/billing/**,/api/admin/v1/utility-tariffs/**,/api/app/v1/bills/**
+            - id: alop-payment
+              uri: http://alop-payment:48111
+              predicates:
+                - Path=/api/admin/v1/payments/**,/api/admin/v1/refunds/**,/api/admin/v1/payment-merchants/**,/api/app/v1/payments/**,/api/callback/v1/**
+            - id: alop-finance
+              uri: http://alop-finance:48112
+              predicates:
+                - Path=/api/admin/v1/finance/**,/api/admin/v1/collections/**,/api/admin/v1/receivables/**,/api/admin/v1/allocations/**,/api/admin/v1/reconciliation/**,/api/admin/v1/security-deposits/**
+            - id: alop-invoice
+              uri: http://alop-invoice:48113
+              predicates:
+                - Path=/api/admin/v1/invoices/**,/api/admin/v1/invoice-applications/**,/api/app/v1/invoices/**
+            - id: alop-ap
+              uri: http://alop-ap:48114
+              predicates:
+                - Path=/api/admin/v1/ap/**,/api/admin/v1/suppliers/**,/api/admin/v1/payables/**,/api/admin/v1/payment-requests/**
+            - id: alop-owner-settlement
+              uri: http://alop-owner-settlement:48115
+              predicates:
+                - Path=/api/admin/v1/owner-settlements/**,/api/admin/v1/property-owners/**
+            - id: alop-tax
+              uri: http://alop-tax:48110
+              predicates:
+                - Path=/api/admin/v1/tax/**
+            - id: alop-notification
+              uri: http://alop-notification:48116
+              predicates:
+                - Path=/api/admin/v1/notifications/**,/api/admin/v1/notification-rules/**,/api/admin/v1/notification-templates/**,/api/admin/v1/notification-provider-configs/**,/api/admin/v1/notification-deliveries/**,/api/admin/v1/notification-preferences/**,/callbacks/notification/**,/api/app/v1/notifications/**
+            - id: alop-operations
+              uri: http://alop-operations:48117
+              predicates:
+                - Path=/api/admin/v1/work-orders/**,/api/app/v1/work-orders/**
+            - id: alop-search
+              uri: http://alop-search:48118
+              predicates:
+                - Path=/api/admin/v1/search/**
+            - id: alop-file
+              uri: http://alop-file:48119
+              predicates:
+                - Path=/api/admin/v1/files/**
+            - id: alop-workflow
+              uri: http://alop-workflow:48104
+              predicates:
+                - Path=/api/admin/v1/workflow/**
+            - id: alop-integration
+              uri: http://alop-integration:48120
+              predicates:
+                - Path=/api/admin/v1/integration/**
+            - id: alop-infra
+              uri: http://alop-infra:48103
+              predicates:
+                - Path=/api/admin/v1/infra/**

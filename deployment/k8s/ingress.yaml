@@ -5,13 +5,32 @@ metadata:
   namespace: alop-cloud
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: "32m"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/hsts: "true"
+    nginx.ingress.kubernetes.io/hsts-max-age: "31536000"
+    nginx.ingress.kubernetes.io/hsts-include-subdomains: "true"
 spec:
   ingressClassName: nginx
+  tls:
+    - hosts:
+        - admin.alop.local
+      secretName: alop-admin-tls
+    - hosts:
+        - app.alop.local
+      secretName: alop-app-tls
   rules:
     - host: admin.alop.local
       http:
         paths:
           - path: /api/
+            pathType: Prefix
+            backend:
+              service:
+                name: alop-gateway
+                port:
+                  number: 48080
+          - path: /callbacks/
             pathType: Prefix
             backend:
               service:
@@ -49,3 +68,35 @@ spec:
                 name: alop-miniapp-h5
                 port:
                   number: 80
+---
+# Dedicated internal/VPN-restricted Ingress for platform operator APIs.
+# NOTE: Before blocking /api/platform/ on admin.alop.local, migrate alop-admin-web/src/api/operations.ts
+# to call platform.alop.local (or serve the platform console on an internal-only host).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: alop-platform-ingress
+  namespace: alop-cloud
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "16m"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/hsts: "true"
+    nginx.ingress.kubernetes.io/whitelist-source-range: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - platform.alop.local
+      secretName: alop-platform-tls
+  rules:
+    - host: platform.alop.local
+      http:
+        paths:
+          - path: /api/platform/
+            pathType: Prefix
+            backend:
+              service:
+                name: alop-gateway
+                port:
+                  number: 48080

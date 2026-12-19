@@ -39,5 +39,21 @@ class GatewayApplicationYamlPolicyTest {
     assertTrue(publicPolicy.isPublic("/api/app/v1/auth/login"));
     assertTrue(publicPolicy.isPublic("/.well-known/jwks.json"));
     assertFalse(publicPolicy.isPublic("/api/admin/v1/assets"));
+
+    assertRouteKeyMigrated(env, "application.yml");
+    StandardEnvironment localEnv = new StandardEnvironment();
+    for (PropertySource<?> ps : loader.load("application-local", new ClassPathResource("application-local.yml"))) {
+      localEnv.getPropertySources().addLast(ps);
+    }
+    assertRouteKeyMigrated(localEnv, "application-local.yml");
+  }
+
+  private static void assertRouteKeyMigrated(StandardEnvironment env, String label) {
+    assertFalse(
+        env.containsProperty("spring.cloud.gateway.routes[0].id"),
+        label + " must not use deprecated spring.cloud.gateway.routes");
+    assertTrue(
+        env.containsProperty("spring.cloud.gateway.server.webflux.routes[0].id"),
+        label + " must define spring.cloud.gateway.server.webflux.routes");
   }
 }

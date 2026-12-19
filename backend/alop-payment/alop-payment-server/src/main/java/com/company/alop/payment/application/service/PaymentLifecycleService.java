@@ -477,11 +477,15 @@ public class PaymentLifecycleService {
       }
       if (amount == null || orderAmount == null || orderAmount.compareTo(amount) != 0) {
         logCb(conn, tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true, "REJECTED_AMOUNT_MISMATCH", now);
+        recordMismatchTask(conn, tenantId, "PAYMENT", orderId, "PAYMENT_AMOUNT_MISMATCH",
+            "paymentNo=" + paymentNo + ", expected=" + orderAmount + ", actual=" + amount, now);
         throw new BusinessException(PAYMENT_AMOUNT_MISMATCH);
       }
       String normCurrency = currency == null ? "" : currency.trim().toUpperCase();
       if (orderCurrency == null || normCurrency.isEmpty() || !orderCurrency.trim().equalsIgnoreCase(normCurrency)) {
         logCb(conn, tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true, "REJECTED_CURRENCY_MISMATCH", now);
+        recordMismatchTask(conn, tenantId, "PAYMENT", orderId, "PAYMENT_CURRENCY_MISMATCH",
+            "paymentNo=" + paymentNo + ", expected=" + orderCurrency + ", actual=" + normCurrency, now);
         throw new BusinessException(PAYMENT_CURRENCY_MISMATCH);
       }
       boolean prev = conn.getAutoCommit();
@@ -572,6 +576,8 @@ public class PaymentLifecycleService {
       }
       if (amount == null || expectedRefundAmount == null || expectedRefundAmount.compareTo(amount) != 0) {
         logCb(conn, tenantId, normChannel, "REFUND", refundNo, bodyHash, true, "REJECTED_AMOUNT_MISMATCH", now);
+        recordMismatchTask(conn, tenantId, "REFUND", refundId, "REFUND_AMOUNT_MISMATCH",
+            "refundNo=" + refundNo + ", expected=" + expectedRefundAmount + ", actual=" + amount, now);
         throw new BusinessException(PAYMENT_AMOUNT_MISMATCH);
       }
       boolean prev = conn.getAutoCommit();
@@ -740,6 +746,25 @@ public class PaymentLifecycleService {
         if (!rs.next()) throw new BusinessException(PAYMENT_NOT_FOUND);
         return rs.getLong("tenant_id");
       }
+    }
+  }
+
+  private void recordMismatchTask(
+      Connection conn, long tenantId, String businessType, long businessId,
+      String errorCode, String errorMessage, Instant now) throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(
+        "INSERT INTO integration_task (id, tenant_id, task_type, business_type, business_id, status, "
+            + "retry_count, last_error_code, last_error_message, manual_required, created_at, updated_at) "
+            + "VALUES (?, ?, 'PAYMENT_CALLBACK_MISMATCH', ?, ?, 'OPEN', 0, ?, ?, 1, ?, ?)")) {
+      ps.setLong(1, idGenerator.getAsLong());
+      ps.setLong(2, tenantId);
+      ps.setString(3, businessType);
+      ps.setLong(4, businessId);
+      ps.setString(5, errorCode);
+      ps.setString(6, errorMessage);
+      ps.setTimestamp(7, Timestamp.from(now));
+      ps.setTimestamp(8, Timestamp.from(now));
+      ps.executeUpdate();
     }
   }
 
