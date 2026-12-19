@@ -1,4 +1,4 @@
-"""Generate deployment/docker-compose/.generated/init-full.sql for all 16 Flyway domains."""
+"""Generate deployment/docker-compose/.generated/init-full.sql for all 16 Flyway domains + 4 auxiliary service DBs."""
 
 from __future__ import annotations
 
@@ -27,6 +27,124 @@ DOMAIN_DBS = [
     ("integration", "alop_integration"),
 ]
 
+# Non-Flyway auxiliary services whose tables are defined in service code/tests (keep spec/alop-v7.0/ frozen).
+AUX_DBS = {
+    "alop_infra": """
+CREATE TABLE IF NOT EXISTS system_config (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  config_key VARCHAR(128) NOT NULL,
+  config_value VARCHAR(1024),
+  value_type VARCHAR(32) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  version INT NOT NULL,
+  updated_at TIMESTAMP NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS system_dict (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  dict_type VARCHAR(64) NOT NULL,
+  item_code VARCHAR(64) NOT NULL,
+  item_label VARCHAR(128) NOT NULL,
+  sort_order INT NOT NULL,
+  status VARCHAR(32) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS secret_ref (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  secret_key VARCHAR(128) NOT NULL,
+  provider VARCHAR(64) NOT NULL,
+  vault_path VARCHAR(255) NOT NULL,
+  key_version INT NOT NULL,
+  masked_preview VARCHAR(64),
+  status VARCHAR(32) NOT NULL,
+  version INT NOT NULL,
+  updated_at TIMESTAMP NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+""",
+    "alop_workflow": """
+CREATE TABLE IF NOT EXISTS workflow_instance (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  instance_id VARCHAR(128) NOT NULL,
+  process_key VARCHAR(128) NOT NULL,
+  process_version INT NOT NULL,
+  business_type VARCHAR(64) NOT NULL,
+  business_id BIGINT NOT NULL,
+  starter_id BIGINT NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  variables_json TEXT NOT NULL,
+  version INT NOT NULL,
+  started_at TIMESTAMP NOT NULL,
+  completed_at TIMESTAMP NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS workflow_task (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  workflow_instance_id BIGINT NOT NULL,
+  task_key VARCHAR(64) NOT NULL,
+  task_name VARCHAR(128) NOT NULL,
+  assignee_role VARCHAR(64) NOT NULL,
+  assignee_id BIGINT NULL,
+  status VARCHAR(32) NOT NULL,
+  decision VARCHAR(32) NULL,
+  comment VARCHAR(512) NULL,
+  version INT NOT NULL,
+  created_at TIMESTAMP NOT NULL,
+  completed_at TIMESTAMP NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+""",
+    "alop_operations": """
+CREATE TABLE IF NOT EXISTS operation_work_order (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  work_order_no VARCHAR(64) NOT NULL,
+  work_order_type VARCHAR(32) NOT NULL,
+  resource_unit_id BIGINT NULL,
+  customer_id BIGINT NULL,
+  priority VARCHAR(16) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  assignee_id BIGINT NULL,
+  sla_due_at TIMESTAMP NULL,
+  description VARCHAR(512) NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+""",
+    "alop_file": """
+CREATE TABLE IF NOT EXISTS tenant_storage_quota (
+  tenant_id BIGINT PRIMARY KEY,
+  max_storage_bytes BIGINT NOT NULL,
+  used_storage_bytes BIGINT NOT NULL,
+  version INT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS file_object (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  object_key VARCHAR(255) NOT NULL,
+  bucket VARCHAR(64) NOT NULL,
+  original_name VARCHAR(255) NOT NULL,
+  content_type VARCHAR(128) NOT NULL,
+  size_bytes BIGINT NOT NULL,
+  sha256 VARCHAR(128),
+  virus_scan_status VARCHAR(32) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  uploaded_by BIGINT NOT NULL,
+  version INT NOT NULL,
+  created_at TIMESTAMP NOT NULL,
+  updated_at TIMESTAMP NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS file_binding (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  file_id BIGINT NOT NULL,
+  business_type VARCHAR(64) NOT NULL,
+  business_id BIGINT NOT NULL,
+  tag VARCHAR(64) NOT NULL,
+  bound_by BIGINT NOT NULL,
+  created_at TIMESTAMP NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+""",
+}
+
 
 def main() -> None:
     OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -46,8 +164,17 @@ def main() -> None:
         if folder != "integration":
             chunks.append(f"{integration_sql}\n")
 
+    for db_name, ddl in AUX_DBS.items():
+        chunks.append(
+            f"CREATE DATABASE IF NOT EXISTS {db_name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"
+            f"USE {db_name};\n"
+            f"{ddl.strip()}\n"
+            f"{integration_sql}\n"
+        )
+
+    total = len(DOMAIN_DBS) + len(AUX_DBS)
     OUT.write_text("\n".join(chunks), encoding="utf-8")
-    print(f"WROTE {OUT} ({len(DOMAIN_DBS)} databases)")
+    print(f"WROTE {OUT} ({total} databases: {len(DOMAIN_DBS)} Flyway + {len(AUX_DBS)} auxiliary)")
 
 
 if __name__ == "__main__":
