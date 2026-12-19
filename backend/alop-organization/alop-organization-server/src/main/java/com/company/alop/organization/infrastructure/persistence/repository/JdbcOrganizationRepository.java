@@ -184,6 +184,52 @@ public class JdbcOrganizationRepository {
     }
   }
 
+  public List<Long> findSubtreeOrgIds(long tenantId, long orgId) throws SQLException {
+    Optional<OrgUnit> root = findOrgUnit(tenantId, orgId);
+    if (root.isEmpty()) {
+      return List.of();
+    }
+    String cleanPrefix = root.get().path().endsWith("/") ? root.get().path() : root.get().path() + "/";
+    String sql = "SELECT id FROM organization_unit "
+        + "WHERE tenant_id = ? AND status = 'ACTIVE' AND (id = ? OR path LIKE ?) ORDER BY id ASC";
+    List<Long> ids = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(sql)) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, orgId);
+      ps.setString(3, cleanPrefix + "%");
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          ids.add(rs.getLong("id"));
+        }
+      }
+    }
+    return List.copyOf(ids);
+  }
+
+  public List<Long> findActiveTeamIdsForMembership(long tenantId, long membershipId, Instant now) throws SQLException {
+    String sql = "SELECT DISTINCT m.team_id FROM management_team_member m "
+        + "INNER JOIN management_team t ON t.id = m.team_id AND t.tenant_id = m.tenant_id AND t.status = 'ACTIVE' "
+        + "WHERE m.tenant_id = ? AND m.membership_id = ? AND m.status = 'ACTIVE' "
+        + "AND m.effective_from <= ? AND (m.effective_to IS NULL OR m.effective_to > ?) "
+        + "ORDER BY m.team_id ASC";
+    Timestamp ts = Timestamp.from(now);
+    List<Long> ids = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(sql)) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, membershipId);
+      ps.setTimestamp(3, ts);
+      ps.setTimestamp(4, ts);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          ids.add(rs.getLong("team_id"));
+        }
+      }
+    }
+    return List.copyOf(ids);
+  }
+
   public boolean hasTeamResourceAccess(
       long tenantId, long membershipId, String resourceType, long resourceId, Instant now) throws SQLException {
     String sql = "SELECT 1 FROM management_team_member m "

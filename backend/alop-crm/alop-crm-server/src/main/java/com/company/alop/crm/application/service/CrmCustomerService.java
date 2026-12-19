@@ -5,6 +5,8 @@ import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.datascope.DataScopeContext;
 import com.company.alop.framework.datascope.DataScopeContextHolder;
 import com.company.alop.framework.datascope.DataScopeSqlBuilder;
+import com.company.alop.framework.datascope.DataScopeTargetResolver;
+import com.company.alop.framework.datascope.DataScopeType;
 import com.company.alop.framework.common.error.ErrorDefinition;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -31,17 +33,24 @@ public class CrmCustomerService {
   private final DataSource dataSource;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final DataScopeTargetResolver targetResolver;
 
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(19);
 
   public CrmCustomerService(DataSource dataSource) {
-    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC());
+    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC(), null);
   }
 
   public CrmCustomerService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
+    this(dataSource, idGenerator, clock, null);
+  }
+
+  public CrmCustomerService(
+      DataSource dataSource, LongSupplier idGenerator, Clock clock, DataScopeTargetResolver targetResolver) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.targetResolver = targetResolver;
   }
 
   public record CustomerRecord(
@@ -131,8 +140,19 @@ public class CrmCustomerService {
     params.add(customerId);
     DataScopeContext ds = DataScopeContextHolder.get().orElse(null);
     if (ds != null && ds.tenantId() == tenantId) {
+      List<Long> allowedOrgIds = List.of();
+      List<Long> allowedTeamIds = List.of();
+      if (targetResolver != null && (ds.scopeType() == DataScopeType.ORG_ONLY
+          || ds.scopeType() == DataScopeType.ORG_AND_SUB
+          || ds.scopeType() == DataScopeType.TEAM)) {
+        DataScopeTargetResolver.ResolvedTargets resolved = targetResolver.resolve(ds);
+        if (resolved != null) {
+          allowedOrgIds = resolved.allowedOrgIds();
+          allowedTeamIds = resolved.allowedTeamIds();
+        }
+      }
       DataScopeSqlBuilder.SqlPredicate pred = DataScopeSqlBuilder.buildScopedPredicate(
-          ds, null, "owner_team_id", "owner_user_id", java.util.List.of(), java.util.List.of());
+          ds, null, "owner_team_id", "owner_user_id", allowedOrgIds, allowedTeamIds);
       sql.append(" AND ").append(pred.sql());
       params.addAll(pred.params());
     }

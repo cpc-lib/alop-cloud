@@ -3,6 +3,7 @@ package com.company.alop.reservation.interfaces.rest;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.reservation.application.service.ReservationService;
+import com.company.alop.reservation.infrastructure.client.AssetVerificationClient;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -10,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,9 +33,17 @@ public class AppReservationV1Controller {
   public static final int MAX_HOLD_MINUTES = 1440;
 
   private final ReservationService service;
+  private final AssetVerificationClient assetVerificationClient;
 
   public AppReservationV1Controller(ReservationService service) {
+    this(service, AssetVerificationClient.failClosed());
+  }
+
+  @Autowired
+  public AppReservationV1Controller(ReservationService service, AssetVerificationClient assetVerificationClient) {
     this.service = Objects.requireNonNull(service, "service must not be null");
+    this.assetVerificationClient = Objects.requireNonNull(
+        assetVerificationClient, "assetVerificationClient must not be null");
   }
 
   public record AppCreateReservationReq(
@@ -59,18 +69,19 @@ public class AppReservationV1Controller {
               "message", "holdMinutes must be between 1 and " + MAX_HOLD_MINUTES, "traceId", tid));
     }
     // Never trust client-supplied quotedPrice or conflictPeerResourceIds on the C-end portal.
-    // Ignore client pricing (server-side authoritative price lookup is pending Quotation/Asset RPC)
-    // and strip untrusted conflictPeerResourceIds rather than trusting client-declared peers.
-    List<ReservationService.ReservationItemCmd> sanitizedItems = new java.util.ArrayList<>(req.items().size());
+    // Validate items against alop-asset to obtain authoritative offering pricing, active conflict-group
+    // peers, resource status, and renovation guards (fail-closed 503 if alop-asset is unavailable).
+    List<ReservationService.ReservationItemCmd> requestedItems = new java.util.ArrayList<>(req.items().size());
     for (ReservationService.ReservationItemCmd item : req.items()) {
-      if (item == null || item.resourceUnitId() <= 0 || item.startTime() == null || item.endTime() == null
+      if (item == null || item.resourceUnitId() <= 0 || item.offeringId() <= 0
+          || item.startTime() == null || item.endTime() == null
           || !item.endTime().isAfter(item.startTime())) {
         return ResponseEntity.badRequest()
             .body(Map.of("code", "INVALID_REQUEST",
-                "message", "Each item requires positive resourceUnitId and valid [startTime, endTime) window",
+                "message", "Each item requires positive resourceUnitId, offeringId and valid [startTime, endTime) window",
                 "traceId", tid));
       }
-      sanitizedItems.add(new ReservationService.ReservationItemCmd(
+      requestedItems.add(new ReservationService.ReservationItemCmd(
           item.resourceUnitId(), item.offeringId(), item.startTime(), item.endTime(),
           java.math.BigDecimal.ZERO, java.util.Set.of()));
     }
@@ -80,8 +91,12 @@ public class AppReservationV1Controller {
     String resNo = (req.reservationNo() != null && !req.reservationNo().isBlank())
         ? req.reservationNo().trim()
         : "RES-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase();
-    return execute(tid, () -> service.createReservation(
-        tenantId, resNo, customerId, req.quotationVersionId(), expireAt, sanitizedItems));
+    return execute(tid, () -> {
+      List<ReservationService.ReservationItemCmd> verifiedItems =
+          assetVerificationClient.verifyAndEnrich(tenantId, requestedItems);
+      return service.createReservation(
+          tenantId, resNo, customerId, req.quotationVersionId(), expireAt, verifiedItems);
+    });
   }
 
   @GetMapping("/me")

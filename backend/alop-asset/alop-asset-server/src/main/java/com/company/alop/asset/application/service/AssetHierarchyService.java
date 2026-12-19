@@ -3,10 +3,15 @@ package com.company.alop.asset.application.service;
 import com.company.alop.asset.infrastructure.persistence.repository.JdbcAssetRepository;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.common.error.ErrorDefinition;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
@@ -34,7 +39,25 @@ public class AssetHierarchyService {
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
   }
 
+  public static final ErrorDefinition RESOURCE_NOT_AVAILABLE =
+      new ErrorDefinition("RESOURCE_NOT_AVAILABLE", 409, false, "Resource unit is not available for reservation");
+
+  public static final ErrorDefinition CONFLICT_RENOVATION_OVERLAP =
+      new ErrorDefinition("CONFLICT_RENOVATION_OVERLAP", 409, false, "Resource overlaps an active renovation window");
+
+  public static final ErrorDefinition OFFERING_NOT_AVAILABLE =
+      new ErrorDefinition("OFFERING_NOT_AVAILABLE", 409, false, "Offering is unavailable or invalid for requested window");
+
   public record AvailabilityResult(boolean available, String reason, Set<Long> checkedResourceIds) {
+  }
+
+  public record ReservationVerifyItemCmd(
+      long resourceUnitId, long offeringId, Instant startTime, Instant endTime) {
+  }
+
+  public record VerifiedReservationItem(
+      long resourceUnitId, long offeringId, BigDecimal authoritativePrice, String currency,
+      Set<Long> conflictPeerResourceIds) {
   }
 
   public JdbcAssetRepository.AssetRecord createAsset(
@@ -131,5 +154,55 @@ public class AssetHierarchyService {
       return new AvailabilityResult(false, "CONFLICT_RENOVATION_OVERLAP", conflictScope);
     }
     return new AvailabilityResult(true, "AVAILABLE", conflictScope);
+  }
+
+  /**
+   * Authoritatively validates reservation items against live resource_unit status,
+   * active conflict-group peers, overlapping renovation orders, and active offering pricing.
+   */
+  public List<VerifiedReservationItem> verifyReservationItems(
+      long tenantId, List<ReservationVerifyItemCmd> items) throws SQLException {
+    if (tenantId <= 0 || items == null || items.isEmpty()) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    List<VerifiedReservationItem> verified = new ArrayList<>(items.size());
+    for (ReservationVerifyItemCmd item : items) {
+      if (item == null || item.resourceUnitId() <= 0 || item.offeringId() <= 0
+          || item.startTime() == null || item.endTime() == null || !item.endTime().isAfter(item.startTime())) {
+        throw new BusinessException(OFFERING_NOT_AVAILABLE);
+      }
+      JdbcAssetRepository.ResourceUnitRecord unit = repository.findResourceUnit(tenantId, item.resourceUnitId())
+          .orElseThrow(() -> new BusinessException(RESOURCE_NOT_AVAILABLE));
+      if (!unit.rentable() || !"AVAILABLE".equals(unit.physicalStatus())) {
+        throw new BusinessException(RESOURCE_NOT_AVAILABLE);
+      }
+      Set<Long> conflictScope = repository.findConflictingResourceIds(tenantId, item.resourceUnitId());
+      if (repository.hasOverlappingActiveRenovation(tenantId, conflictScope, item.startTime(), item.endTime())) {
+        throw new BusinessException(CONFLICT_RENOVATION_OVERLAP);
+      }
+      JdbcAssetRepository.OfferingRecord offering = repository.findOffering(tenantId, item.offeringId())
+          .orElseThrow(() -> new BusinessException(OFFERING_NOT_AVAILABLE));
+      if (offering.resourceUnitId() != item.resourceUnitId() || !"ACTIVE".equals(offering.status())) {
+        throw new BusinessException(OFFERING_NOT_AVAILABLE);
+      }
+      if (item.startTime().isBefore(offering.validFrom())
+          || (offering.validTo() != null && item.endTime().isAfter(offering.validTo()))) {
+        throw new BusinessException(OFFERING_NOT_AVAILABLE);
+      }
+      long durationMinutes = Duration.between(item.startTime(), item.endTime()).toMinutes();
+      if ((offering.minDurationMinutes() != null && durationMinutes < offering.minDurationMinutes())
+          || (offering.maxDurationMinutes() != null && durationMinutes > offering.maxDurationMinutes())) {
+        throw new BusinessException(OFFERING_NOT_AVAILABLE);
+      }
+      BigDecimal price = offering.guidancePrice() != null ? offering.guidancePrice() : offering.basePrice();
+      if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
+        throw new BusinessException(OFFERING_NOT_AVAILABLE);
+      }
+      Set<Long> peers = new LinkedHashSet<>(conflictScope);
+      peers.remove(item.resourceUnitId());
+      verified.add(new VerifiedReservationItem(
+          item.resourceUnitId(), item.offeringId(), price, offering.currency(), Set.copyOf(peers)));
+    }
+    return List.copyOf(verified);
   }
 }

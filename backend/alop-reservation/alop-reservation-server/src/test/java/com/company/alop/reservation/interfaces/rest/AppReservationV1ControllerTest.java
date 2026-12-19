@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.reservation.application.service.ReservationService;
+import com.company.alop.reservation.infrastructure.client.AssetVerificationClient;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Statement;
@@ -33,7 +34,12 @@ class AppReservationV1ControllerTest {
     }
 
     ReservationService service = new ReservationService(ds, new AtomicLong(1000L)::incrementAndGet, Clock.systemUTC());
-    AppReservationV1Controller controller = new AppReservationV1Controller(service);
+    AssetVerificationClient stubAssetClient = (tenantId, items) -> items.stream()
+        .map(it -> new ReservationService.ReservationItemCmd(
+            it.resourceUnitId(), it.offeringId(), it.startTime(), it.endTime(),
+            new BigDecimal("5555.00"), it.resourceUnitId() == 103L ? Set.of(104L) : Set.of()))
+        .toList();
+    AppReservationV1Controller controller = new AppReservationV1Controller(service, stubAssetClient);
 
     TenantContext t10 = new TenantContext(10L, 100L, 501L);
     TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
@@ -84,18 +90,37 @@ class AppReservationV1ControllerTest {
                 new BigDecimal("1.00"), Set.of()))),
         "t5").getStatusCode());
 
-    // P0 regression: client-supplied quotedPrice is stripped (never persisted as trusted 0.01)
+    // P0 regression: client-supplied quotedPrice and conflictPeerResourceIds are overridden by AssetVerificationClient
     ResponseEntity<Map<String, Object>> sanitized = controller.create(
         t10,
         new AppReservationV1Controller.AppCreateReservationReq(
             "RES-SPOOF-PRICE", 501L, 601L, 30,
             List.of(new ReservationService.ReservationItemCmd(
                 103L, 701L, Instant.parse("2026-12-20T00:00:00Z"), Instant.parse("2026-12-25T00:00:00Z"),
-                new BigDecimal("0.01"), Set.of(104L)))),
+                new BigDecimal("0.01"), Set.of()))),
         "t6");
     assertEquals(HttpStatus.OK, sanitized.getStatusCode());
     ReservationService.ReservationResult srr = (ReservationService.ReservationResult) sanitized.getBody().get("data");
     ReservationService.ReservationDetail sDetail = service.findReservation(10L, srr.reservationId()).orElseThrow();
-    assertEquals(0, BigDecimal.ZERO.compareTo(sDetail.items().get(0).quotedPrice()));
+    assertEquals(0, new BigDecimal("5555.00").compareTo(sDetail.items().get(0).quotedPrice()));
+    // Verify authoritative conflict peer 104 was guarded via CAS bump in resource_schedule_guard (not client empty set)
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         java.sql.ResultSet rs = st.executeQuery(
+             "SELECT schedule_version FROM resource_schedule_guard WHERE tenant_id = 10 AND resource_unit_id = 104")) {
+      rs.next();
+      assertEquals(1L, rs.getLong(1));
+    }
+
+    // Fail-closed: unconfigured AssetVerificationClient returns 503 instead of accepting unverified price/peers
+    AppReservationV1Controller failClosed = new AppReservationV1Controller(service);
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, failClosed.create(
+        t10,
+        new AppReservationV1Controller.AppCreateReservationReq(
+            "RES-NO-ASSET", 501L, 601L, 30,
+            List.of(new ReservationService.ReservationItemCmd(
+                105L, 701L, Instant.parse("2026-12-20T00:00:00Z"), Instant.parse("2026-12-25T00:00:00Z"),
+                new BigDecimal("100.00"), Set.of()))),
+        "t7").getStatusCode());
   }
 }

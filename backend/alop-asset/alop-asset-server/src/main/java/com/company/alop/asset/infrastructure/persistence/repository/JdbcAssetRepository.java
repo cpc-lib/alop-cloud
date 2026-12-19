@@ -3,6 +3,8 @@ package com.company.alop.asset.infrastructure.persistence.repository;
 import com.company.alop.framework.datascope.DataScopeContext;
 import com.company.alop.framework.datascope.DataScopeContextHolder;
 import com.company.alop.framework.datascope.DataScopeSqlBuilder;
+import com.company.alop.framework.datascope.DataScopeTargetResolver;
+import com.company.alop.framework.datascope.DataScopeType;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -27,9 +29,15 @@ import javax.sql.DataSource;
 public class JdbcAssetRepository {
 
   private final DataSource dataSource;
+  private final DataScopeTargetResolver targetResolver;
 
   public JdbcAssetRepository(DataSource dataSource) {
+    this(dataSource, null);
+  }
+
+  public JdbcAssetRepository(DataSource dataSource, DataScopeTargetResolver targetResolver) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this.targetResolver = targetResolver;
   }
 
   public record AssetRecord(
@@ -46,6 +54,12 @@ public class JdbcAssetRepository {
       long id, long tenantId, long assetId, Long spaceId, String resourceCode, String resourceName,
       String resourceType, BigDecimal area, Integer capacity, boolean rentable, boolean sellable,
       String physicalStatus, String saleStatus, int version) {
+  }
+
+  public record OfferingRecord(
+      long id, long tenantId, long resourceUnitId, String offeringType, String currency,
+      BigDecimal basePrice, BigDecimal guidancePrice, BigDecimal minimumPrice,
+      Instant validFrom, Instant validTo, Long minDurationMinutes, Long maxDurationMinutes, String status) {
   }
 
   public void insertAsset(AssetRecord asset, long actorUserId, Instant now) throws SQLException {
@@ -86,8 +100,19 @@ public class JdbcAssetRepository {
     params.add(assetId);
     DataScopeContext ds = DataScopeContextHolder.get().orElse(null);
     if (ds != null && ds.tenantId() == tenantId) {
+      List<Long> allowedOrgIds = List.of();
+      List<Long> allowedTeamIds = List.of();
+      if (targetResolver != null && (ds.scopeType() == DataScopeType.ORG_ONLY
+          || ds.scopeType() == DataScopeType.ORG_AND_SUB
+          || ds.scopeType() == DataScopeType.TEAM)) {
+        DataScopeTargetResolver.ResolvedTargets resolved = targetResolver.resolve(ds);
+        if (resolved != null) {
+          allowedOrgIds = resolved.allowedOrgIds();
+          allowedTeamIds = resolved.allowedTeamIds();
+        }
+      }
       DataScopeSqlBuilder.SqlPredicate pred = DataScopeSqlBuilder.buildScopedPredicate(
-          ds, null, "management_team_id", "created_by", List.of(), List.of());
+          ds, null, "management_team_id", "created_by", allowedOrgIds, allowedTeamIds);
       sql.append(" AND ").append(pred.sql());
       params.addAll(pred.params());
     }
@@ -295,6 +320,34 @@ public class JdbcAssetRepository {
       ps.setTimestamp(6, Timestamp.from(endTime));
       ps.setString(7, reason);
       ps.executeUpdate();
+    }
+  }
+
+  public Optional<OfferingRecord> findOffering(long tenantId, long offeringId) throws SQLException {
+    String sql = "SELECT id, tenant_id, resource_unit_id, offering_type, currency, base_price, guidance_price, "
+        + "minimum_price, valid_from, valid_to, minimum_duration_minutes, maximum_duration_minutes, status "
+        + "FROM offering WHERE tenant_id = ? AND id = ?";
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(sql)) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, offeringId);
+      try (ResultSet rs = ps.executeQuery()) {
+        if (!rs.next()) {
+          return Optional.empty();
+        }
+        Timestamp vt = rs.getTimestamp("valid_to");
+        long minDurRaw = rs.getLong("minimum_duration_minutes");
+        Long minDur = rs.wasNull() ? null : minDurRaw;
+        long maxDurRaw = rs.getLong("maximum_duration_minutes");
+        Long maxDur = rs.wasNull() ? null : maxDurRaw;
+        return Optional.of(new OfferingRecord(
+            rs.getLong("id"), rs.getLong("tenant_id"), rs.getLong("resource_unit_id"),
+            rs.getString("offering_type"), rs.getString("currency"),
+            rs.getBigDecimal("base_price"), rs.getBigDecimal("guidance_price"),
+            rs.getBigDecimal("minimum_price"),
+            rs.getTimestamp("valid_from").toInstant(), vt == null ? null : vt.toInstant(),
+            minDur, maxDur, rs.getString("status")));
+      }
     }
   }
 

@@ -102,6 +102,34 @@ public class OrganizationDataScopeService {
     return id;
   }
 
+  public record ResolvedScope(List<Long> allowedOrgIds, List<Long> allowedTeamIds) {
+  }
+
+  /**
+   * Resolves concrete org/team IDs for microservice-local {@code DataScopeSqlBuilder.buildScopedPredicate}.
+   */
+  public ResolvedScope resolveScopeTargets(
+      long tenantId, long membershipId, Long orgId, DataScopeType scopeType, Instant now) throws SQLException {
+    if (tenantId <= 0 || scopeType == null) {
+      return new ResolvedScope(List.of(), List.of());
+    }
+    return switch (scopeType) {
+      case ALL, SELF -> new ResolvedScope(List.of(), List.of());
+      case ORG_ONLY -> orgId == null || orgId <= 0
+          ? new ResolvedScope(List.of(), List.of())
+          : new ResolvedScope(
+              repository.findOrgUnit(tenantId, orgId).filter(o -> "ACTIVE".equals(o.status())).isPresent()
+                  ? List.of(orgId) : List.of(),
+              List.of());
+      case ORG_AND_SUB -> orgId == null || orgId <= 0
+          ? new ResolvedScope(List.of(), List.of())
+          : new ResolvedScope(repository.findSubtreeOrgIds(tenantId, orgId), List.of());
+      case TEAM -> membershipId <= 0
+          ? new ResolvedScope(List.of(), List.of())
+          : new ResolvedScope(List.of(), repository.findActiveTeamIdsForMembership(tenantId, membershipId, now));
+    };
+  }
+
   /**
    * Evaluates row-level access combining DataScope policy, Organization subtree path,
    * ManagementTeam resource responsibility, and explicit ResourceACL grants.

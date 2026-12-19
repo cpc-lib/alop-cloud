@@ -10,6 +10,8 @@ data:
   ALOP_JWT_JWK_SET_URI: "https://alop-iam.alop-cloud.svc.cluster.local:48101/.well-known/jwks.json"
   ALOP_IAM_BASE_URL: "https://alop-iam.alop-cloud.svc.cluster.local:48101"
   ALOP_TENANT_BASE_URL: "https://alop-tenant.alop-cloud.svc.cluster.local:48100"
+  ALOP_ORGANIZATION_BASE_URL: "http://alop-organization.alop-cloud.svc.cluster.local:48102"
+  ALOP_ASSET_BASE_URL: "http://alop-asset.alop-cloud.svc.cluster.local:48105"
   ALOP_IAM_VERIFY_TIMEOUT: "500ms"
   ALOP_TENANT_VERIFY_TIMEOUT: "500ms"
   SPRING_CLOUD_DISCOVERY_ENABLED: "false"

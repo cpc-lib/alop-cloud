@@ -9,7 +9,7 @@
 
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
-| **P0（阻断上线 / 资损与越权）** | 6（2 已闭环、4 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端伪造预约价格/时长/冲突组（部分闭环）、行级 DataScope 未生效（部分闭环）、K8s 清单不可直接启动（部分闭环）、跨服务业务事件驱动（部分闭环：核心业财三跳 `Agreement -> Billing -> Finance <- Payment` 已通） |
+| **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已通 `alop-organization` 与 `Asset`/`CRM` 详情）、K8s 清单不可直接启动（部分闭环）、跨服务业务事件驱动（部分闭环：核心业财三跳 `Agreement -> Billing -> Finance <- Payment` 已通） |
 | **P1（严重架构与业务缺陷）** | 9（4 部分闭环、5 待处理） | 进程内时间戳 `AtomicLong` 已清零（`ISSUE-007`）、首个定时任务 `ReservationExpireJob` 已落盘（`ISSUE-010`）、回调时间戳/Nonce 防重放与通知终态 CAS 已落盘（`ISSUE-012`）、Ingress 已补 TLS/HSTS/回调路由/平台入口（`ISSUE-014`）；其余 5 项待处理 |
 | **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；其余 5 项待处理 |
 
@@ -36,9 +36,13 @@
 - **风险**：即使签名合法（例如异常渠道报文、金额篡改或单位分/元换算错误），`0.01 CNY` 或 `100 USD` 也能结清 `100,000 CNY` 租金/押金订单，造成重大资损。
 - **修复建议**：查询 `payment_order.amount`/`currency` 与 `refund_order.refund_amount`，强制执行 `order.amount.compareTo(callbackAmount) == 0` 且币种严格一致；不一致时记录异常回调日志、触发告警与人工稽核任务（`integration_task`），严禁推进订单为 `SUCCEEDED`。
 
-### ISSUE-003 `[业务][安全]` C 端预约接口信任客户端传入的 `quotedPrice`、`holdMinutes` 与 `conflictPeerResourceIds` — **⚠️ 部分修复（待补跨服务 RPC）**
-- **修复记录（2026-12-19）**：`AppReservationV1Controller` 已强制 `holdMinutes` 默认 `30`、硬上限 `1..1440`（越界返回 `400 INVALID_REQUEST`），校验预约项非空且时间窗合法，剥离客户端传入的 `quotedPrice`（强制置 `0`）与 `conflictPeerResourceIds`（强制置空集合），并将单号生成由 `RES-<ms>` 改为 `RES-<16位UUID>`。已由 `AppReservationV1ControllerTest` 覆盖验证。
-- **剩余缺口**：尚未通过内部 RPC 向 `alop-asset` / 报价域权威回填真实价格、整分租冲突组 peers、资源 `ACTIVE` 状态及装修期冲突检查。
+### ISSUE-003 `[业务][安全]` C 端预约接口信任客户端传入的 `quotedPrice`、`holdMinutes` 与 `conflictPeerResourceIds` — **✅ 已修复**
+- **修复记录（2026-12-19）**：
+  1. `AppReservationV1Controller` 强制 `holdMinutes` 默认 `30` / 硬上限 `1..1440`，校验 `resourceUnitId`/`offeringId`/时间窗，剥离客户端 `quotedPrice` 与 `conflictPeerResourceIds`，单号改为 `RES-<16位UUID>`。
+  2. `alop-asset` 新增 `JdbcAssetRepository.findOffering`、`AssetHierarchyService.verifyReservationItems` 与内部接口 `AssetInternalController`（`POST /internal/asset/v1/reservations/verify`，恒定时间 `X-Internal-Token` fail-closed 鉴权），实时校验 `resource_unit` 可租状态、活跃冲突组 peers、重叠装修期及生效 `offering` 价格/有效期/租期上下限。
+  3. `alop-reservation` 新增 `AssetVerificationClient`（JDK `HttpClient`，1s/2s 超时、零重试、未配置或不可用 fail-closed `503`），将 `alop-asset` 返回的权威价格与冲突组 peers 注入 `ReservationService.createReservation` 参与 `resource_schedule_guard` 乐观 CAS 防重。K8s 清单已最小权限挂载 `ALOP_INTERNAL_AUTH_TOKEN` 与 `ALOP_ASSET_BASE_URL`。
+  4. 已由 `AssetInternalControllerTest` 与 `AppReservationV1ControllerTest` 覆盖验证（含 `resource_schedule_guard.schedule_version = 1` 冲突对等方校验及 `503` fail-closed）。
+- **剩余边界**：按 `quotationVersionId` 锁价核验（`alop-crm`）及内部接口 mTLS 双向认证隔离（见 `ISSUE-011`）可按上线阶段增强；待 Docker 启动后复验真实跨容器联调。
 - **证据**：
   - [AppReservationV1Controller.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/interfaces/rest/AppReservationV1Controller.java#L37-L56)
   - [ReservationService.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/application/service/ReservationService.java#L112-L113)、[L149-L150](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/application/service/ReservationService.java#L149-L150)、[L184](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/application/service/ReservationService.java#L184)
@@ -50,9 +54,13 @@
 - **风险**：恶性锁房占库存（拒绝服务）、整分租双租纠纷、低价锁单。
 - **修复建议**：预约创建时由服务端按 `quotationVersionId` / `offeringId` 权威回填价格与最长锁定时长（如默认 30 分钟、硬上限 1440 分钟）；由 `alop-reservation` 经内部受信任接口/同步校验从 `alop-asset` 拉取冲突组 peers、资源状态及装修期窗口。
 
-### ISSUE-004 `[安全/审计][多租户]` 行级 `DataScope`（5 种策略）在业务查询中完全未生效 — **⚠️ 部分修复（待接 `alop-organization` 与全量仓储）**
-- **修复记录（2026-12-19）**：在 `DataScopeSqlBuilder` 新增微服务安全的 `buildScopedPredicate(...)`（无跨库子查询；缺失目标列或组织/团队 ID 集合时 fail-closed 返回 `1=0`），已接入 `JdbcAssetRepository.findAsset`（`management_team_id` / `created_by`）与 `CrmCustomerService.findCustomer`（`owner_team_id` / `owner_user_id`）。已由 `DataScopeSqlBuilderTest` 覆盖验证。
-- **剩余缺口**：`ORG_ONLY`/`ORG_TREE`/`TEAM` 所需的 `allowedOrgIds`/`allowedTeamIds` 尚未接入 `alop-organization` 实时查询（当前传空集合 fail-closed），且其余业务域列表/详情/导出 SQL 仍待逐域推广接入。
+### ISSUE-004 `[安全/审计][多租户]` 行级 `DataScope`（5 种策略）在业务查询中完全未生效 — **⚠️ 部分修复（已接通 `alop-organization` 与 `Asset`/`CRM` 详情）**
+- **修复记录（2026-12-19）**：
+  1. `alop-spring-boot-starter-datascope` 新增微服务安全的 `DataScopeSqlBuilder.buildScopedPredicate(...)`、`DataScopeTargetResolver` 接口与 `HttpOrganizationDataScopeResolver`（JDK `HttpClient`，500ms/1s 超时、零重试、失败返回空集合 fail-closed `1=0`），并在 `AlopDataScopeAutoConfiguration` 自动装配。
+  2. `alop-organization` 新增 `JdbcOrganizationRepository.findSubtreeOrgIds` / `findActiveTeamIdsForMembership`、`OrganizationDataScopeService.resolveScopeTargets` 与内部接口 `OrganizationInternalController`（`POST /internal/organization/v1/data-scope/resolve`，恒定时间 `X-Internal-Token` fail-closed 鉴权）。
+  3. `AssetServiceConfiguration` 与 `CrmServiceConfiguration` 已将 `DataScopeTargetResolver` 分别注入 `JdbcAssetRepository.findAsset`（`management_team_id` / `created_by`）与 `CrmCustomerService.findCustomer`（`owner_team_id` / `owner_user_id`）；K8s 清单已最小权限挂载 `ALOP_INTERNAL_AUTH_TOKEN` 与 `ALOP_ORGANIZATION_BASE_URL`。
+  4. 已由 `DataScopeSqlBuilderTest`、`OrganizationInternalControllerTest`、`AssetInternalControllerTest`、`CrmCustomerServiceTest` 覆盖验证（含 `TEAM` 作用域正负向隔离）。
+- **剩余缺口**：其余业务域列表/详情/导出 SQL 尚未逐域推广接入；`asset`/`customer` 冻结 V1 DDL 不含 `org_id` 列，故 `ORG_ONLY`/`ORG_AND_SUB` 仍 fail-closed `1=0`；生产建议将内部 Token 升级为 mTLS（见 `ISSUE-011`）。
 - **证据**：
   - [PermissionDataScopeInterceptor.java](backend/alop-framework/alop-spring-boot-starter-datascope/src/main/java/com/company/alop/framework/datascope/PermissionDataScopeInterceptor.java#L63-L66)
   - [AlopDataScopeAutoConfiguration.java](backend/alop-framework/alop-spring-boot-starter-datascope/src/main/java/com/company/alop/framework/datascope/AlopDataScopeAutoConfiguration.java#L28)
