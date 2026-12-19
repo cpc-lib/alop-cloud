@@ -869,4 +869,49 @@ public class FinanceAllocationService {
       return new ReconciliationBatchView(batchId, batchNo, normalizedChannel, statementDate, "COMPLETED", 0L, 0L);
     }
   }
+
+  /**
+   * Lock-free optimistic-CAS batch transition marking past-due {@code OPEN}/{@code PARTIAL}
+   * receivables with positive balance as {@code OVERDUE}.
+   */
+  public int markOverdueReceivables(int batchSize) throws SQLException {
+    int limit = Math.max(1, Math.min(batchSize, 500));
+    Instant now = clock.instant();
+    LocalDate todayUtc = now.atOffset(ZoneOffset.UTC).toLocalDate();
+    Timestamp nowTs = Timestamp.from(now);
+    Date todaySql = Date.valueOf(todayUtc);
+    record Candidate(long tenantId, long id, int version) {}
+    List<Candidate> candidates = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT tenant_id, id, version FROM receivable "
+                 + "WHERE status IN ('OPEN', 'PARTIAL') AND outstanding_amount > 0 AND due_date < ? "
+                 + "ORDER BY due_date ASC, id ASC LIMIT ?")) {
+      ps.setDate(1, todaySql);
+      ps.setInt(2, limit);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          candidates.add(new Candidate(rs.getLong("tenant_id"), rs.getLong("id"), rs.getInt("version")));
+        }
+      }
+    }
+    int updated = 0;
+    for (Candidate c : candidates) {
+      try (Connection conn = dataSource.getConnection();
+           PreparedStatement upd = conn.prepareStatement(
+               "UPDATE receivable SET status = 'OVERDUE', version = version + 1, updated_at = ? "
+                   + "WHERE tenant_id = ? AND id = ? AND status IN ('OPEN', 'PARTIAL') "
+                   + "AND outstanding_amount > 0 AND due_date < ? AND version = ?")) {
+        upd.setTimestamp(1, nowTs);
+        upd.setLong(2, c.tenantId());
+        upd.setLong(3, c.id());
+        upd.setDate(4, todaySql);
+        upd.setInt(5, c.version());
+        if (upd.executeUpdate() == 1) {
+          updated++;
+        }
+      }
+    }
+    return updated;
+  }
 }

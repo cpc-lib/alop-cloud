@@ -10,7 +10,7 @@
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
 | **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已覆盖 `alop-organization` 与 `Asset`/`CRM`/`Agreement`/`Invoice`/`Integration` 具备归属列的查询）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据与 TLS 开关及全 21/21 业务服务 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `alop-notification` + `* -> alop-search` 全链路生产者/消费者已接线，仅待 Docker 容器端到端复验） |
-| **P1（严重架构与业务缺陷）** | 9（2 已闭环、4 部分闭环、3 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-010`（已落盘 `ReservationExpireJob`、`Payment/RefundUnknownQueryJob`、`TenantExpiryJob`）、`ISSUE-011`（已落盘 X.509/SAN 按路径调用源白名单 Filter，待签发独立客户端证书后开启）、`ISSUE-012`（Nonce 防重放已升级 Redis `SET NX EX` + 故障 fail-closed `503`）、`ISSUE-014`（Ingress 加固）；其余 3 项待处理（`009`/`013`/`015`） |
+| **P1（严重架构与业务缺陷）** | 9（2 已闭环、5 部分闭环、2 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-010`（已落盘 `ReservationExpireJob`、`Payment/RefundUnknownQueryJob`、`TenantExpiryJob`、`ReceivableOverdueJob`）、`ISSUE-011`（X.509/SAN 按路径调用源白名单 Filter）、`ISSUE-012`（Redis `SET NX EX` 防重放 + `keyId` 双秘钥轮换）、`ISSUE-013`（跨服务就绪聚合适配器 + `finalize-termination` 入口）、`ISSUE-014`（Ingress TLS/拆域 + 前端 `VITE_PLATFORM_API_BASE`）；仅剩 **`ISSUE-009`**（售卖域产品边界待确认）与 **`ISSUE-015`**（外部 SDK/OAuth 凭据待接入） |
 | **P2（可观测性、合规与工程治理）** | 7（2 已闭环、1 部分闭环、4 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）、全 22/22 Java 服务（Gateway + 21 业务服务）已接入 Actuator + Prometheus（端口 `48090`）与 HTTP 探针（`ISSUE-016` 部分闭环，待补自定义业务指标与实机抓取）；其余 4 项待处理 |
 
 ---
@@ -145,8 +145,9 @@
   1. `ReservationService` 新增无锁批量过期 `expireOverdueReservations(int batchSize)` 与 [ReservationExpireJobConfiguration.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/infrastructure/config/ReservationExpireJobConfiguration.java)（K8s 已启用 `ALOP_RESERVATION_EXPIRE_JOB_ENABLED=true`）。
   2. `alop-payment` 新增 `PaymentProviderQueryPort`（默认 `unknownOnly()`，严禁伪造 `SUCCEEDED`）、`PaymentLifecycleService.reconcileUnknownPayments` / `reconcileUnknownRefunds`（事务外查单、`SUCCEEDED` 经回调校验入账并写入 Outbox、`FAILED`/`CLOSED` 条件 CAS 推进、`UNKNOWN`/`PENDING` 原状保留）与可选启用 [PaymentUnknownQueryJobConfiguration.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/infrastructure/config/PaymentUnknownQueryJobConfiguration.java)。
   3. `alop-tenant` 新增 `TenantExpiryService.expireOverdueTenants`（无锁 `ACTIVE -> EXPIRED` 条件 CAS）与 [TenantExpiryJobConfiguration.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/infrastructure/config/TenantExpiryJobConfiguration.java)（K8s 已启用 `ALOP_TENANT_EXPIRY_JOB_ENABLED=true`）。
-  4. 已由 `ReservationServiceTest`、`PaymentLifecycleServiceTest`、`TenantExpiryServiceTest` 覆盖验证。
-- **剩余缺口**：真实支付渠道查单适配器待接入；开票/红冲/出款 `UNKNOWN` 查单、周期账单生成与应收逾期 Job 待补；调度尚未接入分布式任务中心/租约锁（当前靠乐观 CAS 幂等保障）。
+  4. `alop-finance` 新增 `FinanceAllocationService.markOverdueReceivables`（无锁 `OPEN`/`PARTIAL` -> `OVERDUE` 条件 CAS）与 [ReceivableOverdueJobConfiguration.java](backend/alop-finance/alop-finance-server/src/main/java/com/company/alop/finance/infrastructure/config/ReceivableOverdueJobConfiguration.java)（K8s 已启用 `ALOP_FINANCE_OVERDUE_JOB_ENABLED=true`）。
+  5. 已由 `ReservationServiceTest`、`PaymentLifecycleServiceTest`、`TenantExpiryServiceTest`、`FinanceAllocationServiceTest` 覆盖验证。
+- **剩余缺口**：真实支付渠道查单适配器待接入；开票/红冲/出款 `UNKNOWN` 查单与周期账单生成 Job 待补；调度尚未接入分布式任务中心/租约锁（当前靠乐观 CAS 幂等保障）。
 - **证据**：全仓 `backend/**/src/main` 扫描 `@Scheduled` 与 `XxlJob` 命中 **0 处**。
 - **问题**：缺失关键后台自动化任务：
   - 资金 `UNKNOWN` 主动查单（`PaymentUnknownQueryJob`、`RefundUnknownQueryJob`、`InvoiceUnknownQueryJob`、`RedFlushUnknownQueryJob`、`PayoutUnknownQueryJob`）；
@@ -165,9 +166,9 @@
 ### ISSUE-012 `[安全/审计][Webhook]` 回调验签缺乏多租户/多商户秘钥轮换、时间戳防重放与唯一请求日志 — **⚠️ 部分修复（Nonce 防重放已升级 Redis `SET NX EX`）**
 - **修复记录（2026-12-19）**：
   1. `alop-spring-boot-starter-security` 新增 `CallbackReplayGuard` 与 `InMemoryCallbackReplayGuard`；`alop-spring-boot-starter-redis` 新增基于原子 `StringRedisTemplate.opsForValue().setIfAbsent(key, "1", ttl)` 的分布式 `RedisCallbackReplayGuard`（Redis 异常/返回 `null` 时抛出 `CallbackReplayStoreException`）。
-  2. `PaymentCallbackV1Controller` 与 `NotificationCallbackController` 均已切换至 `CallbackReplayGuard`（重放返回 `403 REPLAY_DETECTED`，存储故障 fail-closed 返回 `503 REPLAY_STORE_UNAVAILABLE` 以便渠道重试），并新增 `PaymentCallbackConfiguration` 与 `NotificationCallbackConfiguration`（`alop.<svc>.callback.replay-store=redis` 强制校验 `StringRedisTemplate`）；[services.yaml](deployment/k8s/services.yaml) 已为 `alop-payment` / `alop-notification` 挂载 `SPRING_DATA_REDIS_PASSWORD` 并启用 `redis` 模式；保留 `NotificationManagementService` 终态保护 CAS。
-  3. 已由 `RedisCallbackReplayGuardTest`、`PaymentCallbackV1ControllerTest`、`NotificationCallbackControllerTest` 覆盖验证。
-- **剩余缺口**：多商户/多租户独立秘钥、非对称渠道验签（微信 v3 / 支付宝 RSA2）与 `keyId` 秘钥轮换仍待接入。
+  2. `PaymentCallbackV1Controller` 与 `NotificationCallbackController` 均已切换至 `CallbackReplayGuard`（重放返回 `403 REPLAY_DETECTED`，存储故障 fail-closed 返回 `503 REPLAY_STORE_UNAVAILABLE` 以便渠道重试），并接入 `CallbackSecretResolver` 支持 `X-Callback-Key-Id` 多密钥映射及 `activeSecret`/`previousSecret` 无停机双秘钥轮换（未知 `keyId` 严格拒绝，不跨秘钥回退）；[services.yaml](deployment/k8s/services.yaml) 已为 `alop-payment` / `alop-notification` 挂载 `SPRING_DATA_REDIS_PASSWORD` 并启用 `redis` 模式；保留 `NotificationManagementService` 终态保护 CAS。
+  3. 已由 `CallbackSecretResolverTest`、`RedisCallbackReplayGuardTest`、`PaymentCallbackV1ControllerTest`、`NotificationCallbackControllerTest` 覆盖验证。
+- **剩余缺口**：多商户/多租户独立秘钥表动态加载与非对称渠道验签（微信 v3 / 支付宝 RSA2）仍待接入。
 - **证据**：
   - [PaymentCallbackV1Controller.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/interfaces/rest/PaymentCallbackV1Controller.java#L42-L47)、[L112-L130](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/interfaces/rest/PaymentCallbackV1Controller.java#L112-L130)
   - [NotificationCallbackController.java](backend/alop-notification/alop-notification-server/src/main/java/com/company/alop/notification/interfaces/rest/NotificationCallbackController.java#L41-L46)、[L64-L81](backend/alop-notification/alop-notification-server/src/main/java/com/company/alop/notification/interfaces/rest/NotificationCallbackController.java#L64-L81)
@@ -177,7 +178,9 @@
   3. `NotificationCallbackController` 仅按 `(channel, provider_code, provider_message_id)` 更新状态，未限制租户归属与终态不可逆（已 `DELIVERED` 可能被晚到的失败回执覆写）。
 - **修复建议**：接入按商户/租户维度动态加载的渠道验签适配器（带时间戳+Nonce 窗口及 `keyId` 双秘钥平滑轮换），并在更新回执状态时增加终态保护条件 CAS。
 
-### ISSUE-013 `[业务][多租户]` 租户注销闭环缺失（无跨服务就绪检查与 `finalizeTermination` 触发入口）
+### ISSUE-013 `[业务][多租户]` 租户注销闭环缺失（无跨服务就绪检查与 `finalizeTermination` 触发入口） — **⚠️ 部分修复（聚合核验器与 `finalize-termination` 入口已落盘）**
+- **修复记录（2026-12-19）**：`alop-tenant` 新增 `CompositeTenantTerminationReadinessChecker`（支持按 `alop.tenant.termination.readiness-urls` 逗号列表携带 `X-Internal-Token` 并行/逐个核验下游只读就绪探针，空列表/缺令牌/任一非 200/非 `ready:true` 一律 fail-closed `blocked()`），在 `TenantLifecycleConfiguration` 自动切换；`TenantLifecycleV1Controller` 新增受平台权限与原因校验保护的 `POST /api/platform/v1/tenants/{tenantId}/finalize-termination` 入口（执行 `TERMINATING -> TERMINATED` 乐观 CAS 并入队 `tenant.tenant.terminated.v1`）。已由 `CompositeTenantTerminationReadinessCheckerTest` 覆盖验证。
+- **剩余缺口**：下游业务服务（Contract/Billing/Payment/Finance/Invoice/AP/Reconciliation）各自的只读就绪探针端点与合规数据留存归档流程仍待补齐；未配置 `readiness-urls` 时保持默认 fail-closed `FailClosedTenantTerminationReadinessChecker`。
 - **证据**：
   - [FailClosedTenantTerminationReadinessChecker.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/infrastructure/security/FailClosedTenantTerminationReadinessChecker.java#L10)
   - [TenantLifecycleService.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/application/service/TenantLifecycleService.java#L57)
@@ -187,7 +190,7 @@
 
 ### ISSUE-014 `[运维/部署][安全]` K8s `ingress.yaml` 缺失 TLS、缺失 `/callbacks/` 路由且暴露管理/平台前缀无防护 — **⚠️ 部分修复（待前端迁域）**
 - **修复记录（2026-12-19）**：[ingress.yaml](deployment/k8s/ingress.yaml) 已补齐 `tls:`（`alop-admin-tls`/`alop-app-tls`/`alop-platform-tls` 占位 Secret）、`ssl-redirect`/`force-ssl-redirect`/HSTS 注解、`admin.alop.local/callbacks/` 转发至 `alop-gateway:48080`，并拆分独立的 `alop-platform-ingress`（`platform.alop.local` + CIDR 白名单占位），通过 PyYAML 双文档校验。
-- **剩余缺口**：因 `alop-admin-web/src/api/operations.ts` 仍向当前域发起 `/api/platform/v1/tenants/**` 请求，暂未在 `admin.alop.local` 上直接阻断 `/api/platform/`；待前端迁至 `platform.alop.local` 后方可彻底收口。
+- **剩余缺口**：`alop-admin-web/src/api/operations.ts` 已支持 `VITE_PLATFORM_API_BASE`（并新增 `finalizeTenantTermination`）可将 `/api/platform/v1/tenants/**` 指向 `platform.alop.local`；待生产构建注入该环境变量后即可在边缘 Ingress 上正式阻断 `admin.alop.local/api/platform/`。
 - **证据**：[ingress.yaml](deployment/k8s/ingress.yaml#L1-L51)
 - **问题**：
   1. 未配置 `tls:` 证书段（默认明文 HTTP 暴露登录令牌与业务数据）。

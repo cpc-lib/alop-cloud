@@ -62,5 +62,10 @@ class FinanceAllocationServiceTest {
 
     service.reverseAllocation(10L, allocId, "reclassify", 1L);
     assertEquals(new BigDecimal("9500.00"), service.findReceivableOutstanding(10L, recvId));
+
+    // Past-due receivable transitions to OVERDUE via optimistic CAS (and idempotent repeat = 0)
+    assertEquals(1, service.markOverdueReceivables(10));
+    assertEquals(0, service.markOverdueReceivables(10));
+    assertEquals(1, service.listReceivables(10L, 300L, 200L, "OVERDUE").size());
   }
 }

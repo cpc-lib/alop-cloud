@@ -70,8 +70,8 @@ spec:
                   number: 80
 ---
 # Dedicated internal/VPN-restricted Ingress for platform operator APIs.
-# NOTE: Before blocking /api/platform/ on admin.alop.local, migrate alop-admin-web/src/api/operations.ts
-# to call platform.alop.local (or serve the platform console on an internal-only host).
+# alop-admin-web supports VITE_PLATFORM_API_BASE=https://platform.alop.local so operator calls route here.
+# Once production builds configure VITE_PLATFORM_API_BASE, deny /api/platform/ on admin.alop.local at the edge.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

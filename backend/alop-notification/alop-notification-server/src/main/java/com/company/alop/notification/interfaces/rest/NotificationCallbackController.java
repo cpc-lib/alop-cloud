@@ -2,6 +2,7 @@ package com.company.alop.notification.interfaces.rest;
 
 import com.company.alop.framework.security.CallbackReplayGuard;
 import com.company.alop.framework.security.CallbackReplayGuard.CallbackReplayStoreException;
+import com.company.alop.framework.security.CallbackSecretResolver;
 import com.company.alop.framework.security.InMemoryCallbackReplayGuard;
 import com.company.alop.notification.application.service.NotificationManagementService;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -36,30 +37,31 @@ public class NotificationCallbackController {
   public static final String SIGNATURE_HEADER = "X-Callback-Signature";
   public static final String TIMESTAMP_HEADER = "X-Callback-Timestamp";
   public static final String NONCE_HEADER = "X-Callback-Nonce";
+  public static final String KEY_ID_HEADER = "X-Callback-Key-Id";
 
   private final NotificationManagementService managementService;
-  private final String callbackSecret;
+  private final CallbackSecretResolver secretResolver;
   private final boolean requireTimestamp;
   private final long toleranceSeconds;
   private final Clock clock;
   private final CallbackReplayGuard replayGuard;
 
   public NotificationCallbackController(NotificationManagementService managementService) {
-    this(managementService, "", false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard());
+    this(managementService, new CallbackSecretResolver(""), false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard());
   }
 
   public NotificationCallbackController(NotificationManagementService managementService, String callbackSecret) {
-    this(managementService, callbackSecret, false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard());
+    this(managementService, new CallbackSecretResolver(callbackSecret), false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard());
   }
 
   @Autowired
   public NotificationCallbackController(
       NotificationManagementService managementService,
-      @Value("${alop.notification.callback.secret:}") String callbackSecret,
+      CallbackSecretResolver secretResolver,
       @Value("${alop.notification.callback.require-timestamp:false}") boolean requireTimestamp,
       @Value("${alop.notification.callback.tolerance-seconds:300}") long toleranceSeconds,
       CallbackReplayGuard replayGuard) {
-    this(managementService, callbackSecret, requireTimestamp, toleranceSeconds, Clock.systemUTC(), replayGuard);
+    this(managementService, secretResolver, requireTimestamp, toleranceSeconds, Clock.systemUTC(), replayGuard);
   }
 
   NotificationCallbackController(
@@ -68,7 +70,7 @@ public class NotificationCallbackController {
       boolean requireTimestamp,
       long toleranceSeconds,
       Clock clock) {
-    this(managementService, callbackSecret, requireTimestamp, toleranceSeconds, clock,
+    this(managementService, new CallbackSecretResolver(callbackSecret), requireTimestamp, toleranceSeconds, clock,
         new InMemoryCallbackReplayGuard(10_000, clock));
   }
 
@@ -79,8 +81,18 @@ public class NotificationCallbackController {
       long toleranceSeconds,
       Clock clock,
       CallbackReplayGuard replayGuard) {
+    this(managementService, new CallbackSecretResolver(callbackSecret), requireTimestamp, toleranceSeconds, clock, replayGuard);
+  }
+
+  NotificationCallbackController(
+      NotificationManagementService managementService,
+      CallbackSecretResolver secretResolver,
+      boolean requireTimestamp,
+      long toleranceSeconds,
+      Clock clock,
+      CallbackReplayGuard replayGuard) {
     this.managementService = Objects.requireNonNull(managementService, "managementService must not be null");
-    this.callbackSecret = callbackSecret == null ? "" : callbackSecret.trim();
+    this.secretResolver = Objects.requireNonNull(secretResolver, "secretResolver must not be null");
     this.requireTimestamp = requireTimestamp;
     this.toleranceSeconds = Math.max(1L, toleranceSeconds);
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
@@ -93,12 +105,18 @@ public class NotificationCallbackController {
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
       @RequestHeader(value = TIMESTAMP_HEADER, required = false) String timestamp,
       @RequestHeader(value = NONCE_HEADER, required = false) String nonce,
+      @RequestHeader(value = KEY_ID_HEADER, required = false) String keyId,
       @RequestBody String rawBody) {
-    return handle("SMS", providerCode, signature, timestamp, nonce, rawBody);
+    return handle("SMS", providerCode, signature, timestamp, nonce, keyId, rawBody);
+  }
+
+  ResponseEntity<Map<String, Object>> smsCallback(
+      String providerCode, String signature, String timestamp, String nonce, String rawBody) {
+    return handle("SMS", providerCode, signature, timestamp, nonce, null, rawBody);
   }
 
   ResponseEntity<Map<String, Object>> smsCallback(String providerCode, String signature, String rawBody) {
-    return handle("SMS", providerCode, signature, null, null, rawBody);
+    return handle("SMS", providerCode, signature, null, null, null, rawBody);
   }
 
   @PostMapping("/email/{providerCode}")
@@ -107,13 +125,14 @@ public class NotificationCallbackController {
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
       @RequestHeader(value = TIMESTAMP_HEADER, required = false) String timestamp,
       @RequestHeader(value = NONCE_HEADER, required = false) String nonce,
+      @RequestHeader(value = KEY_ID_HEADER, required = false) String keyId,
       @RequestBody String rawBody) {
-    return handle("EMAIL", providerCode, signature, timestamp, nonce, rawBody);
+    return handle("EMAIL", providerCode, signature, timestamp, nonce, keyId, rawBody);
   }
 
   private ResponseEntity<Map<String, Object>> handle(
-      String channel, String providerCode, String signature, String timestamp, String nonce, String rawBody) {
-    if (callbackSecret.isEmpty()) {
+      String channel, String providerCode, String signature, String timestamp, String nonce, String keyId, String rawBody) {
+    if (!secretResolver.isConfigured()) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "CALLBACK_VERIFIER_NOT_CONFIGURED",
               "message", "Notification callback HMAC verifier secret is not configured"));
@@ -144,10 +163,16 @@ public class NotificationCallbackController {
           ? tsTrim + "." + rawBody
           : tsTrim + "." + nonceTrim + "." + rawBody;
     }
-    String expected = hmacSha256Hex(callbackSecret, signedPayload);
     byte[] actualBytes = signature.trim().toLowerCase().getBytes(StandardCharsets.UTF_8);
-    byte[] expectedBytes = expected.getBytes(StandardCharsets.UTF_8);
-    if (!MessageDigest.isEqual(expectedBytes, actualBytes)) {
+    boolean matched = false;
+    for (String candidateSecret : secretResolver.resolveCandidates(keyId)) {
+      String expected = hmacSha256Hex(candidateSecret, signedPayload);
+      if (MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), actualBytes)) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(Map.of("code", "INVALID_SIGNATURE", "message", "Callback signature verification failed"));
     }

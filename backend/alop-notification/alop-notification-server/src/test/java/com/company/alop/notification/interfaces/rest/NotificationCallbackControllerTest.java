@@ -70,5 +70,16 @@ class NotificationCallbackControllerTest {
     var storeErr = outage.smsCallback("ALI_SMS", tsSig, ts, "n-1", body);
     assertEquals(HttpStatus.SERVICE_UNAVAILABLE, storeErr.getStatusCode());
     assertEquals("REPLAY_STORE_UNAVAILABLE", storeErr.getBody().get("code"));
+
+    // keyId dual-secret rotation accepts k1 and rejects unknown k99
+    NotificationCallbackController rotating = new NotificationCallbackController(
+        svc,
+        com.company.alop.framework.security.CallbackSecretResolver.fromCsv("n-v2", "n-v1", "k2=n-v2,k1=n-v1"),
+        true, 300L, Clock.fixed(fixedNow, java.time.ZoneOffset.UTC),
+        new com.company.alop.framework.security.InMemoryCallbackReplayGuard());
+    String k1Sig = NotificationCallbackController.hmacSha256Hex("n-v1", ts + ".rn-1." + body);
+    assertEquals(HttpStatus.OK, rotating.smsCallback("ALI_SMS", k1Sig, ts, "rn-1", "k1", body).getStatusCode());
+    String k99Sig = NotificationCallbackController.hmacSha256Hex("n-v2", ts + ".rn-2." + body);
+    assertEquals(HttpStatus.FORBIDDEN, rotating.smsCallback("ALI_SMS", k99Sig, ts, "rn-2", "k99", body).getStatusCode());
   }
 }

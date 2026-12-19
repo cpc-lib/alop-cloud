@@ -64,6 +64,14 @@ public final class TenantLifecycleV1Controller {
         return execute(tenantId, authorization, request, lifecycleService::requestTermination);
     }
 
+    @PostMapping(value = "/api/platform/v1/tenants/{tenantId}/finalize-termination", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<TenantLifecycleApiResponse> finalizeTermination(
+            @PathVariable("tenantId") long tenantId,
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestBody(required = false) ReasonRequest request) {
+        return execute(tenantId, authorization, request, lifecycleService::finalizeTermination);
+    }
+
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
     ResponseEntity<TenantLifecycleApiResponse> handleUnreadableInput() {
         return errorResponse(UUID.randomUUID().toString(), TenantCreateErrors.TENANT_INVALID_REQUEST);

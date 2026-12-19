@@ -82,5 +82,16 @@ class PaymentCallbackV1ControllerTest {
     ResponseEntity<Map<String, Object>> storeErr = outage.paymentCallback("wechat", freshSig, freshTs, "nonce-1", rawBody);
     assertEquals(HttpStatus.SERVICE_UNAVAILABLE, storeErr.getStatusCode());
     assertEquals("REPLAY_STORE_UNAVAILABLE", storeErr.getBody().get("code"));
+
+    // 6. keyId dual-secret rotation accepts k1/k2 and rejects unknown k99
+    PaymentCallbackV1Controller rotating = new PaymentCallbackV1Controller(
+        svc,
+        com.company.alop.framework.security.CallbackSecretResolver.fromCsv("sec-v2", "sec-v1", "k2=sec-v2,k1=sec-v1"),
+        true, 300L, Clock.fixed(fixedNow, java.time.ZoneOffset.UTC),
+        new com.company.alop.framework.security.InMemoryCallbackReplayGuard());
+    String k1Sig = PaymentCallbackV1Controller.hmacSha256Hex("sec-v1", freshTs + ".rot-1." + rawBody);
+    assertEquals(HttpStatus.OK, rotating.paymentCallback("wechat", k1Sig, freshTs, "rot-1", "k1", rawBody).getStatusCode());
+    String k99Sig = PaymentCallbackV1Controller.hmacSha256Hex("sec-v2", freshTs + ".rot-2." + rawBody);
+    assertEquals(HttpStatus.FORBIDDEN, rotating.paymentCallback("wechat", k99Sig, freshTs, "rot-2", "k99", rawBody).getStatusCode());
   }
 }

@@ -1405,6 +1405,8 @@ spec:
               key: SPRING_RABBITMQ_PASSWORD
         - name: ALOP_OUTBOX_RELAY_ENABLED
           value: 'true'
+        - name: ALOP_FINANCE_OVERDUE_JOB_ENABLED
+          value: 'true'
         readinessProbe:
           httpGet:
             path: /actuator/health/readiness

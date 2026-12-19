@@ -13,10 +13,15 @@ import com.company.alop.tenant.infrastructure.persistence.repository.JdbcSupport
 import com.company.alop.tenant.infrastructure.persistence.repository.JdbcTenantAdmissionRepository;
 import com.company.alop.tenant.infrastructure.persistence.repository.JdbcTenantDirectoryRepository;
 import com.company.alop.tenant.infrastructure.persistence.repository.JdbcTenantLifecycleRepository;
+import com.company.alop.tenant.infrastructure.security.CompositeTenantTerminationReadinessChecker;
 import com.company.alop.tenant.infrastructure.security.FailClosedTenantTerminationReadinessChecker;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -39,8 +44,20 @@ public class TenantLifecycleConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(TenantTerminationReadinessPort.class)
-    TenantTerminationReadinessPort tenantTerminationReadinessPort() {
-        return new FailClosedTenantTerminationReadinessChecker();
+    TenantTerminationReadinessPort tenantTerminationReadinessPort(
+            @Value("${alop.tenant.termination.readiness-urls:}") String readinessUrlsCsv,
+            @Value("${alop.internal.auth-token:}") String internalAuthToken) {
+        List<String> urls = readinessUrlsCsv == null || readinessUrlsCsv.isBlank()
+                ? List.of()
+                : Arrays.stream(readinessUrlsCsv.split(","))
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty())
+                        .toList();
+        if (urls.isEmpty()) {
+            return new FailClosedTenantTerminationReadinessChecker();
+        }
+        return new CompositeTenantTerminationReadinessChecker(
+                urls, internalAuthToken, Duration.ofSeconds(1), Duration.ofSeconds(2));
     }
 
     @Bean
