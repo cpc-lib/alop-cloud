@@ -15,8 +15,7 @@
 - [architecture/README.md](architecture/README.md) — **统一架构总览**（总体分层与仓库布局、安全准入与一致性、SPEC 集成、22 服务边界/端口/库名/领域子包、`yudao-cloud` 适配、React/UniApp 前端架构、ADR-002）
 
 ### 2. 开发规范与实现报告（`docs/development/`）
-- [AI-CODING-RULES.md](development/AI-CODING-RULES.md) — 编码红线与仓内强制安全/工程规范
-- [DDD-PACKAGE-GUIDE.md](development/DDD-PACKAGE-GUIDE.md) — 四层包结构、装配规范与 `exec` classifier 约定
+- [AGENTS.md](../AGENTS.md) — **AI 编码红线、强制安全/工程规范与 DDD 四层包结构约定**（原 `AI-CODING-RULES.md` 与 `DDD-PACKAGE-GUIDE.md` 已合并至根目录）
 - [implementation/README.md](development/implementation/README.md) — **实现与审计报告汇总**（OpenAPI 156/156 覆盖审计 + `TASK-001`–`TASK-004` + `Workstream B/C/D`）
 
 ### 3. 运维与本地联调（`docs/operations/`）
