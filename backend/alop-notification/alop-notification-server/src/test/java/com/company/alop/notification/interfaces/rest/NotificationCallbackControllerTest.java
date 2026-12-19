@@ -62,5 +62,13 @@ class NotificationCallbackControllerTest {
     var replay = strict.smsCallback("ALI_SMS", tsSig, ts, "n-1", body);
     assertEquals(HttpStatus.FORBIDDEN, replay.getStatusCode());
     assertEquals("REPLAY_DETECTED", replay.getBody().get("code"));
+
+    // Replay store outage fails closed with 503 so provider retries
+    NotificationCallbackController outage = new NotificationCallbackController(
+        svc, secret, true, 300L, Clock.fixed(fixedNow, java.time.ZoneOffset.UTC),
+        (k, ttl) -> { throw new com.company.alop.framework.security.CallbackReplayGuard.CallbackReplayStoreException("redis down"); });
+    var storeErr = outage.smsCallback("ALI_SMS", tsSig, ts, "n-1", body);
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, storeErr.getStatusCode());
+    assertEquals("REPLAY_STORE_UNAVAILABLE", storeErr.getBody().get("code"));
   }
 }

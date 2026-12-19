@@ -282,6 +282,131 @@ public class PaymentLifecycleService {
     return getPaymentDetail(tenantId, paymentNo);
   }
 
+  /**
+   * Lock-free batch reconciliation for {@code UNKNOWN} payment orders. Queries the external provider
+   * strictly outside any DB transaction, delegates verified {@code SUCCEEDED} outcomes through
+   * {@link #handlePaymentCallback} (preserving amount/currency checks and Outbox emission), and
+   * never blindly retries or forces success when outcome remains {@code UNKNOWN}/{@code PENDING}.
+   */
+  public int reconcileUnknownPayments(PaymentProviderQueryPort providerPort, int batchSize) throws SQLException {
+    Objects.requireNonNull(providerPort, "providerPort must not be null");
+    int limit = Math.max(1, Math.min(batchSize, 500));
+    record UnknownPayment(long id, long tenantId, String channel, String paymentNo, int version) {}
+    List<UnknownPayment> candidates = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT id, tenant_id, channel, payment_no, version FROM payment_order "
+                 + "WHERE status = 'UNKNOWN' ORDER BY updated_at ASC, id ASC LIMIT ?")) {
+      ps.setInt(1, limit);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          candidates.add(new UnknownPayment(
+              rs.getLong("id"), rs.getLong("tenant_id"), rs.getString("channel"),
+              rs.getString("payment_no"), rs.getInt("version")));
+        }
+      }
+    }
+    int resolved = 0;
+    Instant now = clock.instant();
+    for (UnknownPayment c : candidates) {
+      PaymentProviderQueryPort.QueryResult res;
+      try {
+        res = providerPort.queryPayment(c.tenantId(), c.channel(), c.paymentNo());
+      } catch (RuntimeException ex) {
+        continue;
+      }
+      if (res == null || res.outcome() == null) {
+        continue;
+      }
+      String outcome = res.outcome().trim().toUpperCase();
+      if ("SUCCEEDED".equals(outcome) || "SUCCESS".equals(outcome)) {
+        try {
+          handlePaymentCallback(
+              c.channel(), c.paymentNo(), res.providerTradeNo(),
+              res.amount(), res.currency(), true, "query:" + c.paymentNo());
+          resolved++;
+        } catch (BusinessException ex) {
+          // Amount/currency mismatch already recorded integration_task; CAS conflict skips safely.
+        }
+      } else if ("CLOSED".equals(outcome) || "FAILED".equals(outcome)) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement upd = conn.prepareStatement(
+                 "UPDATE payment_order SET status = 'CLOSED', version = version + 1, updated_at = ? "
+                     + "WHERE tenant_id = ? AND id = ? AND status = 'UNKNOWN' AND version = ?")) {
+          upd.setTimestamp(1, Timestamp.from(now));
+          upd.setLong(2, c.tenantId());
+          upd.setLong(3, c.id());
+          upd.setInt(4, c.version());
+          if (upd.executeUpdate() == 1) {
+            resolved++;
+          }
+        }
+      }
+    }
+    return resolved;
+  }
+
+  /**
+   * Lock-free batch reconciliation for {@code UNKNOWN} refund orders. Calls the provider strictly
+   * outside DB transactions and applies verified outcomes via conditional CAS.
+   */
+  public int reconcileUnknownRefunds(PaymentProviderQueryPort providerPort, int batchSize) throws SQLException {
+    Objects.requireNonNull(providerPort, "providerPort must not be null");
+    int limit = Math.max(1, Math.min(batchSize, 500));
+    record UnknownRefund(long id, long tenantId, String channel, String refundNo, int version) {}
+    List<UnknownRefund> candidates = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT r.id, r.tenant_id, o.channel, r.refund_no, r.version "
+                 + "FROM refund_order r JOIN payment_order o ON r.payment_order_id = o.id AND r.tenant_id = o.tenant_id "
+                 + "WHERE r.status = 'UNKNOWN' ORDER BY r.id ASC LIMIT ?")) {
+      ps.setInt(1, limit);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          candidates.add(new UnknownRefund(
+              rs.getLong("id"), rs.getLong("tenant_id"), rs.getString("channel"),
+              rs.getString("refund_no"), rs.getInt("version")));
+        }
+      }
+    }
+    int resolved = 0;
+    for (UnknownRefund c : candidates) {
+      PaymentProviderQueryPort.QueryResult res;
+      try {
+        res = providerPort.queryRefund(c.tenantId(), c.channel(), c.refundNo());
+      } catch (RuntimeException ex) {
+        continue;
+      }
+      if (res == null || res.outcome() == null) {
+        continue;
+      }
+      String outcome = res.outcome().trim().toUpperCase();
+      if ("SUCCESS".equals(outcome) || "SUCCEEDED".equals(outcome)) {
+        try {
+          handleRefundCallback(
+              c.channel(), c.refundNo(), res.providerTradeNo(),
+              res.amount(), true, "query:" + c.refundNo());
+          resolved++;
+        } catch (BusinessException ex) {
+          // Mismatch task already recorded; CAS conflict skips safely.
+        }
+      } else if ("FAILED".equals(outcome)) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement upd = conn.prepareStatement(
+                 "UPDATE refund_order SET status = 'FAILED', version = version + 1 "
+                     + "WHERE tenant_id = ? AND id = ? AND status = 'UNKNOWN' AND version = ?")) {
+          upd.setLong(1, c.tenantId());
+          upd.setLong(2, c.id());
+          upd.setInt(3, c.version());
+          if (upd.executeUpdate() == 1) {
+            resolved++;
+          }
+        }
+      }
+    }
+    return resolved;
+  }
+
   public PaymentOrderDetailView closePayment(long tenantId, String paymentNo) throws SQLException {
     Instant now = clock.instant();
     try (Connection conn = dataSource.getConnection()) {

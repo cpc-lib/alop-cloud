@@ -76,6 +76,8 @@ spec:
             secretKeyRef:
               name: alop-runtime-secrets
               key: SPRING_RABBITMQ_PASSWORD
+        - name: ALOP_TENANT_EXPIRY_JOB_ENABLED
+          value: 'true'
         readinessProbe:
           httpGet:
             path: /actuator/health/readiness
@@ -1282,6 +1284,13 @@ spec:
             secretKeyRef:
               name: alop-runtime-secrets
               key: SPRING_RABBITMQ_PASSWORD
+        - name: SPRING_DATA_REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATA_REDIS_PASSWORD
+        - name: ALOP_PAYMENT_CALLBACK_REPLAY_STORE
+          value: redis
         readinessProbe:
           httpGet:
             path: /actuator/health/readiness
@@ -1813,6 +1822,13 @@ spec:
               key: SPRING_RABBITMQ_PASSWORD
         - name: ALOP_NOTIFICATION_CONSUMER_ENABLED
           value: 'true'
+        - name: SPRING_DATA_REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATA_REDIS_PASSWORD
+        - name: ALOP_NOTIFICATION_CALLBACK_REPLAY_STORE
+          value: redis
         readinessProbe:
           httpGet:
             path: /actuator/health/readiness

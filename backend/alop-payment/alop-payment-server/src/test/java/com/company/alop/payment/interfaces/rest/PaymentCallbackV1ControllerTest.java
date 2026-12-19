@@ -74,5 +74,13 @@ class PaymentCallbackV1ControllerTest {
     assertEquals("REPLAY_DETECTED", replay.getBody().get("code"));
     // Nonce without timestamp must be rejected
     assertEquals(HttpStatus.FORBIDDEN, strict.paymentCallback("wechat", freshSig, null, "nonce-2", rawBody).getStatusCode());
+
+    // 5. Replay store outage fails closed with 503 so provider retries instead of dropping
+    PaymentCallbackV1Controller outage = new PaymentCallbackV1Controller(
+        svc, secret, true, 300L, Clock.fixed(fixedNow, java.time.ZoneOffset.UTC),
+        (k, ttl) -> { throw new com.company.alop.framework.security.CallbackReplayGuard.CallbackReplayStoreException("redis down"); });
+    ResponseEntity<Map<String, Object>> storeErr = outage.paymentCallback("wechat", freshSig, freshTs, "nonce-1", rawBody);
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, storeErr.getStatusCode());
+    assertEquals("REPLAY_STORE_UNAVAILABLE", storeErr.getBody().get("code"));
   }
 }

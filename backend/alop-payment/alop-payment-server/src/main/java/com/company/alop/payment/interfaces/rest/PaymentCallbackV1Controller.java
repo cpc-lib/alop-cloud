@@ -1,6 +1,9 @@
 package com.company.alop.payment.interfaces.rest;
 
 import com.company.alop.framework.common.error.BusinessException;
+import com.company.alop.framework.security.CallbackReplayGuard;
+import com.company.alop.framework.security.CallbackReplayGuard.CallbackReplayStoreException;
+import com.company.alop.framework.security.InMemoryCallbackReplayGuard;
 import com.company.alop.payment.application.service.PaymentLifecycleService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -8,10 +11,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,21 +37,20 @@ public class PaymentCallbackV1Controller {
   public static final String SIGNATURE_HEADER = "X-Callback-Signature";
   public static final String TIMESTAMP_HEADER = "X-Callback-Timestamp";
   public static final String NONCE_HEADER = "X-Callback-Nonce";
-  private static final int MAX_SEEN_NONCES = 10_000;
 
   private final PaymentLifecycleService lifecycleService;
   private final String callbackSecret;
   private final boolean requireTimestamp;
   private final long toleranceSeconds;
   private final Clock clock;
-  private final ConcurrentHashMap<String, Long> seenNonces = new ConcurrentHashMap<>();
+  private final CallbackReplayGuard replayGuard;
 
   public PaymentCallbackV1Controller(PaymentLifecycleService lifecycleService) {
-    this(lifecycleService, "", false, 300L, Clock.systemUTC());
+    this(lifecycleService, "", false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard());
   }
 
   public PaymentCallbackV1Controller(PaymentLifecycleService lifecycleService, String callbackSecret) {
-    this(lifecycleService, callbackSecret, false, 300L, Clock.systemUTC());
+    this(lifecycleService, callbackSecret, false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard());
   }
 
   @Autowired
@@ -56,8 +58,9 @@ public class PaymentCallbackV1Controller {
       PaymentLifecycleService lifecycleService,
       @Value("${alop.payment.callback.secret:}") String callbackSecret,
       @Value("${alop.payment.callback.require-timestamp:false}") boolean requireTimestamp,
-      @Value("${alop.payment.callback.tolerance-seconds:300}") long toleranceSeconds) {
-    this(lifecycleService, callbackSecret, requireTimestamp, toleranceSeconds, Clock.systemUTC());
+      @Value("${alop.payment.callback.tolerance-seconds:300}") long toleranceSeconds,
+      CallbackReplayGuard replayGuard) {
+    this(lifecycleService, callbackSecret, requireTimestamp, toleranceSeconds, Clock.systemUTC(), replayGuard);
   }
 
   PaymentCallbackV1Controller(
@@ -66,11 +69,23 @@ public class PaymentCallbackV1Controller {
       boolean requireTimestamp,
       long toleranceSeconds,
       Clock clock) {
+    this(lifecycleService, callbackSecret, requireTimestamp, toleranceSeconds, clock,
+        new InMemoryCallbackReplayGuard(10_000, clock));
+  }
+
+  PaymentCallbackV1Controller(
+      PaymentLifecycleService lifecycleService,
+      String callbackSecret,
+      boolean requireTimestamp,
+      long toleranceSeconds,
+      Clock clock,
+      CallbackReplayGuard replayGuard) {
     this.lifecycleService = Objects.requireNonNull(lifecycleService, "lifecycleService must not be null");
     this.callbackSecret = callbackSecret == null ? "" : callbackSecret.trim();
     this.requireTimestamp = requireTimestamp;
     this.toleranceSeconds = Math.max(1L, toleranceSeconds);
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.replayGuard = Objects.requireNonNull(replayGuard, "replayGuard must not be null");
   }
 
   public record PaymentCbReq(
@@ -200,26 +215,20 @@ public class PaymentCallbackV1Controller {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(Map.of("code", "INVALID_SIGNATURE", "message", "Callback signature verification failed"));
     }
-    if (!nonceTrim.isEmpty() && !recordNonce(nonceTrim, nowSec)) {
-      return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "REPLAY_DETECTED", "message", "Duplicate callback nonce"));
+    if (!nonceTrim.isEmpty()) {
+      boolean acquired;
+      try {
+        acquired = replayGuard.tryAcquire(nonceTrim, Duration.ofSeconds(toleranceSeconds));
+      } catch (CallbackReplayStoreException ex) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .body(Map.of("code", "REPLAY_STORE_UNAVAILABLE", "message", "Callback replay guard unavailable"));
+      }
+      if (!acquired) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+            .body(Map.of("code", "REPLAY_DETECTED", "message", "Duplicate callback nonce"));
+      }
     }
     return null;
-  }
-
-  private boolean recordNonce(String nonce, long nowSec) {
-    if (seenNonces.size() >= MAX_SEEN_NONCES) {
-      seenNonces.entrySet().removeIf(e -> e.getValue() < nowSec);
-    }
-    Long expiresAt = nowSec + toleranceSeconds;
-    Long existing = seenNonces.putIfAbsent(nonce, expiresAt);
-    if (existing == null) {
-      return true;
-    }
-    if (existing < nowSec) {
-      return seenNonces.replace(nonce, existing, expiresAt);
-    }
-    return false;
   }
 
   static String hmacSha256Hex(String secret, String payload) {

@@ -10,7 +10,7 @@
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
 | **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已覆盖 `alop-organization` 与 `Asset`/`CRM`/`Agreement`/`Invoice`/`Integration` 具备归属列的查询）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据与 TLS 开关及全 21/21 业务服务 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `alop-notification` + `* -> alop-search` 全链路生产者/消费者已接线，仅待 Docker 容器端到端复验） |
-| **P1（严重架构与业务缺陷）** | 9（2 已闭环、3 部分闭环、4 待处理） | **`ISSUE-007` 已闭环**（零时间戳 ID + 21/21 业务服务均注入 `worker-id` 并以 `StatefulSet` ordinal 派生唯一 `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话持久化至 `alop_tenant.support_session`，`alop-search` 持久化至 `alop_search.search_document` 并彻底移除 `ConcurrentHashMap`）、首个定时任务 `ReservationExpireJob`（`ISSUE-010`）、回调防重放与终态 CAS（`ISSUE-012`）、Ingress 加固（`ISSUE-014`）；其余 4 项待处理 |
+| **P1（严重架构与业务缺陷）** | 9（2 已闭环、4 部分闭环、3 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-010`（已落盘 `ReservationExpireJob`、`Payment/RefundUnknownQueryJob`、`TenantExpiryJob`）、`ISSUE-011`（已落盘 X.509/SAN 按路径调用源白名单 Filter，待签发独立客户端证书后开启）、`ISSUE-012`（Nonce 防重放已升级 Redis `SET NX EX` + 故障 fail-closed `503`）、`ISSUE-014`（Ingress 加固）；其余 3 项待处理（`009`/`013`/`015`） |
 | **P2（可观测性、合规与工程治理）** | 7（2 已闭环、1 部分闭环、4 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）、全 22/22 Java 服务（Gateway + 21 业务服务）已接入 Actuator + Prometheus（端口 `48090`）与 HTTP 探针（`ISSUE-016` 部分闭环，待补自定义业务指标与实机抓取）；其余 4 项待处理 |
 
 ---
@@ -140,9 +140,13 @@
   - 产权交接/过户状态追踪、退房违约金/退定规则、销售渠道/经纪人佣金结算。
 - **修复建议**：明确产品边界——若 V1 仅交付“租赁”，应在系统定位与文档中收敛范围；若必须支持“租售并举”，需补充售卖域模型、状态机、计费计划、契约与税费差异规则（如印花税/契税/增值税计税方式差异）。
 
-### ISSUE-010 `[架构][资金][业务]` 全仓零定时任务，缺失 `UNKNOWN` 资金核查、超期释放与账务日终调度 — **⚠️ 部分修复（已落盘 `ReservationExpireJob`）**
-- **修复记录（2026-12-19）**：`ReservationService` 新增无锁批量过期 `expireOverdueReservations(int batchSize)`（乐观 CAS 逐条处理、多副本冲突自动跳过）并修复 `autoCommit` 异常恢复；新增可选启用调度配置 [ReservationExpireJobConfiguration.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/infrastructure/config/ReservationExpireJobConfiguration.java)，并在 [services.yaml](deployment/k8s/services.yaml) 对 `alop-reservation` 启用 `ALOP_RESERVATION_EXPIRE_JOB_ENABLED=true`。已由 `ReservationServiceTest` 覆盖验证。
-- **剩余缺口**：资金 `UNKNOWN` 主动查单（支付/退款/开票/红冲/出款）、周期账单生成、逾期状态与租户到期自动切换尚未实现；调度未接入分布式任务中心/租约锁（当前靠 CAS 幂等保障）。
+### ISSUE-010 `[架构][资金][业务]` 全仓零定时任务，缺失 `UNKNOWN` 资金核查、超期释放与账务日终调度 — **⚠️ 部分修复（已落盘 `ReservationExpireJob`、`Payment/RefundUnknownQueryJob`、`TenantExpiryJob`）**
+- **修复记录（2026-12-19）**：
+  1. `ReservationService` 新增无锁批量过期 `expireOverdueReservations(int batchSize)` 与 [ReservationExpireJobConfiguration.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/infrastructure/config/ReservationExpireJobConfiguration.java)（K8s 已启用 `ALOP_RESERVATION_EXPIRE_JOB_ENABLED=true`）。
+  2. `alop-payment` 新增 `PaymentProviderQueryPort`（默认 `unknownOnly()`，严禁伪造 `SUCCEEDED`）、`PaymentLifecycleService.reconcileUnknownPayments` / `reconcileUnknownRefunds`（事务外查单、`SUCCEEDED` 经回调校验入账并写入 Outbox、`FAILED`/`CLOSED` 条件 CAS 推进、`UNKNOWN`/`PENDING` 原状保留）与可选启用 [PaymentUnknownQueryJobConfiguration.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/infrastructure/config/PaymentUnknownQueryJobConfiguration.java)。
+  3. `alop-tenant` 新增 `TenantExpiryService.expireOverdueTenants`（无锁 `ACTIVE -> EXPIRED` 条件 CAS）与 [TenantExpiryJobConfiguration.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/infrastructure/config/TenantExpiryJobConfiguration.java)（K8s 已启用 `ALOP_TENANT_EXPIRY_JOB_ENABLED=true`）。
+  4. 已由 `ReservationServiceTest`、`PaymentLifecycleServiceTest`、`TenantExpiryServiceTest` 覆盖验证。
+- **剩余缺口**：真实支付渠道查单适配器待接入；开票/红冲/出款 `UNKNOWN` 查单、周期账单生成与应收逾期 Job 待补；调度尚未接入分布式任务中心/租约锁（当前靠乐观 CAS 幂等保障）。
 - **证据**：全仓 `backend/**/src/main` 扫描 `@Scheduled` 与 `XxlJob` 命中 **0 处**。
 - **问题**：缺失关键后台自动化任务：
   - 资金 `UNKNOWN` 主动查单（`PaymentUnknownQueryJob`、`RefundUnknownQueryJob`、`InvoiceUnknownQueryJob`、`RedFlushUnknownQueryJob`、`PayoutUnknownQueryJob`）；
@@ -151,14 +155,19 @@
 - **风险**：预约超时永不释放导致虚占库存；支付/退款/开票进入 `UNKNOWN` 后只能永久卡死等待人工发现。
 - **修复建议**：引入 XXL-JOB / 受租约保护的调度组件（严禁多副本重复执行无幂等保护的账单/扣费任务），优先实现 `ReservationExpireJob`、`PaymentUnknownQueryJob`、`RefundUnknownQueryJob` 与 `OutboxRelayJob`。
 
-### ISSUE-011 `[安全/审计][mTLS]` `:48100` 与 `:48101` 未实现按路径 X.509 / SPIFFE 客户端主体隔离
+### ISSUE-011 `[安全/审计][mTLS]` `:48100` 与 `:48101` 未实现按路径 X.509 / SPIFFE 客户端主体隔离 — **⚠️ 部分修复（白名单 Filter 已落盘，待签发独立客户端证书后开启）**
+- **修复记录（2026-12-19）**：`alop-spring-boot-starter-security` 新增 `MtlsCallerAllowlistFilter`（基于 `LdapName` 解析叶证书 Subject CN、DNS SAN type `2` 与 URI/SPIFFE SAN type `6`，命中受保护前缀且缺失证书或身份不在白名单时 fail-closed 返回 `403`）；`alop-tenant`（`:48100`）与 `alop-iam`（`:48101`）分别新增 `TenantMtlsCallerPolicyConfiguration`（隔离 `admission/`、`directory/`、`support-sessions`、`api/platform/`）与 `IamMtlsCallerPolicyConfiguration`（隔离 `membership/`、`platform/`、`api/platform/`），受 `alop.security.mtls.enforce-caller-allowlist` 控制；已由 `MtlsCallerAllowlistFilterTest` 覆盖验证。
+- **剩余缺口**：当前本地/示例 K8s 仍共享同一 `alop-mtls-certs` Secret，故 `ALOP_MTLS_ENFORCE_CALLER_ALLOWLIST` 默认为 `false`；生产上线须为 `alop-gateway`/`alop-iam`/`alop-tenant` 分别签发独立 CN/SPIFFE SAN 证书并开启强制开关。
 - **证据**：全仓 `backend/**/src/main` 扫描 `x509` / `spiffe` / `X509Certificate` / `getPeerCertificates`，仅命中 RSA 公钥解析，**0 处**客户端证书主体校验。
 - **问题**：`alop-iam`（`:48101`）的 `/internal/iam/v1/membership/verify` 与 `/internal/iam/v1/platform/authorize` 及 `alop-tenant`（`:48100`）的 `/internal/tenant/v1/admission/verify`、`directory/batch-query`、`api/platform/**` 共用单个 `server.ssl.bundle`。同一信任库内任意持有合法客户端证书的服务理论上都能越权调用他方内部接口。
 - **修复建议**：在服务侧接入 Spring Security X.509 按路径 CN/SAN 白名单校验，或在 K8s 网格层通过 Istio/Linkerd `AuthorizationPolicy`（SPIFFE ID）限制调用源。
 
-### ISSUE-012 `[安全/审计][Webhook]` 回调验签缺乏多租户/多商户秘钥轮换、时间戳防重放与唯一请求日志 — **⚠️ 部分修复（已补防重放与终态保护 CAS）**
-- **修复记录（2026-12-19）**：`PaymentCallbackV1Controller` 与 `NotificationCallbackController` 均已支持 `X-Callback-Timestamp`（默认 ±300s 窗口）与 `X-Callback-Nonce`（验签通过后写入有界过期缓存防重放，禁止仅传 Nonce 不传时间戳；支持 `require-timestamp` 开关，并在 [configmap-common.yaml](deployment/k8s/configmap-common.yaml) 启用必填）；`NotificationManagementService.processProviderCallback` 增加 `status <> 'DELIVERED'` 终态保护 CAS，防止晚到 `FAILED`/`BOUNCE` 回执覆写已送达状态。已由 `PaymentCallbackV1ControllerTest` 与 `NotificationCallbackControllerTest` 覆盖验证。
-- **剩余缺口**：Nonce 缓存当前为进程内有界 `ConcurrentHashMap`（多副本需接入 Redis `SET NX EX`）；多商户/多租户独立秘钥、非对称渠道验签（微信 v3 / 支付宝 RSA2）与 `keyId` 秘钥轮换仍待接入。
+### ISSUE-012 `[安全/审计][Webhook]` 回调验签缺乏多租户/多商户秘钥轮换、时间戳防重放与唯一请求日志 — **⚠️ 部分修复（Nonce 防重放已升级 Redis `SET NX EX`）**
+- **修复记录（2026-12-19）**：
+  1. `alop-spring-boot-starter-security` 新增 `CallbackReplayGuard` 与 `InMemoryCallbackReplayGuard`；`alop-spring-boot-starter-redis` 新增基于原子 `StringRedisTemplate.opsForValue().setIfAbsent(key, "1", ttl)` 的分布式 `RedisCallbackReplayGuard`（Redis 异常/返回 `null` 时抛出 `CallbackReplayStoreException`）。
+  2. `PaymentCallbackV1Controller` 与 `NotificationCallbackController` 均已切换至 `CallbackReplayGuard`（重放返回 `403 REPLAY_DETECTED`，存储故障 fail-closed 返回 `503 REPLAY_STORE_UNAVAILABLE` 以便渠道重试），并新增 `PaymentCallbackConfiguration` 与 `NotificationCallbackConfiguration`（`alop.<svc>.callback.replay-store=redis` 强制校验 `StringRedisTemplate`）；[services.yaml](deployment/k8s/services.yaml) 已为 `alop-payment` / `alop-notification` 挂载 `SPRING_DATA_REDIS_PASSWORD` 并启用 `redis` 模式；保留 `NotificationManagementService` 终态保护 CAS。
+  3. 已由 `RedisCallbackReplayGuardTest`、`PaymentCallbackV1ControllerTest`、`NotificationCallbackControllerTest` 覆盖验证。
+- **剩余缺口**：多商户/多租户独立秘钥、非对称渠道验签（微信 v3 / 支付宝 RSA2）与 `keyId` 秘钥轮换仍待接入。
 - **证据**：
   - [PaymentCallbackV1Controller.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/interfaces/rest/PaymentCallbackV1Controller.java#L42-L47)、[L112-L130](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/interfaces/rest/PaymentCallbackV1Controller.java#L112-L130)
   - [NotificationCallbackController.java](backend/alop-notification/alop-notification-server/src/main/java/com/company/alop/notification/interfaces/rest/NotificationCallbackController.java#L41-L46)、[L64-L81](backend/alop-notification/alop-notification-server/src/main/java/com/company/alop/notification/interfaces/rest/NotificationCallbackController.java#L64-L81)

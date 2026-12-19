@@ -8,6 +8,8 @@ server:
     bundle: ${ALOP_IAM_SERVER_SSL_BUNDLE:iam-server}
 alop:
   security:
+    mtls:
+      enforce-caller-allowlist: ${ALOP_MTLS_ENFORCE_CALLER_ALLOWLIST:false}
     jwt:
       jwk-set-uri: ${ALOP_JWT_JWK_SET_URI}
       issuer: ${ALOP_JWT_ISSUER}

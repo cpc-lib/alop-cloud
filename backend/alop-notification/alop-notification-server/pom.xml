@@ -55,6 +55,11 @@
     </dependency>
     <dependency>
       <groupId>com.company.alop</groupId>
+      <artifactId>alop-spring-boot-starter-redis</artifactId>
+      <version>${revision}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.company.alop</groupId>
       <artifactId>alop-spring-boot-starter-datascope</artifactId>
       <version>${revision}</version>
     </dependency>

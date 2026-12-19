@@ -117,5 +117,50 @@ class PaymentLifecycleServiceTest {
         assertEquals(true, p.contains(required), "Missing field in payload: " + required + " payload=" + p);
       }
     }
+
+    // Verify UNKNOWN payment/refund reconciliation never forces success and reconciles verified outcomes via CAS
+    PaymentLifecycleService.PaymentOrderDetailView u1 = outboxSvc.createPaymentIntent(
+        10L, 302L, "WECHAT_NATIVE", new BigDecimal("200.00"), "idem-unk-1",
+        List.of(new PaymentLifecycleService.BusinessTargetCmd("RECEIVABLE", 902L, new BigDecimal("200.00"))));
+    PaymentLifecycleService.PaymentOrderDetailView u2 = outboxSvc.createPaymentIntent(
+        10L, 302L, "WECHAT_NATIVE", new BigDecimal("300.00"), "idem-unk-2",
+        List.of(new PaymentLifecycleService.BusinessTargetCmd("RECEIVABLE", 903L, new BigDecimal("300.00"))));
+    PaymentLifecycleService.PaymentOrderDetailView u3 = outboxSvc.createPaymentIntent(
+        10L, 302L, "WECHAT_NATIVE", new BigDecimal("400.00"), "idem-unk-3",
+        List.of(new PaymentLifecycleService.BusinessTargetCmd("RECEIVABLE", 904L, new BigDecimal("400.00"))));
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("UPDATE payment_order SET status = 'UNKNOWN' WHERE payment_no IN ('"
+          + u1.paymentNo() + "','" + u2.paymentNo() + "','" + u3.paymentNo() + "')");
+    }
+    assertEquals(0, outboxSvc.reconcileUnknownPayments(PaymentProviderQueryPort.unknownOnly(), 10));
+    PaymentProviderQueryPort mockPort = new PaymentProviderQueryPort() {
+      @Override
+      public QueryResult queryPayment(long tenantId, String channel, String paymentNo) {
+        if (paymentNo.equals(u1.paymentNo())) {
+          return new QueryResult("SUCCEEDED", "WX-UNK-OK", new BigDecimal("200.00"), "CNY");
+        }
+        if (paymentNo.equals(u2.paymentNo())) {
+          return new QueryResult("FAILED", null, null, null);
+        }
+        return QueryResult.unknown();
+      }
+      @Override
+      public QueryResult queryRefund(long tenantId, String channel, String refundNo) {
+        return new QueryResult("FAILED", null, null, null);
+      }
+    };
+    assertEquals(2, outboxSvc.reconcileUnknownPayments(mockPort, 10));
+    assertEquals("SUCCEEDED", outboxSvc.getPaymentDetail(10L, u1.paymentNo()).status());
+    assertEquals("CLOSED", outboxSvc.getPaymentDetail(10L, u2.paymentNo()).status());
+    assertEquals("UNKNOWN", outboxSvc.getPaymentDetail(10L, u3.paymentNo()).status());
+
+    PaymentLifecycleService.RefundOrderView uRef = outboxSvc.createRefund(
+        10L, u1.paymentNo(), new BigDecimal("50.00"), "test unknown refund");
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("UPDATE refund_order SET status = 'UNKNOWN' WHERE refund_no = '" + uRef.refundNo() + "'");
+    }
+    assertEquals(0, outboxSvc.reconcileUnknownRefunds(PaymentProviderQueryPort.unknownOnly(), 10));
+    assertEquals(1, outboxSvc.reconcileUnknownRefunds(mockPort, 10));
+    assertEquals("FAILED", outboxSvc.getRefund(10L, uRef.refundNo()).status());
   }
 }

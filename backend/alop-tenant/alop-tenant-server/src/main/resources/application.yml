@@ -8,6 +8,8 @@ server:
     bundle: ${ALOP_TENANT_SERVER_SSL_BUNDLE:tenant-server}
 alop:
   security:
+    mtls:
+      enforce-caller-allowlist: ${ALOP_MTLS_ENFORCE_CALLER_ALLOWLIST:false}
     iam:
       platform:
         base-url: ${ALOP_IAM_BASE_URL:}
