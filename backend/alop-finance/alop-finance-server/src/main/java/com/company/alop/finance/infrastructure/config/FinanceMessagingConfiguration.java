@@ -5,6 +5,7 @@ import com.company.alop.finance.interfaces.mq.PaymentSucceededConsumer;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
 import java.time.Clock;
 import javax.sql.DataSource;
 import org.springframework.amqp.core.Binding;
@@ -59,13 +60,15 @@ public class FinanceMessagingConfiguration {
   PaymentSucceededConsumer paymentSucceededConsumer(
       DataSource dataSource,
       InternalEventContext.Provider internalContextProvider,
-      SnowflakeIdGenerator ids) {
+      SnowflakeIdGenerator ids,
+      JdbcOutboxStore outboxStore) {
     return new PaymentSucceededConsumer(
         dataSource,
         new JdbcInboxDeduplicator(ids),
         internalContextProvider,
         ids::nextId,
-        Clock.systemUTC());
+        Clock.systemUTC(),
+        outboxStore);
   }
 
   @Bean

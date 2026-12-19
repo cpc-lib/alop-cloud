@@ -3,6 +3,8 @@ package com.company.alop.finance.application.service;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
+import com.company.alop.framework.common.messaging.InternalEventContext;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Date;
@@ -31,6 +33,8 @@ public class FinanceAllocationService {
   private final DataSource dataSource;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcOutboxStore outboxStore;
+  private final InternalEventContext.Provider internalContextProvider;
 
   public static final ErrorDefinition FINANCE_NOT_FOUND =
       new ErrorDefinition("FINANCE_RESOURCE_NOT_FOUND", 404, false, "Finance resource not found");
@@ -80,9 +84,20 @@ public class FinanceAllocationService {
   }
 
   public FinanceAllocationService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
+    this(dataSource, idGenerator, clock, null, null);
+  }
+
+  public FinanceAllocationService(
+      DataSource dataSource,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
   }
 
   public long createReceivable(
@@ -119,23 +134,44 @@ public class FinanceAllocationService {
       String currency, BigDecimal amount) throws SQLException {
     long id = idGenerator.getAsLong();
     Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO collection_record (id, tenant_id, collection_no, customer_id, collection_type, "
-                 + "source_type, source_id, currency, amount, allocated_amount, unallocated_amount, "
-                 + "collection_date, status, version) "
-                 + "VALUES (?, ?, ?, ?, 'RECEIPT', ?, ?, ?, ?, 0, ?, ?, 'OPEN', 0)")) {
-      ps.setLong(1, id);
-      ps.setLong(2, tenantId);
-      ps.setString(3, collectionNo);
-      ps.setLong(4, customerId);
-      ps.setString(5, sourceType);
-      ps.setLong(6, sourceId);
-      ps.setString(7, currency);
-      ps.setBigDecimal(8, amount);
-      ps.setBigDecimal(9, amount);
-      ps.setTimestamp(10, Timestamp.from(now));
-      ps.executeUpdate();
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      boolean rolledBack = false;
+      try {
+        try (PreparedStatement ps = conn.prepareStatement(
+            "INSERT INTO collection_record (id, tenant_id, collection_no, customer_id, collection_type, "
+                + "source_type, source_id, currency, amount, allocated_amount, unallocated_amount, "
+                + "collection_date, status, version) "
+                + "VALUES (?, ?, ?, ?, 'RECEIPT', ?, ?, ?, ?, 0, ?, ?, 'OPEN', 0)")) {
+          ps.setLong(1, id);
+          ps.setLong(2, tenantId);
+          ps.setString(3, collectionNo);
+          ps.setLong(4, customerId);
+          ps.setString(5, sourceType);
+          ps.setLong(6, sourceId);
+          ps.setString(7, currency);
+          ps.setBigDecimal(8, amount);
+          ps.setBigDecimal(9, amount);
+          ps.setTimestamp(10, Timestamp.from(now));
+          ps.executeUpdate();
+        }
+        CollectionCreatedEventPublisher.enqueueIfConfigured(
+            conn, outboxStore, internalContextProvider, idGenerator,
+            tenantId, id, sourceType, Long.toString(sourceId), customerId, amount, currency, now);
+        conn.commit();
+        committed = true;
+      } catch (SQLException | RuntimeException | Error ex) {
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
+        throw ex;
+      } finally {
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
+      }
     }
     return id;
   }

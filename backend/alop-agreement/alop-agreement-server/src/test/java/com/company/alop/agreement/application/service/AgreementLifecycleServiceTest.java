@@ -65,14 +65,24 @@ class AgreementLifecycleServiceTest {
     }
     outboxSvc.submit(10L, ag2.id(), 0);
     outboxSvc.sign(10L, ag2.id(), 1, "req-sign-002");
+    outboxSvc.requestTermination(10L, ag2.id(), 2);
+    outboxSvc.close(10L, ag2.id(), 3, "NORMAL_EXPIRY");
     try (Connection conn = ds.getConnection();
          Statement st = conn.createStatement();
-         java.sql.ResultSet rs = st.executeQuery("SELECT event_type, payload FROM mq_outbox WHERE tenant_id = 10")) {
+         java.sql.ResultSet rs = st.executeQuery(
+             "SELECT event_type, payload FROM mq_outbox WHERE tenant_id = 10 ORDER BY id ASC")) {
       assertEquals(true, rs.next());
       assertEquals("agreement.agreement.signed.v1", rs.getString(1));
       String payload = rs.getString(2);
       assertEquals(true, payload.contains("\"agreementNo\":\"AG-002\""));
       assertEquals(true, payload.contains("\"resourceUnitId\":101"));
+
+      assertEquals(true, rs.next());
+      assertEquals("agreement.agreement.closed.v1", rs.getString(1));
+      String closedPayload = rs.getString(2);
+      assertEquals(true, closedPayload.contains("\"agreementNo\":\"AG-002\""));
+      assertEquals(true, closedPayload.contains("\"closureReason\":\"NORMAL_EXPIRY\""));
+      assertEquals(true, closedPayload.contains("\"settlementCompleted\":true"));
     }
   }
 }

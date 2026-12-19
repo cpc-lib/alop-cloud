@@ -33,6 +33,7 @@ class PaymentSucceededConsumerTest {
       st.execute("CREATE ALIAS IF NOT EXISTS UTC_TIMESTAMP AS 'java.sql.Timestamp utcTs(int scale) { return new java.sql.Timestamp(System.currentTimeMillis()); }'");
       st.execute("CREATE TABLE mq_inbox (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, consumer_group VARCHAR(128) NOT NULL, event_id VARCHAR(64) NOT NULL, aggregate_version BIGINT NULL, status VARCHAR(32) NOT NULL, processed_at TIMESTAMP NULL, UNIQUE KEY uk_inbox(tenant_id, consumer_group, event_id))");
       st.execute("CREATE TABLE collection_record (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, collection_no VARCHAR(64) NOT NULL, customer_id BIGINT NOT NULL, collection_type VARCHAR(32) NOT NULL, source_type VARCHAR(32) NOT NULL, source_id BIGINT NOT NULL, currency CHAR(3) NOT NULL, amount DECIMAL(18,2) NOT NULL, allocated_amount DECIMAL(18,2) NOT NULL DEFAULT 0, unallocated_amount DECIMAL(18,2) NOT NULL, collection_date TIMESTAMP NOT NULL, status VARCHAR(32) NOT NULL, version INT NOT NULL DEFAULT 0)");
+      st.execute("CREATE TABLE mq_outbox (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, event_id VARCHAR(64) NOT NULL, aggregate_type VARCHAR(64) NOT NULL, aggregate_id VARCHAR(64) NOT NULL, aggregate_version BIGINT NOT NULL, event_type VARCHAR(128) NOT NULL, event_version VARCHAR(16) NOT NULL, payload VARCHAR(4096) NOT NULL, status VARCHAR(16) NOT NULL, retry_count INT NOT NULL DEFAULT 0, next_retry_at TIMESTAMP NULL, claim_token VARCHAR(128) NULL, created_at TIMESTAMP NOT NULL, published_at TIMESTAMP NULL)");
     }
 
     // JdbcInboxDeduplicator intentionally matches MySQL duplicate-key error code 1062.
@@ -42,7 +43,9 @@ class PaymentSucceededConsumerTest {
     InternalEventContext.Provider provider = (InternalEventContext.Provider) factory.invoke(null, "alop-finance");
     SnowflakeIdGenerator ids = new SnowflakeIdGenerator(12);
     PaymentSucceededConsumer consumer = new PaymentSucceededConsumer(
-        mysqlCompatDs, new JdbcInboxDeduplicator(ids), provider, new AtomicLong(5000L)::incrementAndGet, Clock.systemUTC());
+        mysqlCompatDs, new JdbcInboxDeduplicator(ids), provider,
+        new AtomicLong(5000L)::incrementAndGet, Clock.systemUTC(),
+        new com.company.alop.framework.outbox.JdbcOutboxStore());
 
     String payload = """
         {"eventId":"evt-pay-1","eventType":"payment.payment.succeeded.v1","eventVersion":"1.0",
@@ -63,6 +66,17 @@ class PaymentSucceededConsumerTest {
          ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM collection_record WHERE tenant_id = 10")) {
       rs.next();
       assertEquals(1, rs.getInt(1));
+    }
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         ResultSet rs = st.executeQuery("SELECT event_type, payload FROM mq_outbox WHERE tenant_id = 10")) {
+      assertTrue(rs.next());
+      assertEquals("finance.collection.created.v1", rs.getString(1));
+      String outPayload = rs.getString(2);
+      assertTrue(outPayload.contains("\"sourceType\":\"PAYMENT_TRANSACTION\""));
+      assertTrue(outPayload.contains("\"sourceId\":\"9001\""));
+      assertTrue(outPayload.contains("\"amount\":\"1200.50\""));
+      assertFalse(rs.next());
     }
   }
 

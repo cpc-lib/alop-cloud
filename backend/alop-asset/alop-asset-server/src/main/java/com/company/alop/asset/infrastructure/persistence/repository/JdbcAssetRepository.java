@@ -351,6 +351,83 @@ public class JdbcAssetRepository {
     }
   }
 
+  public record SoldResourceSnapshot(long assetId, String assetCode, long resourceUnitId, int newVersion) {}
+
+  @FunctionalInterface
+  public interface SoldOutboxHook {
+    void accept(Connection conn, SoldResourceSnapshot snapshot) throws SQLException;
+  }
+
+  public SoldResourceSnapshot markResourceUnitSold(
+      long tenantId, long resourceUnitId, int expectedVersion, Instant now, SoldOutboxHook outboxHook)
+      throws SQLException {
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      boolean rolledBack = false;
+      try {
+        long assetId;
+        String assetCode;
+        boolean sellable;
+        try (PreparedStatement sel = conn.prepareStatement(
+            "SELECT r.asset_id, r.sellable, a.asset_code FROM resource_unit r "
+                + "JOIN asset a ON a.tenant_id = r.tenant_id AND a.id = r.asset_id "
+                + "WHERE r.tenant_id = ? AND r.id = ? AND r.deleted = 0 AND a.deleted = 0")) {
+          sel.setLong(1, tenantId);
+          sel.setLong(2, resourceUnitId);
+          try (ResultSet rs = sel.executeQuery()) {
+            if (!rs.next()) {
+              conn.rollback();
+              rolledBack = true;
+              return null;
+            }
+            assetId = rs.getLong("asset_id");
+            sellable = rs.getInt("sellable") == 1;
+            assetCode = rs.getString("asset_code");
+          }
+        }
+        if (!sellable) {
+          conn.rollback();
+          rolledBack = true;
+          throw new IllegalStateException("RESOURCE_NOT_SELLABLE");
+        }
+        int updated;
+        try (PreparedStatement upd = conn.prepareStatement(
+            "UPDATE resource_unit SET sale_status = 'SOLD', version = version + 1, updated_at = ? "
+                + "WHERE tenant_id = ? AND id = ? AND deleted = 0 AND sellable = 1 "
+                + "AND sale_status <> 'SOLD' AND version = ?")) {
+          upd.setTimestamp(1, Timestamp.from(now));
+          upd.setLong(2, tenantId);
+          upd.setLong(3, resourceUnitId);
+          upd.setInt(4, expectedVersion);
+          updated = upd.executeUpdate();
+        }
+        if (updated != 1) {
+          conn.rollback();
+          rolledBack = true;
+          throw new IllegalStateException("OPTIMISTIC_LOCK_CONFLICT");
+        }
+        SoldResourceSnapshot snapshot = new SoldResourceSnapshot(assetId, assetCode, resourceUnitId, expectedVersion + 1);
+        if (outboxHook != null) {
+          outboxHook.accept(conn, snapshot);
+        }
+        conn.commit();
+        committed = true;
+        return snapshot;
+      } catch (SQLException | RuntimeException | Error ex) {
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
+        throw ex;
+      } finally {
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
+      }
+    }
+  }
+
   public boolean hasOverlappingActiveRenovation(
       long tenantId, Set<Long> resourceIds, Instant startTime, Instant endTime) throws SQLException {
     if (resourceIds == null || resourceIds.isEmpty()) {

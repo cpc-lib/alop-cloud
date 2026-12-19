@@ -4,6 +4,9 @@ import com.company.alop.asset.infrastructure.persistence.repository.JdbcAssetRep
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
+import com.company.alop.framework.common.messaging.InternalEventContext;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
+import com.company.alop.framework.outbox.OutboxEvent;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -14,6 +17,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 
@@ -26,17 +30,30 @@ public class AssetHierarchyService {
   private final JdbcAssetRepository repository;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcOutboxStore outboxStore;
+  private final InternalEventContext.Provider internalContextProvider;
 
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(16);
 
   public AssetHierarchyService(JdbcAssetRepository repository) {
-    this(repository, DEFAULT_IDS::nextId, Clock.systemUTC());
+    this(repository, DEFAULT_IDS::nextId, Clock.systemUTC(), null, null);
   }
 
   public AssetHierarchyService(JdbcAssetRepository repository, LongSupplier idGenerator, Clock clock) {
+    this(repository, idGenerator, clock, null, null);
+  }
+
+  public AssetHierarchyService(
+      JdbcAssetRepository repository,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider) {
     this.repository = Objects.requireNonNull(repository, "repository must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
   }
 
   public static final ErrorDefinition RESOURCE_NOT_AVAILABLE =
@@ -204,5 +221,66 @@ public class AssetHierarchyService {
           item.resourceUnitId(), item.offeringId(), price, offering.currency(), Set.copyOf(peers)));
     }
     return List.copyOf(verified);
+  }
+
+  /**
+   * Marks a sellable {@code resource_unit} as {@code SOLD} via optimistic CAS and atomically enqueues
+   * {@code asset.resource.sold.v1} into {@code mq_outbox} when configured.
+   */
+  public JdbcAssetRepository.SoldResourceSnapshot markResourceSold(
+      long tenantId, long resourceUnitId, int expectedVersion, String listingNo, Long buyerCustomerId)
+      throws SQLException {
+    if (tenantId <= 0 || resourceUnitId <= 0 || listingNo == null || listingNo.isBlank()) {
+      throw new IllegalArgumentException("tenantId, resourceUnitId, and listingNo are required");
+    }
+    Instant now = clock.instant();
+    String cleanListing = listingNo.trim();
+    try {
+      JdbcAssetRepository.SoldResourceSnapshot snapshot = repository.markResourceUnitSold(
+          tenantId,
+          resourceUnitId,
+          expectedVersion,
+          now,
+          (conn, snap) -> {
+            if (outboxStore == null || internalContextProvider == null) {
+              return;
+            }
+            String eventId = "evt-" + UUID.randomUUID();
+            String buyerField = buyerCustomerId == null ? "null" : Long.toString(buyerCustomerId);
+            String payload = "{\"eventId\":\"" + eventId
+                + "\",\"eventType\":\"asset.resource.sold.v1\",\"eventVersion\":\"1.0\""
+                + ",\"aggregateType\":\"Asset\",\"aggregateId\":\"" + snap.assetId()
+                + "\",\"aggregateVersion\":" + snap.newVersion()
+                + ",\"tenantId\":\"" + tenantId + "\",\"traceId\":\"" + eventId
+                + "\",\"occurredAt\":\"" + now
+                + "\",\"data\":{\"assetId\":" + snap.assetId()
+                + ",\"assetCode\":\"" + escapeJson(snap.assetCode())
+                + "\",\"resourceUnitId\":" + snap.resourceUnitId()
+                + ",\"soldAt\":\"" + now
+                + "\",\"listingNo\":\"" + escapeJson(cleanListing)
+                + "\",\"buyerCustomerId\":" + buyerField + "}}";
+            OutboxEvent evt = new OutboxEvent(
+                idGenerator.getAsLong(), tenantId, eventId, "Asset",
+                Long.toString(snap.assetId()), snap.newVersion(), "asset.resource.sold.v1", "1.0", payload);
+            outboxStore.enqueue(conn, internalContextProvider.context(), "alop-asset", evt);
+          });
+      if (snapshot == null) {
+        throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+      }
+      return snapshot;
+    } catch (IllegalStateException ex) {
+      if ("RESOURCE_NOT_SELLABLE".equals(ex.getMessage())) {
+        throw new BusinessException(RESOURCE_NOT_AVAILABLE);
+      }
+      if ("OPTIMISTIC_LOCK_CONFLICT".equals(ex.getMessage())) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      throw ex;
+    }
+  }
+
+  private static String escapeJson(String s) {
+    if (s == null) return "";
+    return s.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 }

@@ -4,7 +4,9 @@ import com.company.alop.asset.application.service.AssetHierarchyService;
 import com.company.alop.asset.application.service.UtilityParkingService;
 import com.company.alop.asset.infrastructure.persistence.repository.JdbcAssetRepository;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
+import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.datascope.DataScopeTargetResolver;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
 import java.time.Clock;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
@@ -21,14 +23,24 @@ public class AssetServiceConfiguration {
   }
 
   @Bean
+  JdbcOutboxStore assetOutboxStore() {
+    return new JdbcOutboxStore();
+  }
+
+  @Bean
   JdbcAssetRepository jdbcAssetRepository(
       DataSource dataSource, ObjectProvider<DataScopeTargetResolver> targetResolverProvider) {
     return new JdbcAssetRepository(dataSource, targetResolverProvider.getIfAvailable());
   }
 
   @Bean
-  AssetHierarchyService assetHierarchyService(JdbcAssetRepository repository, SnowflakeIdGenerator ids) {
-    return new AssetHierarchyService(repository, ids::nextId, Clock.systemUTC());
+  AssetHierarchyService assetHierarchyService(
+      JdbcAssetRepository repository,
+      SnowflakeIdGenerator ids,
+      JdbcOutboxStore outboxStore,
+      ObjectProvider<InternalEventContext.Provider> contextProvider) {
+    return new AssetHierarchyService(
+        repository, ids::nextId, Clock.systemUTC(), outboxStore, contextProvider.getIfAvailable());
   }
 
   @Bean

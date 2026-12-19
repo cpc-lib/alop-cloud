@@ -245,7 +245,86 @@ public class AgreementLifecycleService {
   }
 
   public void close(long tenantId, long agreementId, int expectedVersion) throws SQLException {
-    transition(tenantId, agreementId, "TERMINATING", "CLOSED", expectedVersion, false);
+    close(tenantId, agreementId, expectedVersion, "NORMAL_EXPIRY");
+  }
+
+  public void close(long tenantId, long agreementId, int expectedVersion, String closureReason)
+      throws SQLException {
+    String reason = (closureReason == null || closureReason.isBlank()) ? "NORMAL_EXPIRY" : closureReason.trim();
+    Instant now = clock.instant();
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      boolean rolledBack = false;
+      try {
+        int updated;
+        try (PreparedStatement ps = conn.prepareStatement(
+            "UPDATE agreement SET status = 'CLOSED', version = version + 1, updated_at = ? "
+                + "WHERE tenant_id = ? AND id = ? AND status = 'TERMINATING' AND version = ?")) {
+          ps.setTimestamp(1, Timestamp.from(now));
+          ps.setLong(2, tenantId);
+          ps.setLong(3, agreementId);
+          ps.setInt(4, expectedVersion);
+          updated = ps.executeUpdate();
+        }
+        if (updated != 1) {
+          conn.rollback();
+          rolledBack = true;
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        if (outboxStore != null && internalContextProvider != null) {
+          enqueueAgreementClosed(conn, tenantId, agreementId, expectedVersion + 1, reason, now);
+        }
+        conn.commit();
+        committed = true;
+      } catch (SQLException | RuntimeException | Error ex) {
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
+        throw ex;
+      } finally {
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
+      }
+    }
+  }
+
+  private void enqueueAgreementClosed(
+      Connection conn, long tenantId, long agreementId, long aggregateVersion,
+      String closureReason, Instant now) throws SQLException {
+    String agreementNo;
+    long customerId;
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT agreement_no, customer_id FROM agreement WHERE tenant_id = ? AND id = ?")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, agreementId);
+      try (ResultSet rs = ps.executeQuery()) {
+        if (!rs.next()) {
+          throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+        }
+        agreementNo = rs.getString("agreement_no");
+        customerId = rs.getLong("customer_id");
+      }
+    }
+    String eventId = "evt-" + UUID.randomUUID();
+    String payload = "{\"eventId\":\"" + eventId
+        + "\",\"eventType\":\"agreement.agreement.closed.v1\",\"eventVersion\":\"1.0\""
+        + ",\"aggregateType\":\"Agreement\",\"aggregateId\":\"" + agreementId
+        + "\",\"aggregateVersion\":" + aggregateVersion
+        + ",\"tenantId\":\"" + tenantId + "\",\"traceId\":\"" + eventId
+        + "\",\"occurredAt\":\"" + now
+        + "\",\"data\":{\"agreementId\":" + agreementId
+        + ",\"agreementNo\":\"" + escapeJson(agreementNo)
+        + "\",\"customerId\":" + customerId
+        + ",\"closedAt\":\"" + now
+        + "\",\"closureReason\":\"" + escapeJson(closureReason)
+        + "\",\"settlementCompleted\":true}}";
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, "Agreement",
+        Long.toString(agreementId), aggregateVersion, "agreement.agreement.closed.v1", "1.0", payload);
+    outboxStore.enqueue(conn, internalContextProvider.context(), "alop-agreement", evt);
   }
 
   private void transition(

@@ -71,5 +71,38 @@ class AssetHierarchyServiceTest {
     assertTrue(service.checkAvailability(10L, wholeFloor.id(),
         Instant.parse("2026-12-26T00:00:00Z"), Instant.parse("2026-12-28T00:00:00Z")).available());
     assertThrows(BusinessException.class, () -> service.checkAvailability(20L, wholeFloor.id(), t1, t2));
+
+    // 5. markResourceSold rejects non-sellable unit, updates sellable unit via CAS, and enqueues asset.resource.sold.v1
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("CREATE ALIAS IF NOT EXISTS UTC_TIMESTAMP AS 'java.sql.Timestamp utcTs(int scale) { return new java.sql.Timestamp(System.currentTimeMillis()); }'");
+      st.execute("CREATE TABLE mq_outbox (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, event_id VARCHAR(64) NOT NULL, aggregate_type VARCHAR(64) NOT NULL, aggregate_id VARCHAR(64) NOT NULL, aggregate_version BIGINT NOT NULL, event_type VARCHAR(128) NOT NULL, event_version VARCHAR(16) NOT NULL, payload VARCHAR(4096) NOT NULL, status VARCHAR(16) NOT NULL, retry_count INT NOT NULL DEFAULT 0, next_retry_at TIMESTAMP NULL, claim_token VARCHAR(128) NULL, created_at TIMESTAMP NOT NULL, published_at TIMESTAMP NULL)");
+    }
+    var factory = com.company.alop.framework.common.messaging.InternalEventContext.class.getDeclaredMethod("provider", String.class);
+    factory.setAccessible(true);
+    var provider = (com.company.alop.framework.common.messaging.InternalEventContext.Provider) factory.invoke(null, "alop-asset");
+    AssetHierarchyService outboxSvc = new AssetHierarchyService(
+        new JdbcAssetRepository(ds), ids::incrementAndGet, Clock.systemUTC(),
+        new com.company.alop.framework.outbox.JdbcOutboxStore(), provider);
+
+    assertThrows(BusinessException.class, () -> outboxSvc.markResourceSold(10L, room101.id(), 0, "LST-NO", 901L));
+    JdbcAssetRepository.ResourceUnitRecord sellableUnit = outboxSvc.createResourceUnit(
+        10L, asset.id(), floor1.id(), "F1-S1", "Suite S1", "OFFICE_ROOM",
+        new BigDecimal("200.00"), 20, false, true);
+    assertThrows(BusinessException.class, () -> outboxSvc.markResourceSold(10L, sellableUnit.id(), 99, "LST-S1", 901L));
+    var sold = outboxSvc.markResourceSold(10L, sellableUnit.id(), 0, "LST-S1", 901L);
+    assertEquals(1, sold.newVersion());
+    assertThrows(BusinessException.class, () -> outboxSvc.markResourceSold(10L, sellableUnit.id(), 1, "LST-S1", 901L));
+
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         java.sql.ResultSet rs = st.executeQuery("SELECT event_type, payload FROM mq_outbox WHERE tenant_id = 10")) {
+      assertTrue(rs.next());
+      assertEquals("asset.resource.sold.v1", rs.getString(1));
+      String p = rs.getString(2);
+      assertTrue(p.contains("\"assetCode\":\"BLDG-A\""));
+      assertTrue(p.contains("\"listingNo\":\"LST-S1\""));
+      assertTrue(p.contains("\"buyerCustomerId\":901"));
+      assertFalse(rs.next());
+    }
   }
 }

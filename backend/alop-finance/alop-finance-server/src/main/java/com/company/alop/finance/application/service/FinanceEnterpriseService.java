@@ -2,6 +2,8 @@ package com.company.alop.finance.application.service;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.common.messaging.InternalEventContext;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -26,17 +28,30 @@ public class FinanceEnterpriseService {
   private final DataSource dataSource;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcOutboxStore outboxStore;
+  private final InternalEventContext.Provider internalContextProvider;
 
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(22);
 
   public FinanceEnterpriseService(DataSource dataSource) {
-    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC());
+    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC(), null, null);
   }
 
   public FinanceEnterpriseService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
+    this(dataSource, idGenerator, clock, null, null);
+  }
+
+  public FinanceEnterpriseService(
+      DataSource dataSource,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
   }
 
   public record SecurityDepositAccountView(
@@ -232,6 +247,7 @@ public class FinanceEnterpriseService {
       boolean prev = conn.getAutoCommit();
       conn.setAutoCommit(false);
       boolean committed = false;
+      boolean rolledBack = false;
       try {
         UnidentifiedCollectionView row = queryUnidentified(conn, tenantId, id);
         int matchVer = expectedVersion != null ? expectedVersion : row.version();
@@ -269,17 +285,26 @@ public class FinanceEnterpriseService {
           upd.setInt(10, matchVer);
           if (upd.executeUpdate() != 1) {
             conn.rollback();
+            rolledBack = true;
             throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
           }
         }
+        CollectionCreatedEventPublisher.enqueueIfConfigured(
+            conn, outboxStore, internalContextProvider, idGenerator,
+            tenantId, colId, "UNIDENTIFIED_CLAIM", Long.toString(id),
+            customerId, row.amount(), row.currency(), now);
         conn.commit();
         committed = true;
         return queryUnidentified(conn, tenantId, id);
       } catch (SQLException | RuntimeException | Error ex) {
-        try { conn.rollback(); } catch (SQLException ignored) {}
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
         throw ex;
       } finally {
-        if (committed) conn.setAutoCommit(prev);
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
       }
     }
   }

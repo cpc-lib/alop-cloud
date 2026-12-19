@@ -1,7 +1,9 @@
 package com.company.alop.finance.interfaces.mq;
 
+import com.company.alop.finance.application.service.CollectionCreatedEventPublisher;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
@@ -34,6 +36,7 @@ public class PaymentSucceededConsumer {
   private final InternalEventContext.Provider internalContextProvider;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcOutboxStore outboxStore;
 
   public PaymentSucceededConsumer(
       DataSource dataSource,
@@ -41,11 +44,22 @@ public class PaymentSucceededConsumer {
       InternalEventContext.Provider internalContextProvider,
       LongSupplier idGenerator,
       Clock clock) {
+    this(dataSource, inbox, internalContextProvider, idGenerator, clock, null);
+  }
+
+  public PaymentSucceededConsumer(
+      DataSource dataSource,
+      JdbcInboxDeduplicator inbox,
+      InternalEventContext.Provider internalContextProvider,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.inbox = Objects.requireNonNull(inbox, "inbox must not be null");
     this.internalContextProvider = Objects.requireNonNull(internalContextProvider, "internalContextProvider must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.outboxStore = outboxStore;
   }
 
   @RabbitListener(queues = "${alop.finance.consumer.payment-succeeded-queue:alop-finance.payment-succeeded}", ackMode = "MANUAL")
@@ -135,13 +149,14 @@ public class PaymentSucceededConsumer {
       String currency,
       BigDecimal amount,
       Instant paidAt) throws SQLException {
+    long collectionId = idGenerator.getAsLong();
     String collectionNo = "COL-PAY-" + txId;
     try (PreparedStatement ps = conn.prepareStatement(
         "INSERT INTO collection_record (id, tenant_id, collection_no, customer_id, collection_type, "
             + "source_type, source_id, currency, amount, allocated_amount, unallocated_amount, "
             + "collection_date, status, version) "
             + "VALUES (?, ?, ?, ?, 'ONLINE_PAYMENT', 'PAYMENT_TRANSACTION', ?, ?, ?, 0, ?, ?, 'UNALLOCATED', 0)")) {
-      ps.setLong(1, idGenerator.getAsLong());
+      ps.setLong(1, collectionId);
       ps.setLong(2, tenantId);
       ps.setString(3, collectionNo);
       ps.setLong(4, customerId);
@@ -152,6 +167,10 @@ public class PaymentSucceededConsumer {
       ps.setTimestamp(9, Timestamp.from(paidAt));
       ps.executeUpdate();
     }
+    CollectionCreatedEventPublisher.enqueueIfConfigured(
+        conn, outboxStore, internalContextProvider, idGenerator,
+        tenantId, collectionId, "PAYMENT_TRANSACTION", Long.toString(txId),
+        customerId, amount, currency, paidAt);
   }
 
   private static long parsePositiveLong(String raw, String label) {
