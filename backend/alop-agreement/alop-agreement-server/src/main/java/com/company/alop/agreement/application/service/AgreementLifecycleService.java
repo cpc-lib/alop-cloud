@@ -2,6 +2,9 @@ package com.company.alop.agreement.application.service;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.common.messaging.InternalEventContext;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
+import com.company.alop.framework.outbox.OutboxEvent;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -10,8 +13,11 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -25,17 +31,30 @@ public class AgreementLifecycleService {
   private final DataSource dataSource;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcOutboxStore outboxStore;
+  private final InternalEventContext.Provider internalContextProvider;
 
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(14);
 
   public AgreementLifecycleService(DataSource dataSource) {
-    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC());
+    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC(), null, null);
   }
 
   public AgreementLifecycleService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
+    this(dataSource, idGenerator, clock, null, null);
+  }
+
+  public AgreementLifecycleService(
+      DataSource dataSource,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
   }
 
   public record AgreementRecord(
@@ -104,6 +123,7 @@ public class AgreementLifecycleService {
       boolean prev = conn.getAutoCommit();
       conn.setAutoCommit(false);
       boolean committed = false;
+      boolean rolledBack = false;
       try {
         int updated;
         try (PreparedStatement ps = conn.prepareStatement(
@@ -118,6 +138,7 @@ public class AgreementLifecycleService {
         }
         if (updated != 1) {
           conn.rollback();
+          rolledBack = true;
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
         try (PreparedStatement ps = conn.prepareStatement(
@@ -132,17 +153,91 @@ public class AgreementLifecycleService {
           ps.setTimestamp(6, Timestamp.from(now));
           ps.executeUpdate();
         }
+        if (outboxStore != null && internalContextProvider != null) {
+          enqueueAgreementSigned(conn, tenantId, agreementId, expectedVersion + 1, now);
+        }
         conn.commit();
         committed = true;
       } catch (SQLException | RuntimeException | Error ex) {
-        try { conn.rollback(); } catch (SQLException ignored) {}
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
         throw ex;
       } finally {
-        if (committed) {
-          conn.setAutoCommit(prev);
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
         }
       }
     }
+  }
+
+  private void enqueueAgreementSigned(
+      Connection conn, long tenantId, long agreementId, long aggregateVersion, Instant now) throws SQLException {
+    String agreementNo;
+    String agreementType;
+    long customerId;
+    Instant startTime;
+    Instant endTime;
+    String currency;
+    BigDecimal totalAmount;
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT agreement_no, agreement_type, customer_id, start_time, end_time, currency, total_amount "
+            + "FROM agreement WHERE tenant_id = ? AND id = ?")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, agreementId);
+      try (ResultSet rs = ps.executeQuery()) {
+        if (!rs.next()) {
+          throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+        }
+        agreementNo = rs.getString("agreement_no");
+        agreementType = rs.getString("agreement_type");
+        customerId = rs.getLong("customer_id");
+        startTime = rs.getTimestamp("start_time").toInstant();
+        endTime = rs.getTimestamp("end_time").toInstant();
+        currency = rs.getString("currency");
+        totalAmount = rs.getBigDecimal("total_amount");
+      }
+    }
+    List<String> itemsJson = new ArrayList<>();
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT resource_unit_id, offering_id, start_time, end_time FROM agreement_item "
+            + "WHERE tenant_id = ? AND agreement_id = ? ORDER BY id ASC")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, agreementId);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          itemsJson.add("{\"resourceUnitId\":" + rs.getLong("resource_unit_id")
+              + ",\"offeringId\":" + rs.getLong("offering_id")
+              + ",\"startTime\":\"" + rs.getTimestamp("start_time").toInstant()
+              + "\",\"endTime\":\"" + rs.getTimestamp("end_time").toInstant() + "\"}");
+        }
+      }
+    }
+    String eventId = "evt-" + UUID.randomUUID();
+    String payload = "{\"eventId\":\"" + eventId
+        + "\",\"eventType\":\"agreement.agreement.signed.v1\",\"eventVersion\":\"1.0\""
+        + ",\"aggregateType\":\"Agreement\",\"aggregateId\":\"" + agreementId
+        + "\",\"aggregateVersion\":" + aggregateVersion
+        + ",\"tenantId\":\"" + tenantId + "\",\"traceId\":\"" + eventId
+        + "\",\"occurredAt\":\"" + now
+        + "\",\"data\":{\"agreementId\":" + agreementId
+        + ",\"agreementNo\":\"" + escapeJson(agreementNo)
+        + "\",\"customerId\":" + customerId
+        + ",\"agreementType\":\"" + escapeJson(agreementType)
+        + "\",\"startTime\":\"" + startTime
+        + "\",\"endTime\":\"" + endTime
+        + "\",\"currency\":\"" + escapeJson(currency)
+        + "\",\"totalAmount\":\"" + totalAmount.toPlainString()
+        + "\",\"items\":[" + String.join(",", itemsJson) + "]}}";
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, "Agreement",
+        Long.toString(agreementId), aggregateVersion, "agreement.agreement.signed.v1", "1.0", payload);
+    outboxStore.enqueue(conn, internalContextProvider.context(), "alop-agreement", evt);
+  }
+
+  private static String escapeJson(String s) {
+    if (s == null) return "";
+    return s.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
   public void requestTermination(long tenantId, long agreementId, int expectedVersion) throws SQLException {

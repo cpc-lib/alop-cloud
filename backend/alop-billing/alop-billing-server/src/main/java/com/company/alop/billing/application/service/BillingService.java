@@ -94,6 +94,7 @@ public class BillingService {
       boolean prev = conn.getAutoCommit();
       conn.setAutoCommit(false);
       boolean committed = false;
+      boolean rolledBack = false;
       try {
         try (PreparedStatement ps = conn.prepareStatement(
             "INSERT INTO bill (id, tenant_id, bill_no, agreement_id, customer_id, period_start, period_end, "
@@ -138,10 +139,14 @@ public class BillingService {
         committed = true;
         return new BillRecord(billId, tenantId, billNo.trim(), agreementId, customerId, totalPayable, dueDate, "DRAFT", 0);
       } catch (SQLException | RuntimeException | Error ex) {
-        try { conn.rollback(); } catch (SQLException ignored) {}
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
         throw ex;
       } finally {
-        if (committed) conn.setAutoCommit(prev);
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
       }
     }
   }
