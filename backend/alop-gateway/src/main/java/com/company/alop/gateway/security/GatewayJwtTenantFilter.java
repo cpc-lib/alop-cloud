@@ -3,6 +3,8 @@ package com.company.alop.gateway.security;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.tenant.TenantContext;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -52,6 +54,7 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
     private final Clock clock;
     private final GatewayAuthRoutePolicy routePolicy;
     private final GatewayAuthRoutePolicy tenantBypassPolicy;
+    private final MeterRegistry meterRegistry;
 
     public GatewayJwtTenantFilter(ReactiveJwtDecoder jwtDecoder,
             GatewayMembershipAuthority membershipAuthority,
@@ -61,6 +64,19 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
             Clock clock,
             GatewayAuthRoutePolicy routePolicy,
             GatewayAuthRoutePolicy tenantBypassPolicy) {
+        this(jwtDecoder, membershipAuthority, tenantAdmissionAuthority, expectedIssuer, expectedAudience,
+                clock, routePolicy, tenantBypassPolicy, null);
+    }
+
+    public GatewayJwtTenantFilter(ReactiveJwtDecoder jwtDecoder,
+            GatewayMembershipAuthority membershipAuthority,
+            GatewayTenantAdmissionAuthority tenantAdmissionAuthority,
+            String expectedIssuer,
+            String expectedAudience,
+            Clock clock,
+            GatewayAuthRoutePolicy routePolicy,
+            GatewayAuthRoutePolicy tenantBypassPolicy,
+            MeterRegistry meterRegistry) {
         this.jwtDecoder = Objects.requireNonNull(jwtDecoder, "jwtDecoder");
         this.membershipAuthority = Objects.requireNonNull(membershipAuthority, "membershipAuthority");
         this.tenantAdmissionAuthority = Objects.requireNonNull(tenantAdmissionAuthority, "tenantAdmissionAuthority");
@@ -75,6 +91,7 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
         this.clock = Objects.requireNonNull(clock, "clock");
         this.routePolicy = Objects.requireNonNull(routePolicy, "routePolicy");
         this.tenantBypassPolicy = Objects.requireNonNull(tenantBypassPolicy, "tenantBypassPolicy");
+        this.meterRegistry = meterRegistry;
     }
 
     @Override
@@ -89,22 +106,27 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
         String appPath = sanitizedExchange.getRequest().getPath().pathWithinApplication().value();
         boolean normalizedMatch = rawPath != null && rawPath.equals(appPath);
         if (normalizedMatch && routePolicy.isPublic(rawPath)) {
+            recordAuthRequest("public", "none");
             return chain.filter(sanitizedExchange);
         }
 
         String token = extractBearerToken(sanitizedExchange.getRequest().getHeaders());
         long selectedTenantId = extractSelectedTenantId(sanitizedExchange.getRequest().getHeaders());
         if (token == null || selectedTenantId <= 0) {
+            recordAuthRequest("rejected", "missing_context");
             return writeJsonError(sanitizedExchange, HttpStatus.UNAUTHORIZED, CommonErrors.TENANT_CONTEXT_REQUIRED.code());
         }
 
         boolean bypassTenantAdmission = normalizedMatch && tenantBypassPolicy.isPublic(rawPath);
+        Timer.Sample sample = meterRegistry == null ? null : Timer.start(meterRegistry);
         return authenticateAndVerify(token, selectedTenantId, bypassTenantAdmission)
                 .flatMap(outcome -> {
                     if (outcome.tenantContext() != null) {
+                        recordAuthOutcome(sample, "admitted", "none");
                         sanitizedExchange.getAttributes().put(TENANT_CONTEXT_ATTRIBUTE, outcome.tenantContext());
                         return chain.filter(sanitizedExchange);
                     }
+                    recordAuthOutcome(sample, "rejected", classifyReason(outcome.error()));
                     return writeMappedError(sanitizedExchange, outcome.error());
                 });
     }
@@ -269,6 +291,41 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
         } catch (NumberFormatException invalid) {
             return -1L;
         }
+    }
+
+    private void recordAuthRequest(String outcome, String reason) {
+        if (meterRegistry != null) {
+            meterRegistry.counter("alop.gateway.auth.requests", "outcome", outcome, "reason", reason).increment();
+        }
+    }
+
+    private void recordAuthOutcome(Timer.Sample sample, String outcome, String reason) {
+        if (meterRegistry != null) {
+            recordAuthRequest(outcome, reason);
+            if (sample != null) {
+                sample.stop(meterRegistry.timer("alop.gateway.auth.duration", "outcome", outcome));
+            }
+        }
+    }
+
+    private static String classifyReason(Throwable error) {
+        if (error instanceof JwtException || error instanceof GatewayMembershipAuthenticationException) {
+            return "invalid_jwt";
+        }
+        if (error instanceof BusinessException business) {
+            String code = business.error().code();
+            if ("TENANT_DISABLED".equals(code)) {
+                return "tenant_disabled";
+            }
+            if (CommonErrors.TENANT_ACCESS_DENIED.code().equals(code)) {
+                return "tenant_access_denied";
+            }
+            return "business_denied";
+        }
+        if (error instanceof GatewayTenantUnavailableException) {
+            return "tenant_unavailable";
+        }
+        return "iam_unavailable";
     }
 
     private static Mono<Void> writeMappedError(ServerWebExchange exchange, Throwable error) {

@@ -10,8 +10,8 @@
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
 | **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已覆盖 `alop-organization` 与 `Asset`/`CRM`/`Agreement`/`Invoice`/`Integration` 具备归属列的查询）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据与 TLS 开关及全 21/21 业务服务 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `alop-notification` + `* -> alop-search` 全链路生产者/消费者已接线，仅待 Docker 容器端到端复验） |
-| **P1（严重架构与业务缺陷）** | 9（2 已闭环、5 部分闭环、2 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-010`（已落盘 `ReservationExpireJob`、`Payment/RefundUnknownQueryJob`、`TenantExpiryJob`、`ReceivableOverdueJob`）、`ISSUE-011`（X.509/SAN 按路径调用源白名单 Filter）、`ISSUE-012`（Redis `SET NX EX` 防重放 + `keyId` 双秘钥轮换）、`ISSUE-013`（跨服务就绪聚合适配器 + `finalize-termination` 入口）、`ISSUE-014`（Ingress TLS/拆域 + 前端 `VITE_PLATFORM_API_BASE`）；仅剩 **`ISSUE-009`**（售卖域产品边界待确认）与 **`ISSUE-015`**（外部 SDK/OAuth 凭据待接入） |
-| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、1 部分闭环、4 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）、全 22/22 Java 服务（Gateway + 21 业务服务）已接入 Actuator + Prometheus（端口 `48090`）与 HTTP 探针（`ISSUE-016` 部分闭环，待补自定义业务指标与实机抓取）；其余 4 项待处理 |
+| **P1（严重架构与业务缺陷）** | 9（2 已闭环、5 部分闭环、2 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-010`（已落盘 `ReservationExpireJob`、`Payment/RefundUnknownQueryJob`、`TenantExpiryJob`、`ReceivableOverdueJob`）、`ISSUE-011`（X.509/SAN 按路径调用源白名单 Filter）、`ISSUE-012`（Redis `SET NX EX` 防重放 + `keyId` 双秘钥轮换）、`ISSUE-013`（6 大核心域只读就绪探针 + 聚合核验器 + `finalize-termination` 入口）、`ISSUE-014`（Ingress TLS/拆域 + 前端 `VITE_PLATFORM_API_BASE`）；仅剩 **`ISSUE-009`**（售卖域产品边界待确认）与 **`ISSUE-015`**（外部 SDK/OAuth 凭据待接入） |
+| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、3 部分闭环、2 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；`ISSUE-016`（22/22 服务 Actuator/Prometheus + Gateway/5 Outbox/Payment 自定义业务指标，待实机抓取）、`ISSUE-018`（Gateway 安全响应头 + 有界限流 + 显式非通配符 CORS，待前端 Cookie/MFA/分布式限流）、`ISSUE-022`（根目录 `README.md` 已同步，待基线脏文件归档与冻结矩阵缺口）；仅剩 `ISSUE-017`（`audit_log` 覆盖）与 `ISSUE-019`（密码策略/Refresh Token/KMS）待处理 |
 
 ---
 
@@ -178,9 +178,13 @@
   3. `NotificationCallbackController` 仅按 `(channel, provider_code, provider_message_id)` 更新状态，未限制租户归属与终态不可逆（已 `DELIVERED` 可能被晚到的失败回执覆写）。
 - **修复建议**：接入按商户/租户维度动态加载的渠道验签适配器（带时间戳+Nonce 窗口及 `keyId` 双秘钥平滑轮换），并在更新回执状态时增加终态保护条件 CAS。
 
-### ISSUE-013 `[业务][多租户]` 租户注销闭环缺失（无跨服务就绪检查与 `finalizeTermination` 触发入口） — **⚠️ 部分修复（聚合核验器与 `finalize-termination` 入口已落盘）**
-- **修复记录（2026-12-19）**：`alop-tenant` 新增 `CompositeTenantTerminationReadinessChecker`（支持按 `alop.tenant.termination.readiness-urls` 逗号列表携带 `X-Internal-Token` 并行/逐个核验下游只读就绪探针，空列表/缺令牌/任一非 200/非 `ready:true` 一律 fail-closed `blocked()`），在 `TenantLifecycleConfiguration` 自动切换；`TenantLifecycleV1Controller` 新增受平台权限与原因校验保护的 `POST /api/platform/v1/tenants/{tenantId}/finalize-termination` 入口（执行 `TERMINATING -> TERMINATED` 乐观 CAS 并入队 `tenant.tenant.terminated.v1`）。已由 `CompositeTenantTerminationReadinessCheckerTest` 覆盖验证。
-- **剩余缺口**：下游业务服务（Contract/Billing/Payment/Finance/Invoice/AP/Reconciliation）各自的只读就绪探针端点与合规数据留存归档流程仍待补齐；未配置 `readiness-urls` 时保持默认 fail-closed `FailClosedTenantTerminationReadinessChecker`。
+### ISSUE-013 `[业务][多租户]` 租户注销闭环缺失（无跨服务就绪检查与 `finalizeTermination` 触发入口） — **⚠️ 部分修复（6 大核心域只读就绪探针 + 聚合核验器 + `finalize-termination` 入口已落盘）**
+- **修复记录（2026-12-19）**：
+  1. `alop-tenant` 新增 `CompositeTenantTerminationReadinessChecker`（支持按 `alop.tenant.termination.readiness-urls` 逗号列表携带 `X-Internal-Token` 核验下游只读就绪探针，空列表/缺令牌/任一非 200/非 `ready:true` 一律 fail-closed `blocked()`），并在 `TenantLifecycleV1Controller` 新增 `POST /api/platform/v1/tenants/{tenantId}/finalize-termination` 入口（`TERMINATING -> TERMINATED` 乐观 CAS + `tenant.tenant.terminated.v1`）。
+  2. `alop-spring-boot-starter-security` 新增恒定时间 fail-closed `InternalTokenVerifier`；`alop-agreement`、`alop-billing`、`alop-payment`、`alop-finance`、`alop-invoice`、`alop-ap` 6 大核心服务均已落盘只读 `GET /internal/{svc}/v1/tenant-termination-readiness` 探针（核查未终态合同/变更/交接、账单、支付/退款、`OPEN`/`PARTIAL`/`OVERDUE` 应收、待认领来款、活跃押金余额 `available_balance`、退款预占、未闭环对账差异、开票/红冲申请、应付/付款申请），零 `FOR UPDATE`。
+  3. [configmap-common.yaml](deployment/k8s/configmap-common.yaml) 已配置 `ALOP_TENANT_TERMINATION_READINESS_URLS`；[services.yaml](deployment/k8s/services.yaml) 已最小权限为 6 个目标服务挂载 `ALOP_INTERNAL_AUTH_TOKEN`。
+  4. 已由 `InternalTokenVerifierTest`、`CompositeTenantTerminationReadinessCheckerTest`、`PaymentTenantTerminationReadinessControllerTest`、`FinanceTenantTerminationReadinessControllerTest` 覆盖验证。
+- **剩余缺口**：合规数据留存归档/销毁工作流与 `alop-owner-settlement`/`alop-tax` 等补充域探针待按上线需求扩展；待 Docker/K8s 启动后做跨容器实机联调。
 - **证据**：
   - [FailClosedTenantTerminationReadinessChecker.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/infrastructure/security/FailClosedTenantTerminationReadinessChecker.java#L10)
   - [TenantLifecycleService.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/application/service/TenantLifecycleService.java#L57)
@@ -209,9 +213,11 @@
 
 ## P2 — 可观测性、合规、前端安全与工程治理
 
-### ISSUE-016 `[运维/部署][可观测性]` Prometheus 告警规则引用的指标在后端零接入 — **⚠️ 部分修复（全 22/22 Java 服务已接入 Actuator/Prometheus 与 HTTP 探针）**
-- **修复记录（2026-12-19）**：`alop-gateway` 及全部 21 个业务 `*-server` 的 `pom.xml` 均已引入 `spring-boot-starter-actuator` 与 `micrometer-registry-prometheus`；各服务 `application.yml` 统一将 Actuator 隔离至独立 HTTP 管理端口 `48090`（`ssl.enabled: false`，仅暴露 `health,prometheus`，开启 `probes`、`show-details: never`，并注入 `metrics.tags.application: ${spring.application.name}` 匹配 `prometheus-alerts.yaml`）；[gateway-deployment.yaml](deployment/k8s/gateway-deployment.yaml) 与 [services.yaml](deployment/k8s/services.yaml) 全部切换为 HTTP `/actuator/health/{readiness,liveness}` 探针并补充 `prometheus.io/*` 抓取注解。全 21 份 `application.yml` 与 `services.yaml` 均通过 PyYAML 解析校验，85 模块 `mvn clean test -B` 全绿。
-- **剩余缺口**：认证/租户准入/Outbox 积压/资金 `UNKNOWN` 等自定义业务指标待补；待 Docker/K8s 启动后实测 `/actuator/prometheus` 抓取。
+### ISSUE-016 `[运维/部署][可观测性]` Prometheus 告警规则引用的指标在后端零接入 — **⚠️ 部分修复（全 22/22 服务已接入 Actuator/Prometheus，且已补核心自定义业务指标）**
+- **修复记录（2026-12-19）**：
+  1. `alop-gateway` 及全部 21 个业务 `*-server` 均已引入 `spring-boot-starter-actuator` 与 `micrometer-registry-prometheus`，隔离管理端口 `48090`（`ssl.enabled: false`，仅暴露 `health,prometheus`，开启 `probes`、`show-details: never`，注入 `metrics.tags.application`），K8s 清单切换为 HTTP 探针并补充 `prometheus.io/*` 注解。
+  2. 自定义业务指标已落盘：`GatewayJwtTenantFilter` 记录 `alop.gateway.auth.requests`（`outcome`/`reason`）与 `alop.gateway.auth.duration`；`OutboxRelay`（纯 JDK 回调，无 POM 变更）在 5 个中继服务（`agreement`/`asset`/`billing`/`finance`/`payment`）记录 `alop.outbox.relay.events`（`service`/`outcome`）；`PaymentCallbackV1Controller` 记录 `alop.payment.callback.requests`（`kind`/`outcome`）。已由 `GatewayEdgeSecurityTest` 与 `PaymentCallbackV1ControllerTest` 覆盖验证。
+- **剩余缺口**：Outbox 积压深度与资金 `UNKNOWN` 存量 Gauge 待补；待 Docker/K8s 启动后实测 `/actuator/prometheus` 抓取。
 - **证据**：
   - [prometheus-alerts.yaml](deployment/k8s/prometheus-alerts.yaml#L15-L48)（引用 `http_server_requests_seconds_*`、`jvm_memory_*`）
   - 全仓 `backend/` 扫描 `spring-boot-starter-actuator` / `micrometer` / `MeterRegistry` 命中 **0 处**。
@@ -223,7 +229,9 @@
 - **问题**：资金核销/冲正、退费、红冲开票、合同条款变更/终止、押金扣款、租户挂起/恢复/注销、RBAC 角色赋权、秘钥轮换与平台支持会话进入租户等高敏感操作缺乏统一可追溯审计日志（谁、何时、来源 IP、traceId、变更前后快照、原因）。
 - **修复建议**：基于 `alop-spring-boot-starter-audit` 落地统一审计表/异步只追加写入与保留策略（如财务/合同类 7–10 年防篡改归档）。
 
-### ISSUE-018 `[安全/审计][前端]` `alop-admin-web` 明文 `localStorage` 存储 JWT 且网关缺限流/CORS/防暴力破解
+### ISSUE-018 `[安全/审计][前端]` `alop-admin-web` 明文 `localStorage` 存储 JWT 且网关缺限流/CORS/防暴力破解 — **⚠️ 部分修复（Gateway 安全响应头、有界限流与非通配符 CORS 已落盘）**
+- **修复记录（2026-12-19）**：`alop-gateway` 新增 `GatewaySecurityHeadersFilter`（`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Permissions-Policy` 与 `Content-Security-Policy`，覆盖早退 `401`/`403`/`429`）、`GatewayRateLimitFilter`（有界固定窗口、容量上限防 IP 伪造 OOM、默认不信任未配置代理的 `X-Forwarded-For`，保护登录与回调端点并返 `429` + `Retry-After`）以及 `GatewayEdgeSecurityConfiguration`（`CorsWebFilter` 显式白名单、严禁 `*` 通配符）；已由 `GatewayEdgeSecurityTest` 覆盖验证。
+- **剩余缺口**：`alop-admin-web` `localStorage` JWT 迁移 `HttpOnly` Cookie（配 CSRF）、多副本 Redis 分布式限流、账号级失败锁定与 MFA/真实验证码校验仍待补齐。
 - **证据**：
   - [client.ts](alop-admin-web/src/api/client.ts#L12-L31)（JWT 与 `tenantId` 写入 `localStorage`）
   - 全仓 `backend/` 扫描 `RateLimiter` / `RequestRateLimiter` / `CorsConfiguration` 命中 **0 处**。
@@ -251,7 +259,9 @@
 - **风险**：Spring Cloud Gateway 后续小/大版本升级时可能直接导致路由配置失效。
 - **修复建议**：统一迁移为 `spring.cloud.gateway.server.webflux.routes` 并保留 `GatewayApplicationYamlPolicyTest` 校验。
 
-### ISSUE-022 `[工程治理]` 仓库基线存在长期未提交脏文件、冻结注册表缺口与根目录文档滞后
+### ISSUE-022 `[工程治理]` 仓库基线存在长期未提交脏文件、冻结注册表缺口与根目录文档滞后 — **⚠️ 部分修复（根目录 `README.md` 已同步）**
+- **修复记录（2026-12-19）**：已更新根目录 [README.md](README.md) 的“当前真实状态”段落，对齐 85 模块 / 22 服务 / OpenAPI 156/156 / 450+ 单测 / `PRODUCTION: NOT READY` 现状。
+- **剩余缺口**：既有 7 个脏 POM 与 11 个未跟踪核心源文件仍待独立审查归档；冻结注册表 `TRANSACTION-LOCK-MATRIX.yaml` 缺口与 `SPEC-GAP-TASK-001-002` 仍待治理。
 - **证据**：
   - `git status --short` 长期存在 7 个已修改 `pom.xml` 与 11 个未跟踪核心源文件（`alop-common`、`alop-mq`、`alop-outbox`、`alop-tenant-server`），无法直接从干净 `HEAD` clone 构建复现。
   - `spec/alop-v7.0/` 中 `TRANSACTION-LOCK-MATRIX.yaml` 缺失 `CreateTenant` 行，且 `SPEC-GAP-TASK-001-002` 未闭环。

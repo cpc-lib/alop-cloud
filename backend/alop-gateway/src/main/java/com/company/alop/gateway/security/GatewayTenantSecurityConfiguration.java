@@ -1,5 +1,6 @@
 package com.company.alop.gateway.security;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Clock;
@@ -8,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -117,7 +119,8 @@ public class GatewayTenantSecurityConfiguration {
             GatewayTenantAdmissionAuthority gatewayTenantAdmissionAuthority,
             GatewayJwtProperties jwtProperties,
             @Qualifier("publicRoutePolicy") GatewayAuthRoutePolicy routePolicy,
-            @Qualifier("tenantBypassRoutePolicy") GatewayAuthRoutePolicy tenantBypassPolicy) {
+            @Qualifier("tenantBypassRoutePolicy") GatewayAuthRoutePolicy tenantBypassPolicy,
+            ObjectProvider<MeterRegistry> meterRegistryProvider) {
         jwtProperties.validate();
         return new GatewayJwtTenantFilter(
                 gatewayJwtDecoder,
@@ -127,7 +130,8 @@ public class GatewayTenantSecurityConfiguration {
                 jwtProperties.getAudience().trim(),
                 Clock.systemUTC(),
                 routePolicy,
-                tenantBypassPolicy);
+                tenantBypassPolicy,
+                meterRegistryProvider.getIfAvailable());
     }
 
     private static WebClient buildMtlsWebClient(URI baseUrl, String sslBundleName,

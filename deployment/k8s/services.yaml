@@ -930,6 +930,11 @@ spec:
             secretKeyRef:
               name: alop-runtime-secrets
               key: SPRING_DATASOURCE_PASSWORD
+        - name: ALOP_INTERNAL_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INTERNAL_AUTH_TOKEN
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_agreement?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
         - name: ALOP_MTLS_STORE_PASSWORD
@@ -1042,6 +1047,11 @@ spec:
             secretKeyRef:
               name: alop-runtime-secrets
               key: SPRING_DATASOURCE_PASSWORD
+        - name: ALOP_INTERNAL_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INTERNAL_AUTH_TOKEN
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_billing?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
         - name: ALOP_MTLS_STORE_PASSWORD
@@ -1261,6 +1271,11 @@ spec:
             secretKeyRef:
               name: alop-runtime-secrets
               key: ALOP_PAYMENT_CALLBACK_SECRET
+        - name: ALOP_INTERNAL_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INTERNAL_AUTH_TOKEN
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_payment?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
         - name: ALOP_MTLS_STORE_PASSWORD
@@ -1380,6 +1395,11 @@ spec:
             secretKeyRef:
               name: alop-runtime-secrets
               key: SPRING_DATASOURCE_PASSWORD
+        - name: ALOP_INTERNAL_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INTERNAL_AUTH_TOKEN
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_finance?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
         - name: ALOP_MTLS_STORE_PASSWORD
@@ -1496,6 +1516,11 @@ spec:
             secretKeyRef:
               name: alop-runtime-secrets
               key: SPRING_DATASOURCE_PASSWORD
+        - name: ALOP_INTERNAL_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INTERNAL_AUTH_TOKEN
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_invoice?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
         - name: ALOP_MTLS_STORE_PASSWORD
@@ -1596,6 +1621,11 @@ spec:
             secretKeyRef:
               name: alop-runtime-secrets
               key: SPRING_DATASOURCE_PASSWORD
+        - name: ALOP_INTERNAL_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INTERNAL_AUTH_TOKEN
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_ap?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
         - name: ALOP_MTLS_STORE_PASSWORD

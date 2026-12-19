@@ -4,6 +4,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
 
@@ -30,6 +31,7 @@ public final class OutboxRelay {
   private final int leaseSeconds;
   private final int maxRetries;
   private final int retryDelaySeconds;
+  private final Consumer<RelayReport> reportListener;
 
   public OutboxRelay(
       DataSource dataSource,
@@ -41,6 +43,21 @@ public final class OutboxRelay {
       int leaseSeconds,
       int maxRetries,
       int retryDelaySeconds) {
+    this(dataSource, outboxStore, publisher, taskIdGenerator, workerLabel,
+        batchSize, leaseSeconds, maxRetries, retryDelaySeconds, null);
+  }
+
+  public OutboxRelay(
+      DataSource dataSource,
+      JdbcOutboxStore outboxStore,
+      OutboxPublisher publisher,
+      LongSupplier taskIdGenerator,
+      String workerLabel,
+      int batchSize,
+      int leaseSeconds,
+      int maxRetries,
+      int retryDelaySeconds,
+      Consumer<RelayReport> reportListener) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.outboxStore = Objects.requireNonNull(outboxStore, "outboxStore must not be null");
     this.publisher = Objects.requireNonNull(publisher, "publisher must not be null");
@@ -65,6 +82,7 @@ public final class OutboxRelay {
     this.leaseSeconds = leaseSeconds;
     this.maxRetries = maxRetries;
     this.retryDelaySeconds = retryDelaySeconds;
+    this.reportListener = reportListener;
   }
 
   public RelayReport relayOnce() throws SQLException {
@@ -88,7 +106,11 @@ public final class OutboxRelay {
         }
       }
     }
-    return new RelayReport(claims.size(), published, retried, dead);
+    RelayReport report = new RelayReport(claims.size(), published, retried, dead);
+    if (reportListener != null) {
+      reportListener.accept(report);
+    }
+    return report;
   }
 
   private List<JdbcOutboxStore.Claim> claimBatch() throws SQLException {

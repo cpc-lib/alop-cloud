@@ -53,16 +53,16 @@ Infrastructure Adapters
 ## 当前真实状态
 
 ```text
-V7.0 Full SPEC              READY
-Architecture Skeleton       READY
-21 api+server modules       READY
-React Admin Skeleton        READY
-UniApp User App Structure   READY
-Business Implementation     NOT STARTED / SKELETON ONLY
-Production Hardening        NOT STARTED
+V7.0 Full SPEC              READY (frozen baseline spec/alop-v7.0/)
+Architecture & 22 Services  IMPLEMENTED (85 Maven modules, 22 Fat JARs)
+OpenAPI Contract Coverage   156/156 aligned
+React Admin & UniApp        IMPLEMENTED (build green)
+Unit Tests                  450+ PASS (offline, H2/MockMvc/WebFlux)
+Zero FOR UPDATE / Outbox    ENFORCED (Claim-Token lease relay)
+Production Gate             NOT READY — see ISSUE.md for external SDKs, real K8s TLS/secrets, Docker IT re-run & Sales boundary
 ```
 
-目录存在不等于业务已经实现。
+详细进展与遗留阻断项见 [ISSUE.md](ISSUE.md)、[AGENTS.md](AGENTS.md) 与 [docs/project-management/PROGRESS.md](docs/project-management/PROGRESS.md)。
 
 ## 一致性原则
 
