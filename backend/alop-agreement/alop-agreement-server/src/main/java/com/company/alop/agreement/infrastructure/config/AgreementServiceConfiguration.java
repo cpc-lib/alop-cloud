@@ -1,5 +1,6 @@
 package com.company.alop.agreement.infrastructure.config;
 
+import com.company.alop.agreement.application.sale.SalePresaleService;
 import com.company.alop.agreement.application.service.AgreementExtensionsService;
 import com.company.alop.agreement.application.service.AgreementLifecycleService;
 import com.company.alop.framework.audit.JdbcAuditLogWriter;
@@ -46,5 +47,11 @@ public class AgreementServiceConfiguration {
   @Bean
   AgreementExtensionsService agreementExtensionsService(DataSource dataSource, SnowflakeIdGenerator ids) {
     return new AgreementExtensionsService(dataSource, ids::nextId, Clock.systemUTC());
+  }
+
+  @Bean
+  SalePresaleService salePresaleService(
+      DataSource dataSource, SnowflakeIdGenerator ids, JdbcAuditLogWriter agreementAuditLogWriter) {
+    return new SalePresaleService(dataSource, ids::nextId, Clock.systemUTC(), agreementAuditLogWriter);
   }
 }

@@ -37,7 +37,7 @@ spring:
             - id: alop-agreement
               uri: lb://alop-agreement
               predicates:
-                - Path=/api/admin/v1/agreements/**,/api/admin/v1/resource-transfers/**,/api/app/v1/agreements/**,/api/app/v1/handovers/**
+                - Path=/api/admin/v1/agreements/**,/api/admin/v1/resource-transfers/**,/api/admin/v1/sales/**,/api/app/v1/agreements/**,/api/app/v1/handovers/**
             - id: alop-billing
               uri: lb://alop-billing
               predicates:

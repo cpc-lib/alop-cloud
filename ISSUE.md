@@ -10,7 +10,7 @@
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
 | **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已覆盖 `alop-organization` 与 `Asset`/`CRM`/`Agreement`/`Invoice`/`Integration` 具备归属列的查询）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据与 TLS 开关及全 21/21 业务服务 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `alop-notification` + `* -> alop-search` 全链路生产者/消费者已接线，仅待 Docker 容器端到端复验） |
-| **P1（严重架构与业务缺陷）** | 9（2 已闭环、5 部分闭环、2 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-010`（已落盘 `ReservationExpireJob`、`Payment/RefundUnknownQueryJob`、`TenantExpiryJob`、`ReceivableOverdueJob`）、`ISSUE-011`（X.509/SAN 按路径调用源白名单 Filter）、`ISSUE-012`（Redis `SET NX EX` 防重放 + `keyId` 双秘钥轮换）、`ISSUE-013`（6 大核心域只读就绪探针 + 聚合核验器 + `finalize-termination` 入口）、`ISSUE-014`（Ingress TLS/拆域 + 前端 `VITE_PLATFORM_API_BASE`）；仅剩 **`ISSUE-009`**（售卖域产品边界待确认）与 **`ISSUE-015`**（外部 SDK/OAuth 凭据待接入） |
+| **P1（严重架构与业务缺陷）** | 9（2 已闭环、6 部分闭环、1 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-009`（方式 1 售卖/一手预售核心模型、状态机、计费里程碑、税费引擎与扩展 DDL 已落盘，待 Phase 2 消费链与前端页面）、`ISSUE-010`、`ISSUE-011`、`ISSUE-012`、`ISSUE-013`（6 大核心域探针 + 退租售卖拦截）、`ISSUE-014`；仅剩 **`ISSUE-015`**（外部 SDK/OAuth 凭据待接入） |
 | **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 部分闭环、0 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；`ISSUE-016`（22/22 服务 Actuator/Prometheus + 自定义业务指标，待实机抓取）、`ISSUE-017`（`alop-spring-boot-starter-audit` + 租户生命周期/核销冲正/合同签署关闭/支持会话/密钥轮换不可变 `audit_log`，待扩展其余域与留存归档）、`ISSUE-018`（Gateway 安全头 + 限流 + 非通配符 CORS，待前端 Cookie/MFA/分布式限流）、`ISSUE-019`（密码复杂度 + Redis 失败锁定 + 单次轮换 Refresh Token + 受审计密钥轮换/退役 API，待 KMS/HSM 托管）、`ISSUE-022`（根目录 `README.md` 已同步，待基线脏文件归档与冻结矩阵缺口） |
 
 ---
@@ -132,7 +132,14 @@
 - **问题**：Pod 重启即全量丢失索引与平台支持会话；在 `replicas: 2` 下不同请求命中不同 Pod 会出现搜索结果不一致、支持会话查不到/无法撤销的脑裂问题。
 - **修复建议**：`alop-search` 接入 Elasticsearch/OpenSearch（或暂时改为 MySQL 只读投影索引）；`PlatformSupportSessionController` 持久化到 `alop_iam` 的 `support_session` 表及 Redis 撤销表，并补齐过期/吊销与审计记录。
 
-### ISSUE-009 `[业务]` 名为“房源租赁售卖系统”，但“售卖（Sales）”核心业务闭环严重缺位
+### ISSUE-009 `[业务]` 名为“房源租赁售卖系统”，但“售卖（Sales）”核心业务闭环严重缺位 — **⚠️ 部分修复（方式 1 一手预售垂直切片已落盘）**
+- **修复记录（2026-12-19）**：按 [2026-12-19-sales-presale-domain-design.md](docs/superpowers/specs/2026-12-19-sales-presale-domain-design.md)（**方式 1：零新建微服务**，严守 `spec/alop-v7.0/` 零改动）完成 Phase 1 落地：
+  1. **`alop-asset`**：修复 `AssetHierarchyService.java:129` 的 `"ON_SHELF"` 偏差为 `FOR_SALE`/`NOT_FOR_SALE`；`verifyReservationItems` 阻断 `SOLD`/`SALE_RESERVED` 房源新租赁预约；新增 `verifySaleItems`、`reserveResourceForSale`/`releaseResourceFromSale` 乐观 CAS 及 `POST /internal/asset/v1/sales/verify`（fail-closed `X-Internal-Token`）；补齐 `db/extensions/V100__sales_asset_extension.sql`（含 `estimated_area`/`measured_area` 与历史回填）。
+  2. **`alop-tax`**：新增 `SaleTaxBundleService` 与 `POST /internal/v1/tax/calculate-sale-bundle`（及 `db/extensions/V100__sales_tax_extension.sql`），实现 `SALE_FIRST_HAND` vs `LEASE` 差异计税（增值税一般计税差额扣除/简易/预征、契税阶梯、印花税、土增税预征估算；**零硬编码税率，缺必需规则 fail-closed `409 TAX_RULE_NOT_FOUND`**）。
+  3. **`alop-agreement`（`sale/` 隔离子包）**：新增 16 张 `sale_*` 扩展表（`db/extensions/V100__sales_presale_extension.sql`）、纯领域 `SalePresaleDomain`（`TIERED_3PCT` 面积误差补退差、`CONVERTIBLE` 定金净额抵扣里程碑、过户 5 门禁、退房 SoD）、无锁 `SalePresaleService`、`SalePresaleV1Controller`（`/api/admin/v1/sales/**`）、`SaleAgreementInternalController`（`/internal/agreement/v1/resource-future-leases`）、`SaleSubscriptionExpireJobConfiguration`，并扩展 `AgreementTenantTerminationReadinessController` 拦截未终态预售单据；同步接线 `alop-gateway` `/api/admin/v1/sales/**` 路由。
+  4. **下游扩展 DDL 与初始化脚本**：补齐 `alop-payment`/`alop-billing`/`alop-finance`/`alop-ap` `db/extensions/V100__sales_*.sql`，升级 `scripts/generate_full_init_sql.py` 自动追加各域扩展 SQL（`spec/alop-v7.0/` 零修改）。
+  5. 已由 `SaleTaxBundleServiceTest`、`SalePresaleDomainTest`、`SalePresaleServiceTest` 覆盖验证。
+- **剩余缺口**：`alop-billing`/`alop-finance`/`alop-ap` 售卖 MQ 消费者接线、监管商户下单强校验运行时开关、真实银行监管/住建网签外部适配器、管理端 & H5 售卖页面以及 Docker MySQL/RabbitMQ 端到端压测待续推。
 - **证据**：全仓 `backend/**/src/main` 检索 `SALE_CONTRACT`、`DEED_TRANSFER`、`DOWN_PAYMENT`、`PROPERTY_SALE`、`SELL_ORDER`、`TITLE_TRANSFER`、`sellable`，仅命中 `alop-asset` 的 **4 个文件**（仅维护了 `sellable` 布尔属性）。
 - **问题**：当前实现覆盖了租赁主链路（资产→看房→报价→预约→租赁合同→账单→支付→核销→开票），但缺少售卖业务必须的：
   - 认购书 / 定金与首付比例管控、分期付款计划、按揭/尾款节点；

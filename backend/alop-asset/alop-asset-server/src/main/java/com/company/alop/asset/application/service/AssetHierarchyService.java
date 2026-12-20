@@ -126,7 +126,8 @@ public class AssetHierarchyService {
     }
     JdbcAssetRepository.ResourceUnitRecord unit = new JdbcAssetRepository.ResourceUnitRecord(
         idGenerator.getAsLong(), tenantId, assetId, spaceId, resourceCode.trim(), resourceName.trim(),
-        resourceType.trim(), area, capacity, rentable, sellable, "AVAILABLE", "ON_SHELF", 0);
+        resourceType.trim(), area, capacity, rentable, sellable, "AVAILABLE",
+        sellable ? "FOR_SALE" : "NOT_FOR_SALE", 0);
     repository.insertResourceUnit(unit, clock.instant());
     return unit;
   }
@@ -190,7 +191,8 @@ public class AssetHierarchyService {
       }
       JdbcAssetRepository.ResourceUnitRecord unit = repository.findResourceUnit(tenantId, item.resourceUnitId())
           .orElseThrow(() -> new BusinessException(RESOURCE_NOT_AVAILABLE));
-      if (!unit.rentable() || !"AVAILABLE".equals(unit.physicalStatus())) {
+      if (!unit.rentable() || !"AVAILABLE".equals(unit.physicalStatus())
+          || "SOLD".equals(unit.saleStatus()) || "SALE_RESERVED".equals(unit.saleStatus())) {
         throw new BusinessException(RESOURCE_NOT_AVAILABLE);
       }
       Set<Long> conflictScope = repository.findConflictingResourceIds(tenantId, item.resourceUnitId());
@@ -221,6 +223,49 @@ public class AssetHierarchyService {
           item.resourceUnitId(), item.offeringId(), price, offering.currency(), Set.copyOf(peers)));
     }
     return List.copyOf(verified);
+  }
+
+  public record SaleVerifyItemView(
+      long resourceUnitId, long assetId, String resourceCode, BigDecimal area,
+      String saleStatus, int version, Set<Long> conflictPeerResourceIds) {}
+
+  public List<SaleVerifyItemView> verifySaleItems(long tenantId, List<Long> resourceUnitIds) throws SQLException {
+    if (tenantId <= 0 || resourceUnitIds == null || resourceUnitIds.isEmpty()) {
+      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    List<SaleVerifyItemView> result = new ArrayList<>(resourceUnitIds.size());
+    for (Long id : resourceUnitIds) {
+      if (id == null || id <= 0) {
+        throw new BusinessException(RESOURCE_NOT_AVAILABLE);
+      }
+      JdbcAssetRepository.ResourceUnitRecord unit = repository.findResourceUnit(tenantId, id)
+          .orElseThrow(() -> new BusinessException(RESOURCE_NOT_AVAILABLE));
+      if (!unit.sellable() || !"FOR_SALE".equals(unit.saleStatus())) {
+        throw new BusinessException(RESOURCE_NOT_AVAILABLE);
+      }
+      Set<Long> peers = new LinkedHashSet<>(repository.findConflictingResourceIds(tenantId, id));
+      peers.remove(id);
+      result.add(new SaleVerifyItemView(
+          unit.id(), unit.assetId(), unit.resourceCode(), unit.area(), unit.saleStatus(),
+          unit.version(), Set.copyOf(peers)));
+    }
+    return List.copyOf(result);
+  }
+
+  public void reserveResourceForSale(long tenantId, long resourceUnitId, int expectedVersion) throws SQLException {
+    boolean ok = repository.compareAndUpdateSaleStatus(
+        tenantId, resourceUnitId, "FOR_SALE", "SALE_RESERVED", expectedVersion, clock.instant());
+    if (!ok) {
+      throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+    }
+  }
+
+  public void releaseResourceFromSale(long tenantId, long resourceUnitId, int expectedVersion) throws SQLException {
+    boolean ok = repository.compareAndUpdateSaleStatus(
+        tenantId, resourceUnitId, "SALE_RESERVED", "FOR_SALE", expectedVersion, clock.instant());
+    if (!ok) {
+      throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+    }
   }
 
   /**

@@ -428,6 +428,24 @@ public class JdbcAssetRepository {
     }
   }
 
+  public boolean compareAndUpdateSaleStatus(
+      long tenantId, long resourceUnitId, String expectedStatus, String targetStatus, int expectedVersion, Instant now)
+      throws SQLException {
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement upd = conn.prepareStatement(
+             "UPDATE resource_unit SET sale_status = ?, version = version + 1, updated_at = ? "
+                 + "WHERE tenant_id = ? AND id = ? AND deleted = 0 AND sellable = 1 "
+                 + "AND sale_status = ? AND version = ?")) {
+      upd.setString(1, targetStatus);
+      upd.setTimestamp(2, Timestamp.from(now));
+      upd.setLong(3, tenantId);
+      upd.setLong(4, resourceUnitId);
+      upd.setString(5, expectedStatus);
+      upd.setInt(6, expectedVersion);
+      return upd.executeUpdate() == 1;
+    }
+  }
+
   public boolean hasOverlappingActiveRenovation(
       long tenantId, Set<Long> resourceIds, Instant startTime, Instant endTime) throws SQLException {
     if (resourceIds == null || resourceIds.isEmpty()) {

@@ -35,7 +35,15 @@ public class AgreementTenantTerminationReadinessController {
       "open_agreement_changes",
       "SELECT COUNT(1) FROM agreement_change WHERE tenant_id = ? AND status IN ('DRAFT', 'SUBMITTED', 'PENDING_APPROVAL')",
       "open_handovers",
-      "SELECT COUNT(1) FROM handover_order WHERE tenant_id = ? AND status NOT IN ('COMPLETED', 'CANCELLED', 'CLOSED')");
+      "SELECT COUNT(1) FROM handover_order WHERE tenant_id = ? AND status NOT IN ('COMPLETED', 'CANCELLED', 'CLOSED')",
+      "open_sale_subscriptions",
+      "SELECT COUNT(1) FROM sale_subscription WHERE tenant_id = ? AND status IN ('DRAFT', 'DEPOSIT_PENDING', 'ACTIVE')",
+      "open_sale_contracts",
+      "SELECT COUNT(1) FROM sale_contract WHERE tenant_id = ? AND status NOT IN ('TITLE_TRANSFERRED', 'CANCELLED')",
+      "unknown_sale_filings",
+      "SELECT COUNT(1) FROM sale_online_filing WHERE tenant_id = ? AND status IN ('SUBMITTING', 'UNKNOWN')",
+      "open_sale_cancellations",
+      "SELECT COUNT(1) FROM sale_cancellation WHERE tenant_id = ? AND status IN ('DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'EXECUTING')");
 
   private final DataSource dataSource;
   private final InternalTokenVerifier tokenVerifier;

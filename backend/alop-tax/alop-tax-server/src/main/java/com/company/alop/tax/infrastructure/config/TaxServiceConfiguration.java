@@ -1,6 +1,7 @@
 package com.company.alop.tax.infrastructure.config;
 
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
+import com.company.alop.tax.application.service.SaleTaxBundleService;
 import com.company.alop.tax.application.service.TaxRuleService;
 import java.time.Clock;
 import javax.sql.DataSource;
@@ -16,5 +17,12 @@ public class TaxServiceConfiguration {
       DataSource dataSource, @Value("${alop.tax.worker-id:34}") long workerId) {
     SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
     return new TaxRuleService(dataSource, ids::nextId, Clock.systemUTC());
+  }
+
+  @Bean
+  SaleTaxBundleService saleTaxBundleService(
+      DataSource dataSource, @Value("${alop.tax.worker-id:34}") long workerId) {
+    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+    return new SaleTaxBundleService(dataSource, ids::nextId, Clock.systemUTC());
   }
 }

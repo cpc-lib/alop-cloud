@@ -179,6 +179,12 @@ def main() -> None:
         )
         if folder != "integration":
             chunks.append(f"{integration_sql}\n")
+        ext_dir = ROOT / "backend" / f"alop-{folder}" / f"alop-{folder}-server" / "src" / "main" / "resources" / "db" / "extensions"
+        if ext_dir.is_dir():
+            ext_files = sorted(ext_dir.glob("*.sql"))
+            if ext_files:
+                ext_sql = "\n".join(p.read_text(encoding="utf-8") for p in ext_files)
+                chunks.append(f"-- Extensions from {ext_dir.relative_to(ROOT)}\n{ext_sql}\n")
 
     for db_name, ddl in AUX_DBS.items():
         chunks.append(
