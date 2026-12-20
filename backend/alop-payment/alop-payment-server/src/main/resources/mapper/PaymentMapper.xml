@@ -1,0 +1,296 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.payment.infrastructure.persistence.mapper.PaymentMapper">
+
+  <insert id="insertPaymentOrder">
+    INSERT INTO payment_order (
+      id, tenant_id, payment_no, customer_id, channel, currency, amount,
+      status, expire_at, idempotency_key, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{paymentNo}, #{customerId}, #{channel}, #{currency}, #{amount},
+      #{status}, #{expireAt}, #{idempotencyKey}, 0, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <insert id="insertPaymentOrderSimple">
+    INSERT INTO payment_order (
+      id, tenant_id, payment_no, customer_id, channel, currency, amount,
+      status, idempotency_key, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{paymentNo}, #{customerId}, #{channel}, #{currency}, #{amount},
+      #{status}, #{idempotencyKey}, 0, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <select id="findPaymentOrderSimpleByTenantAndNo" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, payment_no, customer_id, channel, currency, amount, status, version
+    FROM payment_order
+    WHERE tenant_id = #{tenantId} AND payment_no = #{paymentNo}
+  </select>
+
+  <select id="findPaymentOrderByTenantAndNo" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, payment_no, customer_id, channel, currency, amount, status, expire_at, version
+    FROM payment_order
+    WHERE tenant_id = #{tenantId} AND payment_no = #{paymentNo}
+  </select>
+
+  <select id="findPaymentOrderByNo" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, customer_id, amount, currency, status, version
+    FROM payment_order
+    WHERE payment_no = #{paymentNo}
+  </select>
+
+  <select id="findPaymentNoByIdempotencyKey" resultType="java.lang.String">
+    SELECT payment_no FROM payment_order
+    WHERE tenant_id = #{tenantId} AND idempotency_key = #{idempotencyKey}
+  </select>
+
+  <select id="findTenantIdByOrderId" resultType="java.lang.Long">
+    SELECT tenant_id FROM payment_order WHERE id = #{orderId}
+  </select>
+
+  <insert id="insertBusinessRelation">
+    INSERT INTO payment_business_relation (
+      id, tenant_id, payment_order_id, business_type, business_id, expected_amount
+    ) VALUES (
+      #{id}, #{tenantId}, #{paymentOrderId}, #{businessType}, #{businessId}, #{expectedAmount}
+    )
+  </insert>
+
+  <select id="listBusinessRelations" resultType="java.util.LinkedHashMap">
+    SELECT business_type, business_id, expected_amount
+    FROM payment_business_relation
+    WHERE tenant_id = #{tenantId} AND payment_order_id = #{paymentOrderId}
+    ORDER BY id ASC
+  </select>
+
+  <insert id="insertPaymentAttempt">
+    INSERT INTO payment_attempt (
+      id, tenant_id, attempt_no, payment_order_id, channel, payment_method,
+      merchant_config_id, provider_request_no, status, expire_at, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{attemptNo}, #{paymentOrderId}, #{channel}, #{paymentMethod},
+      #{merchantConfigId}, #{providerRequestNo}, 'PREPAY_CREATED', #{expireAt}, 0, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <select id="findLatestPaymentAttempt" resultType="java.util.LinkedHashMap">
+    SELECT id, attempt_no, channel, payment_method, merchant_config_id, status, expire_at
+    FROM payment_attempt
+    WHERE tenant_id = #{tenantId} AND payment_order_id = #{paymentOrderId}
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <select id="listUnknownPayments" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, channel, payment_no, version
+    FROM payment_order
+    WHERE status = 'UNKNOWN'
+    ORDER BY updated_at ASC, id ASC
+    LIMIT #{limit}
+  </select>
+
+  <update id="closeUnknownPayment">
+    UPDATE payment_order
+    SET status = 'CLOSED', version = version + 1, updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{orderId} AND status = 'UNKNOWN' AND version = #{version}
+  </update>
+
+  <update id="closePaymentOrder">
+    UPDATE payment_order
+    SET status = 'CLOSED', version = version + 1, updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{orderId}
+      AND status IN ('CREATED', 'PENDING', 'PAYING', 'UNKNOWN') AND version = #{version}
+  </update>
+
+  <update id="markPaymentOrderSucceeded">
+    UPDATE payment_order
+    SET status = 'SUCCEEDED', version = version + 1, updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{orderId}
+      AND status IN ('CREATED', 'PENDING', 'PAYING', 'UNKNOWN') AND version = #{version}
+  </update>
+
+  <update id="markPaymentOrderSucceededSimple">
+    UPDATE payment_order
+    SET status = 'SUCCEEDED', version = version + 1, updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{orderId}
+      AND status IN ('PENDING', 'UNKNOWN') AND version = #{version}
+  </update>
+
+  <insert id="insertPaymentTransaction">
+    INSERT INTO payment_transaction (
+      id, tenant_id, payment_order_id, channel, channel_trade_no,
+      transaction_type, amount, currency, status, occurred_at, raw_payload_hash
+    ) VALUES (
+      #{id}, #{tenantId}, #{paymentOrderId}, #{channel}, #{channelTradeNo},
+      'PAY', #{amount}, #{currency}, 'SUCCEEDED', #{occurredAt}, #{rawPayloadHash}
+    )
+  </insert>
+
+  <select id="listTransactions" resultType="java.util.LinkedHashMap">
+    SELECT id, channel, channel_trade_no, transaction_type, amount, currency, status, occurred_at
+    FROM payment_transaction
+    WHERE tenant_id = #{tenantId} AND payment_order_id = #{paymentOrderId}
+    ORDER BY id DESC
+  </select>
+
+  <select id="findLatestSucceededTransactionId" resultType="java.lang.Long">
+    SELECT id
+    FROM payment_transaction
+    WHERE tenant_id = #{tenantId} AND payment_order_id = #{paymentOrderId} AND status = 'SUCCEEDED'
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <select id="sumActiveRefundAmount" resultType="java.math.BigDecimal">
+    SELECT COALESCE(SUM(refund_amount), 0)
+    FROM refund_order
+    WHERE tenant_id = #{tenantId} AND payment_order_id = #{paymentOrderId}
+      AND status IN ('PENDING_APPROVAL', 'APPROVED', 'PROCESSING', 'SUCCESS')
+  </select>
+
+  <insert id="insertRefundOrder">
+    INSERT INTO refund_order (
+      id, tenant_id, refund_no, payment_order_id, original_transaction_id,
+      refund_amount, reason, status, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{refundNo}, #{paymentOrderId}, #{originalTransactionId},
+      #{refundAmount}, #{reason}, 'PENDING_APPROVAL', 0
+    )
+  </insert>
+
+  <select id="findRefundDetailByTenantAndNo" resultType="java.util.LinkedHashMap">
+    SELECT r.refund_no, r.refund_amount, r.status, r.provider_refund_no, o.payment_no, o.currency
+    FROM refund_order r
+    JOIN payment_order o ON r.payment_order_id = o.id AND r.tenant_id = o.tenant_id
+    WHERE r.tenant_id = #{tenantId} AND r.refund_no = #{refundNo}
+  </select>
+
+  <select id="findRefundByNo" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, refund_amount, status, version
+    FROM refund_order
+    WHERE refund_no = #{refundNo}
+  </select>
+
+  <select id="listUnknownRefunds" resultType="java.util.LinkedHashMap">
+    SELECT r.id, r.tenant_id, o.channel, r.refund_no, r.version
+    FROM refund_order r
+    JOIN payment_order o ON r.payment_order_id = o.id AND r.tenant_id = o.tenant_id
+    WHERE r.status = 'UNKNOWN'
+    ORDER BY r.id ASC
+    LIMIT #{limit}
+  </select>
+
+  <update id="markUnknownRefundFailed">
+    UPDATE refund_order
+    SET status = 'FAILED', version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{refundId} AND status = 'UNKNOWN' AND version = #{version}
+  </update>
+
+  <insert id="insertRefundTransaction">
+    INSERT INTO refund_transaction (
+      id, tenant_id, refund_order_id, provider_refund_no, amount, status, occurred_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{refundOrderId}, #{providerRefundNo}, #{amount}, 'SUCCESS', #{occurredAt}
+    )
+  </insert>
+
+  <update id="markRefundOrderSucceeded">
+    UPDATE refund_order
+    SET status = 'SUCCESS', provider_refund_no = #{providerRefundNo}, version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{refundId}
+      AND status IN ('PENDING_APPROVAL', 'APPROVED', 'PROCESSING', 'UNKNOWN') AND version = #{version}
+  </update>
+
+  <select id="listMerchants" resultType="java.util.LinkedHashMap">
+    SELECT id, channel, merchant_mode, merchant_id, app_id, status, effective_from, effective_to
+    FROM tenant_payment_merchant
+    WHERE tenant_id = #{tenantId}
+    ORDER BY priority ASC, id DESC
+  </select>
+
+  <insert id="insertMerchant">
+    INSERT INTO tenant_payment_merchant (
+      id, tenant_id, channel, merchant_mode, merchant_id, app_id,
+      credential_ref, certificate_ref, status, priority, effective_from, effective_to,
+      created_by, created_at, updated_at, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{channel}, #{merchantMode}, #{merchantId}, #{appId},
+      #{credentialRef}, #{certificateRef}, 'ACTIVE', 100, #{effectiveFrom}, #{effectiveTo},
+      #{createdBy}, #{createdAt}, #{updatedAt}, 0
+    )
+  </insert>
+
+  <update id="markMerchantAsEscrow">
+    UPDATE tenant_payment_merchant
+    SET account_purpose = 'ESCROW', escrow_account_id = #{escrowAccountId}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </update>
+
+  <select id="findMerchantByTenantAndId" resultType="java.util.LinkedHashMap">
+    SELECT merchant_id, app_id
+    FROM tenant_payment_merchant
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="findActiveMerchant" resultType="java.util.LinkedHashMap">
+    SELECT id, merchant_id, app_id
+    FROM tenant_payment_merchant
+    WHERE tenant_id = #{tenantId} AND channel = #{channel} AND status = 'ACTIVE'
+      AND effective_from &lt;= #{now} AND (effective_to IS NULL OR effective_to &gt; #{now})
+    ORDER BY priority ASC, id DESC
+    LIMIT 1
+  </select>
+
+  <select id="findActiveEscrowMerchantId" resultType="java.lang.Long">
+    SELECT id
+    FROM tenant_payment_merchant
+    WHERE tenant_id = #{tenantId} AND channel = #{channel} AND status = 'ACTIVE'
+      AND account_purpose = 'ESCROW' AND escrow_account_id = #{escrowAccountId}
+      AND effective_from &lt;= #{now} AND (effective_to IS NULL OR effective_to &gt; #{now})
+    ORDER BY priority ASC, id DESC
+    LIMIT 1
+  </select>
+
+  <insert id="insertMismatchTask">
+    INSERT INTO integration_task (
+      id, tenant_id, task_type, business_type, business_id, status,
+      retry_count, last_error_code, last_error_message, manual_required, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, 'PAYMENT_CALLBACK_MISMATCH', #{businessType}, #{businessId}, 'OPEN',
+      0, #{errorCode}, #{errorMessage}, 1, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <insert id="insertCallbackLog">
+    INSERT INTO payment_callback_log (
+      id, tenant_id, channel, payment_no, body_hash, signature_valid, process_result, received_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{channel}, #{paymentNo}, #{bodyHash}, #{signatureValid}, #{processResult}, #{receivedAt}
+    )
+  </insert>
+
+  <select id="countOutboxByStatus" resultType="long">
+    SELECT COUNT(1) FROM mq_outbox WHERE status = #{status}
+  </select>
+
+  <select id="countPaymentsByStatus" resultType="long">
+    SELECT COUNT(1) FROM payment_order WHERE status = #{status}
+  </select>
+
+  <select id="countRefundsByStatus" resultType="long">
+    SELECT COUNT(1) FROM refund_order WHERE status = #{status}
+  </select>
+
+  <select id="countInflightPayments" resultType="long">
+    SELECT COUNT(1) FROM payment_order
+    WHERE tenant_id = #{tenantId} AND status IN ('CREATED', 'PENDING', 'PAYING', 'UNKNOWN')
+  </select>
+
+  <select id="countInflightRefunds" resultType="long">
+    SELECT COUNT(1) FROM refund_order
+    WHERE tenant_id = #{tenantId} AND status IN ('PENDING_APPROVAL', 'APPROVED', 'PROCESSING', 'UNKNOWN')
+  </select>
+
+</mapper>

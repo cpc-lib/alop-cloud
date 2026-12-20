@@ -1,28 +1,43 @@
 package com.company.alop.notification.application.service;
 
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import com.company.alop.notification.infrastructure.persistence.mapper.NotificationMapper;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import org.apache.ibatis.exceptions.PersistenceException;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
  * Lock-free idempotent Notification service enforcing NOT-001 (dedup_key idempotency + delivery attempt audit).
  */
 public class NotificationDispatchService {
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
 
   public NotificationDispatchService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(
+        MybatisSqlSessionFactoryHelper.build(
+            Objects.requireNonNull(dataSource, "dataSource must not be null"),
+            List.of(NotificationMapper.class),
+            List.of("mapper/NotificationMapper.xml")),
+        idGenerator,
+        clock);
+  }
+
+  public NotificationDispatchService(
+      SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator, Clock clock) {
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
   }
@@ -30,9 +45,10 @@ public class NotificationDispatchService {
   public long enqueueIdempotent(
       long tenantId, String messageNo, String category, String businessType, long businessId,
       String ruleCode, String triggerKey, String recipientRefType, String dedupKey) throws SQLException {
-    try (Connection conn = dataSource.getConnection()) {
-      return enqueueIdempotent(
-          conn, tenantId, messageNo, category, businessType, businessId,
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return enqueueWithMapper(
+          session.getMapper(NotificationMapper.class),
+          tenantId, messageNo, category, businessType, businessId,
           ruleCode, triggerKey, recipientRefType, null, null, null, dedupKey);
     }
   }
@@ -41,67 +57,52 @@ public class NotificationDispatchService {
       Connection conn, long tenantId, String messageNo, String category, String businessType,
       long businessId, String ruleCode, String triggerKey, String recipientRefType,
       Long recipientRefId, String businessEventId, String traceId, String dedupKey) throws SQLException {
-    Long existing = findByDedupKey(conn, tenantId, dedupKey);
+    // Share caller-owned Connection so the insert stays atomic with the caller's mq_inbox transaction.
+    // Do NOT close SqlSession here because DefaultSqlSession.close() closes the supplied Connection.
+    SqlSession session = sqlSessionFactory.openSession(conn);
+    try {
+      return enqueueWithMapper(
+          session.getMapper(NotificationMapper.class),
+          tenantId, messageNo, category, businessType, businessId,
+          ruleCode, triggerKey, recipientRefType, recipientRefId, businessEventId, traceId, dedupKey);
+    } finally {
+      session.clearCache();
+    }
+  }
+
+  private long enqueueWithMapper(
+      NotificationMapper mapper,
+      long tenantId, String messageNo, String category, String businessType,
+      long businessId, String ruleCode, String triggerKey, String recipientRefType,
+      Long recipientRefId, String businessEventId, String traceId, String dedupKey) throws SQLException {
+    Long existing = mapper.findMessageIdByDedupKey(tenantId, dedupKey);
     if (existing != null) {
       return existing;
     }
     long id = idGenerator.getAsLong();
-    Instant now = clock.instant();
+    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
     boolean includeOptional = recipientRefId != null || businessEventId != null || traceId != null;
-    String sql = includeOptional
-        ? "INSERT INTO notification_message (id, tenant_id, message_no, category, business_type, business_id, "
-            + "business_event_id, rule_code, trigger_key, recipient_ref_type, recipient_ref_id, "
-            + "status, priority, dedup_key, trace_id, created_at, updated_at) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 100, ?, ?, ?, ?)"
-        : "INSERT INTO notification_message (id, tenant_id, message_no, category, business_type, business_id, "
-            + "rule_code, trigger_key, recipient_ref_type, status, priority, dedup_key, created_at, updated_at) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 100, ?, ?, ?)";
-    try (PreparedStatement ps = conn.prepareStatement(sql)) {
-      int i = 1;
-      ps.setLong(i++, id);
-      ps.setLong(i++, tenantId);
-      ps.setString(i++, messageNo);
-      ps.setString(i++, category);
-      ps.setString(i++, businessType);
-      ps.setLong(i++, businessId);
+    try {
       if (includeOptional) {
-        ps.setString(i++, businessEventId);
+        mapper.insertMessageFull(
+            id, tenantId, messageNo, category, businessType, businessId,
+            businessEventId, ruleCode, triggerKey, recipientRefType, recipientRefId,
+            dedupKey, traceId, now, now);
+      } else {
+        mapper.insertMessageMinimal(
+            id, tenantId, messageNo, category, businessType, businessId,
+            ruleCode, triggerKey, recipientRefType, dedupKey, now, now);
       }
-      ps.setString(i++, ruleCode);
-      ps.setString(i++, triggerKey);
-      ps.setString(i++, recipientRefType);
-      if (includeOptional) {
-        if (recipientRefId == null) {
-          ps.setNull(i++, java.sql.Types.BIGINT);
-        } else {
-          ps.setLong(i++, recipientRefId);
-        }
-      }
-      ps.setString(i++, dedupKey);
-      if (includeOptional) {
-        ps.setString(i++, traceId);
-      }
-      ps.setTimestamp(i++, Timestamp.from(now));
-      ps.setTimestamp(i++, Timestamp.from(now));
-      ps.executeUpdate();
       return id;
-    } catch (SQLException dup) {
-      Long raced = findByDedupKey(conn, tenantId, dedupKey);
+    } catch (PersistenceException dup) {
+      Long raced = mapper.findMessageIdByDedupKey(tenantId, dedupKey);
       if (raced != null) {
         return raced;
       }
-      throw dup;
-    }
-  }
-
-  private Long findByDedupKey(Connection conn, long tenantId, String dedupKey) throws SQLException {
-    try (PreparedStatement ps = conn.prepareStatement(
-        "SELECT id FROM notification_message WHERE tenant_id = ? AND dedup_key = ?")) {
-      ps.setLong(1, tenantId);
-      ps.setString(2, dedupKey);
-      try (ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? rs.getLong("id") : null;
+      if (dup.getCause() instanceof SQLException sqlEx) {
+        throw sqlEx;
       }
+      throw dup;
     }
   }
 }

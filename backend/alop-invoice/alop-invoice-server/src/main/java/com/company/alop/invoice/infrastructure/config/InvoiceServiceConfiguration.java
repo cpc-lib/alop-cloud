@@ -4,12 +4,14 @@ import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.invoice.application.service.InvoiceService;
 import java.time.Clock;
-import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
+@MapperScan("com.company.alop.invoice.infrastructure.persistence.mapper")
 public class InvoiceServiceConfiguration {
 
   @Bean
@@ -24,7 +26,7 @@ public class InvoiceServiceConfiguration {
 
   @Bean
   InvoiceService invoiceService(
-      DataSource dataSource, SnowflakeIdGenerator ids, JdbcAuditLogWriter invoiceAuditLogWriter) {
-    return new InvoiceService(dataSource, ids::nextId, Clock.systemUTC(), invoiceAuditLogWriter);
+      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids, JdbcAuditLogWriter invoiceAuditLogWriter) {
+    return new InvoiceService(sqlSessionFactory, ids::nextId, Clock.systemUTC(), invoiceAuditLogWriter);
   }
 }

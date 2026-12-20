@@ -1,17 +1,18 @@
 package com.company.alop.payment.infrastructure.config;
 
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import com.company.alop.framework.outbox.OutboxRelay;
+import com.company.alop.payment.infrastructure.persistence.mapper.PaymentMapper;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.TopicExchange;
@@ -80,13 +81,13 @@ public class PaymentOutboxRelayConfiguration {
 
   @Bean
   PaymentBacklogGaugePoller paymentBacklogGaugePoller(
-      DataSource dataSource, ObjectProvider<MeterRegistry> meterRegistryProvider) {
-    return new PaymentBacklogGaugePoller(dataSource, meterRegistryProvider.getIfAvailable());
+      SqlSessionFactory sqlSessionFactory, ObjectProvider<MeterRegistry> meterRegistryProvider) {
+    return new PaymentBacklogGaugePoller(sqlSessionFactory, meterRegistryProvider.getIfAvailable());
   }
 
   static final class PaymentBacklogGaugePoller {
     private static final Logger log = LoggerFactory.getLogger(PaymentBacklogGaugePoller.class);
-    private final DataSource dataSource;
+    private final SqlSessionFactory sqlSessionFactory;
     private final AtomicLong pending = new AtomicLong();
     private final AtomicLong retry = new AtomicLong();
     private final AtomicLong dead = new AtomicLong();
@@ -94,7 +95,14 @@ public class PaymentOutboxRelayConfiguration {
     private final AtomicLong unknownRefunds = new AtomicLong();
 
     PaymentBacklogGaugePoller(DataSource dataSource, MeterRegistry registry) {
-      this.dataSource = dataSource;
+      this(
+          MybatisSqlSessionFactoryHelper.build(
+              dataSource, List.of(PaymentMapper.class), List.of("mapper/PaymentMapper.xml")),
+          registry);
+    }
+
+    PaymentBacklogGaugePoller(SqlSessionFactory sqlSessionFactory, MeterRegistry registry) {
+      this.sqlSessionFactory = sqlSessionFactory;
       if (registry != null) {
         Gauge.builder("alop.outbox.backlog", pending, AtomicLong::get)
             .tag("service", "alop-payment").tag("status", "PENDING").register(registry);
@@ -111,20 +119,15 @@ public class PaymentOutboxRelayConfiguration {
 
     @Scheduled(fixedDelayString = "${alop.observability.db-gauges.delay-ms:30000}")
     void refresh() {
-      try (Connection conn = dataSource.getConnection()) {
-        pending.set(queryCount(conn, "SELECT COUNT(1) FROM mq_outbox WHERE status = 'PENDING'"));
-        retry.set(queryCount(conn, "SELECT COUNT(1) FROM mq_outbox WHERE status = 'RETRY'"));
-        dead.set(queryCount(conn, "SELECT COUNT(1) FROM mq_outbox WHERE status = 'DEAD'"));
-        unknownPayments.set(queryCount(conn, "SELECT COUNT(1) FROM payment_order WHERE status = 'UNKNOWN'"));
-        unknownRefunds.set(queryCount(conn, "SELECT COUNT(1) FROM refund_order WHERE status = 'UNKNOWN'"));
+      try (SqlSession session = sqlSessionFactory.openSession(true)) {
+        PaymentMapper mapper = session.getMapper(PaymentMapper.class);
+        pending.set(mapper.countOutboxByStatus("PENDING"));
+        retry.set(mapper.countOutboxByStatus("RETRY"));
+        dead.set(mapper.countOutboxByStatus("DEAD"));
+        unknownPayments.set(mapper.countPaymentsByStatus("UNKNOWN"));
+        unknownRefunds.set(mapper.countRefundsByStatus("UNKNOWN"));
       } catch (Exception ex) {
         log.warn("Payment backlog gauge refresh failed: {}", ex.getMessage());
-      }
-    }
-
-    private static long queryCount(Connection conn, String sql) throws SQLException {
-      try (PreparedStatement ps = conn.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? rs.getLong(1) : 0L;
       }
     }
   }

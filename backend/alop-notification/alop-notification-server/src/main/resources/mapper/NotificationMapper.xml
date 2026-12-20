@@ -1,0 +1,221 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.notification.infrastructure.persistence.mapper.NotificationMapper">
+
+  <select id="findMessageIdByDedupKey" resultType="java.lang.Long">
+    SELECT id FROM notification_message
+    WHERE tenant_id = #{tenantId} AND dedup_key = #{dedupKey}
+  </select>
+
+  <insert id="insertMessageMinimal">
+    INSERT INTO notification_message (
+      id, tenant_id, message_no, category, business_type, business_id,
+      rule_code, trigger_key, recipient_ref_type, status, priority, dedup_key,
+      created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{messageNo}, #{category}, #{businessType}, #{businessId},
+      #{ruleCode}, #{triggerKey}, #{recipientRefType}, 'PENDING', 100, #{dedupKey},
+      #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <insert id="insertMessageFull">
+    INSERT INTO notification_message (
+      id, tenant_id, message_no, category, business_type, business_id,
+      business_event_id, rule_code, trigger_key, recipient_ref_type, recipient_ref_id,
+      status, priority, dedup_key, trace_id, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{messageNo}, #{category}, #{businessType}, #{businessId},
+      #{businessEventId}, #{ruleCode}, #{triggerKey}, #{recipientRefType}, #{recipientRefId},
+      'PENDING', 100, #{dedupKey}, #{traceId}, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <select id="listRules" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, rule_code, business_event_type, category, recipient_strategy,
+           channel_json, fallback_policy, quiet_hour_policy, priority, status, version
+    FROM notification_rule
+    WHERE tenant_id = #{tenantId}
+    ORDER BY priority ASC, id DESC
+  </select>
+
+  <insert id="insertRule">
+    INSERT INTO notification_rule (
+      id, tenant_id, rule_code, business_event_type, category,
+      recipient_strategy, channel_json, template_mapping_json, fallback_policy, quiet_hour_policy,
+      priority, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{ruleCode}, #{businessEventType}, #{category},
+      #{recipientStrategy}, #{channelJson}, '{}', #{fallbackPolicy}, #{quietHourPolicy},
+      #{priority}, 'ACTIVE', 0, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <select id="nextTemplateVersion" resultType="int">
+    SELECT COALESCE(MAX(version_no), 0) + 1
+    FROM notification_template
+    WHERE tenant_id = #{tenantId} AND template_code = #{templateCode} AND channel = #{channel}
+  </select>
+
+  <insert id="insertTemplate">
+    INSERT INTO notification_template (
+      id, tenant_id, template_code, channel, category, version_no,
+      subject_template, body_template, plain_text_template, provider_template_ref,
+      status, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{templateCode}, #{channel}, #{category}, #{versionNo},
+      #{subjectTemplate}, #{bodyTemplate}, #{plainTextTemplate}, #{providerTemplateRef},
+      'ACTIVE', #{createdAt}
+    )
+  </insert>
+
+  <select id="findLatestActiveTemplate" resultType="java.util.LinkedHashMap">
+    SELECT subject_template, body_template, version_no
+    FROM notification_template
+    WHERE tenant_id = #{tenantId} AND template_code = #{templateCode} AND channel = #{channel}
+      AND status = 'ACTIVE'
+    ORDER BY version_no DESC
+    LIMIT 1
+  </select>
+
+  <select id="listProviderConfigs" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, channel, provider_mode, provider_code, sender_identity,
+           credential_ref, status, version
+    FROM notification_provider_config
+    WHERE tenant_id = #{tenantId}
+    ORDER BY id DESC
+  </select>
+
+  <insert id="insertProviderConfig">
+    INSERT INTO notification_provider_config (
+      id, tenant_id, channel, provider_mode, provider_code,
+      sender_identity, credential_ref, callback_secret_ref, status, version,
+      created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{channel}, #{providerMode}, #{providerCode},
+      #{senderIdentity}, #{credentialRef}, #{callbackSecretRef}, 'ACTIVE', 0,
+      #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <select id="listDeliveries" resultType="java.util.LinkedHashMap">
+    SELECT d.id, d.tenant_id, d.notification_message_id, d.channel, d.template_code,
+           d.template_version, d.provider_code, d.provider_message_id, d.status, d.retry_count, d.version
+    FROM notification_delivery d
+    LEFT JOIN notification_message m
+      ON d.notification_message_id = m.id AND d.tenant_id = m.tenant_id
+    WHERE d.tenant_id = #{tenantId}
+    <if test="status != null and status != ''">
+      AND d.status = #{status}
+    </if>
+    <if test="channel != null and channel != ''">
+      AND d.channel = #{channel}
+    </if>
+    <if test="businessType != null and businessType != ''">
+      AND m.business_type = #{businessType}
+    </if>
+    <if test="businessId != null">
+      AND m.business_id = #{businessId}
+    </if>
+    ORDER BY d.id DESC
+  </select>
+
+  <select id="findDeliveryForRetry" resultType="java.util.LinkedHashMap">
+    SELECT status, retry_count, version
+    FROM notification_delivery
+    WHERE tenant_id = #{tenantId} AND id = #{deliveryId}
+  </select>
+
+  <update id="markDeliveryRetryQueued">
+    UPDATE notification_delivery
+    SET status = 'RETRY_QUEUED',
+        retry_count = retry_count + 1,
+        next_retry_at = #{nextRetryAt},
+        updated_at = #{updatedAt},
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{deliveryId} AND version = #{version}
+  </update>
+
+  <insert id="insertDeliveryAttempt">
+    INSERT INTO notification_delivery_attempt (
+      id, tenant_id, delivery_id, attempt_no, provider_request_no, result_type, attempted_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{deliveryId}, #{attemptNo}, #{providerRequestNo}, 'RETRY_QUEUED', #{attemptedAt}
+    )
+  </insert>
+
+  <select id="findPreference" resultType="java.util.LinkedHashMap">
+    SELECT marketing_email_enabled, marketing_sms_enabled, transactional_email_enabled,
+           transactional_sms_enabled, preferred_channel, version
+    FROM notification_recipient_preference
+    WHERE tenant_id = #{tenantId} AND subject_type = #{subjectType} AND subject_id = #{subjectId}
+  </select>
+
+  <select id="findPreferenceVersion" resultType="java.lang.Integer">
+    SELECT version
+    FROM notification_recipient_preference
+    WHERE tenant_id = #{tenantId} AND subject_type = #{subjectType} AND subject_id = #{subjectId}
+  </select>
+
+  <insert id="insertPreference">
+    INSERT INTO notification_recipient_preference (
+      id, tenant_id, subject_type, subject_id,
+      marketing_email_enabled, marketing_sms_enabled, transactional_email_enabled,
+      transactional_sms_enabled, preferred_channel, version, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{subjectType}, #{subjectId},
+      #{marketingEmailEnabled}, #{marketingSmsEnabled}, #{transactionalEmailEnabled},
+      #{transactionalSmsEnabled}, #{preferredChannel}, 0, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updatePreference">
+    UPDATE notification_recipient_preference
+    SET marketing_email_enabled = #{marketingEmailEnabled},
+        marketing_sms_enabled = #{marketingSmsEnabled},
+        transactional_email_enabled = #{transactionalEmailEnabled},
+        transactional_sms_enabled = #{transactionalSmsEnabled},
+        preferred_channel = #{preferredChannel},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND subject_type = #{subjectType}
+      AND subject_id = #{subjectId}
+      AND version = #{version}
+  </update>
+
+  <update id="updateDeliveryFromCallback">
+    UPDATE notification_delivery
+    SET status = #{targetStatus},
+        delivered_at = #{deliveredAt},
+        updated_at = #{updatedAt},
+        version = version + 1
+    WHERE channel = #{channel}
+      AND provider_code = #{providerCode}
+      AND provider_message_id = #{providerMessageId}
+      AND status &lt;&gt; 'DELIVERED'
+  </update>
+
+  <select id="listMyMessages" resultType="java.util.LinkedHashMap">
+    SELECT id, message_no, category, business_type, business_id, rule_code, status, created_at
+    FROM notification_message
+    WHERE tenant_id = #{tenantId} AND recipient_ref_id = #{recipientRefId}
+    <if test="unreadOnly != null and unreadOnly">
+      AND status &lt;&gt; 'READ'
+    </if>
+    ORDER BY id DESC
+    LIMIT 50
+  </select>
+
+  <update id="markMessageRead">
+    UPDATE notification_message
+    SET status = 'READ',
+        completed_at = #{completedAt},
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{notificationId}
+      AND recipient_ref_id = #{recipientRefId}
+  </update>
+
+</mapper>

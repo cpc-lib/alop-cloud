@@ -1,18 +1,20 @@
 package com.company.alop.asset.interfaces.rest;
 
+import com.company.alop.asset.infrastructure.persistence.mapper.AssetMapper;
 import com.company.alop.framework.common.tenant.TenantContext;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import java.math.BigDecimal;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,10 +32,18 @@ public class AppResourceV1Controller {
 
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
 
   public AppResourceV1Controller(DataSource dataSource) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(MybatisSqlSessionFactoryHelper.build(
+        Objects.requireNonNull(dataSource, "dataSource must not be null"),
+        List.of(AssetMapper.class),
+        List.of("mapper/AssetMapper.xml")));
+  }
+
+  @Autowired
+  public AppResourceV1Controller(SqlSessionFactory sqlSessionFactory) {
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
   }
 
   @GetMapping
@@ -51,58 +61,29 @@ public class AppResourceV1Controller {
     int safePage = Math.max(1, pageNo);
     int safeSize = Math.min(100, Math.max(1, pageSize));
     int offset = (safePage - 1) * safeSize;
+    String normType = (resourceType != null && !resourceType.isBlank()) ? resourceType.trim() : null;
+    String keywordPattern = (keyword != null && !keyword.isBlank()) ? "%" + keyword.trim() + "%" : null;
 
-    StringBuilder sql = new StringBuilder(
-        "SELECT r.id, r.asset_id, r.space_id, r.resource_code, r.resource_name, r.resource_type, "
-            + "r.area, r.capacity, r.physical_status, r.sale_status "
-            + "FROM resource_unit r WHERE r.tenant_id = ? AND r.deleted = 0 AND r.rentable = 1");
-    List<Object> params = new ArrayList<>();
-    params.add(tenantId);
-    if (resourceType != null && !resourceType.isBlank()) {
-      sql.append(" AND r.resource_type = ?");
-      params.add(resourceType.trim());
-    }
-    if (areaMin != null) {
-      sql.append(" AND r.area >= ?");
-      params.add(areaMin);
-    }
-    if (areaMax != null) {
-      sql.append(" AND r.area <= ?");
-      params.add(areaMax);
-    }
-    if (keyword != null && !keyword.isBlank()) {
-      sql.append(" AND (r.resource_name LIKE ? OR r.resource_code LIKE ?)");
-      String pat = "%" + keyword.trim() + "%";
-      params.add(pat);
-      params.add(pat);
-    }
-    sql.append(" ORDER BY r.id DESC LIMIT ? OFFSET ?");
-
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
-      int idx = 1;
-      for (Object p : params) ps.setObject(idx++, p);
-      ps.setInt(idx++, safeSize);
-      ps.setInt(idx, offset);
-      List<Map<String, Object>> items = new ArrayList<>();
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          Map<String, Object> item = new LinkedHashMap<>();
-          item.put("resourceUnitId", rs.getLong("id"));
-          item.put("assetId", rs.getLong("asset_id"));
-          item.put("spaceId", rs.getObject("space_id"));
-          item.put("resourceCode", rs.getString("resource_code"));
-          item.put("resourceName", rs.getString("resource_name"));
-          item.put("resourceType", rs.getString("resource_type"));
-          item.put("area", rs.getBigDecimal("area"));
-          item.put("capacity", rs.getObject("capacity"));
-          item.put("physicalStatus", rs.getString("physical_status"));
-          item.put("saleStatus", rs.getString("sale_status"));
-          items.add(item);
-        }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      List<Map<String, Object>> rows = session.getMapper(AssetMapper.class)
+          .listAppResources(tenantId, normType, areaMin, areaMax, keywordPattern, safeSize, offset);
+      List<Map<String, Object>> items = new ArrayList<>(rows.size());
+      for (Map<String, Object> r : rows) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("resourceUnitId", toLong(col(r, "id")));
+        item.put("assetId", toLong(col(r, "asset_id")));
+        item.put("spaceId", col(r, "space_id"));
+        item.put("resourceCode", toStr(col(r, "resource_code")));
+        item.put("resourceName", toStr(col(r, "resource_name")));
+        item.put("resourceType", toStr(col(r, "resource_type")));
+        item.put("area", toDecimal(col(r, "area")));
+        item.put("capacity", col(r, "capacity"));
+        item.put("physicalStatus", toStr(col(r, "physical_status")));
+        item.put("saleStatus", toStr(col(r, "sale_status")));
+        items.add(item);
       }
       return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
-    } catch (SQLException | RuntimeException ex) {
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "ASSET_UNAVAILABLE", "message", "App resource query unavailable", "traceId", tid));
     }
@@ -115,34 +96,27 @@ public class AppResourceV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, asset_id, space_id, resource_code, resource_name, resource_type, "
-                 + "area, capacity, rentable, sellable, physical_status, sale_status "
-                 + "FROM resource_unit WHERE tenant_id = ? AND id = ? AND deleted = 0")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, resourceId);
-      try (ResultSet rs = ps.executeQuery()) {
-        if (!rs.next()) {
-          return ResponseEntity.status(HttpStatus.NOT_FOUND)
-              .body(Map.of("code", "RESOURCE_NOT_FOUND", "message", "Resource not found", "traceId", tid));
-        }
-        Map<String, Object> detail = new LinkedHashMap<>();
-        detail.put("resourceUnitId", rs.getLong("id"));
-        detail.put("assetId", rs.getLong("asset_id"));
-        detail.put("spaceId", rs.getObject("space_id"));
-        detail.put("resourceCode", rs.getString("resource_code"));
-        detail.put("resourceName", rs.getString("resource_name"));
-        detail.put("resourceType", rs.getString("resource_type"));
-        detail.put("area", rs.getBigDecimal("area"));
-        detail.put("capacity", rs.getObject("capacity"));
-        detail.put("rentable", rs.getInt("rentable") == 1);
-        detail.put("sellable", rs.getInt("sellable") == 1);
-        detail.put("physicalStatus", rs.getString("physical_status"));
-        detail.put("saleStatus", rs.getString("sale_status"));
-        return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", detail));
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      Map<String, Object> r = session.getMapper(AssetMapper.class).findAppResourceUnit(tenantId, resourceId);
+      if (r == null) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(Map.of("code", "RESOURCE_NOT_FOUND", "message", "Resource not found", "traceId", tid));
       }
-    } catch (SQLException | RuntimeException ex) {
+      Map<String, Object> detail = new LinkedHashMap<>();
+      detail.put("resourceUnitId", toLong(col(r, "id")));
+      detail.put("assetId", toLong(col(r, "asset_id")));
+      detail.put("spaceId", col(r, "space_id"));
+      detail.put("resourceCode", toStr(col(r, "resource_code")));
+      detail.put("resourceName", toStr(col(r, "resource_name")));
+      detail.put("resourceType", toStr(col(r, "resource_type")));
+      detail.put("area", toDecimal(col(r, "area")));
+      detail.put("capacity", col(r, "capacity"));
+      detail.put("rentable", toInt(col(r, "rentable")) == 1);
+      detail.put("sellable", toInt(col(r, "sellable")) == 1);
+      detail.put("physicalStatus", toStr(col(r, "physical_status")));
+      detail.put("saleStatus", toStr(col(r, "sale_status")));
+      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", detail));
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "ASSET_UNAVAILABLE", "message", "App resource detail unavailable", "traceId", tid));
     }
@@ -150,5 +124,31 @@ public class AppResourceV1Controller {
 
   private static String normalizeTraceId(String traceId) {
     return (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+  }
+
+  private static Object col(Map<String, Object> row, String name) {
+    if (row.containsKey(name)) return row.get(name);
+    String upper = name.toUpperCase(Locale.ROOT);
+    if (row.containsKey(upper)) return row.get(upper);
+    return row.get(name.toLowerCase(Locale.ROOT));
+  }
+
+  private static long toLong(Object val) {
+    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
+  }
+
+  private static int toInt(Object val) {
+    if (val instanceof Boolean b) return b ? 1 : 0;
+    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
+  }
+
+  private static String toStr(Object val) {
+    return val == null ? null : String.valueOf(val);
+  }
+
+  private static BigDecimal toDecimal(Object val) {
+    if (val == null) return null;
+    if (val instanceof BigDecimal bd) return bd;
+    return new BigDecimal(String.valueOf(val));
   }
 }

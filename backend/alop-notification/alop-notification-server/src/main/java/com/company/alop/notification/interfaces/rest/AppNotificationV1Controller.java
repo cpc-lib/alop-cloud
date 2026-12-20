@@ -1,19 +1,23 @@
 package com.company.alop.notification.interfaces.rest;
 
 import com.company.alop.framework.common.tenant.TenantContext;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import com.company.alop.notification.infrastructure.persistence.mapper.NotificationMapper;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -32,10 +36,18 @@ public class AppNotificationV1Controller {
 
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
 
   public AppNotificationV1Controller(DataSource dataSource) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(MybatisSqlSessionFactoryHelper.build(
+        Objects.requireNonNull(dataSource, "dataSource must not be null"),
+        List.of(NotificationMapper.class),
+        List.of("mapper/NotificationMapper.xml")));
+  }
+
+  @Autowired
+  public AppNotificationV1Controller(SqlSessionFactory sqlSessionFactory) {
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
   }
 
   @GetMapping("/me")
@@ -45,31 +57,24 @@ public class AppNotificationV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
-    String sql = "SELECT id, message_no, category, business_type, business_id, rule_code, status, created_at "
-        + "FROM notification_message WHERE tenant_id = ? AND recipient_ref_id = ?"
-        + (Boolean.TRUE.equals(unreadOnly) ? " AND status <> 'READ'" : "")
-        + " ORDER BY id DESC LIMIT 50";
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql)) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, actor.userId());
-      List<Map<String, Object>> items = new ArrayList<>();
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          Map<String, Object> row = new LinkedHashMap<>();
-          row.put("notificationId", rs.getLong("id"));
-          row.put("messageNo", rs.getString("message_no"));
-          row.put("category", rs.getString("category"));
-          row.put("businessType", rs.getString("business_type"));
-          row.put("businessId", rs.getLong("business_id"));
-          row.put("ruleCode", rs.getString("rule_code"));
-          row.put("status", rs.getString("status"));
-          row.put("createdAt", rs.getTimestamp("created_at").toInstant());
-          items.add(row);
-        }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      List<Map<String, Object>> rows = session.getMapper(NotificationMapper.class)
+          .listMyMessages(tenantId, actor.userId(), unreadOnly);
+      List<Map<String, Object>> items = new ArrayList<>(rows.size());
+      for (Map<String, Object> r : rows) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("notificationId", toLong(col(r, "id")));
+        row.put("messageNo", toStr(col(r, "message_no")));
+        row.put("category", toStr(col(r, "category")));
+        row.put("businessType", toStr(col(r, "business_type")));
+        row.put("businessId", toLong(col(r, "business_id")));
+        row.put("ruleCode", toStr(col(r, "rule_code")));
+        row.put("status", toStr(col(r, "status")));
+        row.put("createdAt", toInstant(col(r, "created_at")));
+        items.add(row);
       }
       return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
-    } catch (SQLException | RuntimeException ex) {
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "NOTIFICATION_UNAVAILABLE", "message", "App notifications unavailable", "traceId", tid));
     }
@@ -82,23 +87,17 @@ public class AppNotificationV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
-    Instant now = Instant.now();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "UPDATE notification_message SET status = 'READ', completed_at = ?, updated_at = ? "
-                 + "WHERE tenant_id = ? AND id = ? AND recipient_ref_id = ?")) {
-      ps.setTimestamp(1, Timestamp.from(now));
-      ps.setTimestamp(2, Timestamp.from(now));
-      ps.setLong(3, tenantId);
-      ps.setLong(4, notificationId);
-      ps.setLong(5, actor.userId());
-      if (ps.executeUpdate() != 1) {
+    LocalDateTime now = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC);
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      int updated = session.getMapper(NotificationMapper.class)
+          .markMessageRead(tenantId, notificationId, actor.userId(), now, now);
+      if (updated != 1) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(Map.of("code", "NOTIFICATION_NOT_FOUND", "message", "Notification not found", "traceId", tid));
       }
       return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid,
           "data", Map.of("notificationId", notificationId, "status", "READ")));
-    } catch (SQLException | RuntimeException ex) {
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "NOTIFICATION_UNAVAILABLE", "message", "App mark read unavailable", "traceId", tid));
     }
@@ -106,5 +105,27 @@ public class AppNotificationV1Controller {
 
   private static String normalizeTraceId(String traceId) {
     return (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+  }
+
+  private static Object col(Map<String, Object> row, String name) {
+    if (row.containsKey(name)) return row.get(name);
+    String upper = name.toUpperCase(Locale.ROOT);
+    if (row.containsKey(upper)) return row.get(upper);
+    return row.get(name.toLowerCase(Locale.ROOT));
+  }
+
+  private static long toLong(Object val) {
+    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
+  }
+
+  private static String toStr(Object val) {
+    return val == null ? null : String.valueOf(val);
+  }
+
+  private static Instant toInstant(Object val) {
+    if (val instanceof Instant i) return i;
+    if (val instanceof Timestamp ts) return ts.toInstant();
+    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
+    return val == null ? null : Instant.parse(String.valueOf(val));
   }
 }

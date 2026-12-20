@@ -3,17 +3,15 @@ package com.company.alop.invoice.interfaces.rest;
 import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.invoice.application.service.InvoiceService;
 import java.math.BigDecimal;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -32,11 +30,14 @@ public class AppInvoiceV1Controller {
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
   private final InvoiceService invoiceService;
-  private final DataSource dataSource;
 
-  public AppInvoiceV1Controller(InvoiceService invoiceService, DataSource dataSource) {
+  @Autowired
+  public AppInvoiceV1Controller(InvoiceService invoiceService) {
     this.invoiceService = Objects.requireNonNull(invoiceService, "invoiceService must not be null");
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+  }
+
+  public AppInvoiceV1Controller(InvoiceService invoiceService, DataSource unused) {
+    this(invoiceService);
   }
 
   public record AppInvoiceItemReq(long allocationId, BigDecimal amount) {}
@@ -80,35 +81,31 @@ public class AppInvoiceV1Controller {
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor.tenantId();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT i.id, i.invoice_no, i.application_id, i.invoice_type, i.blue_or_red, i.amount, "
-                 + "i.tax_amount, i.status, i.issued_at "
-                 + "FROM invoice i JOIN invoice_application a ON a.id = i.application_id AND a.tenant_id = i.tenant_id "
-                 + "WHERE i.tenant_id = ? AND a.customer_id = ? ORDER BY i.id DESC LIMIT 50")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, actor.userId());
-      List<Map<String, Object>> items = new ArrayList<>();
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          Map<String, Object> row = new LinkedHashMap<>();
-          row.put("invoiceId", rs.getLong("id"));
-          row.put("invoiceNo", rs.getString("invoice_no"));
-          row.put("applicationId", rs.getLong("application_id"));
-          row.put("invoiceType", rs.getString("invoice_type"));
-          row.put("blueOrRed", rs.getString("blue_or_red"));
-          row.put("amount", rs.getBigDecimal("amount"));
-          row.put("taxAmount", rs.getBigDecimal("tax_amount"));
-          row.put("status", rs.getString("status"));
-          items.add(row);
-        }
-      }
+    try {
+      List<Map<String, Object>> items = invoiceService
+          .listCustomerInvoices(actor.tenantId(), actor.userId()).stream()
+          .map(r -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("invoiceId", ((Number) col(r, "id")).longValue());
+            row.put("invoiceNo", col(r, "invoice_no"));
+            row.put("applicationId", ((Number) col(r, "application_id")).longValue());
+            row.put("invoiceType", col(r, "invoice_type"));
+            row.put("blueOrRed", col(r, "blue_or_red"));
+            row.put("amount", col(r, "amount"));
+            row.put("taxAmount", col(r, "tax_amount"));
+            row.put("status", col(r, "status"));
+            return row;
+          })
+          .toList();
       return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
-    } catch (SQLException | RuntimeException ex) {
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "INVOICE_UNAVAILABLE", "message", "App invoice list unavailable", "traceId", tid));
     }
+  }
+
+  private static Object col(Map<String, Object> row, String key) {
+    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 
   private static String normalizeTraceId(String traceId) {

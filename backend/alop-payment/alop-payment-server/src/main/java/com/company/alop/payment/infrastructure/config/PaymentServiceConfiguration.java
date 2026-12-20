@@ -7,13 +7,15 @@ import com.company.alop.framework.outbox.JdbcOutboxStore;
 import com.company.alop.payment.application.service.PaymentLifecycleService;
 import com.company.alop.payment.application.service.PaymentService;
 import java.time.Clock;
-import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
+@MapperScan("com.company.alop.payment.infrastructure.persistence.mapper")
 public class PaymentServiceConfiguration {
 
   @Bean
@@ -27,8 +29,8 @@ public class PaymentServiceConfiguration {
   }
 
   @Bean
-  PaymentService paymentService(DataSource dataSource, SnowflakeIdGenerator ids) {
-    return new PaymentService(dataSource, ids::nextId, Clock.systemUTC());
+  PaymentService paymentService(SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
+    return new PaymentService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
   }
 
   @Bean
@@ -38,13 +40,13 @@ public class PaymentServiceConfiguration {
 
   @Bean
   PaymentLifecycleService paymentLifecycleService(
-      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       SnowflakeIdGenerator ids,
       JdbcOutboxStore outboxStore,
       ObjectProvider<InternalEventContext.Provider> internalContextProvider,
       JdbcAuditLogWriter paymentAuditLogWriter) {
     return new PaymentLifecycleService(
-        dataSource,
+        sqlSessionFactory,
         ids::nextId,
         Clock.systemUTC(),
         outboxStore,

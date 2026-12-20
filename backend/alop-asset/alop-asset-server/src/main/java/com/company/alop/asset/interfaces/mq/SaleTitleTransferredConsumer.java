@@ -1,19 +1,24 @@
 package com.company.alop.asset.interfaces.mq;
 
 import com.company.alop.asset.application.service.AssetHierarchyService;
+import com.company.alop.asset.infrastructure.persistence.mapper.AssetMapper;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
@@ -31,6 +36,7 @@ public class SaleTitleTransferredConsumer {
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final JdbcInboxDeduplicator inbox;
   private final InternalEventContext.Provider internalContextProvider;
   private final AssetHierarchyService hierarchyService;
@@ -40,7 +46,25 @@ public class SaleTitleTransferredConsumer {
       JdbcInboxDeduplicator inbox,
       InternalEventContext.Provider internalContextProvider,
       AssetHierarchyService hierarchyService) {
+    this(
+        dataSource,
+        MybatisSqlSessionFactoryHelper.build(
+            Objects.requireNonNull(dataSource, "dataSource must not be null"),
+            List.of(AssetMapper.class),
+            List.of("mapper/AssetMapper.xml")),
+        inbox,
+        internalContextProvider,
+        hierarchyService);
+  }
+
+  public SaleTitleTransferredConsumer(
+      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
+      JdbcInboxDeduplicator inbox,
+      InternalEventContext.Provider internalContextProvider,
+      AssetHierarchyService hierarchyService) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.inbox = Objects.requireNonNull(inbox, "inbox must not be null");
     this.internalContextProvider = Objects.requireNonNull(internalContextProvider, "internalContextProvider must not be null");
     this.hierarchyService = Objects.requireNonNull(hierarchyService, "hierarchyService must not be null");
@@ -84,18 +108,15 @@ public class SaleTitleTransferredConsumer {
 
     int expectedVersion;
     String saleStatus;
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT sale_status, version FROM resource_unit WHERE tenant_id = ? AND id = ? AND deleted = 0")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, resourceUnitId);
-      try (ResultSet rs = ps.executeQuery()) {
-        if (!rs.next()) {
-          throw new IllegalArgumentException("Resource unit not found: " + resourceUnitId);
-        }
-        saleStatus = rs.getString("sale_status");
-        expectedVersion = rs.getInt("version");
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      Map<String, Object> r = session.getMapper(AssetMapper.class)
+          .findResourceUnitSaleStatus(tenantId, resourceUnitId);
+      if (r == null) {
+        throw new IllegalArgumentException("Resource unit not found: " + resourceUnitId);
       }
+      saleStatus = String.valueOf(col(r, "sale_status"));
+      Object verObj = col(r, "version");
+      expectedVersion = verObj instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(verObj));
     }
 
     boolean claimed;
@@ -123,5 +144,12 @@ public class SaleTitleTransferredConsumer {
       hierarchyService.markResourceSold(tenantId, resourceUnitId, expectedVersion, listingNo, buyerCustomerId);
     }
     return claimed;
+  }
+
+  private static Object col(Map<String, Object> row, String name) {
+    if (row.containsKey(name)) return row.get(name);
+    String upper = name.toUpperCase(Locale.ROOT);
+    if (row.containsKey(upper)) return row.get(upper);
+    return row.get(name.toLowerCase(Locale.ROOT));
   }
 }

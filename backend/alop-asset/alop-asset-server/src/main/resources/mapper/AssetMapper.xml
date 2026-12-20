@@ -1,0 +1,285 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.asset.infrastructure.persistence.mapper.AssetMapper">
+
+  <insert id="insertAsset">
+    INSERT INTO asset (
+      id, tenant_id, asset_code, asset_name, asset_type, ownership_type, operation_mode, status,
+      management_team_id, created_by, created_at, updated_by, updated_at, version, deleted
+    ) VALUES (
+      #{id}, #{tenantId}, #{assetCode}, #{assetName}, #{assetType}, #{ownershipType}, #{operationMode}, #{status},
+      #{managementTeamId}, #{actorUserId}, #{now}, #{actorUserId}, #{now}, #{version}, 0
+    )
+  </insert>
+
+  <select id="findAsset" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, asset_code, asset_name, asset_type, ownership_type, operation_mode,
+           status, management_team_id, version
+    FROM asset
+    WHERE tenant_id = #{tenantId} AND id = #{assetId} AND deleted = 0
+    <if test="scopeType != null and scopeType != '' and scopeType != 'ALL'">
+      <choose>
+        <when test="scopeType == 'SELF'">
+          AND created_by = #{actorUserId}
+        </when>
+        <when test="scopeType == 'TEAM'">
+          <choose>
+            <when test="allowedTeamIds != null and !allowedTeamIds.isEmpty()">
+              AND management_team_id IN
+              <foreach collection="allowedTeamIds" item="tid" open="(" separator="," close=")">
+                #{tid}
+              </foreach>
+            </when>
+            <otherwise>
+              AND 1 = 0
+            </otherwise>
+          </choose>
+        </when>
+        <otherwise>
+          AND 1 = 0
+        </otherwise>
+      </choose>
+    </if>
+  </select>
+
+  <update id="compareAndSubmitAsset">
+    UPDATE asset
+    SET status = 'ACTIVE', version = version + 1, updated_by = #{actorUserId}, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{assetId}
+      AND status = 'DRAFT' AND version = #{expectedVersion} AND deleted = 0
+  </update>
+
+  <insert id="insertSpace">
+    INSERT INTO asset_space (
+      id, tenant_id, asset_id, parent_space_id, space_code, space_name, space_type, level_no,
+      sort_order, status, created_at, updated_at, version, deleted
+    ) VALUES (
+      #{id}, #{tenantId}, #{assetId}, #{parentSpaceId}, #{spaceCode}, #{spaceName}, #{spaceType}, #{levelNo},
+      0, #{status}, #{now}, #{now}, 0, 0
+    )
+  </insert>
+
+  <select id="findSpace" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, asset_id, parent_space_id, space_code, space_name, space_type, level_no, status
+    FROM asset_space
+    WHERE tenant_id = #{tenantId} AND id = #{spaceId} AND deleted = 0
+  </select>
+
+  <insert id="insertResourceUnit">
+    INSERT INTO resource_unit (
+      id, tenant_id, asset_id, space_id, resource_code, resource_name, resource_type, area, capacity,
+      rentable, sellable, physical_status, sale_status, version, deleted, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{assetId}, #{spaceId}, #{resourceCode}, #{resourceName}, #{resourceType}, #{area}, #{capacity},
+      #{rentable}, #{sellable}, #{physicalStatus}, #{saleStatus}, #{version}, 0, #{now}, #{now}
+    )
+  </insert>
+
+  <select id="findResourceUnit" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, asset_id, space_id, resource_code, resource_name, resource_type,
+           area, capacity, rentable, sellable, physical_status, sale_status, version
+    FROM resource_unit
+    WHERE tenant_id = #{tenantId} AND id = #{resourceUnitId} AND deleted = 0
+  </select>
+
+  <select id="findAppResourceUnit" resultType="java.util.LinkedHashMap">
+    SELECT id, asset_id, space_id, resource_code, resource_name, resource_type,
+           area, capacity, rentable, sellable, physical_status, sale_status
+    FROM resource_unit
+    WHERE tenant_id = #{tenantId} AND id = #{resourceUnitId} AND deleted = 0
+  </select>
+
+  <select id="findResourceUnitSaleStatus" resultType="java.util.LinkedHashMap">
+    SELECT sale_status, version
+    FROM resource_unit
+    WHERE tenant_id = #{tenantId} AND id = #{resourceUnitId} AND deleted = 0
+  </select>
+
+  <select id="listAppResources" resultType="java.util.LinkedHashMap">
+    SELECT r.id, r.asset_id, r.space_id, r.resource_code, r.resource_name, r.resource_type,
+           r.area, r.capacity, r.physical_status, r.sale_status
+    FROM resource_unit r
+    WHERE r.tenant_id = #{tenantId} AND r.deleted = 0 AND r.rentable = 1
+    <if test="resourceType != null and resourceType != ''">
+      AND r.resource_type = #{resourceType}
+    </if>
+    <if test="areaMin != null">
+      AND r.area &gt;= #{areaMin}
+    </if>
+    <if test="areaMax != null">
+      AND r.area &lt;= #{areaMax}
+    </if>
+    <if test="keywordPattern != null and keywordPattern != ''">
+      AND (r.resource_name LIKE #{keywordPattern} OR r.resource_code LIKE #{keywordPattern})
+    </if>
+    ORDER BY r.id DESC
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <insert id="insertConflictGroup">
+    INSERT INTO resource_conflict_group (id, tenant_id, group_code, group_type, name, status)
+    VALUES (#{id}, #{tenantId}, #{groupCode}, #{groupType}, #{name}, 'ACTIVE')
+  </insert>
+
+  <insert id="insertConflictGroupMember">
+    INSERT INTO resource_conflict_group_member (tenant_id, group_id, resource_unit_id)
+    VALUES (#{tenantId}, #{groupId}, #{resourceUnitId})
+  </insert>
+
+  <select id="findConflictingResourceIds" resultType="java.lang.Long">
+    SELECT DISTINCT m2.resource_unit_id
+    FROM resource_conflict_group_member m1
+    INNER JOIN resource_conflict_group g
+      ON g.id = m1.group_id AND g.tenant_id = m1.tenant_id AND g.status = 'ACTIVE'
+    INNER JOIN resource_conflict_group_member m2
+      ON m2.group_id = m1.group_id AND m2.tenant_id = m1.tenant_id
+    WHERE m1.tenant_id = #{tenantId} AND m1.resource_unit_id = #{resourceUnitId}
+  </select>
+
+  <insert id="insertRenovationOrder">
+    INSERT INTO renovation_order (
+      id, tenant_id, renovation_no, resource_unit_id, start_time, end_time, status, reason
+    ) VALUES (
+      #{id}, #{tenantId}, #{renovationNo}, #{resourceUnitId}, #{startTime}, #{endTime}, 'ACTIVE', #{reason}
+    )
+  </insert>
+
+  <select id="findOffering" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, resource_unit_id, offering_type, currency, base_price, guidance_price,
+           minimum_price, valid_from, valid_to, minimum_duration_minutes, maximum_duration_minutes, status
+    FROM offering
+    WHERE tenant_id = #{tenantId} AND id = #{offeringId}
+  </select>
+
+  <select id="findResourceWithAssetForSale" resultType="java.util.LinkedHashMap">
+    SELECT r.asset_id, r.sellable, a.asset_code
+    FROM resource_unit r
+    JOIN asset a ON a.tenant_id = r.tenant_id AND a.id = r.asset_id
+    WHERE r.tenant_id = #{tenantId} AND r.id = #{resourceUnitId}
+      AND r.deleted = 0 AND a.deleted = 0
+  </select>
+
+  <update id="markResourceUnitSold">
+    UPDATE resource_unit
+    SET sale_status = 'SOLD', version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{resourceUnitId}
+      AND deleted = 0 AND sellable = 1
+      AND sale_status &lt;&gt; 'SOLD' AND version = #{expectedVersion}
+  </update>
+
+  <update id="compareAndUpdateSaleStatus">
+    UPDATE resource_unit
+    SET sale_status = #{targetStatus}, version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{resourceUnitId}
+      AND deleted = 0 AND sellable = 1
+      AND sale_status = #{expectedStatus} AND version = #{expectedVersion}
+  </update>
+
+  <select id="findOverlappingActiveRenovation" resultType="java.lang.Integer">
+    SELECT 1
+    FROM renovation_order
+    WHERE tenant_id = #{tenantId}
+      AND status IN ('SCHEDULED', 'ACTIVE', 'IN_PROGRESS')
+      AND resource_unit_id IN
+      <foreach collection="resourceIds" item="rid" open="(" separator="," close=")">
+        #{rid}
+      </foreach>
+      AND start_time &lt; #{endTime}
+      AND end_time &gt; #{startTime}
+    LIMIT 1
+  </select>
+
+  <insert id="insertMeter">
+    INSERT INTO utility_meter (
+      id, tenant_id, meter_no, utility_type, unit_code, meter_scope,
+      reading_mode, multiplier, serial_no, status, created_at, updated_at, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{meterNo}, #{utilityType}, #{unitCode}, #{meterScope},
+      #{readingMode}, #{multiplier}, #{serialNo}, 'ACTIVE', #{now}, #{now}, 0
+    )
+  </insert>
+
+  <insert id="insertMeterBinding">
+    INSERT INTO utility_meter_binding (
+      id, tenant_id, meter_id, asset_id, space_id, resource_unit_id,
+      allocation_method, allocation_ratio, effective_from, effective_to, status,
+      created_at, updated_at, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{meterId}, #{assetId}, #{spaceId}, #{resourceUnitId},
+      #{allocationMethod}, #{allocationRatio}, #{effectiveFrom}, #{effectiveTo}, 'ACTIVE',
+      #{now}, #{now}, 0
+    )
+  </insert>
+
+  <insert id="insertMeterReading">
+    INSERT INTO utility_meter_reading (
+      id, tenant_id, meter_id, reading_no, period_start, period_end,
+      previous_reading, current_reading, consumption, source_type, version_no,
+      supersedes_reading_id, handover_order_id, evidence_file_id, status,
+      submitted_by, submitted_at, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{meterId}, #{readingNo}, #{periodStart}, #{periodEnd},
+      #{previousReading}, #{currentReading}, #{consumption}, #{sourceType}, #{versionNo},
+      #{supersedesReadingId}, #{handoverOrderId}, #{evidenceFileId}, 'SUBMITTED',
+      #{operatorId}, #{now}, #{now}, #{now}
+    )
+  </insert>
+
+  <select id="findMeterReading" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, meter_id, reading_no, period_start, period_end, previous_reading,
+           current_reading, consumption, source_type, version_no, supersedes_reading_id, status
+    FROM utility_meter_reading
+    WHERE tenant_id = #{tenantId} AND id = #{readingId}
+  </select>
+
+  <update id="verifyMeterReading">
+    UPDATE utility_meter_reading
+    SET status = 'VERIFIED', verified_by = #{operatorId}, verified_at = #{now}, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{readingId} AND status = 'SUBMITTED'
+  </update>
+
+  <update id="supersedeMeterReading">
+    UPDATE utility_meter_reading
+    SET status = 'SUPERSEDED', updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{readingId} AND status IN ('SUBMITTED', 'VERIFIED')
+  </update>
+
+  <select id="findParkingProfile" resultType="java.util.LinkedHashMap">
+    SELECT id, version
+    FROM parking_space_profile
+    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+  </select>
+
+  <insert id="insertParkingProfile">
+    INSERT INTO parking_space_profile (
+      id, tenant_id, resource_unit_id, parking_no, zone, floor_no,
+      parking_type, indoor, charging_supported, charger_meter_id, vehicle_size_limit, status,
+      created_at, updated_at, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{resourceUnitId}, #{parkingNo}, #{zone}, #{floorNo},
+      #{parkingType}, #{indoor}, #{chargingSupported}, #{chargerMeterId}, #{vehicleSizeLimit}, 'ACTIVE',
+      #{now}, #{now}, 0
+    )
+  </insert>
+
+  <update id="updateParkingProfile">
+    UPDATE parking_space_profile
+    SET parking_no = #{parkingNo},
+        zone = #{zone},
+        floor_no = #{floorNo},
+        parking_type = #{parkingType},
+        indoor = #{indoor},
+        charging_supported = #{chargingSupported},
+        charger_meter_id = #{chargerMeterId},
+        vehicle_size_limit = #{vehicleSizeLimit},
+        updated_at = #{now},
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{version}
+  </update>
+
+  <select id="countOutboxByStatus" resultType="long">
+    SELECT COUNT(1) FROM mq_outbox WHERE status = #{status}
+  </select>
+
+</mapper>

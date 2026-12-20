@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.invoice.infrastructure.persistence.mapper.InvoiceMapper">
+
+  <insert id="insertApplication">
+    INSERT INTO invoice_application (
+      id, tenant_id, application_no, customer_id, invoice_type, title, requested_amount, status, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{applicationNo}, #{customerId}, #{invoiceType}, #{title}, #{requestedAmount}, 'SUBMITTED', 0
+    )
+  </insert>
+
+  <update id="issueApplicationCas">
+    UPDATE invoice_application
+    SET status = 'ISSUED',
+        version = version + 1
+    WHERE tenant_id = #{tenantId}
+      AND id = #{applicationId}
+      AND status = 'SUBMITTED'
+      AND version = #{expectedVersion}
+  </update>
+
+  <insert id="insertBlueInvoice">
+    INSERT INTO invoice (
+      id, tenant_id, invoice_no, application_id, provider, invoice_type,
+      blue_or_red, amount, tax_amount, status, issued_at, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{invoiceNo}, #{applicationId}, #{provider}, #{invoiceType},
+      'BLUE', #{amount}, #{taxAmount}, 'ISSUED', #{now}, 0, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="redFlushInvoiceCas">
+    UPDATE invoice
+    SET status = 'RED_FLUSHED',
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{invoiceId}
+      AND status = 'ISSUED'
+      AND blue_or_red = 'BLUE'
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="redFlushInvoiceWithoutVersion">
+    UPDATE invoice
+    SET status = 'RED_FLUSHED',
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{invoiceId}
+      AND status = 'ISSUED'
+      AND blue_or_red = 'BLUE'
+  </update>
+
+  <insert id="insertInvoiceRelation">
+    INSERT INTO invoice_relation (id, tenant_id, source_invoice_id, target_invoice_id, relation_type)
+    VALUES (#{id}, #{tenantId}, #{sourceInvoiceId}, #{targetInvoiceId}, 'RED_FLUSH')
+  </insert>
+
+  <select id="findInvoiceStatusScoped" resultType="java.lang.String">
+    SELECT status FROM invoice
+    WHERE tenant_id = #{tenantId} AND id = #{invoiceId}
+    <choose>
+      <when test="scopeMode == 'SELF'">
+        AND created_by = #{scopeUserId}
+      </when>
+      <when test="scopeMode == 'DENY'">
+        AND 1 = 0
+      </when>
+    </choose>
+  </select>
+
+  <select id="findApplicationStatusAndVersion" resultType="java.util.LinkedHashMap">
+    SELECT status, version FROM invoice_application WHERE tenant_id = #{tenantId} AND id = #{applicationId}
+  </select>
+
+  <update id="submitApplicationCas">
+    UPDATE invoice_application
+    SET status = 'SUBMITTED',
+        submitted_by = #{operatorId},
+        submitted_at = #{submittedAt},
+        version = version + 1
+    WHERE tenant_id = #{tenantId}
+      AND id = #{applicationId}
+      AND status = 'DRAFT'
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findInvoiceAppAndNoScoped" resultType="java.util.LinkedHashMap">
+    SELECT application_id, invoice_no FROM invoice
+    WHERE tenant_id = #{tenantId} AND id = #{invoiceId}
+    <choose>
+      <when test="scopeMode == 'SELF'">
+        AND created_by = #{scopeUserId}
+      </when>
+      <when test="scopeMode == 'DENY'">
+        AND 1 = 0
+      </when>
+    </choose>
+  </select>
+
+  <insert id="insertDeliveryInstruction">
+    INSERT INTO invoice_delivery_instruction (
+      id, tenant_id, invoice_id, application_id, delivery_type,
+      source, parent_instruction_id, template_code, subject_snapshot, recipient_set_hash,
+      dedup_key, status, requested_by, requested_at, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{invoiceId}, #{applicationId}, #{deliveryType},
+      'ADMIN_CONSOLE', #{parentInstructionId}, #{templateCode}, #{subjectSnapshot}, #{recipientSetHash},
+      NULL, 'PENDING', #{requestedBy}, #{now}, 0, #{now}, #{now}
+    )
+  </insert>
+
+  <insert id="insertDeliveryRecipient">
+    INSERT INTO invoice_delivery_recipient (
+      id, tenant_id, instruction_id, recipient_type, email_ciphertext, email_hash, display_name, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{instructionId}, #{recipientType}, #{emailCiphertext}, #{emailHash}, #{displayName}, #{createdAt}
+    )
+  </insert>
+
+  <select id="listEmailDeliveries" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, invoice_id, application_id, delivery_type, source, template_code,
+           status, requested_at, sent_at, version
+    FROM invoice_delivery_instruction
+    WHERE tenant_id = #{tenantId} AND invoice_id = #{invoiceId}
+    ORDER BY id DESC
+  </select>
+
+  <select id="findDeliveryInstructionDetail" resultType="java.util.LinkedHashMap">
+    SELECT d.id, d.tenant_id, d.invoice_id, d.application_id, d.delivery_type, d.source,
+           d.template_code, d.status, d.requested_at, d.sent_at, d.version,
+           i.invoice_no, i.pdf_file_id, i.ofd_file_id
+    FROM invoice_delivery_instruction d
+    JOIN invoice i ON d.invoice_id = i.id AND d.tenant_id = i.tenant_id
+    WHERE d.tenant_id = #{tenantId} AND d.id = #{instructionId}
+  </select>
+
+  <select id="listDeliveryRecipients" resultType="java.util.LinkedHashMap">
+    SELECT recipient_type, email_ciphertext, display_name
+    FROM invoice_delivery_recipient
+    WHERE tenant_id = #{tenantId} AND instruction_id = #{instructionId}
+    ORDER BY id
+  </select>
+
+  <select id="listUnknownApplications" resultType="java.util.LinkedHashMap">
+    SELECT tenant_id, id, invoice_type, requested_amount, provider_request_no, version
+    FROM invoice_application
+    WHERE status = 'UNKNOWN'
+    ORDER BY id ASC
+    LIMIT #{limit}
+  </select>
+
+  <update id="resolveUnknownApplicationCas">
+    UPDATE invoice_application
+    SET status = #{status},
+        version = version + 1
+    WHERE tenant_id = #{tenantId}
+      AND id = #{applicationId}
+      AND status = 'UNKNOWN'
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="listUnknownRedFlushApplications" resultType="java.util.LinkedHashMap">
+    SELECT tenant_id, id, original_invoice_id, provider_request_no
+    FROM invoice_red_flush_application
+    WHERE status = 'UNKNOWN'
+    ORDER BY id ASC
+    LIMIT #{limit}
+  </select>
+
+  <update id="resolveUnknownRedFlushApplicationCas">
+    UPDATE invoice_red_flush_application
+    SET status = #{status}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{redAppId}
+      AND status = 'UNKNOWN'
+  </update>
+
+  <select id="listCustomerInvoices" resultType="java.util.LinkedHashMap">
+    SELECT i.id, i.invoice_no, i.application_id, i.invoice_type, i.blue_or_red,
+           i.amount, i.tax_amount, i.status, i.issued_at
+    FROM invoice i
+    JOIN invoice_application a ON a.id = i.application_id AND a.tenant_id = i.tenant_id
+    WHERE i.tenant_id = #{tenantId} AND a.customer_id = #{customerId}
+    ORDER BY i.id DESC
+    LIMIT 50
+  </select>
+
+  <select id="countOpenInvoiceApplications" resultType="long">
+    SELECT COUNT(1) FROM invoice_application
+    WHERE tenant_id = #{tenantId}
+      AND status IN ('DRAFT', 'SUBMITTED', 'APPROVED', 'ISSUING', 'UNKNOWN')
+  </select>
+
+  <select id="countOpenRedFlushApplications" resultType="long">
+    SELECT COUNT(1) FROM invoice_red_flush_application
+    WHERE tenant_id = #{tenantId}
+      AND status IN ('DRAFT', 'SUBMITTED', 'APPROVED', 'PROCESSING', 'UNKNOWN')
+  </select>
+
+</mapper>

@@ -8,13 +8,15 @@ import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.datascope.DataScopeTargetResolver;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import java.time.Clock;
-import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
+@MapperScan("com.company.alop.asset.infrastructure.persistence.mapper")
 public class AssetServiceConfiguration {
 
   @Bean
@@ -29,8 +31,8 @@ public class AssetServiceConfiguration {
 
   @Bean
   JdbcAssetRepository jdbcAssetRepository(
-      DataSource dataSource, ObjectProvider<DataScopeTargetResolver> targetResolverProvider) {
-    return new JdbcAssetRepository(dataSource, targetResolverProvider.getIfAvailable());
+      SqlSessionFactory sqlSessionFactory, ObjectProvider<DataScopeTargetResolver> targetResolverProvider) {
+    return new JdbcAssetRepository(sqlSessionFactory, targetResolverProvider.getIfAvailable());
   }
 
   @Bean
@@ -44,7 +46,7 @@ public class AssetServiceConfiguration {
   }
 
   @Bean
-  UtilityParkingService utilityParkingService(DataSource dataSource, SnowflakeIdGenerator ids) {
-    return new UtilityParkingService(dataSource, ids::nextId, Clock.systemUTC());
+  UtilityParkingService utilityParkingService(SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
+    return new UtilityParkingService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
   }
 }

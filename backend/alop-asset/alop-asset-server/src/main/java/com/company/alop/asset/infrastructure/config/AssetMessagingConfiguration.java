@@ -6,6 +6,7 @@ import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
@@ -41,10 +42,11 @@ public class AssetMessagingConfiguration {
   @Bean
   SaleTitleTransferredConsumer saleTitleTransferredConsumer(
       DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       InternalEventContext.Provider internalContextProvider,
       AssetHierarchyService hierarchyService,
       SnowflakeIdGenerator ids) {
     return new SaleTitleTransferredConsumer(
-        dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, hierarchyService);
+        dataSource, sqlSessionFactory, new JdbcInboxDeduplicator(ids), internalContextProvider, hierarchyService);
   }
 }

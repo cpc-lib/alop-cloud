@@ -5,37 +5,38 @@ import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.datascope.DataScopeContext;
 import com.company.alop.framework.datascope.DataScopeContextHolder;
-import com.company.alop.framework.datascope.DataScopeSqlBuilder;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import com.company.alop.invoice.infrastructure.persistence.mapper.InvoiceMapper;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
-import java.sql.Types;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Collectors;
-import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
+import java.util.stream.Collectors;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * Lock-free, optimistic-CAS Invoice service (INV-001: application -> blue invoice -> red-flush relation).
+ * Lock-free, optimistic-CAS MyBatis-Plus + XML Invoice service (INV-001: application -> blue invoice -> red-flush).
  */
 public class InvoiceService {
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
   private final JdbcAuditLogWriter auditLogWriter;
@@ -54,40 +55,39 @@ public class InvoiceService {
       DeliveryInstructionView instruction, String invoiceNo, Long pdfFileId, Long ofdFileId,
       List<EmailRecipientCmd> recipients) {}
 
-  public InvoiceService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
-    this(dataSource, idGenerator, clock, null);
-  }
-
-  public InvoiceService(
-      DataSource dataSource, LongSupplier idGenerator, Clock clock, JdbcAuditLogWriter auditLogWriter) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
-    this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
-    this.clock = Objects.requireNonNull(clock, "clock must not be null");
-    this.auditLogWriter = auditLogWriter;
-  }
-
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(26);
 
   public InvoiceService(DataSource dataSource) {
     this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC());
   }
 
+  public InvoiceService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
+    this(dataSource, idGenerator, clock, null);
+  }
+
+  public InvoiceService(
+      DataSource dataSource, LongSupplier idGenerator, Clock clock, JdbcAuditLogWriter auditLogWriter) {
+    this(MybatisSqlSessionFactoryHelper.build(
+        Objects.requireNonNull(dataSource, "dataSource must not be null"),
+        List.of(InvoiceMapper.class),
+        List.of("mapper/InvoiceMapper.xml")), idGenerator, clock, auditLogWriter);
+  }
+
+  public InvoiceService(
+      SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator, Clock clock, JdbcAuditLogWriter auditLogWriter) {
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
+    this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
+    this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.auditLogWriter = auditLogWriter;
+  }
+
   public long createApplication(
       long tenantId, String applicationNo, long customerId, String invoiceType,
       String title, BigDecimal requestedAmount) throws SQLException {
     long id = idGenerator.getAsLong();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO invoice_application (id, tenant_id, application_no, customer_id, invoice_type, "
-                 + "title, requested_amount, status, version) VALUES (?, ?, ?, ?, ?, ?, ?, 'SUBMITTED', 0)")) {
-      ps.setLong(1, id);
-      ps.setLong(2, tenantId);
-      ps.setString(3, applicationNo);
-      ps.setLong(4, customerId);
-      ps.setString(5, invoiceType);
-      ps.setString(6, title);
-      ps.setBigDecimal(7, requestedAmount);
-      ps.executeUpdate();
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      session.getMapper(InvoiceMapper.class).insertApplication(
+          id, tenantId, applicationNo, customerId, invoiceType, title, requestedAmount);
     }
     return id;
   }
@@ -98,57 +98,28 @@ public class InvoiceService {
       throws SQLException {
     long invoiceId = idGenerator.getAsLong();
     Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      boolean prev = conn.getAutoCommit();
-      conn.setAutoCommit(false);
-      boolean committed = false;
+    LocalDateTime nowUtc = toUtc(now);
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
       try {
-        int updated;
-        try (PreparedStatement ps = conn.prepareStatement(
-            "UPDATE invoice_application SET status = 'ISSUED', version = version + 1 "
-                + "WHERE tenant_id = ? AND id = ? AND status = 'SUBMITTED' AND version = ?")) {
-          ps.setLong(1, tenantId);
-          ps.setLong(2, applicationId);
-          ps.setInt(3, expectedAppVersion);
-          updated = ps.executeUpdate();
-        }
-        if (updated != 1) {
-          conn.rollback();
+        if (mapper.issueApplicationCas(tenantId, applicationId, expectedAppVersion) != 1) {
+          session.rollback();
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
-        try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO invoice (id, tenant_id, invoice_no, application_id, provider, invoice_type, "
-                + "blue_or_red, amount, tax_amount, status, issued_at, version, created_at, updated_at) "
-                + "VALUES (?, ?, ?, ?, ?, ?, 'BLUE', ?, ?, 'ISSUED', ?, 0, ?, ?)")) {
-          ps.setLong(1, invoiceId);
-          ps.setLong(2, tenantId);
-          ps.setString(3, invoiceNo);
-          ps.setLong(4, applicationId);
-          ps.setString(5, provider);
-          ps.setString(6, invoiceType);
-          ps.setBigDecimal(7, amount);
-          ps.setBigDecimal(8, taxAmount);
-          ps.setTimestamp(9, Timestamp.from(now));
-          ps.setTimestamp(10, Timestamp.from(now));
-          ps.setTimestamp(11, Timestamp.from(now));
-          ps.executeUpdate();
-        }
+        mapper.insertBlueInvoice(invoiceId, tenantId, invoiceNo, applicationId, provider, invoiceType, amount, taxAmount, nowUtc);
         if (auditLogWriter != null) {
-          auditLogWriter.append(conn, AuditLogEntry.simple(
+          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
               tenantId, 0L, "INVOICE", invoiceId, "INVOICE_ISSUED",
               null,
               "{\"invoiceNo\":\"" + safeJson(invoiceNo) + "\",\"applicationId\":" + applicationId
                   + ",\"amount\":\"" + amount.toPlainString() + "\",\"taxAmount\":\"" + taxAmount.toPlainString() + "\"}",
               null, null, now));
         }
-        conn.commit();
-        committed = true;
+        session.commit();
         return invoiceId;
       } catch (SQLException | RuntimeException | Error ex) {
-        try { conn.rollback(); } catch (SQLException ignored) {}
+        session.rollback();
         throw ex;
-      } finally {
-        if (committed) conn.setAutoCommit(prev);
       }
     }
   }
@@ -157,109 +128,62 @@ public class InvoiceService {
       throws SQLException {
     long redId = idGenerator.getAsLong();
     Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      boolean prev = conn.getAutoCommit();
-      conn.setAutoCommit(false);
-      boolean committed = false;
+    LocalDateTime nowUtc = toUtc(now);
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
       try {
-        int updated;
-        try (PreparedStatement ps = conn.prepareStatement(
-            "UPDATE invoice SET status = 'RED_FLUSHED', version = version + 1, updated_at = ? "
-                + "WHERE tenant_id = ? AND id = ? AND status = 'ISSUED' AND blue_or_red = 'BLUE' AND version = ?")) {
-          ps.setTimestamp(1, Timestamp.from(now));
-          ps.setLong(2, tenantId);
-          ps.setLong(3, originalInvoiceId);
-          ps.setInt(4, expectedVersion);
-          updated = ps.executeUpdate();
-        }
-        if (updated != 1) {
-          conn.rollback();
+        if (mapper.redFlushInvoiceCas(tenantId, originalInvoiceId, expectedVersion, nowUtc) != 1) {
+          session.rollback();
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
-        try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO invoice_relation (id, tenant_id, source_invoice_id, target_invoice_id, relation_type) "
-                + "VALUES (?, ?, ?, ?, 'RED_FLUSH')")) {
-          ps.setLong(1, idGenerator.getAsLong());
-          ps.setLong(2, tenantId);
-          ps.setLong(3, originalInvoiceId);
-          ps.setLong(4, redId);
-          ps.executeUpdate();
-        }
+        mapper.insertInvoiceRelation(idGenerator.getAsLong(), tenantId, originalInvoiceId, redId);
         if (auditLogWriter != null) {
-          auditLogWriter.append(conn, AuditLogEntry.simple(
+          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
               tenantId, 0L, "INVOICE", originalInvoiceId, "INVOICE_RED_FLUSHED",
               "{\"status\":\"ISSUED\",\"version\":" + expectedVersion + "}",
               "{\"status\":\"RED_FLUSHED\",\"redInvoiceId\":" + redId
                   + ",\"redInvoiceNo\":\"" + safeJson(redInvoiceNo) + "\"}",
               null, null, now));
         }
-        conn.commit();
-        committed = true;
+        session.commit();
         return redId;
       } catch (SQLException | RuntimeException | Error ex) {
-        try { conn.rollback(); } catch (SQLException ignored) {}
+        session.rollback();
         throw ex;
-      } finally {
-        if (committed) conn.setAutoCommit(prev);
       }
     }
   }
 
   public String findInvoiceStatus(long tenantId, long invoiceId) throws SQLException {
-    StringBuilder sql = new StringBuilder("SELECT status FROM invoice WHERE tenant_id = ? AND id = ?");
-    List<Object> params = new ArrayList<>();
-    params.add(tenantId);
-    params.add(invoiceId);
-    appendDataScope(sql, params, tenantId, "created_by");
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
-      for (int i = 0; i < params.size(); i++) {
-        ps.setObject(i + 1, params.get(i));
-      }
-      try (ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? rs.getString("status") : null;
-      }
+    ScopeFilter scope = resolveScope(tenantId);
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(InvoiceMapper.class)
+          .findInvoiceStatusScoped(tenantId, invoiceId, scope.mode(), scope.userId());
     }
   }
 
   public Map<String, Object> submitApplication(long tenantId, long applicationId, long operatorId, Integer expectedVersion)
       throws SQLException {
-    Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      String status = null;
-      int version = 0;
-      try (PreparedStatement sel = conn.prepareStatement(
-          "SELECT status, version FROM invoice_application WHERE tenant_id = ? AND id = ?")) {
-        sel.setLong(1, tenantId);
-        sel.setLong(2, applicationId);
-        try (ResultSet rs = sel.executeQuery()) {
-          if (!rs.next()) {
-            throw new BusinessException(INVOICE_NOT_FOUND);
-          }
-          status = rs.getString("status");
-          version = rs.getInt("version");
-        }
+    LocalDateTime now = toUtc(clock.instant());
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
+      Map<String, Object> row = mapper.findApplicationStatusAndVersion(tenantId, applicationId);
+      if (row == null) {
+        throw new BusinessException(INVOICE_NOT_FOUND);
       }
+      String status = (String) col(row, "status");
+      int version = ((Number) col(row, "version")).intValue();
       if ("SUBMITTED".equals(status)) {
-        return java.util.Map.of("applicationId", applicationId, "status", "SUBMITTED", "version", version);
+        return Map.of("applicationId", applicationId, "status", "SUBMITTED", "version", version);
       }
       if (!"DRAFT".equals(status)) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
       int matchVersion = expectedVersion != null ? expectedVersion : version;
-      try (PreparedStatement upd = conn.prepareStatement(
-          "UPDATE invoice_application SET status = 'SUBMITTED', submitted_by = ?, submitted_at = ?, "
-              + "version = version + 1 WHERE tenant_id = ? AND id = ? AND status = 'DRAFT' AND version = ?")) {
-        upd.setLong(1, operatorId);
-        upd.setTimestamp(2, Timestamp.from(now));
-        upd.setLong(3, tenantId);
-        upd.setLong(4, applicationId);
-        upd.setInt(5, matchVersion);
-        if (upd.executeUpdate() != 1) {
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-        }
+      if (mapper.submitApplicationCas(tenantId, applicationId, operatorId, matchVersion, now) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      return java.util.Map.of("applicationId", applicationId, "status", "SUBMITTED", "version", matchVersion + 1);
+      return Map.of("applicationId", applicationId, "status", "SUBMITTED", "version", matchVersion + 1);
     }
   }
 
@@ -270,170 +194,80 @@ public class InvoiceService {
       throw new IllegalArgumentException("recipients must not be empty");
     }
     Instant now = clock.instant();
+    LocalDateTime nowUtc = toUtc(now);
     long instructionId = idGenerator.getAsLong();
     String resolvedTemplate = (templateCode == null || templateCode.isBlank()) ? "INVOICE_EMAIL_DEFAULT" : templateCode.trim();
     String recipientHash = sha256Hex(recipients.stream()
-        .map(r -> (r.type() == null ? "TO" : r.type().trim().toUpperCase()) + ":" + r.email().trim().toLowerCase())
+        .map(r -> (r.type() == null ? "TO" : r.type().trim().toUpperCase(Locale.ROOT)) + ":" + r.email().trim().toLowerCase(Locale.ROOT))
         .sorted()
         .collect(Collectors.joining(",")));
+    ScopeFilter scope = resolveScope(tenantId);
 
-    try (Connection conn = dataSource.getConnection()) {
-      boolean prev = conn.getAutoCommit();
-      conn.setAutoCommit(false);
-      boolean committed = false;
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
       try {
-        long applicationId;
-        String invoiceNo;
-        StringBuilder selSql = new StringBuilder(
-            "SELECT application_id, invoice_no FROM invoice WHERE tenant_id = ? AND id = ?");
-        List<Object> selParams = new ArrayList<>();
-        selParams.add(tenantId);
-        selParams.add(invoiceId);
-        appendDataScope(selSql, selParams, tenantId, "created_by");
-        try (PreparedStatement sel = conn.prepareStatement(selSql.toString())) {
-          for (int i = 0; i < selParams.size(); i++) {
-            sel.setObject(i + 1, selParams.get(i));
-          }
-          try (ResultSet rs = sel.executeQuery()) {
-            if (!rs.next()) {
-              throw new BusinessException(INVOICE_NOT_FOUND);
-            }
-            applicationId = rs.getLong("application_id");
-            invoiceNo = rs.getString("invoice_no");
-          }
+        Map<String, Object> inv = mapper.findInvoiceAppAndNoScoped(tenantId, invoiceId, scope.mode(), scope.userId());
+        if (inv == null) {
+          throw new BusinessException(INVOICE_NOT_FOUND);
         }
+        long applicationId = ((Number) col(inv, "application_id")).longValue();
+        String invoiceNo = (String) col(inv, "invoice_no");
         String deliveryType = parentInstructionId != null ? "MANUAL_RESEND" : "MANUAL_SEND";
-        try (PreparedStatement ins = conn.prepareStatement(
-            "INSERT INTO invoice_delivery_instruction (id, tenant_id, invoice_id, application_id, delivery_type, "
-                + "source, parent_instruction_id, template_code, subject_snapshot, recipient_set_hash, "
-                + "dedup_key, status, requested_by, requested_at, version, created_at, updated_at) "
-                + "VALUES (?, ?, ?, ?, ?, 'ADMIN_CONSOLE', ?, ?, ?, ?, NULL, 'PENDING', ?, ?, 0, ?, ?)")) {
-          ins.setLong(1, instructionId);
-          ins.setLong(2, tenantId);
-          ins.setLong(3, invoiceId);
-          ins.setLong(4, applicationId);
-          ins.setString(5, deliveryType);
-          if (parentInstructionId == null) {
-            ins.setNull(6, Types.BIGINT);
-          } else {
-            ins.setLong(6, parentInstructionId);
-          }
-          ins.setString(7, resolvedTemplate);
-          ins.setString(8, "Invoice " + invoiceNo);
-          ins.setString(9, recipientHash);
-          ins.setLong(10, requestedBy);
-          ins.setTimestamp(11, Timestamp.from(now));
-          ins.setTimestamp(12, Timestamp.from(now));
-          ins.setTimestamp(13, Timestamp.from(now));
-          ins.executeUpdate();
-        }
+        mapper.insertDeliveryInstruction(
+            instructionId, tenantId, invoiceId, applicationId, deliveryType,
+            parentInstructionId, resolvedTemplate, "Invoice " + invoiceNo, recipientHash, requestedBy, nowUtc);
         for (EmailRecipientCmd rec : recipients) {
-          try (PreparedStatement rps = conn.prepareStatement(
-              "INSERT INTO invoice_delivery_recipient (id, tenant_id, instruction_id, recipient_type, "
-                  + "email_ciphertext, email_hash, display_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
-            rps.setLong(1, idGenerator.getAsLong());
-            rps.setLong(2, tenantId);
-            rps.setLong(3, instructionId);
-            rps.setString(4, rec.type() == null ? "TO" : rec.type().trim().toUpperCase());
-            rps.setString(5, rec.email().trim());
-            rps.setString(6, sha256Hex(rec.email().trim().toLowerCase()));
-            rps.setString(7, rec.displayName());
-            rps.setTimestamp(8, Timestamp.from(now));
-            rps.executeUpdate();
-          }
+          String cleanEmail = rec.email().trim();
+          mapper.insertDeliveryRecipient(
+              idGenerator.getAsLong(), tenantId, instructionId,
+              rec.type() == null ? "TO" : rec.type().trim().toUpperCase(Locale.ROOT),
+              cleanEmail, sha256Hex(cleanEmail.toLowerCase(Locale.ROOT)), rec.displayName(), nowUtc);
         }
-        conn.commit();
-        committed = true;
+        session.commit();
         return new DeliveryInstructionView(
             instructionId, tenantId, invoiceId, applicationId, deliveryType,
             "ADMIN_CONSOLE", resolvedTemplate, "PENDING", now, null, 0);
-      } catch (SQLException | RuntimeException | Error ex) {
-        try { conn.rollback(); } catch (SQLException ignored) {}
+      } catch (RuntimeException | Error ex) {
+        session.rollback();
         throw ex;
-      } finally {
-        if (committed) conn.setAutoCommit(prev);
       }
     }
   }
 
   public List<DeliveryInstructionView> listEmailDeliveries(long tenantId, long invoiceId) throws SQLException {
-    List<DeliveryInstructionView> list = new ArrayList<>();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, tenant_id, invoice_id, application_id, delivery_type, source, template_code, "
-                 + "status, requested_at, sent_at, version FROM invoice_delivery_instruction "
-                 + "WHERE tenant_id = ? AND invoice_id = ? ORDER BY id DESC")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, invoiceId);
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          Timestamp sentAt = rs.getTimestamp("sent_at");
-          list.add(new DeliveryInstructionView(
-              rs.getLong("id"), rs.getLong("tenant_id"), rs.getLong("invoice_id"),
-              rs.getLong("application_id"), rs.getString("delivery_type"), rs.getString("source"),
-              rs.getString("template_code"), rs.getString("status"),
-              rs.getTimestamp("requested_at").toInstant(),
-              sentAt == null ? null : sentAt.toInstant(), rs.getInt("version")));
-        }
-      }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(InvoiceMapper.class).listEmailDeliveries(tenantId, invoiceId).stream()
+          .map(InvoiceService::mapDeliveryView)
+          .toList();
     }
-    return list;
   }
 
   public DeliveryInstructionDetail getDeliveryInstruction(long tenantId, long instructionId) throws SQLException {
     if (tenantId <= 0) {
       throw new IllegalArgumentException("tenantId must be positive");
     }
-    try (Connection conn = dataSource.getConnection()) {
-      String sql = "SELECT d.id, d.tenant_id, d.invoice_id, d.application_id, d.delivery_type, d.source, "
-          + "d.template_code, d.status, d.requested_at, d.sent_at, d.version, "
-          + "i.invoice_no, i.pdf_file_id, i.ofd_file_id "
-          + "FROM invoice_delivery_instruction d JOIN invoice i ON d.invoice_id = i.id AND d.tenant_id = i.tenant_id "
-          + "WHERE d.tenant_id = ? AND d.id = ?";
-      DeliveryInstructionView view = null;
-      String invoiceNo = null;
-      Long pdfFileId = null;
-      Long ofdFileId = null;
-      long resolvedTenantId = tenantId;
-      try (PreparedStatement ps = conn.prepareStatement(sql)) {
-        ps.setLong(1, tenantId);
-        ps.setLong(2, instructionId);
-        try (ResultSet rs = ps.executeQuery()) {
-          if (!rs.next()) {
-            throw new BusinessException(INVOICE_NOT_FOUND);
-          }
-          resolvedTenantId = rs.getLong("tenant_id");
-          Timestamp sentAt = rs.getTimestamp("sent_at");
-          view = new DeliveryInstructionView(
-              rs.getLong("id"), resolvedTenantId, rs.getLong("invoice_id"),
-              rs.getLong("application_id"), rs.getString("delivery_type"), rs.getString("source"),
-              rs.getString("template_code"), rs.getString("status"),
-              rs.getTimestamp("requested_at").toInstant(),
-              sentAt == null ? null : sentAt.toInstant(), rs.getInt("version"));
-          invoiceNo = rs.getString("invoice_no");
-          long pId = rs.getLong("pdf_file_id");
-          pdfFileId = rs.wasNull() ? null : pId;
-          long oId = rs.getLong("ofd_file_id");
-          ofdFileId = rs.wasNull() ? null : oId;
-        }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
+      Map<String, Object> row = mapper.findDeliveryInstructionDetail(tenantId, instructionId);
+      if (row == null) {
+        throw new BusinessException(INVOICE_NOT_FOUND);
       }
-
-      List<EmailRecipientCmd> recipients = new ArrayList<>();
-      try (PreparedStatement rps = conn.prepareStatement(
-          "SELECT recipient_type, email_ciphertext, display_name FROM invoice_delivery_recipient "
-              + "WHERE tenant_id = ? AND instruction_id = ? ORDER BY id")) {
-        rps.setLong(1, resolvedTenantId);
-        rps.setLong(2, instructionId);
-        try (ResultSet rs = rps.executeQuery()) {
-          while (rs.next()) {
-            recipients.add(new EmailRecipientCmd(
-                rs.getString("recipient_type"),
-                rs.getString("email_ciphertext"),
-                rs.getString("display_name")));
-          }
-        }
-      }
-      return new DeliveryInstructionDetail(view, invoiceNo, pdfFileId, ofdFileId, recipients);
+      long resolvedTenantId = ((Number) col(row, "tenant_id")).longValue();
+      DeliveryInstructionView view = mapDeliveryView(row);
+      String invoiceNo = (String) col(row, "invoice_no");
+      Object pId = col(row, "pdf_file_id");
+      Object oId = col(row, "ofd_file_id");
+      List<EmailRecipientCmd> recipients = mapper.listDeliveryRecipients(resolvedTenantId, instructionId).stream()
+          .map(r -> new EmailRecipientCmd(
+              (String) col(r, "recipient_type"),
+              (String) col(r, "email_ciphertext"),
+              (String) col(r, "display_name")))
+          .toList();
+      return new DeliveryInstructionDetail(
+          view, invoiceNo,
+          pId == null ? null : ((Number) pId).longValue(),
+          oId == null ? null : ((Number) oId).longValue(),
+          recipients);
     }
   }
 
@@ -441,108 +275,62 @@ public class InvoiceService {
   public int reconcileUnknownInvoices(InvoiceProviderQueryPort port, int batchSize) throws SQLException {
     Objects.requireNonNull(port, "port must not be null");
     int limit = Math.max(1, Math.min(batchSize, 200));
-    List<Object[]> rows = new ArrayList<>();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT tenant_id, id, invoice_type, requested_amount, provider_request_no, version "
-                 + "FROM invoice_application WHERE status = 'UNKNOWN' ORDER BY id ASC LIMIT ?")) {
-      ps.setInt(1, limit);
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          rows.add(new Object[]{
-              rs.getLong(1), rs.getLong(2), rs.getString(3),
-              rs.getBigDecimal(4), rs.getString(5), rs.getInt(6)
-          });
-        }
-      }
+    List<Map<String, Object>> rows;
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      rows = session.getMapper(InvoiceMapper.class).listUnknownApplications(limit);
     }
     int resolved = 0;
     Instant now = clock.instant();
-    for (Object[] r : rows) {
-      long tenantId = (long) r[0];
-      long appId = (long) r[1];
-      String invoiceType = (String) r[2];
-      BigDecimal requestedAmount = (BigDecimal) r[3];
-      String reqNo = (String) r[4];
-      int version = (int) r[5];
+    LocalDateTime nowUtc = toUtc(now);
+    for (Map<String, Object> r : rows) {
+      long tenantId = ((Number) col(r, "tenant_id")).longValue();
+      long appId = ((Number) col(r, "id")).longValue();
+      String invoiceType = (String) col(r, "invoice_type");
+      BigDecimal requestedAmount = toBigDecimal(col(r, "requested_amount"));
+      String reqNo = (String) col(r, "provider_request_no");
+      int version = ((Number) col(r, "version")).intValue();
       InvoiceProviderQueryPort.InvoiceQueryOutcome outcome = port.queryInvoiceIssue(tenantId, reqNo);
       if (outcome == null || outcome.status() == null) {
         continue;
       }
-      String norm = outcome.status().trim().toUpperCase();
+      String norm = outcome.status().trim().toUpperCase(Locale.ROOT);
       if (!"ISSUED".equals(norm) && !"FAILED".equals(norm) && !"REJECTED".equals(norm)) {
         continue;
       }
       if ("ISSUED".equals(norm) && (outcome.invoiceNo() == null || outcome.invoiceNo().isBlank())) {
         continue;
       }
-      try (Connection conn = dataSource.getConnection()) {
-        boolean prev = conn.getAutoCommit();
-        conn.setAutoCommit(false);
-        boolean committed = false;
-        boolean rolledBack = false;
+      try (SqlSession session = sqlSessionFactory.openSession(false)) {
+        InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
         try {
-          int updated;
-          try (PreparedStatement upd = conn.prepareStatement(
-              "UPDATE invoice_application SET status = ?, version = version + 1 "
-                  + "WHERE tenant_id = ? AND id = ? AND status = 'UNKNOWN' AND version = ?")) {
-            upd.setString(1, norm);
-            upd.setLong(2, tenantId);
-            upd.setLong(3, appId);
-            upd.setInt(4, version);
-            updated = upd.executeUpdate();
-          }
+          int updated = mapper.resolveUnknownApplicationCas(tenantId, appId, norm, version);
           if (updated == 1) {
             if ("ISSUED".equals(norm)) {
               long invoiceId = idGenerator.getAsLong();
               BigDecimal amt = outcome.amount() != null ? outcome.amount() : requestedAmount;
               BigDecimal taxAmt = outcome.taxAmount() != null ? outcome.taxAmount() : BigDecimal.ZERO;
               String provider = (outcome.provider() == null || outcome.provider().isBlank()) ? "UNKNOWN" : outcome.provider().trim();
-              try (PreparedStatement ins = conn.prepareStatement(
-                  "INSERT INTO invoice (id, tenant_id, invoice_no, application_id, provider, invoice_type, "
-                      + "blue_or_red, amount, tax_amount, status, issued_at, version, created_at, updated_at) "
-                      + "VALUES (?, ?, ?, ?, ?, ?, 'BLUE', ?, ?, 'ISSUED', ?, 0, ?, ?)")) {
-                ins.setLong(1, invoiceId);
-                ins.setLong(2, tenantId);
-                ins.setString(3, outcome.invoiceNo().trim());
-                ins.setLong(4, appId);
-                ins.setString(5, provider);
-                ins.setString(6, invoiceType);
-                ins.setBigDecimal(7, amt);
-                ins.setBigDecimal(8, taxAmt);
-                ins.setTimestamp(9, Timestamp.from(now));
-                ins.setTimestamp(10, Timestamp.from(now));
-                ins.setTimestamp(11, Timestamp.from(now));
-                ins.executeUpdate();
-              }
+              mapper.insertBlueInvoice(invoiceId, tenantId, outcome.invoiceNo().trim(), appId, provider, invoiceType, amt, taxAmt, nowUtc);
               if (auditLogWriter != null) {
-                auditLogWriter.append(conn, AuditLogEntry.simple(
+                auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
                     tenantId, 0L, "INVOICE", invoiceId, "INVOICE_ISSUED_RECONCILED",
                     "{\"appStatus\":\"UNKNOWN\"}",
                     "{\"invoiceNo\":\"" + safeJson(outcome.invoiceNo().trim()) + "\",\"applicationId\":" + appId + "}",
                     null, null, now));
               }
             } else if (auditLogWriter != null) {
-              auditLogWriter.append(conn, AuditLogEntry.simple(
+              auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
                   tenantId, 0L, "INVOICE_APP", appId, "INVOICE_APP_" + norm,
                   "{\"status\":\"UNKNOWN\"}", "{\"status\":\"" + norm + "\"}", null, null, now));
             }
-            conn.commit();
-            committed = true;
+            session.commit();
             resolved++;
           } else {
-            conn.rollback();
-            rolledBack = true;
+            session.rollback();
           }
         } catch (SQLException | RuntimeException | Error ex) {
-          if (!rolledBack) {
-            try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
-          }
+          session.rollback();
           throw ex;
-        } finally {
-          if (committed || rolledBack) {
-            try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
-          }
         }
       }
     }
@@ -553,116 +341,124 @@ public class InvoiceService {
   public int reconcileUnknownRedFlushes(InvoiceProviderQueryPort port, int batchSize) throws SQLException {
     Objects.requireNonNull(port, "port must not be null");
     int limit = Math.max(1, Math.min(batchSize, 200));
-    List<Object[]> rows = new ArrayList<>();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT tenant_id, id, original_invoice_id, provider_request_no "
-                 + "FROM invoice_red_flush_application WHERE status = 'UNKNOWN' ORDER BY id ASC LIMIT ?")) {
-      ps.setInt(1, limit);
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          rows.add(new Object[]{rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getString(4)});
-        }
-      }
+    List<Map<String, Object>> rows;
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      rows = session.getMapper(InvoiceMapper.class).listUnknownRedFlushApplications(limit);
     }
     int resolved = 0;
     Instant now = clock.instant();
-    for (Object[] r : rows) {
-      long tenantId = (long) r[0];
-      long redAppId = (long) r[1];
-      long originalInvoiceId = (long) r[2];
-      String reqNo = (String) r[3];
+    LocalDateTime nowUtc = toUtc(now);
+    for (Map<String, Object> r : rows) {
+      long tenantId = ((Number) col(r, "tenant_id")).longValue();
+      long redAppId = ((Number) col(r, "id")).longValue();
+      long originalInvoiceId = ((Number) col(r, "original_invoice_id")).longValue();
+      String reqNo = (String) col(r, "provider_request_no");
       InvoiceProviderQueryPort.InvoiceQueryOutcome outcome = port.queryRedFlush(tenantId, reqNo);
       if (outcome == null || outcome.status() == null) {
         continue;
       }
-      String norm = outcome.status().trim().toUpperCase();
+      String norm = outcome.status().trim().toUpperCase(Locale.ROOT);
       boolean succeeded = "SUCCEEDED".equals(norm) || "ISSUED".equals(norm) || "RED_FLUSHED".equals(norm);
       if (!succeeded && !"FAILED".equals(norm) && !"REJECTED".equals(norm)) {
         continue;
       }
       String targetStatus = succeeded ? "SUCCEEDED" : norm;
-      try (Connection conn = dataSource.getConnection()) {
-        boolean prev = conn.getAutoCommit();
-        conn.setAutoCommit(false);
-        boolean committed = false;
-        boolean rolledBack = false;
+      try (SqlSession session = sqlSessionFactory.openSession(false)) {
+        InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
         try {
-          int updated;
-          try (PreparedStatement upd = conn.prepareStatement(
-              "UPDATE invoice_red_flush_application SET status = ? "
-                  + "WHERE tenant_id = ? AND id = ? AND status = 'UNKNOWN'")) {
-            upd.setString(1, targetStatus);
-            upd.setLong(2, tenantId);
-            upd.setLong(3, redAppId);
-            updated = upd.executeUpdate();
-          }
+          int updated = mapper.resolveUnknownRedFlushApplicationCas(tenantId, redAppId, targetStatus);
           if (updated == 1) {
             if (succeeded) {
               long redId = idGenerator.getAsLong();
-              try (PreparedStatement invUpd = conn.prepareStatement(
-                  "UPDATE invoice SET status = 'RED_FLUSHED', version = version + 1, updated_at = ? "
-                      + "WHERE tenant_id = ? AND id = ? AND status = 'ISSUED' AND blue_or_red = 'BLUE'")) {
-                invUpd.setTimestamp(1, Timestamp.from(now));
-                invUpd.setLong(2, tenantId);
-                invUpd.setLong(3, originalInvoiceId);
-                invUpd.executeUpdate();
-              }
-              try (PreparedStatement rel = conn.prepareStatement(
-                  "INSERT INTO invoice_relation (id, tenant_id, source_invoice_id, target_invoice_id, relation_type) "
-                      + "VALUES (?, ?, ?, ?, 'RED_FLUSH')")) {
-                rel.setLong(1, idGenerator.getAsLong());
-                rel.setLong(2, tenantId);
-                rel.setLong(3, originalInvoiceId);
-                rel.setLong(4, redId);
-                rel.executeUpdate();
-              }
+              mapper.redFlushInvoiceWithoutVersion(tenantId, originalInvoiceId, nowUtc);
+              mapper.insertInvoiceRelation(idGenerator.getAsLong(), tenantId, originalInvoiceId, redId);
               if (auditLogWriter != null) {
-                auditLogWriter.append(conn, AuditLogEntry.simple(
+                auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
                     tenantId, 0L, "INVOICE", originalInvoiceId, "INVOICE_RED_FLUSH_RECONCILED",
                     "{\"redAppStatus\":\"UNKNOWN\"}",
                     "{\"redAppId\":" + redAppId + ",\"redInvoiceId\":" + redId + ",\"status\":\"RED_FLUSHED\"}",
                     null, null, now));
               }
             } else if (auditLogWriter != null) {
-              auditLogWriter.append(conn, AuditLogEntry.simple(
+              auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
                   tenantId, 0L, "INVOICE_RED_APP", redAppId, "INVOICE_RED_APP_" + norm,
                   "{\"status\":\"UNKNOWN\"}", "{\"status\":\"" + norm + "\"}", null, null, now));
             }
-            conn.commit();
-            committed = true;
+            session.commit();
             resolved++;
           } else {
-            conn.rollback();
-            rolledBack = true;
+            session.rollback();
           }
         } catch (SQLException | RuntimeException | Error ex) {
-          if (!rolledBack) {
-            try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
-          }
+          session.rollback();
           throw ex;
-        } finally {
-          if (committed || rolledBack) {
-            try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
-          }
         }
       }
     }
     return resolved;
   }
 
+  public List<Map<String, Object>> listCustomerInvoices(long tenantId, long customerId) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(InvoiceMapper.class).listCustomerInvoices(tenantId, customerId);
+    }
+  }
+
+  private record ScopeFilter(String mode, Long userId) {}
+
+  private static ScopeFilter resolveScope(long tenantId) {
+    DataScopeContext ds = DataScopeContextHolder.get().orElse(null);
+    if (ds == null || ds.tenantId() != tenantId) {
+      return new ScopeFilter("ALL", null);
+    }
+    return switch (ds.scopeType()) {
+      case ALL -> new ScopeFilter("ALL", null);
+      case SELF -> new ScopeFilter("SELF", ds.userId());
+      case ORG_ONLY, ORG_AND_SUB, TEAM -> new ScopeFilter("DENY", null);
+    };
+  }
+
+  private static DeliveryInstructionView mapDeliveryView(Map<String, Object> r) {
+    return new DeliveryInstructionView(
+        ((Number) col(r, "id")).longValue(),
+        ((Number) col(r, "tenant_id")).longValue(),
+        ((Number) col(r, "invoice_id")).longValue(),
+        ((Number) col(r, "application_id")).longValue(),
+        (String) col(r, "delivery_type"),
+        (String) col(r, "source"),
+        (String) col(r, "template_code"),
+        (String) col(r, "status"),
+        toInstant(col(r, "requested_at")),
+        toInstantNullable(col(r, "sent_at")),
+        ((Number) col(r, "version")).intValue());
+  }
+
   private static String safeJson(String raw) {
     return raw == null ? "" : raw.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
-  private static void appendDataScope(StringBuilder sql, List<Object> params, long tenantId, String ownerColumn) {
-    DataScopeContext ds = DataScopeContextHolder.get().orElse(null);
-    if (ds != null && ds.tenantId() == tenantId) {
-      DataScopeSqlBuilder.SqlPredicate pred =
-          DataScopeSqlBuilder.buildScopedPredicate(ds, null, null, ownerColumn, List.of(), List.of());
-      sql.append(" AND ").append(pred.sql());
-      params.addAll(pred.params());
-    }
+  private static LocalDateTime toUtc(Instant instant) {
+    return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
+  }
+
+  private static Instant toInstant(Object val) {
+    if (val instanceof Instant i) return i;
+    if (val instanceof Timestamp ts) return ts.toInstant();
+    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
+    throw new IllegalStateException("Unexpected temporal value: " + val);
+  }
+
+  private static Instant toInstantNullable(Object val) {
+    return val == null ? null : toInstant(val);
+  }
+
+  private static BigDecimal toBigDecimal(Object val) {
+    if (val instanceof BigDecimal bd) return bd;
+    return val == null ? BigDecimal.ZERO : new BigDecimal(val.toString());
+  }
+
+  private static Object col(Map<String, Object> row, String key) {
+    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 
   private static String sha256Hex(String input) {

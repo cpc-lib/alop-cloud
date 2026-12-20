@@ -1,16 +1,16 @@
 package com.company.alop.payment.interfaces.rest;
 
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import com.company.alop.framework.security.InternalTokenVerifier;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
+import com.company.alop.payment.infrastructure.persistence.mapper.PaymentMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -29,20 +29,25 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/internal/payment/v1")
 public class PaymentTenantTerminationReadinessController {
 
-  private static final Map<String, String> BLOCKER_QUERIES = Map.of(
-      "inflight_payments",
-      "SELECT COUNT(1) FROM payment_order WHERE tenant_id = ? AND status IN ('CREATED', 'PENDING', 'PAYING', 'UNKNOWN')",
-      "inflight_refunds",
-      "SELECT COUNT(1) FROM refund_order WHERE tenant_id = ? AND status IN ('PENDING_APPROVAL', 'APPROVED', 'PROCESSING', 'UNKNOWN')");
-
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final InternalTokenVerifier tokenVerifier;
+
+  public PaymentTenantTerminationReadinessController(
+      DataSource dataSource,
+      String internalAuthToken) {
+    this(
+        MybatisSqlSessionFactoryHelper.build(
+            Objects.requireNonNull(dataSource, "dataSource must not be null"),
+            List.of(PaymentMapper.class),
+            List.of("mapper/PaymentMapper.xml")),
+        internalAuthToken);
+  }
 
   @Autowired
   public PaymentTenantTerminationReadinessController(
-      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       @Value("${alop.internal.auth-token:}") String internalAuthToken) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.tokenVerifier = new InternalTokenVerifier(internalAuthToken);
   }
 
@@ -63,12 +68,14 @@ public class PaymentTenantTerminationReadinessController {
       return ResponseEntity.badRequest()
           .body(Map.of("code", "INVALID_TENANT_ID", "message", "tenantId must be positive"));
     }
-    try (Connection conn = dataSource.getConnection()) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      PaymentMapper mapper = session.getMapper(PaymentMapper.class);
       List<String> blockers = new ArrayList<>();
-      for (Map.Entry<String, String> entry : BLOCKER_QUERIES.entrySet()) {
-        if (countRows(conn, entry.getValue(), tenantId) > 0) {
-          blockers.add(entry.getKey());
-        }
+      if (mapper.countInflightPayments(tenantId) > 0) {
+        blockers.add("inflight_payments");
+      }
+      if (mapper.countInflightRefunds(tenantId) > 0) {
+        blockers.add("inflight_refunds");
       }
       Map<String, Object> body = new LinkedHashMap<>();
       body.put("service", "alop-payment");
@@ -76,18 +83,9 @@ public class PaymentTenantTerminationReadinessController {
       body.put("ready", blockers.isEmpty());
       body.put("blockers", blockers);
       return ResponseEntity.ok(body);
-    } catch (SQLException | RuntimeException ex) {
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "READINESS_CHECK_UNAVAILABLE", "message", "Payment readiness probe unavailable"));
-    }
-  }
-
-  private static long countRows(Connection conn, String sql, long tenantId) throws SQLException {
-    try (PreparedStatement ps = conn.prepareStatement(sql)) {
-      ps.setLong(1, tenantId);
-      try (ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? rs.getLong(1) : 0L;
-      }
     }
   }
 }
