@@ -88,14 +88,43 @@ class MiniAppOAuthAdapterTest {
   }
 
   @Test
-  void alipayAdapterChecksConfigAndAlwaysFailsClosedUntilSdkProvided() {
+  void alipayAdapterSignsRequestsAndVerifiesRsa2ResponseSignatures() throws Exception {
     AlipayMiniAppOAuthAdapter uncfg = new AlipayMiniAppOAuthAdapter("CHANGE_ME", "k1", "p1");
     assertFalse(uncfg.hasRequiredConfig());
     assertEquals(501, assertThrows(BusinessException.class, () -> uncfg.exchangeCode(REQ)).error().httpStatus());
 
-    AlipayMiniAppOAuthAdapter cfg = new AlipayMiniAppOAuthAdapter("20210001", "vault://priv", "vault://pub");
-    assertTrue(cfg.hasRequiredConfig());
-    assertEquals("ALIPAY", cfg.provider());
-    assertEquals(501, assertThrows(BusinessException.class, () -> cfg.exchangeCode(REQ)).error().httpStatus());
+    var kpg = java.security.KeyPairGenerator.getInstance("RSA");
+    kpg.initialize(2048);
+    var merchantKp = kpg.generateKeyPair();
+    var alipayKp = kpg.generateKeyPair();
+    String merchantPrivB64 = java.util.Base64.getEncoder().encodeToString(merchantKp.getPrivate().getEncoded());
+    String alipayPubB64 = java.util.Base64.getEncoder().encodeToString(alipayKp.getPublic().getEncoded());
+
+    String innerResp = "{\"code\":\"10000\",\"open_id\":\"ali-oid-7\",\"access_token\":\"tok\"}";
+    String validSig = AlipayMiniAppOAuthAdapter.signRsa2(innerResp, alipayKp.getPrivate());
+    String goodBody = "{\"alipay_system_oauth_token_response\":" + innerResp + ",\"sign\":\"" + validSig + "\"}";
+    String tamperedBody = "{\"alipay_system_oauth_token_response\":{\"code\":\"10000\",\"open_id\":\"ali-evil\"},\"sign\":\"" + validSig + "\"}";
+
+    var tamperedAdapter = new AlipayMiniAppOAuthAdapter(
+        AlipayMiniAppOAuthAdapter.DEFAULT_GATEWAY, "20210001", merchantPrivB64, alipayPubB64,
+        Duration.ofSeconds(2), java.time.Clock.systemUTC(),
+        (p, a, o, u) -> Optional.of(99L),
+        (uri, body, t) -> new AlipayMiniAppOAuthAdapter.RawResponse(200, tamperedBody));
+    assertEquals(401, assertThrows(BusinessException.class, () -> tamperedAdapter.exchangeCode(REQ)).error().httpStatus());
+
+    var boundAdapter = new AlipayMiniAppOAuthAdapter(
+        AlipayMiniAppOAuthAdapter.DEFAULT_GATEWAY, "20210001", merchantPrivB64, alipayPubB64,
+        Duration.ofSeconds(2), java.time.Clock.systemUTC(),
+        (p, a, o, u) -> "ALIPAY".equals(p) && "ali-oid-7".equals(o) ? Optional.of(88L) : Optional.empty(),
+        (uri, body, t) -> {
+          assertTrue(body.contains("sign_type=RSA2"));
+          assertTrue(body.contains("method=alipay.system.oauth.token"));
+          return new AlipayMiniAppOAuthAdapter.RawResponse(200, goodBody);
+        });
+    assertTrue(boundAdapter.hasRequiredConfig());
+    var verified = boundAdapter.exchangeCode(REQ);
+    assertEquals("ALIPAY", verified.provider());
+    assertEquals("ali-oid-7", verified.openId());
+    assertEquals(88L, verified.boundUserId());
   }
 }

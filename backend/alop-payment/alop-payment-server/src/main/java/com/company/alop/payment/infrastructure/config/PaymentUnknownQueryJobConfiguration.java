@@ -2,6 +2,8 @@ package com.company.alop.payment.infrastructure.config;
 
 import com.company.alop.payment.application.service.PaymentLifecycleService;
 import com.company.alop.payment.application.service.PaymentProviderQueryPort;
+import com.company.alop.payment.infrastructure.integration.HttpPaymentProviderQueryAdapter;
+import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -23,8 +25,12 @@ public class PaymentUnknownQueryJobConfiguration {
 
   @Bean
   @ConditionalOnMissingBean(PaymentProviderQueryPort.class)
-  PaymentProviderQueryPort defaultPaymentProviderQueryPort() {
-    return PaymentProviderQueryPort.unknownOnly();
+  PaymentProviderQueryPort defaultPaymentProviderQueryPort(
+      @Value("${alop.payment.provider-query.base-url:}") String baseUrl,
+      @Value("${alop.payment.provider-query.hmac-secret:}") String hmacSecret,
+      @Value("${alop.payment.provider-query.timeout:2s}") Duration timeout) {
+    HttpPaymentProviderQueryAdapter adapter = new HttpPaymentProviderQueryAdapter(baseUrl, hmacSecret, timeout);
+    return adapter.isConfigured() ? adapter : PaymentProviderQueryPort.unknownOnly();
   }
 
   @Bean

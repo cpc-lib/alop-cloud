@@ -42,9 +42,11 @@ alop:
         app-secret: ${ALOP_WECHAT_APP_SECRET:}
         timeout: ${ALOP_WECHAT_OAUTH_TIMEOUT:2s}
       alipay:
+        gateway-url: ${ALOP_ALIPAY_GATEWAY_URL:https://openapi.alipay.com/gateway.do}
         app-id: ${ALOP_ALIPAY_APP_ID:}
-        private-key-ref: ${ALOP_ALIPAY_PRIVATE_KEY_REF:}
-        public-key-ref: ${ALOP_ALIPAY_PUBLIC_KEY_REF:}
+        private-key: ${ALOP_ALIPAY_PRIVATE_KEY:}
+        public-key: ${ALOP_ALIPAY_PUBLIC_KEY:}
+        timeout: ${ALOP_ALIPAY_OAUTH_TIMEOUT:2s}
     tenant:
       base-url: ${ALOP_TENANT_BASE_URL:}
       ssl-bundle: ${ALOP_TENANT_CLIENT_SSL_BUNDLE:}

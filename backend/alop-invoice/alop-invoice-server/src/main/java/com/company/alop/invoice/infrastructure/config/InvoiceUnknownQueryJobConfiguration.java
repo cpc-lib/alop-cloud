@@ -2,6 +2,8 @@ package com.company.alop.invoice.infrastructure.config;
 
 import com.company.alop.invoice.application.service.InvoiceProviderQueryPort;
 import com.company.alop.invoice.application.service.InvoiceService;
+import com.company.alop.invoice.infrastructure.integration.HttpInvoiceProviderQueryAdapter;
+import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -23,8 +25,12 @@ public class InvoiceUnknownQueryJobConfiguration {
 
   @Bean
   @ConditionalOnMissingBean(InvoiceProviderQueryPort.class)
-  InvoiceProviderQueryPort invoiceProviderQueryPort() {
-    return InvoiceProviderQueryPort.unknownOnly();
+  InvoiceProviderQueryPort invoiceProviderQueryPort(
+      @Value("${alop.invoice.provider-query.base-url:}") String baseUrl,
+      @Value("${alop.invoice.provider-query.api-key:}") String apiKey,
+      @Value("${alop.invoice.provider-query.timeout:2s}") Duration timeout) {
+    HttpInvoiceProviderQueryAdapter adapter = new HttpInvoiceProviderQueryAdapter(baseUrl, apiKey, timeout);
+    return adapter.isConfigured() ? adapter : InvoiceProviderQueryPort.unknownOnly();
   }
 
   @Bean
