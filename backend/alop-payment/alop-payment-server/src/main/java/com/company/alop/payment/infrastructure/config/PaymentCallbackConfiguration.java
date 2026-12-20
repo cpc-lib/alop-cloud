@@ -1,6 +1,7 @@
 package com.company.alop.payment.infrastructure.config;
 
 import com.company.alop.framework.redis.RedisCallbackReplayGuard;
+import com.company.alop.framework.security.CallbackPublicKeyResolver;
 import com.company.alop.framework.security.CallbackReplayGuard;
 import com.company.alop.framework.security.CallbackSecretResolver;
 import com.company.alop.framework.security.InMemoryCallbackReplayGuard;
@@ -23,6 +24,14 @@ public class PaymentCallbackConfiguration {
       @Value("${alop.payment.callback.previous-secret:}") String previousSecret,
       @Value("${alop.payment.callback.key-secrets:}") String keySecretsCsv) {
     return CallbackSecretResolver.fromCsv(activeSecret, previousSecret, keySecretsCsv);
+  }
+
+  @Bean
+  CallbackPublicKeyResolver paymentCallbackPublicKeyResolver(
+      @Value("${alop.payment.callback.rsa2.public-key:}") String activePublicKey,
+      @Value("${alop.payment.callback.rsa2.previous-public-key:}") String previousPublicKey,
+      @Value("${alop.payment.callback.rsa2.key-public-keys:}") String keyPublicKeysCsv) {
+    return CallbackPublicKeyResolver.fromCsv(activePublicKey, previousPublicKey, keyPublicKeysCsv);
   }
 
   @Bean

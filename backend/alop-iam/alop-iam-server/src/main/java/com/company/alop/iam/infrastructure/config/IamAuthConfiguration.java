@@ -18,6 +18,7 @@ import com.company.alop.iam.application.service.TenantRbacRepository;
 import com.company.alop.iam.application.service.TenantRbacService;
 import com.company.alop.iam.infrastructure.client.HttpTenantDirectoryClient;
 import com.company.alop.iam.infrastructure.client.HttpTenantSupportSessionStore;
+import com.company.alop.iam.infrastructure.integration.HttpKmsEnvelopeKeyEncryptionAdapter;
 import com.company.alop.iam.infrastructure.integration.RedisAuthRefreshTokenStore;
 import com.company.alop.iam.infrastructure.integration.RedisAuthSessionStore;
 import com.company.alop.iam.infrastructure.integration.RedisLoginAttemptGuard;
@@ -33,12 +34,14 @@ import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.AnyNestedCondition;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.SslBundles;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -83,15 +86,34 @@ public class IamAuthConfiguration {
 
   @Bean
   @ConditionalOnMissingBean(KeyEncryptionPort.class)
-  @ConditionalOnProperty(prefix = "alop.security.auth", name = "key-encryption-key")
+  @Conditional(AnyKeyEncryptionConfiguredCondition.class)
   KeyEncryptionPort keyEncryptionPort(
-      @Value("${alop.security.auth.key-encryption-key}") String masterKey) {
-    return new AesGcmPrivateKeyCipher(masterKey);
+      @Value("${alop.security.auth.key-encryption-provider:local}") String provider,
+      @Value("${alop.security.auth.key-encryption-key:}") String masterKey,
+      @Value("${alop.security.auth.kms.base-url:}") String kmsBaseUrl,
+      @Value("${alop.security.auth.kms.key-id:}") String kmsKeyId,
+      @Value("${alop.security.auth.kms.api-token:}") String kmsApiToken,
+      @Value("${alop.security.auth.kms.timeout:2s}") Duration kmsTimeout) {
+    String mode = provider == null ? "local" : provider.trim();
+    if ("kms".equalsIgnoreCase(mode)) {
+      HttpKmsEnvelopeKeyEncryptionAdapter adapter =
+          new HttpKmsEnvelopeKeyEncryptionAdapter(kmsBaseUrl, kmsKeyId, kmsApiToken, kmsTimeout);
+      if (!adapter.isConfigured()) {
+        throw new IllegalStateException(
+            "alop.security.auth.key-encryption-provider=kms requires HTTPS base-url, key-id, and api-token");
+      }
+      return adapter;
+    }
+    if (mode.isEmpty() || "local".equalsIgnoreCase(mode)) {
+      return new AesGcmPrivateKeyCipher(masterKey);
+    }
+    throw new IllegalArgumentException(
+        "Unsupported alop.security.auth.key-encryption-provider: " + mode);
   }
 
   @Bean
   @ConditionalOnMissingBean(IamSigningKeyService.class)
-  @ConditionalOnProperty(prefix = "alop.security.auth", name = "key-encryption-key")
+  @Conditional(AnyKeyEncryptionConfiguredCondition.class)
   IamSigningKeyService iamSigningKeyService(
       IamSigningKeyRepository repository, KeyEncryptionPort keyEncryptionPort) {
     return new IamSigningKeyService(repository, keyEncryptionPort);
@@ -111,7 +133,7 @@ public class IamAuthConfiguration {
   @Bean
   @ConditionalOnMissingBean(AuthSessionStore.class)
   @ConditionalOnClass(StringRedisTemplate.class)
-  @ConditionalOnProperty(prefix = "alop.security.auth", name = "key-encryption-key")
+  @Conditional(AnyKeyEncryptionConfiguredCondition.class)
   AuthSessionStore authSessionStore(StringRedisTemplate redisTemplate) {
     return new RedisAuthSessionStore(redisTemplate);
   }
@@ -167,7 +189,7 @@ public class IamAuthConfiguration {
   }
 
   @Bean
-  @ConditionalOnProperty(prefix = "alop.security.auth", name = "key-encryption-key")
+  @Conditional(AnyKeyEncryptionConfiguredCondition.class)
   AuthService authService(
       AuthRepository authRepository,
       TenantDirectoryClient tenantDirectoryClient,
@@ -217,5 +239,20 @@ public class IamAuthConfiguration {
           "alop.security.tenant.base-url must be an https root URI with host and no userInfo/query/fragment");
     }
     return uri;
+  }
+
+  /** Matches when either a local master key or KMS envelope encryption mode is configured. */
+  static final class AnyKeyEncryptionConfiguredCondition extends AnyNestedCondition {
+    AnyKeyEncryptionConfiguredCondition() {
+      super(ConfigurationPhase.REGISTER_BEAN);
+    }
+
+    @ConditionalOnProperty(prefix = "alop.security.auth", name = "key-encryption-key")
+    static class LocalKeyConfigured {
+    }
+
+    @ConditionalOnProperty(prefix = "alop.security.auth", name = "key-encryption-provider", havingValue = "kms")
+    static class KmsProviderConfigured {
+    }
   }
 }

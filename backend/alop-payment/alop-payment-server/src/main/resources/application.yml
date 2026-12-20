@@ -10,6 +10,12 @@ alop:
   payment:
     callback:
       secret: ${ALOP_PAYMENT_CALLBACK_SECRET:}
+      previous-secret: ${ALOP_PAYMENT_CALLBACK_PREVIOUS_SECRET:}
+      key-secrets: ${ALOP_PAYMENT_CALLBACK_KEY_SECRETS:}
+      rsa2:
+        public-key: ${ALOP_PAYMENT_CALLBACK_RSA2_PUBLIC_KEY:}
+        previous-public-key: ${ALOP_PAYMENT_CALLBACK_RSA2_PREVIOUS_PUBLIC_KEY:}
+        key-public-keys: ${ALOP_PAYMENT_CALLBACK_RSA2_KEY_PUBLIC_KEYS:}
   security:
     downstream:
       jwk-set-uri: ${ALOP_JWT_JWK_SET_URI:}

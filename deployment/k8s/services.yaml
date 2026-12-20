@@ -172,6 +172,25 @@ spec:
             secretKeyRef:
               name: alop-runtime-secrets
               key: ALOP_IAM_KEY_ENCRYPTION_KEY
+              optional: true
+        - name: ALOP_IAM_KMS_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_IAM_KMS_BASE_URL
+              optional: true
+        - name: ALOP_IAM_KMS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_IAM_KMS_KEY_ID
+              optional: true
+        - name: ALOP_IAM_KMS_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_IAM_KMS_API_TOKEN
+              optional: true
         - name: ALOP_WECHAT_APP_ID
           valueFrom:
             secretKeyRef:
@@ -1308,6 +1327,18 @@ spec:
             secretKeyRef:
               name: alop-runtime-secrets
               key: ALOP_PAYMENT_CALLBACK_SECRET
+        - name: ALOP_PAYMENT_CALLBACK_RSA2_PUBLIC_KEY
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_PAYMENT_CALLBACK_RSA2_PUBLIC_KEY
+              optional: true
+        - name: ALOP_PAYMENT_CALLBACK_RSA2_KEY_PUBLIC_KEYS
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_PAYMENT_CALLBACK_RSA2_KEY_PUBLIC_KEYS
+              optional: true
         - name: ALOP_INTERNAL_AUTH_TOKEN
           valueFrom:
             secretKeyRef:

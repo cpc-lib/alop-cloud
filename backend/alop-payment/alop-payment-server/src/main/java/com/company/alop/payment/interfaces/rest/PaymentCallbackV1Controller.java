@@ -1,6 +1,7 @@
 package com.company.alop.payment.interfaces.rest;
 
 import com.company.alop.framework.common.error.BusinessException;
+import com.company.alop.framework.security.CallbackPublicKeyResolver;
 import com.company.alop.framework.security.CallbackReplayGuard;
 import com.company.alop.framework.security.CallbackReplayGuard.CallbackReplayStoreException;
 import com.company.alop.framework.security.CallbackSecretResolver;
@@ -11,6 +12,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.PublicKey;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
@@ -38,12 +40,17 @@ public class PaymentCallbackV1Controller {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
   public static final String SIGNATURE_HEADER = "X-Callback-Signature";
+  public static final String SIGNATURE_ALG_HEADER = "X-Callback-Signature-Alg";
   public static final String TIMESTAMP_HEADER = "X-Callback-Timestamp";
   public static final String NONCE_HEADER = "X-Callback-Nonce";
   public static final String KEY_ID_HEADER = "X-Callback-Key-Id";
 
+  private static final CallbackPublicKeyResolver EMPTY_PUBLIC_KEYS =
+      new CallbackPublicKeyResolver("", "", Map.of());
+
   private final PaymentLifecycleService lifecycleService;
   private final CallbackSecretResolver secretResolver;
+  private final CallbackPublicKeyResolver publicKeyResolver;
   private final boolean requireTimestamp;
   private final long toleranceSeconds;
   private final Clock clock;
@@ -51,11 +58,11 @@ public class PaymentCallbackV1Controller {
   private final MeterRegistry meterRegistry;
 
   public PaymentCallbackV1Controller(PaymentLifecycleService lifecycleService) {
-    this(lifecycleService, new CallbackSecretResolver(""), false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard(), null);
+    this(lifecycleService, new CallbackSecretResolver(""), EMPTY_PUBLIC_KEYS, false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard(), null);
   }
 
   public PaymentCallbackV1Controller(PaymentLifecycleService lifecycleService, String callbackSecret) {
-    this(lifecycleService, new CallbackSecretResolver(callbackSecret), false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard(), null);
+    this(lifecycleService, new CallbackSecretResolver(callbackSecret), EMPTY_PUBLIC_KEYS, false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard(), null);
   }
 
   @Autowired
@@ -65,8 +72,12 @@ public class PaymentCallbackV1Controller {
       @Value("${alop.payment.callback.require-timestamp:false}") boolean requireTimestamp,
       @Value("${alop.payment.callback.tolerance-seconds:300}") long toleranceSeconds,
       CallbackReplayGuard replayGuard,
-      ObjectProvider<MeterRegistry> meterRegistryProvider) {
-    this(lifecycleService, secretResolver, requireTimestamp, toleranceSeconds, Clock.systemUTC(), replayGuard,
+      ObjectProvider<MeterRegistry> meterRegistryProvider,
+      ObjectProvider<CallbackPublicKeyResolver> publicKeyResolverProvider) {
+    this(lifecycleService, secretResolver,
+        publicKeyResolverProvider == null || publicKeyResolverProvider.getIfAvailable() == null
+            ? EMPTY_PUBLIC_KEYS : publicKeyResolverProvider.getIfAvailable(),
+        requireTimestamp, toleranceSeconds, Clock.systemUTC(), replayGuard,
         meterRegistryProvider == null ? null : meterRegistryProvider.getIfAvailable());
   }
 
@@ -76,7 +87,7 @@ public class PaymentCallbackV1Controller {
       boolean requireTimestamp,
       long toleranceSeconds,
       Clock clock) {
-    this(lifecycleService, new CallbackSecretResolver(callbackSecret), requireTimestamp, toleranceSeconds, clock,
+    this(lifecycleService, new CallbackSecretResolver(callbackSecret), EMPTY_PUBLIC_KEYS, requireTimestamp, toleranceSeconds, clock,
         new InMemoryCallbackReplayGuard(10_000, clock), null);
   }
 
@@ -87,7 +98,7 @@ public class PaymentCallbackV1Controller {
       long toleranceSeconds,
       Clock clock,
       CallbackReplayGuard replayGuard) {
-    this(lifecycleService, new CallbackSecretResolver(callbackSecret), requireTimestamp, toleranceSeconds, clock, replayGuard, null);
+    this(lifecycleService, new CallbackSecretResolver(callbackSecret), EMPTY_PUBLIC_KEYS, requireTimestamp, toleranceSeconds, clock, replayGuard, null);
   }
 
   PaymentCallbackV1Controller(
@@ -97,7 +108,7 @@ public class PaymentCallbackV1Controller {
       long toleranceSeconds,
       Clock clock,
       CallbackReplayGuard replayGuard) {
-    this(lifecycleService, secretResolver, requireTimestamp, toleranceSeconds, clock, replayGuard, null);
+    this(lifecycleService, secretResolver, EMPTY_PUBLIC_KEYS, requireTimestamp, toleranceSeconds, clock, replayGuard, null);
   }
 
   PaymentCallbackV1Controller(
@@ -108,8 +119,21 @@ public class PaymentCallbackV1Controller {
       Clock clock,
       CallbackReplayGuard replayGuard,
       MeterRegistry meterRegistry) {
+    this(lifecycleService, secretResolver, EMPTY_PUBLIC_KEYS, requireTimestamp, toleranceSeconds, clock, replayGuard, meterRegistry);
+  }
+
+  PaymentCallbackV1Controller(
+      PaymentLifecycleService lifecycleService,
+      CallbackSecretResolver secretResolver,
+      CallbackPublicKeyResolver publicKeyResolver,
+      boolean requireTimestamp,
+      long toleranceSeconds,
+      Clock clock,
+      CallbackReplayGuard replayGuard,
+      MeterRegistry meterRegistry) {
     this.lifecycleService = Objects.requireNonNull(lifecycleService, "lifecycleService must not be null");
     this.secretResolver = Objects.requireNonNull(secretResolver, "secretResolver must not be null");
+    this.publicKeyResolver = Objects.requireNonNull(publicKeyResolver, "publicKeyResolver must not be null");
     this.requireTimestamp = requireTimestamp;
     this.toleranceSeconds = Math.max(1L, toleranceSeconds);
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
@@ -129,26 +153,33 @@ public class PaymentCallbackV1Controller {
   public ResponseEntity<Map<String, Object>> paymentCallback(
       @PathVariable("channel") String channel,
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
+      @RequestHeader(value = SIGNATURE_ALG_HEADER, required = false) String signatureAlg,
       @RequestHeader(value = TIMESTAMP_HEADER, required = false) String timestamp,
       @RequestHeader(value = NONCE_HEADER, required = false) String nonce,
       @RequestHeader(value = KEY_ID_HEADER, required = false) String keyId,
       @RequestBody String rawBody) {
-    return paymentCallbackInternal(channel, signature, timestamp, nonce, keyId, rawBody);
+    return paymentCallbackInternal(channel, signature, signatureAlg, timestamp, nonce, keyId, rawBody);
+  }
+
+  ResponseEntity<Map<String, Object>> paymentCallback(
+      String channel, String signature, String timestamp, String nonce, String keyId, String rawBody) {
+    return paymentCallbackInternal(channel, signature, null, timestamp, nonce, keyId, rawBody);
   }
 
   ResponseEntity<Map<String, Object>> paymentCallback(
       String channel, String signature, String timestamp, String nonce, String rawBody) {
-    return paymentCallbackInternal(channel, signature, timestamp, nonce, null, rawBody);
+    return paymentCallbackInternal(channel, signature, null, timestamp, nonce, null, rawBody);
   }
 
   ResponseEntity<Map<String, Object>> paymentCallback(
       String channel, String signature, String rawBody) {
-    return paymentCallbackInternal(channel, signature, null, null, null, rawBody);
+    return paymentCallbackInternal(channel, signature, null, null, null, null, rawBody);
   }
 
   private ResponseEntity<Map<String, Object>> paymentCallbackInternal(
-      String channel, String signature, String timestamp, String nonce, String keyId, String rawBody) {
-    ResponseEntity<Map<String, Object>> denied = verifySignature("payment", rawBody, signature, timestamp, nonce, keyId);
+      String channel, String signature, String signatureAlg, String timestamp, String nonce, String keyId, String rawBody) {
+    ResponseEntity<Map<String, Object>> denied =
+        verifySignature("payment", rawBody, signature, signatureAlg, timestamp, nonce, keyId);
     if (denied != null) {
       return denied;
     }
@@ -180,21 +211,28 @@ public class PaymentCallbackV1Controller {
   public ResponseEntity<Map<String, Object>> refundCallback(
       @PathVariable("channel") String channel,
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
+      @RequestHeader(value = SIGNATURE_ALG_HEADER, required = false) String signatureAlg,
       @RequestHeader(value = TIMESTAMP_HEADER, required = false) String timestamp,
       @RequestHeader(value = NONCE_HEADER, required = false) String nonce,
       @RequestHeader(value = KEY_ID_HEADER, required = false) String keyId,
       @RequestBody String rawBody) {
-    return refundCallbackInternal(channel, signature, timestamp, nonce, keyId, rawBody);
+    return refundCallbackInternal(channel, signature, signatureAlg, timestamp, nonce, keyId, rawBody);
+  }
+
+  ResponseEntity<Map<String, Object>> refundCallback(
+      String channel, String signature, String timestamp, String nonce, String keyId, String rawBody) {
+    return refundCallbackInternal(channel, signature, null, timestamp, nonce, keyId, rawBody);
   }
 
   ResponseEntity<Map<String, Object>> refundCallback(
       String channel, String signature, String rawBody) {
-    return refundCallbackInternal(channel, signature, null, null, null, rawBody);
+    return refundCallbackInternal(channel, signature, null, null, null, null, rawBody);
   }
 
   private ResponseEntity<Map<String, Object>> refundCallbackInternal(
-      String channel, String signature, String timestamp, String nonce, String keyId, String rawBody) {
-    ResponseEntity<Map<String, Object>> denied = verifySignature("refund", rawBody, signature, timestamp, nonce, keyId);
+      String channel, String signature, String signatureAlg, String timestamp, String nonce, String keyId, String rawBody) {
+    ResponseEntity<Map<String, Object>> denied =
+        verifySignature("refund", rawBody, signature, signatureAlg, timestamp, nonce, keyId);
     if (denied != null) {
       return denied;
     }
@@ -228,12 +266,22 @@ public class PaymentCallbackV1Controller {
   }
 
   private ResponseEntity<Map<String, Object>> verifySignature(
-      String kind, String rawBody, String signature, String timestamp, String nonce, String keyId) {
-    if (!secretResolver.isConfigured()) {
+      String kind, String rawBody, String signature, String signatureAlg, String timestamp, String nonce, String keyId) {
+    String alg = signatureAlg == null ? "" : signatureAlg.trim().toUpperCase(java.util.Locale.ROOT);
+    boolean useRsa2 = "RSA2".equals(alg) || "SHA256WITHRSA".equals(alg) || "RSA-SHA256".equals(alg);
+    boolean useHmac = alg.isEmpty() || "HMAC_SHA256".equals(alg) || "HMAC-SHA256".equals(alg);
+    if (!useRsa2 && !useHmac) {
+      recordCallback(kind, "invalid_signature");
+      return ResponseEntity.status(HttpStatus.FORBIDDEN)
+          .body(Map.of("code", "UNSUPPORTED_SIGNATURE_ALG", "message", "Unsupported callback signature algorithm"));
+    }
+    if (useRsa2 ? !publicKeyResolver.isConfigured() : !secretResolver.isConfigured()) {
       recordCallback(kind, "not_configured");
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "CALLBACK_VERIFIER_NOT_CONFIGURED",
-              "message", "Callback HMAC verifier secret is not configured"));
+              "message", useRsa2
+                  ? "Callback RSA2 verifier public key is not configured"
+                  : "Callback HMAC verifier secret is not configured"));
     }
     if (rawBody == null || signature == null || signature.isBlank()) {
       recordCallback(kind, "invalid_signature");
@@ -265,13 +313,22 @@ public class PaymentCallbackV1Controller {
           ? tsTrim + "." + rawBody
           : tsTrim + "." + nonceTrim + "." + rawBody;
     }
-    byte[] actualBytes = signature.trim().toLowerCase().getBytes(StandardCharsets.UTF_8);
     boolean matched = false;
-    for (String candidateSecret : secretResolver.resolveCandidates(keyId)) {
-      String expected = hmacSha256Hex(candidateSecret, signedPayload);
-      if (MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), actualBytes)) {
-        matched = true;
-        break;
+    if (useRsa2) {
+      for (PublicKey candidateKey : publicKeyResolver.resolveCandidates(keyId)) {
+        if (CallbackPublicKeyResolver.verifySha256WithRsa(candidateKey, signedPayload, signature)) {
+          matched = true;
+          break;
+        }
+      }
+    } else {
+      byte[] actualBytes = signature.trim().toLowerCase(java.util.Locale.ROOT).getBytes(StandardCharsets.UTF_8);
+      for (String candidateSecret : secretResolver.resolveCandidates(keyId)) {
+        String expected = hmacSha256Hex(candidateSecret, signedPayload);
+        if (MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), actualBytes)) {
+          matched = true;
+          break;
+        }
       }
     }
     if (!matched) {

@@ -98,5 +98,33 @@ class PaymentCallbackV1ControllerTest {
     assertEquals(HttpStatus.FORBIDDEN, rotating.paymentCallback("wechat", k99Sig, freshTs, "rot-2", "k99", rawBody).getStatusCode());
     assertEquals(1.0, registry.counter("alop.payment.callback.requests", "kind", "payment", "outcome", "accepted").count());
     assertEquals(1.0, registry.counter("alop.payment.callback.requests", "kind", "payment", "outcome", "invalid_signature").count());
+
+    // 7. Asymmetric RSA2 (SHA256withRSA) webhook verification with keyId isolation and replay guard
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE,
+        rotating.paymentCallback("wechat", "ZmFrZQ==", "RSA2", freshTs, "rsa-unconf", "k1", rawBody).getStatusCode());
+    assertEquals(HttpStatus.FORBIDDEN,
+        rotating.paymentCallback("wechat", "ZmFrZQ==", "MD5", freshTs, "bad-alg", "k1", rawBody).getStatusCode());
+
+    java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("RSA");
+    kpg.initialize(2048);
+    java.security.KeyPair kp = kpg.generateKeyPair();
+    String pubB64 = java.util.Base64.getEncoder().encodeToString(kp.getPublic().getEncoded());
+    PaymentCallbackV1Controller rsaCtrl = new PaymentCallbackV1Controller(
+        svc,
+        new com.company.alop.framework.security.CallbackSecretResolver(""),
+        com.company.alop.framework.security.CallbackPublicKeyResolver.fromCsv(pubB64, "", "rsa-k1=" + pubB64),
+        true, 300L, Clock.fixed(fixedNow, java.time.ZoneOffset.UTC),
+        new com.company.alop.framework.security.InMemoryCallbackReplayGuard(),
+        null);
+    java.security.Signature signer = java.security.Signature.getInstance("SHA256withRSA");
+    signer.initSign(kp.getPrivate());
+    signer.update((freshTs + ".rsa-n1." + rawBody).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    String rsaSig = java.util.Base64.getEncoder().encodeToString(signer.sign());
+    assertEquals(HttpStatus.OK,
+        rsaCtrl.paymentCallback("alipay", rsaSig, "RSA2", freshTs, "rsa-n1", "rsa-k1", rawBody).getStatusCode());
+    assertEquals(HttpStatus.FORBIDDEN,
+        rsaCtrl.paymentCallback("alipay", rsaSig, "RSA2", freshTs, "rsa-n1", "rsa-k1", rawBody).getStatusCode());
+    assertEquals(HttpStatus.FORBIDDEN,
+        rsaCtrl.paymentCallback("alipay", rsaSig, "RSA2", freshTs, "rsa-n1", "rsa-unknown", rawBody).getStatusCode());
   }
 }

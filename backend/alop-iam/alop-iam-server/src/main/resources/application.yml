@@ -31,7 +31,13 @@ alop:
         - /api/platform/v1/signing-keys/rotate
         - /api/platform/v1/signing-keys/retire
     auth:
+      key-encryption-provider: ${ALOP_IAM_KEY_ENCRYPTION_PROVIDER:local}
       key-encryption-key: ${ALOP_IAM_KEY_ENCRYPTION_KEY:}
+      kms:
+        base-url: ${ALOP_IAM_KMS_BASE_URL:}
+        key-id: ${ALOP_IAM_KMS_KEY_ID:}
+        api-token: ${ALOP_IAM_KMS_API_TOKEN:}
+        timeout: ${ALOP_IAM_KMS_TIMEOUT:2s}
       access-token-ttl: ${ALOP_IAM_ACCESS_TOKEN_TTL:30m}
       require-session-jti: ${ALOP_IAM_REQUIRE_SESSION_JTI:true}
     oauth:
