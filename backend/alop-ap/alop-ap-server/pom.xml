@@ -65,6 +65,11 @@
     </dependency>
     <dependency>
       <groupId>com.company.alop</groupId>
+      <artifactId>alop-spring-boot-starter-mybatis</artifactId>
+      <version>${revision}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.company.alop</groupId>
       <artifactId>alop-spring-boot-starter-inbox</artifactId>
       <version>${revision}</version>
     </dependency>

@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.ap.infrastructure.persistence.mapper.ApMapper">
+
+  <insert id="insertPayable">
+    INSERT INTO payable (
+      id, tenant_id, payable_no, supplier_id, source_type, source_id, currency,
+      original_amount, adjustment_amount, payable_amount, paid_amount, outstanding_amount,
+      due_date, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{payableNo}, #{supplierId}, #{sourceType}, #{sourceId}, #{currency},
+      #{amount}, 0, #{amount}, 0, #{amount},
+      #{dueDate}, 'OPEN', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="recordPayoutCas">
+    UPDATE payable
+    SET paid_amount = paid_amount + #{amount},
+        outstanding_amount = outstanding_amount - #{amount},
+        status = CASE WHEN outstanding_amount - #{amount} = 0 THEN 'PAID' ELSE 'PARTIAL' END,
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{payableId}
+      AND version = #{expectedVersion}
+      AND outstanding_amount &gt;= #{amount}
+  </update>
+
+  <update id="recordPayoutWithoutVersion">
+    UPDATE payable
+    SET paid_amount = paid_amount + #{amount},
+        outstanding_amount = outstanding_amount - #{amount},
+        status = CASE WHEN outstanding_amount - #{amount} = 0 THEN 'PAID' ELSE 'PARTIAL' END,
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{payableId}
+      AND outstanding_amount &gt;= #{amount}
+  </update>
+
+  <select id="findOutstanding" resultType="java.math.BigDecimal">
+    SELECT outstanding_amount FROM payable WHERE tenant_id = #{tenantId} AND id = #{payableId}
+  </select>
+
+  <select id="listSuppliers" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, supplier_no, supplier_name, supplier_type, tax_no, bank_name, status, version
+    FROM supplier
+    WHERE tenant_id = #{tenantId}
+    ORDER BY id DESC
+  </select>
+
+  <insert id="insertSupplier">
+    INSERT INTO supplier (
+      id, tenant_id, supplier_no, supplier_name, supplier_type, tax_no,
+      bank_name, bank_account_ciphertext, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{supplierNo}, #{supplierName}, #{supplierType}, #{taxNo},
+      #{bankName}, #{bankAccountToken}, 'ACTIVE', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <select id="listPayables" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, payable_no, supplier_id, source_type, source_id, currency,
+           payable_amount, paid_amount, outstanding_amount, due_date, status, version
+    FROM payable
+    WHERE tenant_id = #{tenantId}
+    <if test="supplierId != null">
+      AND supplier_id = #{supplierId}
+    </if>
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+  </select>
+
+  <select id="findPayableSupplierAndOutstanding" resultType="java.util.LinkedHashMap">
+    SELECT supplier_id, outstanding_amount FROM payable WHERE tenant_id = #{tenantId} AND id = #{payableId}
+  </select>
+
+  <select id="findPayableVersion" resultType="java.lang.Integer">
+    SELECT version FROM payable WHERE tenant_id = #{tenantId} AND id = #{payableId}
+  </select>
+
+  <insert id="insertPaymentRequest">
+    INSERT INTO payment_request (
+      id, tenant_id, request_no, supplier_id, currency, requested_amount,
+      status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{requestNo}, #{supplierId}, #{currency}, #{requestedAmount},
+      'SUBMITTED', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <insert id="insertPaymentRequestItem">
+    INSERT INTO payment_request_item (id, tenant_id, payment_request_id, payable_id, amount)
+    VALUES (#{id}, #{tenantId}, #{paymentRequestId}, #{payableId}, #{amount})
+  </insert>
+
+  <select id="findPaymentRequest" resultType="java.util.LinkedHashMap">
+    SELECT supplier_id, currency, requested_amount, status, version
+    FROM payment_request
+    WHERE tenant_id = #{tenantId} AND id = #{paymentRequestId}
+  </select>
+
+  <update id="executePaymentRequestCas">
+    UPDATE payment_request
+    SET status = 'EXECUTED',
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{paymentRequestId}
+      AND status IN ('SUBMITTED', 'APPROVED')
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="listPaymentRequestItems" resultType="java.util.LinkedHashMap">
+    SELECT payable_id, amount
+    FROM payment_request_item
+    WHERE tenant_id = #{tenantId} AND payment_request_id = #{paymentRequestId}
+  </select>
+
+  <select id="listUnknownPaymentRequests" resultType="java.util.LinkedHashMap">
+    SELECT tenant_id, id, request_no, version
+    FROM payment_request
+    WHERE status = 'UNKNOWN'
+    ORDER BY id ASC
+    LIMIT #{limit}
+  </select>
+
+  <update id="resolveUnknownPaymentRequestCas">
+    UPDATE payment_request
+    SET status = #{targetStatus},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{requestId}
+      AND status = 'UNKNOWN'
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="countOpenPayables" resultType="long">
+    SELECT COUNT(1) FROM payable
+    WHERE tenant_id = #{tenantId} AND status NOT IN ('PAID', 'CANCELLED', 'VOID', 'CLOSED')
+  </select>
+
+  <select id="countOpenPaymentRequests" resultType="long">
+    SELECT COUNT(1) FROM payment_request
+    WHERE tenant_id = #{tenantId} AND status IN ('DRAFT', 'SUBMITTED', 'APPROVED', 'PROCESSING', 'UNKNOWN')
+  </select>
+
+</mapper>

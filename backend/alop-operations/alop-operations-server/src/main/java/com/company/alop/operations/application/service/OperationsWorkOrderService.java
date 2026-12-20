@@ -2,27 +2,37 @@ package com.company.alop.operations.application.service;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import com.company.alop.operations.infrastructure.persistence.mapper.OperationsWorkOrderMapper;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * Lock-free Operations work-order lifecycle service (OPEN -> ASSIGNED -> COMPLETED).
+ * Lock-free MyBatis-Plus + XML Operations work-order lifecycle service (OPEN -> ASSIGNED -> COMPLETED).
  */
 public class OperationsWorkOrderService {
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
 
   public OperationsWorkOrderService(DataSource dataSource, LongSupplier idGenerator) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(MybatisSqlSessionFactoryHelper.build(
+        Objects.requireNonNull(dataSource, "dataSource must not be null"),
+        List.of(OperationsWorkOrderMapper.class),
+        List.of("mapper/OperationsWorkOrderMapper.xml")), idGenerator);
+  }
+
+  public OperationsWorkOrderService(SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator) {
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
   }
 
@@ -30,19 +40,9 @@ public class OperationsWorkOrderService {
       long tenantId, String workOrderNo, String type, Long resourceUnitId,
       String priority, Instant slaDueAt, String description) throws SQLException {
     long id = idGenerator.getAsLong();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO operation_work_order (id, tenant_id, work_order_no, work_order_type, resource_unit_id, "
-                 + "priority, status, sla_due_at, description) VALUES (?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)")) {
-      ps.setLong(1, id);
-      ps.setLong(2, tenantId);
-      ps.setString(3, workOrderNo);
-      ps.setString(4, type);
-      if (resourceUnitId == null) ps.setNull(5, java.sql.Types.BIGINT); else ps.setLong(5, resourceUnitId);
-      ps.setString(6, priority);
-      ps.setTimestamp(7, slaDueAt == null ? null : Timestamp.from(slaDueAt));
-      ps.setString(8, description);
-      ps.executeUpdate();
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      session.getMapper(OperationsWorkOrderMapper.class).insertWorkOrder(
+          id, tenantId, workOrderNo, type, resourceUnitId, priority, toUtc(slaDueAt), description);
     }
     return id;
   }
@@ -51,46 +51,41 @@ public class OperationsWorkOrderService {
       long tenantId, long customerId, String workOrderNo, String type, Long resourceUnitId,
       String priority, Instant slaDueAt, String description) throws SQLException {
     long id = idGenerator.getAsLong();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO operation_work_order (id, tenant_id, work_order_no, work_order_type, resource_unit_id, "
-                 + "customer_id, priority, status, sla_due_at, description) VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)")) {
-      ps.setLong(1, id);
-      ps.setLong(2, tenantId);
-      ps.setString(3, workOrderNo);
-      ps.setString(4, type);
-      if (resourceUnitId == null) ps.setNull(5, java.sql.Types.BIGINT); else ps.setLong(5, resourceUnitId);
-      ps.setLong(6, customerId);
-      ps.setString(7, priority);
-      ps.setTimestamp(8, slaDueAt == null ? null : Timestamp.from(slaDueAt));
-      ps.setString(9, description);
-      ps.executeUpdate();
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      session.getMapper(OperationsWorkOrderMapper.class).insertWorkOrderForCustomer(
+          id, tenantId, customerId, workOrderNo, type, resourceUnitId, priority, toUtc(slaDueAt), description);
     }
     return id;
   }
 
   public void assignAndComplete(long tenantId, long workOrderId, long assigneeId) throws SQLException {
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "UPDATE operation_work_order SET assignee_id = ?, status = 'COMPLETED' "
-                 + "WHERE tenant_id = ? AND id = ? AND status = 'OPEN'")) {
-      ps.setLong(1, assigneeId);
-      ps.setLong(2, tenantId);
-      ps.setLong(3, workOrderId);
-      if (ps.executeUpdate() != 1) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      if (session.getMapper(OperationsWorkOrderMapper.class)
+          .assignAndCompleteCas(tenantId, workOrderId, assigneeId) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
     }
   }
 
   public String findStatus(long tenantId, long workOrderId) throws SQLException {
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement("SELECT status FROM operation_work_order WHERE tenant_id = ? AND id = ?")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, workOrderId);
-      try (ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? rs.getString("status") : null;
-      }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(OperationsWorkOrderMapper.class).findStatus(tenantId, workOrderId);
     }
+  }
+
+  public List<Map<String, Object>> listCustomerWorkOrders(long tenantId, long customerId) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(OperationsWorkOrderMapper.class).listCustomerWorkOrders(tenantId, customerId);
+    }
+  }
+
+  public Map<String, Object> findCustomerWorkOrder(long tenantId, long workOrderId, long customerId) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(OperationsWorkOrderMapper.class).findCustomerWorkOrder(tenantId, workOrderId, customerId);
+    }
+  }
+
+  private static LocalDateTime toUtc(Instant instant) {
+    return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 }

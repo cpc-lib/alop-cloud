@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.tax.infrastructure.persistence.mapper.TaxMapper">
+
+  <insert id="insertRule">
+    INSERT INTO tax_rule (
+      id, tenant_id, jurisdiction_code, tax_category_code, tax_mode, tax_rate,
+      effective_from, effective_to, version_no, status, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{jurisdictionCode}, #{taxCategoryCode}, #{taxMode}, #{taxRate},
+      #{effectiveFrom}, #{effectiveTo}, #{versionNo}, #{status}, #{now}, #{now}
+    )
+  </insert>
+
+  <select id="resolveEffectiveRate" resultType="java.math.BigDecimal">
+    SELECT tax_rate
+    FROM tax_rule
+    WHERE tenant_id = #{tenantId}
+      AND jurisdiction_code = #{jurisdictionCode}
+      AND tax_category_code = #{taxCategoryCode}
+      AND status = 'ACTIVE'
+      AND effective_from &lt;= #{asOf}
+      AND (effective_to IS NULL OR effective_to &gt; #{asOf})
+    ORDER BY version_no DESC
+    LIMIT 1
+  </select>
+
+  <select id="listRules" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, jurisdiction_code, tax_category_code, tax_mode, tax_rate,
+           effective_from, effective_to, version_no, status
+    FROM tax_rule
+    WHERE tenant_id = #{tenantId}
+    <if test="category != null and category != ''">
+      AND tax_category_code = #{category}
+    </if>
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+  </select>
+
+  <select id="nextRuleVersionNo" resultType="int">
+    SELECT COALESCE(MAX(version_no), 0) + 1
+    FROM tax_rule
+    WHERE tenant_id = #{tenantId}
+      AND jurisdiction_code = #{jurisdictionCode}
+      AND tax_category_code = #{taxCategoryCode}
+  </select>
+
+  <select id="findRuleVersionAndStatus" resultType="java.util.LinkedHashMap">
+    SELECT version_no, status
+    FROM tax_rule
+    WHERE tenant_id = #{tenantId} AND id = #{ruleId}
+  </select>
+
+  <update id="publishDraftRuleCas">
+    UPDATE tax_rule
+    SET status = 'ACTIVE',
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{ruleId}
+      AND status = 'DRAFT'
+      AND version_no = #{expectedVersion}
+  </update>
+
+  <insert id="insertTierBracket">
+    INSERT INTO tax_tier_bracket (
+      id, tenant_id, jurisdiction_code, tax_type, property_type,
+      buyer_home_ordinal, area_min_exclusive, area_max_inclusive, tax_rate,
+      effective_from, effective_to, version_no, status, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{jurisdictionCode}, #{taxType}, #{propertyType},
+      #{buyerHomeOrdinal}, #{areaMinExclusive}, #{areaMaxInclusive}, #{taxRate},
+      #{effectiveFrom}, #{effectiveTo}, #{versionNo}, 'ACTIVE', #{now}, #{now}
+    )
+  </insert>
+
+  <select id="findActiveTaxRuleWithFallback" resultType="java.util.LinkedHashMap">
+    SELECT tax_mode, tax_rate, version_no
+    FROM tax_rule
+    WHERE tenant_id IN (#{tenantId}, 0)
+      AND jurisdiction_code = #{jurisdictionCode}
+      AND tax_category_code = #{taxCategoryCode}
+      AND status = 'ACTIVE'
+      AND effective_from &lt;= #{asOf}
+      AND (effective_to IS NULL OR effective_to &gt; #{asOf})
+    ORDER BY tenant_id DESC, version_no DESC
+    LIMIT 1
+  </select>
+
+  <select id="findActiveTierBracket" resultType="java.util.LinkedHashMap">
+    SELECT tax_rate, version_no
+    FROM tax_tier_bracket
+    WHERE tenant_id IN (#{tenantId}, 0)
+      AND jurisdiction_code = #{jurisdictionCode}
+      AND tax_type = #{taxType}
+      AND property_type = #{propertyType}
+      AND buyer_home_ordinal IN (#{homeOrdinal}, 'ANY')
+      AND status = 'ACTIVE'
+      AND area_min_exclusive &lt; #{area}
+      AND (area_max_inclusive IS NULL OR area_max_inclusive &gt;= #{area})
+      AND effective_from &lt;= #{asOf}
+      AND (effective_to IS NULL OR effective_to &gt; #{asOf})
+    ORDER BY tenant_id DESC, CASE WHEN buyer_home_ordinal = #{homeOrdinal} THEN 1 ELSE 0 END DESC, version_no DESC
+    LIMIT 1
+  </select>
+
+  <select id="countActiveTenantTaxRules" resultType="long">
+    SELECT COUNT(1) FROM tax_rule WHERE tenant_id = #{tenantId} AND status = 'ACTIVE'
+  </select>
+
+</mapper>

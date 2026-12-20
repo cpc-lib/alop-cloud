@@ -4,18 +4,20 @@ import com.company.alop.ap.application.service.ApPayableService;
 import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.time.Clock;
-import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
+@MapperScan("com.company.alop.ap.infrastructure.persistence.mapper")
 public class ApServiceConfiguration {
 
   @Bean
   ApPayableService apPayableService(
-      DataSource dataSource, @Value("${alop.ap.worker-id:15}") long workerId) {
+      SqlSessionFactory sqlSessionFactory, @Value("${alop.ap.worker-id:15}") long workerId) {
     SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
-    return new ApPayableService(dataSource, ids::nextId, Clock.systemUTC(), new JdbcAuditLogWriter(ids::nextId));
+    return new ApPayableService(sqlSessionFactory, ids::nextId, Clock.systemUTC(), new JdbcAuditLogWriter(ids::nextId));
   }
 }

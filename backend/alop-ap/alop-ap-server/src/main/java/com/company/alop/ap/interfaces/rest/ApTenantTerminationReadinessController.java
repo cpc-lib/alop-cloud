@@ -1,16 +1,16 @@
 package com.company.alop.ap.interfaces.rest;
 
+import com.company.alop.ap.infrastructure.persistence.mapper.ApMapper;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import com.company.alop.framework.security.InternalTokenVerifier;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -29,20 +29,21 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/internal/ap/v1")
 public class ApTenantTerminationReadinessController {
 
-  private static final Map<String, String> BLOCKER_QUERIES = Map.of(
-      "open_payables",
-      "SELECT COUNT(1) FROM payable WHERE tenant_id = ? AND status NOT IN ('PAID', 'CANCELLED', 'VOID', 'CLOSED')",
-      "open_payment_requests",
-      "SELECT COUNT(1) FROM payment_request WHERE tenant_id = ? AND status IN ('DRAFT', 'SUBMITTED', 'APPROVED', 'PROCESSING', 'UNKNOWN')");
-
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final InternalTokenVerifier tokenVerifier;
+
+  public ApTenantTerminationReadinessController(DataSource dataSource, String internalAuthToken) {
+    this(MybatisSqlSessionFactoryHelper.build(
+        Objects.requireNonNull(dataSource, "dataSource must not be null"),
+        List.of(ApMapper.class),
+        List.of("mapper/ApMapper.xml")), internalAuthToken);
+  }
 
   @Autowired
   public ApTenantTerminationReadinessController(
-      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       @Value("${alop.internal.auth-token:}") String internalAuthToken) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.tokenVerifier = new InternalTokenVerifier(internalAuthToken);
   }
 
@@ -63,12 +64,14 @@ public class ApTenantTerminationReadinessController {
       return ResponseEntity.badRequest()
           .body(Map.of("code", "INVALID_TENANT_ID", "message", "tenantId must be positive"));
     }
-    try (Connection conn = dataSource.getConnection()) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      ApMapper mapper = session.getMapper(ApMapper.class);
       List<String> blockers = new ArrayList<>();
-      for (Map.Entry<String, String> entry : BLOCKER_QUERIES.entrySet()) {
-        if (countRows(conn, entry.getValue(), tenantId) > 0) {
-          blockers.add(entry.getKey());
-        }
+      if (mapper.countOpenPayables(tenantId) > 0) {
+        blockers.add("open_payables");
+      }
+      if (mapper.countOpenPaymentRequests(tenantId) > 0) {
+        blockers.add("open_payment_requests");
       }
       Map<String, Object> body = new LinkedHashMap<>();
       body.put("service", "alop-ap");
@@ -76,18 +79,9 @@ public class ApTenantTerminationReadinessController {
       body.put("ready", blockers.isEmpty());
       body.put("blockers", blockers);
       return ResponseEntity.ok(body);
-    } catch (SQLException | RuntimeException ex) {
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "READINESS_CHECK_UNAVAILABLE", "message", "AP readiness probe unavailable"));
-    }
-  }
-
-  private static long countRows(Connection conn, String sql, long tenantId) throws SQLException {
-    try (PreparedStatement ps = conn.prepareStatement(sql)) {
-      ps.setLong(1, tenantId);
-      try (ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? rs.getLong(1) : 0L;
-      }
     }
   }
 }

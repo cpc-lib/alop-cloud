@@ -2,18 +2,16 @@ package com.company.alop.operations.interfaces.rest;
 
 import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.operations.application.service.OperationsWorkOrderService;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,11 +31,14 @@ public class AppWorkOrderV1Controller {
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
   private final OperationsWorkOrderService workOrderService;
-  private final DataSource dataSource;
 
-  public AppWorkOrderV1Controller(OperationsWorkOrderService workOrderService, DataSource dataSource) {
+  @Autowired
+  public AppWorkOrderV1Controller(OperationsWorkOrderService workOrderService) {
     this.workOrderService = Objects.requireNonNull(workOrderService, "workOrderService must not be null");
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+  }
+
+  public AppWorkOrderV1Controller(OperationsWorkOrderService workOrderService, DataSource unused) {
+    this(workOrderService);
   }
 
   public record AppCreateWorkOrderReq(
@@ -53,11 +54,11 @@ public class AppWorkOrderV1Controller {
     long tenantId = actor.tenantId();
     String woNo = (req.workOrderNo() != null && !req.workOrderNo().isBlank())
         ? req.workOrderNo().trim()
-        : "WO-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase();
+        : "WO-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase(Locale.ROOT);
     String type = (req.workOrderType() != null && !req.workOrderType().isBlank())
-        ? req.workOrderType().trim().toUpperCase() : "REPAIR";
+        ? req.workOrderType().trim().toUpperCase(Locale.ROOT) : "REPAIR";
     String priority = (req.priority() != null && !req.priority().isBlank())
-        ? req.priority().trim().toUpperCase() : "MEDIUM";
+        ? req.priority().trim().toUpperCase(Locale.ROOT) : "MEDIUM";
     try {
       long id = workOrderService.createWorkOrderForCustomer(
           tenantId, actor.userId(), woNo, type, req.resourceUnitId(), priority, req.slaDueAt(), req.description());
@@ -75,29 +76,13 @@ public class AppWorkOrderV1Controller {
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor.tenantId();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description "
-                 + "FROM operation_work_order WHERE tenant_id = ? AND customer_id = ? ORDER BY id DESC LIMIT 50")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, actor.userId());
-      List<Map<String, Object>> items = new ArrayList<>();
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          Map<String, Object> row = new LinkedHashMap<>();
-          row.put("workOrderId", rs.getLong("id"));
-          row.put("workOrderNo", rs.getString("work_order_no"));
-          row.put("workOrderType", rs.getString("work_order_type"));
-          row.put("resourceUnitId", rs.getObject("resource_unit_id"));
-          row.put("priority", rs.getString("priority"));
-          row.put("status", rs.getString("status"));
-          row.put("description", rs.getString("description"));
-          items.add(row);
-        }
-      }
+    try {
+      List<Map<String, Object>> items = workOrderService
+          .listCustomerWorkOrders(actor.tenantId(), actor.userId()).stream()
+          .map(AppWorkOrderV1Controller::mapRow)
+          .toList();
       return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
-    } catch (SQLException | RuntimeException ex) {
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "OPERATIONS_UNAVAILABLE", "message", "App work-orders list unavailable", "traceId", tid));
     }
@@ -109,33 +94,33 @@ public class AppWorkOrderV1Controller {
       @PathVariable("workOrderId") long workOrderId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor.tenantId();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description "
-                 + "FROM operation_work_order WHERE tenant_id = ? AND id = ? AND customer_id = ?")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, workOrderId);
-      ps.setLong(3, actor.userId());
-      try (ResultSet rs = ps.executeQuery()) {
-        if (!rs.next()) {
-          return ResponseEntity.status(HttpStatus.NOT_FOUND)
-              .body(Map.of("code", "WORK_ORDER_NOT_FOUND", "message", "Work order not found", "traceId", tid));
-        }
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("workOrderId", rs.getLong("id"));
-        data.put("workOrderNo", rs.getString("work_order_no"));
-        data.put("workOrderType", rs.getString("work_order_type"));
-        data.put("resourceUnitId", rs.getObject("resource_unit_id"));
-        data.put("priority", rs.getString("priority"));
-        data.put("status", rs.getString("status"));
-        data.put("description", rs.getString("description"));
-        return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", data));
+    try {
+      Map<String, Object> row = workOrderService.findCustomerWorkOrder(actor.tenantId(), workOrderId, actor.userId());
+      if (row == null) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(Map.of("code", "WORK_ORDER_NOT_FOUND", "message", "Work order not found", "traceId", tid));
       }
-    } catch (SQLException | RuntimeException ex) {
+      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", mapRow(row)));
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "OPERATIONS_UNAVAILABLE", "message", "App work-order detail unavailable", "traceId", tid));
     }
+  }
+
+  private static Map<String, Object> mapRow(Map<String, Object> r) {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("workOrderId", ((Number) col(r, "id")).longValue());
+    row.put("workOrderNo", col(r, "work_order_no"));
+    row.put("workOrderType", col(r, "work_order_type"));
+    row.put("resourceUnitId", col(r, "resource_unit_id"));
+    row.put("priority", col(r, "priority"));
+    row.put("status", col(r, "status"));
+    row.put("description", col(r, "description"));
+    return row;
+  }
+
+  private static Object col(Map<String, Object> row, String key) {
+    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 
   private static String normalizeTraceId(String traceId) {

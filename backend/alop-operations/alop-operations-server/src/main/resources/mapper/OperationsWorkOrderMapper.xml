@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.operations.infrastructure.persistence.mapper.OperationsWorkOrderMapper">
+
+  <insert id="insertWorkOrder">
+    INSERT INTO operation_work_order (
+      id, tenant_id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description
+    ) VALUES (
+      #{id}, #{tenantId}, #{workOrderNo}, #{type}, #{resourceUnitId}, #{priority}, 'OPEN', #{slaDueAt}, #{description}
+    )
+  </insert>
+
+  <insert id="insertWorkOrderForCustomer">
+    INSERT INTO operation_work_order (
+      id, tenant_id, work_order_no, work_order_type, resource_unit_id, customer_id, priority, status, sla_due_at, description
+    ) VALUES (
+      #{id}, #{tenantId}, #{workOrderNo}, #{type}, #{resourceUnitId}, #{customerId}, #{priority}, 'OPEN', #{slaDueAt}, #{description}
+    )
+  </insert>
+
+  <update id="assignAndCompleteCas">
+    UPDATE operation_work_order
+    SET assignee_id = #{assigneeId},
+        status = 'COMPLETED'
+    WHERE tenant_id = #{tenantId}
+      AND id = #{workOrderId}
+      AND status = 'OPEN'
+  </update>
+
+  <select id="findStatus" resultType="java.lang.String">
+    SELECT status FROM operation_work_order WHERE tenant_id = #{tenantId} AND id = #{workOrderId}
+  </select>
+
+  <select id="listCustomerWorkOrders" resultType="java.util.LinkedHashMap">
+    SELECT id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description
+    FROM operation_work_order
+    WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
+    ORDER BY id DESC
+    LIMIT 50
+  </select>
+
+  <select id="findCustomerWorkOrder" resultType="java.util.LinkedHashMap">
+    SELECT id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description
+    FROM operation_work_order
+    WHERE tenant_id = #{tenantId} AND id = #{workOrderId} AND customer_id = #{customerId}
+  </select>
+
+</mapper>

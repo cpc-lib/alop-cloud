@@ -1,33 +1,36 @@
 package com.company.alop.ap.application.service;
 
+import com.company.alop.ap.infrastructure.persistence.mapper.ApMapper;
 import com.company.alop.framework.audit.AuditLogEntry;
 import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import java.math.BigDecimal;
-import java.sql.Connection;
 import java.sql.Date;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.ArrayList;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * Lock-free, optimistic-CAS AP Payable service enforcing AP-001 (payout cannot exceed payable).
+ * Lock-free, optimistic-CAS MyBatis-Plus + XML AP Payable service enforcing AP-001
+ * (payout cannot exceed payable).
  */
 public class ApPayableService {
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
   private final JdbcAuditLogWriter auditLogWriter;
@@ -60,7 +63,15 @@ public class ApPayableService {
 
   public ApPayableService(
       DataSource dataSource, LongSupplier idGenerator, Clock clock, JdbcAuditLogWriter auditLogWriter) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(MybatisSqlSessionFactoryHelper.build(
+        Objects.requireNonNull(dataSource, "dataSource must not be null"),
+        List.of(ApMapper.class),
+        List.of("mapper/ApMapper.xml")), idGenerator, clock, auditLogWriter);
+  }
+
+  public ApPayableService(
+      SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator, Clock clock, JdbcAuditLogWriter auditLogWriter) {
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
     this.auditLogWriter = auditLogWriter;
@@ -70,27 +81,9 @@ public class ApPayableService {
       long tenantId, String payableNo, long supplierId, String sourceType, long sourceId,
       String currency, BigDecimal amount, LocalDate dueDate) throws SQLException {
     long id = idGenerator.getAsLong();
-    Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO payable (id, tenant_id, payable_no, supplier_id, source_type, source_id, currency, "
-                 + "original_amount, adjustment_amount, payable_amount, paid_amount, outstanding_amount, "
-                 + "due_date, status, version, created_at, updated_at) "
-                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, 'OPEN', 0, ?, ?)")) {
-      ps.setLong(1, id);
-      ps.setLong(2, tenantId);
-      ps.setString(3, payableNo);
-      ps.setLong(4, supplierId);
-      ps.setString(5, sourceType);
-      ps.setLong(6, sourceId);
-      ps.setString(7, currency);
-      ps.setBigDecimal(8, amount);
-      ps.setBigDecimal(9, amount);
-      ps.setBigDecimal(10, amount);
-      ps.setDate(11, Date.valueOf(dueDate));
-      ps.setTimestamp(12, Timestamp.from(now));
-      ps.setTimestamp(13, Timestamp.from(now));
-      ps.executeUpdate();
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      session.getMapper(ApMapper.class).insertPayable(
+          id, tenantId, payableNo, supplierId, sourceType, sourceId, currency, amount, dueDate, toUtc(clock.instant()));
     }
     return id;
   }
@@ -101,80 +94,48 @@ public class ApPayableService {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
     Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      boolean prev = conn.getAutoCommit();
-      conn.setAutoCommit(false);
-      boolean committed = false;
-      boolean rolledBack = false;
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
       try {
-        try (PreparedStatement ps = conn.prepareStatement(
-            "UPDATE payable SET paid_amount = paid_amount + ?, outstanding_amount = outstanding_amount - ?, "
-                + "status = CASE WHEN outstanding_amount - ? = 0 THEN 'PAID' ELSE 'PARTIAL' END, "
-                + "version = version + 1, updated_at = ? "
-                + "WHERE tenant_id = ? AND id = ? AND version = ? AND outstanding_amount >= ?")) {
-          ps.setBigDecimal(1, payoutAmount);
-          ps.setBigDecimal(2, payoutAmount);
-          ps.setBigDecimal(3, payoutAmount);
-          ps.setTimestamp(4, Timestamp.from(now));
-          ps.setLong(5, tenantId);
-          ps.setLong(6, payableId);
-          ps.setInt(7, expectedVersion);
-          ps.setBigDecimal(8, payoutAmount);
-          if (ps.executeUpdate() != 1) {
-            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-          }
+        if (session.getMapper(ApMapper.class)
+            .recordPayoutCas(tenantId, payableId, expectedVersion, payoutAmount, toUtc(now)) != 1) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
         if (auditLogWriter != null) {
-          auditLogWriter.append(conn, AuditLogEntry.simple(
+          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
               tenantId, null, "AP_PAYABLE", payableId, "PAYOUT",
               "{\"version\":" + expectedVersion + "}",
               "{\"payoutAmount\":\"" + payoutAmount.toPlainString() + "\",\"version\":" + (expectedVersion + 1) + "}",
               "payable payout recorded", null, now));
         }
-        conn.commit();
-        committed = true;
+        session.commit();
       } catch (SQLException | RuntimeException | Error ex) {
-        if (!rolledBack) {
-          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
-        }
+        session.rollback();
         throw ex;
-      } finally {
-        if (committed || rolledBack) {
-          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
-        }
       }
     }
   }
 
   public BigDecimal findOutstanding(long tenantId, long payableId) throws SQLException {
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement("SELECT outstanding_amount FROM payable WHERE tenant_id = ? AND id = ?")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, payableId);
-      try (ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? rs.getBigDecimal("outstanding_amount") : null;
-      }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(ApMapper.class).findOutstanding(tenantId, payableId);
     }
   }
 
   public List<SupplierView> listSuppliers(long tenantId) throws SQLException {
-    List<SupplierView> items = new ArrayList<>();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, tenant_id, supplier_no, supplier_name, supplier_type, tax_no, bank_name, status, version "
-                 + "FROM supplier WHERE tenant_id = ? ORDER BY id DESC")) {
-      ps.setLong(1, tenantId);
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          items.add(new SupplierView(
-              rs.getLong("id"), rs.getLong("tenant_id"), rs.getString("supplier_no"),
-              rs.getString("supplier_name"), rs.getString("supplier_type"),
-              rs.getString("tax_no"), rs.getString("bank_name"),
-              rs.getString("status"), rs.getInt("version")));
-        }
-      }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(ApMapper.class).listSuppliers(tenantId).stream()
+          .map(r -> new SupplierView(
+              ((Number) col(r, "id")).longValue(),
+              ((Number) col(r, "tenant_id")).longValue(),
+              (String) col(r, "supplier_no"),
+              (String) col(r, "supplier_name"),
+              (String) col(r, "supplier_type"),
+              (String) col(r, "tax_no"),
+              (String) col(r, "bank_name"),
+              (String) col(r, "status"),
+              ((Number) col(r, "version")).intValue()))
+          .toList();
     }
-    return items;
   }
 
   public SupplierView createSupplier(
@@ -185,62 +146,35 @@ public class ApPayableService {
     }
     long id = idGenerator.getAsLong();
     String resolvedNo = (supplierNo == null || supplierNo.isBlank()) ? "SUP-" + id : supplierNo.trim();
-    Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO supplier (id, tenant_id, supplier_no, supplier_name, supplier_type, tax_no, "
-                 + "bank_name, bank_account_ciphertext, status, version, created_at, updated_at) "
-                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, ?, ?)")) {
-      ps.setLong(1, id);
-      ps.setLong(2, tenantId);
-      ps.setString(3, resolvedNo);
-      ps.setString(4, supplierName.trim());
-      ps.setString(5, supplierType.trim());
-      ps.setString(6, taxNo);
-      ps.setString(7, bankName);
-      ps.setString(8, bankAccountToken);
-      ps.setTimestamp(9, Timestamp.from(now));
-      ps.setTimestamp(10, Timestamp.from(now));
-      ps.executeUpdate();
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      session.getMapper(ApMapper.class).insertSupplier(
+          id, tenantId, resolvedNo, supplierName.trim(), supplierType.trim(),
+          taxNo, bankName, bankAccountToken, toUtc(clock.instant()));
     }
     return new SupplierView(id, tenantId, resolvedNo, supplierName.trim(), supplierType.trim(),
         taxNo, bankName, "ACTIVE", 0);
   }
 
   public List<PayableView> listPayables(long tenantId, Long supplierId, String status) throws SQLException {
-    StringBuilder sql = new StringBuilder(
-        "SELECT id, tenant_id, payable_no, supplier_id, source_type, source_id, currency, "
-            + "payable_amount, paid_amount, outstanding_amount, due_date, status, version "
-            + "FROM payable WHERE tenant_id = ?");
-    List<Object> params = new ArrayList<>();
-    params.add(tenantId);
-    if (supplierId != null) {
-      sql.append(" AND supplier_id = ?");
-      params.add(supplierId);
+    String cleanStatus = (status != null && !status.isBlank()) ? status.trim() : null;
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(ApMapper.class).listPayables(tenantId, supplierId, cleanStatus).stream()
+          .map(r -> new PayableView(
+              ((Number) col(r, "id")).longValue(),
+              ((Number) col(r, "tenant_id")).longValue(),
+              (String) col(r, "payable_no"),
+              ((Number) col(r, "supplier_id")).longValue(),
+              (String) col(r, "source_type"),
+              ((Number) col(r, "source_id")).longValue(),
+              (String) col(r, "currency"),
+              toBigDecimal(col(r, "payable_amount")),
+              toBigDecimal(col(r, "paid_amount")),
+              toBigDecimal(col(r, "outstanding_amount")),
+              toLocalDate(col(r, "due_date")),
+              (String) col(r, "status"),
+              ((Number) col(r, "version")).intValue()))
+          .toList();
     }
-    if (status != null && !status.isBlank()) {
-      sql.append(" AND status = ?");
-      params.add(status.trim());
-    }
-    sql.append(" ORDER BY id DESC");
-    List<PayableView> items = new ArrayList<>();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
-      for (int i = 0; i < params.size(); i++) {
-        ps.setObject(i + 1, params.get(i));
-      }
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          items.add(new PayableView(
-              rs.getLong("id"), rs.getLong("tenant_id"), rs.getString("payable_no"),
-              rs.getLong("supplier_id"), rs.getString("source_type"), rs.getLong("source_id"),
-              rs.getString("currency"), rs.getBigDecimal("payable_amount"),
-              rs.getBigDecimal("paid_amount"), rs.getBigDecimal("outstanding_amount"),
-              rs.getDate("due_date").toLocalDate(), rs.getString("status"), rs.getInt("version")));
-        }
-      }
-    }
-    return items;
   }
 
   public PaymentRequestView createPaymentRequest(
@@ -248,15 +182,13 @@ public class ApPayableService {
     if (currency == null || currency.isBlank() || items == null || items.isEmpty()) {
       throw new IllegalArgumentException("currency and items must not be empty");
     }
-    String resolvedCurrency = currency.trim().toUpperCase();
-    Instant now = clock.instant();
+    String resolvedCurrency = currency.trim().toUpperCase(Locale.ROOT);
+    LocalDateTime now = toUtc(clock.instant());
     long requestId = idGenerator.getAsLong();
     String requestNo = "APR-" + requestId;
 
-    try (Connection conn = dataSource.getConnection()) {
-      boolean prev = conn.getAutoCommit();
-      conn.setAutoCommit(false);
-      boolean committed = false;
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      ApMapper mapper = session.getMapper(ApMapper.class);
       try {
         Long supplierId = null;
         BigDecimal total = BigDecimal.ZERO;
@@ -264,188 +196,89 @@ public class ApPayableService {
           if (item.amount() == null || item.amount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("payment item amount must be positive");
           }
-          try (PreparedStatement sel = conn.prepareStatement(
-              "SELECT supplier_id, outstanding_amount FROM payable WHERE tenant_id = ? AND id = ?")) {
-            sel.setLong(1, tenantId);
-            sel.setLong(2, item.payableId());
-            try (ResultSet rs = sel.executeQuery()) {
-              if (!rs.next()) {
-                throw new BusinessException(AP_NOT_FOUND);
-              }
-              long rowSupplier = rs.getLong("supplier_id");
-              if (supplierId == null) {
-                supplierId = rowSupplier;
-              } else if (supplierId != rowSupplier) {
-                throw new IllegalArgumentException("All payables in a payment request must share the same supplier");
-              }
-              if (rs.getBigDecimal("outstanding_amount").compareTo(item.amount()) < 0) {
-                throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-              }
-            }
+          Map<String, Object> row = mapper.findPayableSupplierAndOutstanding(tenantId, item.payableId());
+          if (row == null) {
+            throw new BusinessException(AP_NOT_FOUND);
+          }
+          long rowSupplier = ((Number) col(row, "supplier_id")).longValue();
+          if (supplierId == null) {
+            supplierId = rowSupplier;
+          } else if (supplierId != rowSupplier) {
+            throw new IllegalArgumentException("All payables in a payment request must share the same supplier");
+          }
+          if (toBigDecimal(col(row, "outstanding_amount")).compareTo(item.amount()) < 0) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
           }
           total = total.add(item.amount());
         }
-
-        try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO payment_request (id, tenant_id, request_no, supplier_id, currency, requested_amount, "
-                + "status, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'SUBMITTED', 0, ?, ?)")) {
-          ps.setLong(1, requestId);
-          ps.setLong(2, tenantId);
-          ps.setString(3, requestNo);
-          ps.setLong(4, supplierId);
-          ps.setString(5, resolvedCurrency);
-          ps.setBigDecimal(6, total);
-          ps.setTimestamp(7, Timestamp.from(now));
-          ps.setTimestamp(8, Timestamp.from(now));
-          ps.executeUpdate();
-        }
+        mapper.insertPaymentRequest(requestId, tenantId, requestNo, supplierId, resolvedCurrency, total, now);
         for (PaymentRequestItemCmd item : items) {
-          try (PreparedStatement ps = conn.prepareStatement(
-              "INSERT INTO payment_request_item (id, tenant_id, payment_request_id, payable_id, amount) "
-                  + "VALUES (?, ?, ?, ?, ?)")) {
-            ps.setLong(1, idGenerator.getAsLong());
-            ps.setLong(2, tenantId);
-            ps.setLong(3, requestId);
-            ps.setLong(4, item.payableId());
-            ps.setBigDecimal(5, item.amount());
-            ps.executeUpdate();
-          }
+          mapper.insertPaymentRequestItem(idGenerator.getAsLong(), tenantId, requestId, item.payableId(), item.amount());
         }
-        conn.commit();
-        committed = true;
-        return new PaymentRequestView(
-            requestId, tenantId, requestNo, supplierId, resolvedCurrency, total, "SUBMITTED", 0);
-      } catch (SQLException | RuntimeException | Error ex) {
-        try { conn.rollback(); } catch (SQLException ignored) {}
+        session.commit();
+        return new PaymentRequestView(requestId, tenantId, requestNo, supplierId, resolvedCurrency, total, "SUBMITTED", 0);
+      } catch (RuntimeException | Error ex) {
+        session.rollback();
         throw ex;
-      } finally {
-        if (committed) {
-          conn.setAutoCommit(prev);
-        }
       }
     }
   }
 
   public PayoutOrderView executePaymentRequest(long tenantId, long paymentRequestId) throws SQLException {
     Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      boolean prev = conn.getAutoCommit();
-      conn.setAutoCommit(false);
-      boolean committed = false;
-      boolean rolledBack = false;
+    LocalDateTime nowUtc = toUtc(now);
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      ApMapper mapper = session.getMapper(ApMapper.class);
       try {
-        String status = null;
-        int version = 0;
-        long supplierId = 0L;
-        String currency = null;
-        BigDecimal requestedAmount = null;
-        try (PreparedStatement sel = conn.prepareStatement(
-            "SELECT supplier_id, currency, requested_amount, status, version "
-                + "FROM payment_request WHERE tenant_id = ? AND id = ?")) {
-          sel.setLong(1, tenantId);
-          sel.setLong(2, paymentRequestId);
-          try (ResultSet rs = sel.executeQuery()) {
-            if (!rs.next()) {
-              throw new BusinessException(AP_NOT_FOUND);
-            }
-            supplierId = rs.getLong("supplier_id");
-            currency = rs.getString("currency");
-            requestedAmount = rs.getBigDecimal("requested_amount");
-            status = rs.getString("status");
-            version = rs.getInt("version");
-          }
+        Map<String, Object> row = mapper.findPaymentRequest(tenantId, paymentRequestId);
+        if (row == null) {
+          throw new BusinessException(AP_NOT_FOUND);
         }
+        long supplierId = ((Number) col(row, "supplier_id")).longValue();
+        String currency = (String) col(row, "currency");
+        BigDecimal requestedAmount = toBigDecimal(col(row, "requested_amount"));
+        String status = (String) col(row, "status");
+        int version = ((Number) col(row, "version")).intValue();
+
         if ("EXECUTED".equals(status)) {
-          conn.rollback();
-          rolledBack = true;
+          session.rollback();
           return new PayoutOrderView(
               "PAYOUT-" + paymentRequestId, paymentRequestId, supplierId, currency, requestedAmount, "SUCCESS", now);
         }
         if (!"SUBMITTED".equals(status) && !"APPROVED".equals(status)) {
-          conn.rollback();
-          rolledBack = true;
+          session.rollback();
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
-
-        try (PreparedStatement upd = conn.prepareStatement(
-            "UPDATE payment_request SET status = 'EXECUTED', version = version + 1, updated_at = ? "
-                + "WHERE tenant_id = ? AND id = ? AND status IN ('SUBMITTED', 'APPROVED') AND version = ?")) {
-          upd.setTimestamp(1, Timestamp.from(now));
-          upd.setLong(2, tenantId);
-          upd.setLong(3, paymentRequestId);
-          upd.setInt(4, version);
-          if (upd.executeUpdate() != 1) {
-            conn.rollback();
-            rolledBack = true;
+        if (mapper.executePaymentRequestCas(tenantId, paymentRequestId, version, nowUtc) != 1) {
+          session.rollback();
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        for (Map<String, Object> itemRow : mapper.listPaymentRequestItems(tenantId, paymentRequestId)) {
+          long payableId = ((Number) col(itemRow, "payable_id")).longValue();
+          BigDecimal amount = toBigDecimal(col(itemRow, "amount"));
+          Integer payableVersion = mapper.findPayableVersion(tenantId, payableId);
+          if (payableVersion == null) {
+            throw new BusinessException(AP_NOT_FOUND);
+          }
+          if (mapper.recordPayoutCas(tenantId, payableId, payableVersion, amount, nowUtc) != 1) {
+            session.rollback();
             throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
           }
         }
-
-        List<PaymentRequestItemCmd> items = new ArrayList<>();
-        try (PreparedStatement selItems = conn.prepareStatement(
-            "SELECT payable_id, amount FROM payment_request_item WHERE tenant_id = ? AND payment_request_id = ?")) {
-          selItems.setLong(1, tenantId);
-          selItems.setLong(2, paymentRequestId);
-          try (ResultSet rs = selItems.executeQuery()) {
-            while (rs.next()) {
-              items.add(new PaymentRequestItemCmd(rs.getLong("payable_id"), rs.getBigDecimal("amount")));
-            }
-          }
-        }
-        for (PaymentRequestItemCmd item : items) {
-          int payableVersion;
-          try (PreparedStatement selPay = conn.prepareStatement(
-              "SELECT version FROM payable WHERE tenant_id = ? AND id = ?")) {
-            selPay.setLong(1, tenantId);
-            selPay.setLong(2, item.payableId());
-            try (ResultSet rs = selPay.executeQuery()) {
-              if (!rs.next()) {
-                throw new BusinessException(AP_NOT_FOUND);
-              }
-              payableVersion = rs.getInt("version");
-            }
-          }
-          try (PreparedStatement payUpd = conn.prepareStatement(
-              "UPDATE payable SET paid_amount = paid_amount + ?, outstanding_amount = outstanding_amount - ?, "
-                  + "status = CASE WHEN outstanding_amount - ? = 0 THEN 'PAID' ELSE 'PARTIAL' END, "
-                  + "version = version + 1, updated_at = ? "
-                  + "WHERE tenant_id = ? AND id = ? AND version = ? AND outstanding_amount >= ?")) {
-            payUpd.setBigDecimal(1, item.amount());
-            payUpd.setBigDecimal(2, item.amount());
-            payUpd.setBigDecimal(3, item.amount());
-            payUpd.setTimestamp(4, Timestamp.from(now));
-            payUpd.setLong(5, tenantId);
-            payUpd.setLong(6, item.payableId());
-            payUpd.setInt(7, payableVersion);
-            payUpd.setBigDecimal(8, item.amount());
-            if (payUpd.executeUpdate() != 1) {
-              conn.rollback();
-              rolledBack = true;
-              throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-            }
-          }
-        }
         if (auditLogWriter != null) {
-          auditLogWriter.append(conn, AuditLogEntry.simple(
+          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
               tenantId, null, "AP_PAYMENT_REQUEST", paymentRequestId, "EXECUTE",
               "{\"status\":\"" + status + "\",\"version\":" + version + "}",
               "{\"status\":\"EXECUTED\",\"amount\":\"" + requestedAmount.toPlainString()
                   + "\",\"currency\":\"" + currency + "\",\"version\":" + (version + 1) + "}",
               "payment request executed", null, now));
         }
-        conn.commit();
-        committed = true;
+        session.commit();
         return new PayoutOrderView(
             "PAYOUT-" + paymentRequestId, paymentRequestId, supplierId, currency, requestedAmount, "SUCCESS", now);
       } catch (SQLException | RuntimeException | Error ex) {
-        if (!rolledBack) {
-          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
-        }
+        session.rollback();
         throw ex;
-      } finally {
-        if (committed || rolledBack) {
-          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
-        }
       }
     }
   }
@@ -454,110 +287,79 @@ public class ApPayableService {
   public int reconcileUnknownPayouts(ApPayoutQueryPort port, int batchSize) throws SQLException {
     Objects.requireNonNull(port, "port must not be null");
     int limit = Math.max(1, Math.min(batchSize, 200));
-    List<Object[]> rows = new ArrayList<>();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT tenant_id, id, request_no, version FROM payment_request "
-                 + "WHERE status = 'UNKNOWN' ORDER BY id ASC LIMIT ?")) {
-      ps.setInt(1, limit);
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          rows.add(new Object[]{rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getInt(4)});
-        }
-      }
+    List<Map<String, Object>> rows;
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      rows = session.getMapper(ApMapper.class).listUnknownPaymentRequests(limit);
     }
     int resolved = 0;
     Instant now = clock.instant();
-    for (Object[] r : rows) {
-      long tenantId = (long) r[0];
-      long reqId = (long) r[1];
-      String reqNo = (String) r[2];
-      int version = (int) r[3];
+    LocalDateTime nowUtc = toUtc(now);
+    for (Map<String, Object> r : rows) {
+      long tenantId = ((Number) col(r, "tenant_id")).longValue();
+      long reqId = ((Number) col(r, "id")).longValue();
+      String reqNo = (String) col(r, "request_no");
+      int version = ((Number) col(r, "version")).intValue();
       ApPayoutQueryPort.PayoutQueryOutcome outcome = port.queryPayout(tenantId, reqNo);
       if (outcome == null || outcome.status() == null) {
         continue;
       }
-      String norm = outcome.status().trim().toUpperCase();
+      String norm = outcome.status().trim().toUpperCase(Locale.ROOT);
       boolean succeeded = "EXECUTED".equals(norm) || "SUCCEEDED".equals(norm);
       if (!succeeded && !"FAILED".equals(norm) && !"REJECTED".equals(norm)) {
         continue;
       }
       String targetStatus = succeeded ? "EXECUTED" : norm;
-      try (Connection conn = dataSource.getConnection()) {
-        boolean prev = conn.getAutoCommit();
-        conn.setAutoCommit(false);
-        boolean committed = false;
-        boolean rolledBack = false;
+      try (SqlSession session = sqlSessionFactory.openSession(false)) {
+        ApMapper mapper = session.getMapper(ApMapper.class);
         try {
-          int updated;
-          try (PreparedStatement upd = conn.prepareStatement(
-              "UPDATE payment_request SET status = ?, version = version + 1, updated_at = ? "
-                  + "WHERE tenant_id = ? AND id = ? AND status = 'UNKNOWN' AND version = ?")) {
-            upd.setString(1, targetStatus);
-            upd.setTimestamp(2, Timestamp.from(now));
-            upd.setLong(3, tenantId);
-            upd.setLong(4, reqId);
-            upd.setInt(5, version);
-            updated = upd.executeUpdate();
-          }
+          int updated = mapper.resolveUnknownPaymentRequestCas(tenantId, reqId, targetStatus, version, nowUtc);
           if (updated == 1 && succeeded) {
-            List<PaymentRequestItemCmd> items = new ArrayList<>();
-            try (PreparedStatement selItems = conn.prepareStatement(
-                "SELECT payable_id, amount FROM payment_request_item WHERE tenant_id = ? AND payment_request_id = ?")) {
-              selItems.setLong(1, tenantId);
-              selItems.setLong(2, reqId);
-              try (ResultSet rs = selItems.executeQuery()) {
-                while (rs.next()) {
-                  items.add(new PaymentRequestItemCmd(rs.getLong("payable_id"), rs.getBigDecimal("amount")));
-                }
-              }
-            }
-            for (PaymentRequestItemCmd item : items) {
-              try (PreparedStatement payUpd = conn.prepareStatement(
-                  "UPDATE payable SET paid_amount = paid_amount + ?, outstanding_amount = outstanding_amount - ?, "
-                      + "status = CASE WHEN outstanding_amount - ? = 0 THEN 'PAID' ELSE 'PARTIAL' END, "
-                      + "version = version + 1, updated_at = ? "
-                      + "WHERE tenant_id = ? AND id = ? AND outstanding_amount >= ?")) {
-                payUpd.setBigDecimal(1, item.amount());
-                payUpd.setBigDecimal(2, item.amount());
-                payUpd.setBigDecimal(3, item.amount());
-                payUpd.setTimestamp(4, Timestamp.from(now));
-                payUpd.setLong(5, tenantId);
-                payUpd.setLong(6, item.payableId());
-                payUpd.setBigDecimal(7, item.amount());
-                if (payUpd.executeUpdate() != 1) {
-                  throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-                }
+            for (Map<String, Object> itemRow : mapper.listPaymentRequestItems(tenantId, reqId)) {
+              long payableId = ((Number) col(itemRow, "payable_id")).longValue();
+              BigDecimal amount = toBigDecimal(col(itemRow, "amount"));
+              if (mapper.recordPayoutWithoutVersion(tenantId, payableId, amount, nowUtc) != 1) {
+                throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
               }
             }
           }
           if (updated == 1) {
             if (auditLogWriter != null) {
-              auditLogWriter.append(conn, AuditLogEntry.simple(
+              auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
                   tenantId, null, "AP_PAYMENT_REQUEST", reqId, "RECONCILE_UNKNOWN",
                   "{\"status\":\"UNKNOWN\",\"version\":" + version + "}",
                   "{\"status\":\"" + targetStatus + "\",\"version\":" + (version + 1) + "}",
                   "unknown payout reconciled via provider query", null, now));
             }
-            conn.commit();
-            committed = true;
+            session.commit();
             resolved++;
           } else {
-            conn.rollback();
-            rolledBack = true;
+            session.rollback();
           }
         } catch (SQLException | RuntimeException | Error ex) {
-          if (!rolledBack) {
-            try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
-          }
+          session.rollback();
           throw ex;
-        } finally {
-          if (committed || rolledBack) {
-            try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
-          }
         }
       }
     }
     return resolved;
+  }
+
+  private static LocalDateTime toUtc(Instant instant) {
+    return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
+  }
+
+  private static LocalDate toLocalDate(Object val) {
+    if (val instanceof LocalDate ld) return ld;
+    if (val instanceof Date d) return d.toLocalDate();
+    return LocalDate.parse(val.toString());
+  }
+
+  private static BigDecimal toBigDecimal(Object val) {
+    if (val instanceof BigDecimal bd) return bd;
+    return val == null ? BigDecimal.ZERO : new BigDecimal(val.toString());
+  }
+
+  private static Object col(Map<String, Object> row, String key) {
+    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }

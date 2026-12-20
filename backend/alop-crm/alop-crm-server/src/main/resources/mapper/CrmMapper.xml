@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.crm.infrastructure.persistence.mapper.CrmMapper">
+
+  <insert id="insertLead">
+    INSERT INTO crm_lead (id, tenant_id, lead_no, source, name, owner_user_id, status, version, created_at, updated_at)
+    VALUES (#{id}, #{tenantId}, #{leadNo}, #{source}, #{name}, #{ownerUserId}, 'NEW', 0, #{now}, #{now})
+  </insert>
+
+  <insert id="insertCustomer">
+    INSERT INTO customer (id, tenant_id, customer_no, customer_type, customer_name, owner_user_id, status, version, created_at, updated_at)
+    VALUES (#{id}, #{tenantId}, #{customerNo}, #{customerType}, #{customerName}, #{ownerUserId}, 'ACTIVE', 0, #{now}, #{now})
+  </insert>
+
+  <select id="findCustomerScoped" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, customer_no, customer_type, customer_name, owner_user_id, status, version
+    FROM customer
+    WHERE tenant_id = #{tenantId} AND id = #{customerId}
+    <choose>
+      <when test="scopeMode == 'SELF'">
+        AND owner_user_id = #{scopeUserId}
+      </when>
+      <when test="scopeMode == 'TEAM'">
+        AND (owner_user_id = #{scopeUserId}
+        <if test="allowedTeamIds != null and allowedTeamIds.size() > 0">
+          OR owner_team_id IN
+          <foreach collection="allowedTeamIds" item="tid" open="(" separator="," close=")">
+            #{tid}
+          </foreach>
+        </if>
+        )
+      </when>
+      <when test="scopeMode == 'DENY'">
+        AND 1 = 0
+      </when>
+    </choose>
+  </select>
+
+  <update id="transferCustomerOwnershipCas">
+    UPDATE customer
+    SET owner_user_id = #{newOwnerId},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{customerId} AND version = #{expectedVersion}
+  </update>
+
+  <insert id="insertCustomerOwnershipHistory">
+    INSERT INTO customer_ownership_history
+      (id, tenant_id, customer_id, old_owner_id, new_owner_id, reason, changed_by, changed_at)
+    VALUES
+      (#{id}, #{tenantId}, #{customerId}, #{oldOwnerId}, #{newOwnerId}, #{reason}, #{changedBy}, #{changedAt})
+  </insert>
+
+  <insert id="insertOpportunity">
+    INSERT INTO opportunity (
+      id, tenant_id, opportunity_no, customer_id, opportunity_type,
+      expected_start, expected_end, owner_user_id, stage, stage_enter_at, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{opportunityNo}, #{customerId}, #{opportunityType},
+      #{expectedStart}, #{expectedEnd}, #{ownerUserId}, 'QUALIFIED', #{stageEnterAt}, 0
+    )
+  </insert>
+
+  <insert id="insertQuotation">
+    INSERT INTO quotation (id, tenant_id, quotation_no, customer_id, opportunity_id, current_version_no, status, version)
+    VALUES (#{id}, #{tenantId}, #{quotationNo}, #{customerId}, #{opportunityId}, 1, 'DRAFT', 0)
+  </insert>
+
+  <insert id="insertQuotationVersion">
+    INSERT INTO quotation_version (
+      id, tenant_id, quotation_id, version_no, currency, valid_from, valid_until,
+      subtotal_amount, discount_amount, total_amount, deposit_amount, billing_cycle_months,
+      status, created_by, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{quotationId}, 1, #{currency}, #{validFrom}, #{validUntil},
+      #{subtotalAmount}, #{discountAmount}, #{totalAmount}, #{depositAmount}, #{billingCycleMonths},
+      'DRAFT', #{createdBy}, #{createdAt}
+    )
+  </insert>
+
+  <insert id="insertQuotationItem">
+    INSERT INTO quotation_item (
+      id, tenant_id, quotation_version_id, resource_unit_id, offering_id,
+      start_time, end_time, quantity, unit_price, discount_amount, final_amount
+    ) VALUES (
+      #{id}, #{tenantId}, #{quotationVersionId}, #{resourceUnitId}, #{offeringId},
+      #{startTime}, #{endTime}, #{quantity}, #{unitPrice}, #{discountAmount}, #{finalAmount}
+    )
+  </insert>
+
+  <select id="findQuotationVersion" resultType="java.lang.Integer">
+    SELECT version FROM quotation WHERE tenant_id = #{tenantId} AND id = #{quotationId}
+  </select>
+
+  <update id="updateQuotationVersionStatus">
+    UPDATE quotation_version
+    SET status = #{targetStatus}
+    WHERE tenant_id = #{tenantId}
+      AND quotation_id = #{quotationId}
+      AND version_no = #{versionNo}
+      AND status IN
+      <foreach collection="allowedFrom" item="st" open="(" separator="," close=")">
+        #{st}
+      </foreach>
+  </update>
+
+  <update id="updateQuotationStatusCas">
+    UPDATE quotation
+    SET status = #{targetStatus},
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{quotationId} AND version = #{expectedVersion}
+  </update>
+
+  <insert id="insertViewing">
+    INSERT INTO viewing_appointment (
+      id, tenant_id, viewing_no, customer_id, opportunity_id, appointment_time, advisor_id, status, intention_level
+    ) VALUES (
+      #{id}, #{tenantId}, #{viewingNo}, #{customerId}, #{opportunityId}, #{appointmentTime}, #{advisorId}, 'BOOKED', #{intentionLevel}
+    )
+  </insert>
+
+  <insert id="insertViewingResource">
+    INSERT INTO viewing_resource_relation (tenant_id, viewing_id, resource_unit_id)
+    VALUES (#{tenantId}, #{viewingId}, #{resourceUnitId})
+  </insert>
+
+  <select id="listMyViewings" resultType="java.util.LinkedHashMap">
+    SELECT id, viewing_no, customer_id, appointment_time, advisor_id, status, intention_level
+    FROM viewing_appointment
+    WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
+    ORDER BY id DESC
+    LIMIT 50
+  </select>
+
+  <select id="findAppQuotation" resultType="java.util.LinkedHashMap">
+    SELECT q.id, q.quotation_no, q.customer_id, q.opportunity_id, q.current_version_no, q.status,
+           v.id AS version_id, v.currency, v.valid_from, v.valid_until, v.total_amount, v.deposit_amount
+    FROM quotation q
+    LEFT JOIN quotation_version v
+      ON q.id = v.quotation_id AND q.current_version_no = v.version_no AND q.tenant_id = v.tenant_id
+    WHERE q.tenant_id = #{tenantId} AND q.id = #{quotationId} AND q.customer_id = #{customerId}
+  </select>
+
+</mapper>

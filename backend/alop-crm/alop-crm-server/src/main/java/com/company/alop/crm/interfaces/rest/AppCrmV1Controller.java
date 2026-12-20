@@ -1,20 +1,22 @@
 package com.company.alop.crm.interfaces.rest;
 
+import com.company.alop.crm.infrastructure.persistence.mapper.CrmMapper;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.tenant.TenantContext;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.ArrayList;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -34,7 +36,7 @@ public class AppCrmV1Controller {
 
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(20);
   private final SnowflakeIdGenerator idGen;
 
@@ -42,9 +44,16 @@ public class AppCrmV1Controller {
     this(dataSource, DEFAULT_IDS);
   }
 
-  @Autowired
   public AppCrmV1Controller(DataSource dataSource, SnowflakeIdGenerator idGen) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(MybatisSqlSessionFactoryHelper.build(
+        Objects.requireNonNull(dataSource, "dataSource must not be null"),
+        List.of(CrmMapper.class),
+        List.of("mapper/CrmMapper.xml")), idGen);
+  }
+
+  @Autowired
+  public AppCrmV1Controller(SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator idGen) {
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGen = Objects.requireNonNull(idGen, "idGen must not be null");
   }
 
@@ -65,49 +74,25 @@ public class AppCrmV1Controller {
     Instant appt = req.appointmentTime() != null ? req.appointmentTime() : Instant.now().plusSeconds(86400);
     long advisorId = req.advisorId() != null ? req.advisorId() : 1L;
 
-    try (Connection conn = dataSource.getConnection()) {
-      boolean prev = conn.getAutoCommit();
-      conn.setAutoCommit(false);
-      boolean committed = false;
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      CrmMapper mapper = session.getMapper(CrmMapper.class);
       try {
-        try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO viewing_appointment (id, tenant_id, viewing_no, customer_id, opportunity_id, "
-                + "appointment_time, advisor_id, status, intention_level) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, 'BOOKED', ?)")) {
-          ps.setLong(1, viewingId);
-          ps.setLong(2, tenantId);
-          ps.setString(3, viewingNo);
-          ps.setLong(4, customerId);
-          if (req.opportunityId() == null) ps.setNull(5, java.sql.Types.BIGINT);
-          else ps.setLong(5, req.opportunityId());
-          ps.setTimestamp(6, Timestamp.from(appt));
-          ps.setLong(7, advisorId);
-          ps.setString(8, req.intentionLevel());
-          ps.executeUpdate();
-        }
+        mapper.insertViewing(viewingId, tenantId, viewingNo, customerId, req.opportunityId(),
+            LocalDateTime.ofInstant(appt, ZoneOffset.UTC), advisorId, req.intentionLevel());
         if (req.resourceUnitIds() != null) {
           for (Long resId : req.resourceUnitIds()) {
-            try (PreparedStatement rps = conn.prepareStatement(
-                "INSERT INTO viewing_resource_relation (tenant_id, viewing_id, resource_unit_id) VALUES (?, ?, ?)")) {
-              rps.setLong(1, tenantId);
-              rps.setLong(2, viewingId);
-              rps.setLong(3, resId);
-              rps.executeUpdate();
-            }
+            mapper.insertViewingResource(tenantId, viewingId, resId);
           }
         }
-        conn.commit();
-        committed = true;
+        session.commit();
         return ResponseEntity.ok(Map.of(
             "code", "0", "message", "success", "traceId", tid,
             "data", Map.of("viewingId", viewingId, "viewingNo", viewingNo, "status", "BOOKED", "appointmentTime", appt)));
-      } catch (SQLException | RuntimeException ex) {
-        try { conn.rollback(); } catch (SQLException ignored) {}
+      } catch (RuntimeException ex) {
+        session.rollback();
         throw ex;
-      } finally {
-        if (committed) conn.setAutoCommit(prev);
       }
-    } catch (SQLException | RuntimeException ex) {
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "CRM_UNAVAILABLE", "message", "App viewing create unavailable", "traceId", tid));
     }
@@ -118,29 +103,23 @@ public class AppCrmV1Controller {
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor.tenantId();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, viewing_no, customer_id, appointment_time, advisor_id, status, intention_level "
-                 + "FROM viewing_appointment WHERE tenant_id = ? AND customer_id = ? ORDER BY id DESC LIMIT 50")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, actor.userId());
-      List<Map<String, Object>> items = new ArrayList<>();
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          Map<String, Object> m = new LinkedHashMap<>();
-          m.put("viewingId", rs.getLong("id"));
-          m.put("viewingNo", rs.getString("viewing_no"));
-          m.put("customerId", rs.getLong("customer_id"));
-          m.put("appointmentTime", rs.getTimestamp("appointment_time").toInstant());
-          m.put("advisorId", rs.getLong("advisor_id"));
-          m.put("status", rs.getString("status"));
-          m.put("intentionLevel", rs.getString("intention_level"));
-          items.add(m);
-        }
-      }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      List<Map<String, Object>> items = session.getMapper(CrmMapper.class)
+          .listMyViewings(actor.tenantId(), actor.userId()).stream()
+          .map(r -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("viewingId", ((Number) col(r, "id")).longValue());
+            m.put("viewingNo", col(r, "viewing_no"));
+            m.put("customerId", ((Number) col(r, "customer_id")).longValue());
+            m.put("appointmentTime", toInstant(col(r, "appointment_time")));
+            m.put("advisorId", ((Number) col(r, "advisor_id")).longValue());
+            m.put("status", col(r, "status"));
+            m.put("intentionLevel", col(r, "intention_level"));
+            return m;
+          })
+          .toList();
       return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
-    } catch (SQLException | RuntimeException ex) {
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "CRM_UNAVAILABLE", "message", "App viewings list unavailable", "traceId", tid));
     }
@@ -152,39 +131,40 @@ public class AppCrmV1Controller {
       @PathVariable("quotationId") long quotationId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    long tenantId = actor.tenantId();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT q.id, q.quotation_no, q.customer_id, q.opportunity_id, q.current_version_no, q.status, "
-                 + "v.id AS version_id, v.currency, v.valid_from, v.valid_until, v.total_amount, v.deposit_amount "
-                 + "FROM quotation q LEFT JOIN quotation_version v ON q.id = v.quotation_id "
-                 + "AND q.current_version_no = v.version_no AND q.tenant_id = v.tenant_id "
-                 + "WHERE q.tenant_id = ? AND q.id = ? AND q.customer_id = ?")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, quotationId);
-      ps.setLong(3, actor.userId());
-      try (ResultSet rs = ps.executeQuery()) {
-        if (!rs.next()) {
-          return ResponseEntity.status(HttpStatus.NOT_FOUND)
-              .body(Map.of("code", "QUOTATION_NOT_FOUND", "message", "Quotation not found", "traceId", tid));
-        }
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("quotationId", rs.getLong("id"));
-        data.put("quotationNo", rs.getString("quotation_no"));
-        data.put("customerId", rs.getLong("customer_id"));
-        data.put("opportunityId", rs.getLong("opportunity_id"));
-        data.put("currentVersionNo", rs.getInt("current_version_no"));
-        data.put("quotationVersionId", rs.getObject("version_id"));
-        data.put("status", rs.getString("status"));
-        data.put("currency", rs.getString("currency"));
-        data.put("totalAmount", rs.getBigDecimal("total_amount"));
-        data.put("depositAmount", rs.getBigDecimal("deposit_amount"));
-        return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", data));
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      Map<String, Object> r = session.getMapper(CrmMapper.class)
+          .findAppQuotation(actor.tenantId(), quotationId, actor.userId());
+      if (r == null) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(Map.of("code", "QUOTATION_NOT_FOUND", "message", "Quotation not found", "traceId", tid));
       }
-    } catch (SQLException | RuntimeException ex) {
+      Map<String, Object> data = new LinkedHashMap<>();
+      data.put("quotationId", ((Number) col(r, "id")).longValue());
+      data.put("quotationNo", col(r, "quotation_no"));
+      data.put("customerId", ((Number) col(r, "customer_id")).longValue());
+      data.put("opportunityId", col(r, "opportunity_id"));
+      data.put("currentVersionNo", ((Number) col(r, "current_version_no")).intValue());
+      data.put("quotationVersionId", col(r, "version_id"));
+      data.put("status", col(r, "status"));
+      data.put("currency", col(r, "currency"));
+      data.put("totalAmount", col(r, "total_amount"));
+      data.put("depositAmount", col(r, "deposit_amount"));
+      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", data));
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "CRM_UNAVAILABLE", "message", "App quotation query unavailable", "traceId", tid));
     }
+  }
+
+  private static Instant toInstant(Object val) {
+    if (val instanceof Instant i) return i;
+    if (val instanceof Timestamp ts) return ts.toInstant();
+    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
+    throw new IllegalStateException("Unexpected temporal value: " + val);
+  }
+
+  private static Object col(Map<String, Object> row, String key) {
+    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 
   private static String normalizeTraceId(String traceId) {

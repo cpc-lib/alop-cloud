@@ -5,29 +5,32 @@ import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import com.company.alop.tax.infrastructure.persistence.mapper.TaxMapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * Lock-free Tax Rule service enforcing TAX-001 (effective-date tax rate snapshot lookup).
+ * Lock-free MyBatis-Plus + XML Tax Rule service enforcing TAX-001 (effective-date tax rate snapshot lookup).
  */
 public class TaxRuleService {
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
   private final JdbcAuditLogWriter auditLogWriter;
@@ -52,7 +55,15 @@ public class TaxRuleService {
 
   public TaxRuleService(
       DataSource dataSource, LongSupplier idGenerator, Clock clock, JdbcAuditLogWriter auditLogWriter) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(MybatisSqlSessionFactoryHelper.build(
+        Objects.requireNonNull(dataSource, "dataSource must not be null"),
+        List.of(TaxMapper.class),
+        List.of("mapper/TaxMapper.xml")), idGenerator, clock, auditLogWriter);
+  }
+
+  public TaxRuleService(
+      SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator, Clock clock, JdbcAuditLogWriter auditLogWriter) {
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
     this.auditLogWriter = auditLogWriter;
@@ -63,31 +74,13 @@ public class TaxRuleService {
       BigDecimal taxRate, Instant effectiveFrom, Instant effectiveTo, int versionNo) throws SQLException {
     long id = idGenerator.getAsLong();
     Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      boolean prev = conn.getAutoCommit();
-      conn.setAutoCommit(false);
-      boolean committed = false;
-      boolean rolledBack = false;
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
       try {
-        try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO tax_rule (id, tenant_id, jurisdiction_code, tax_category_code, tax_mode, tax_rate, "
-                + "effective_from, effective_to, version_no, status, created_at, updated_at) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)")) {
-          ps.setLong(1, id);
-          ps.setLong(2, tenantId);
-          ps.setString(3, jurisdictionCode);
-          ps.setString(4, taxCategoryCode);
-          ps.setString(5, taxMode);
-          ps.setBigDecimal(6, taxRate);
-          ps.setTimestamp(7, Timestamp.from(effectiveFrom));
-          ps.setTimestamp(8, effectiveTo == null ? null : Timestamp.from(effectiveTo));
-          ps.setInt(9, versionNo);
-          ps.setTimestamp(10, Timestamp.from(now));
-          ps.setTimestamp(11, Timestamp.from(now));
-          ps.executeUpdate();
-        }
+        session.getMapper(TaxMapper.class).insertRule(
+            id, tenantId, jurisdictionCode, taxCategoryCode, taxMode, taxRate,
+            toUtc(effectiveFrom), toUtc(effectiveTo), versionNo, "ACTIVE", toUtc(now));
         if (auditLogWriter != null) {
-          auditLogWriter.append(conn, AuditLogEntry.simple(
+          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
               tenantId, null, "TAX_RULE", id, "PUBLISH",
               null,
               "{\"jurisdiction\":\"" + escJson(jurisdictionCode)
@@ -96,17 +89,10 @@ public class TaxRuleService {
                   + "\",\"versionNo\":" + versionNo + ",\"status\":\"ACTIVE\"}",
               "tax rule published", null, now));
         }
-        conn.commit();
-        committed = true;
+        session.commit();
       } catch (SQLException | RuntimeException | Error ex) {
-        if (!rolledBack) {
-          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
-        }
+        session.rollback();
         throw ex;
-      } finally {
-        if (committed || rolledBack) {
-          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
-        }
       }
     }
     return id;
@@ -114,63 +100,30 @@ public class TaxRuleService {
 
   public Optional<BigDecimal> resolveEffectiveRate(
       long tenantId, String jurisdictionCode, String taxCategoryCode, Instant asOf) throws SQLException {
-    String sql = "SELECT tax_rate FROM tax_rule "
-        + "WHERE tenant_id = ? AND jurisdiction_code = ? AND tax_category_code = ? AND status = 'ACTIVE' "
-        + "AND effective_from <= ? AND (effective_to IS NULL OR effective_to > ?) "
-        + "ORDER BY version_no DESC LIMIT 1";
-    Timestamp ts = Timestamp.from(asOf);
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql)) {
-      ps.setLong(1, tenantId);
-      ps.setString(2, jurisdictionCode);
-      ps.setString(3, taxCategoryCode);
-      ps.setTimestamp(4, ts);
-      ps.setTimestamp(5, ts);
-      try (ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? Optional.of(rs.getBigDecimal("tax_rate")) : Optional.empty();
-      }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return Optional.ofNullable(session.getMapper(TaxMapper.class)
+          .resolveEffectiveRate(tenantId, jurisdictionCode, taxCategoryCode, toUtc(asOf)));
     }
   }
 
   public List<TaxRuleRecord> listRules(long tenantId, String category, String status) throws SQLException {
-    StringBuilder sql = new StringBuilder(
-        "SELECT id, tenant_id, jurisdiction_code, tax_category_code, tax_mode, tax_rate, "
-            + "effective_from, effective_to, version_no, status FROM tax_rule WHERE tenant_id = ?");
-    List<Object> params = new ArrayList<>();
-    params.add(tenantId);
-    if (category != null && !category.isBlank()) {
-      sql.append(" AND tax_category_code = ?");
-      params.add(category.trim());
+    String cleanCategory = (category != null && !category.isBlank()) ? category.trim() : null;
+    String cleanStatus = (status != null && !status.isBlank()) ? status.trim() : null;
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(TaxMapper.class).listRules(tenantId, cleanCategory, cleanStatus).stream()
+          .map(r -> new TaxRuleRecord(
+              ((Number) col(r, "id")).longValue(),
+              ((Number) col(r, "tenant_id")).longValue(),
+              (String) col(r, "jurisdiction_code"),
+              (String) col(r, "tax_category_code"),
+              (String) col(r, "tax_mode"),
+              toBigDecimal(col(r, "tax_rate")),
+              toInstant(col(r, "effective_from")),
+              toInstantNullable(col(r, "effective_to")),
+              ((Number) col(r, "version_no")).intValue(),
+              (String) col(r, "status")))
+          .toList();
     }
-    if (status != null && !status.isBlank()) {
-      sql.append(" AND status = ?");
-      params.add(status.trim());
-    }
-    sql.append(" ORDER BY id DESC");
-    List<TaxRuleRecord> result = new ArrayList<>();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
-      for (int i = 0; i < params.size(); i++) {
-        ps.setObject(i + 1, params.get(i));
-      }
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          Timestamp effTo = rs.getTimestamp("effective_to");
-          result.add(new TaxRuleRecord(
-              rs.getLong("id"),
-              rs.getLong("tenant_id"),
-              rs.getString("jurisdiction_code"),
-              rs.getString("tax_category_code"),
-              rs.getString("tax_mode"),
-              rs.getBigDecimal("tax_rate"),
-              rs.getTimestamp("effective_from").toInstant(),
-              effTo == null ? null : effTo.toInstant(),
-              rs.getInt("version_no"),
-              rs.getString("status")));
-        }
-      }
-    }
-    return result;
   }
 
   public TaxRuleRecord createDraftRule(
@@ -184,109 +137,56 @@ public class TaxRuleService {
     Instant effFrom = effectiveFrom != null ? effectiveFrom : clock.instant();
     Instant now = clock.instant();
     long id = idGenerator.getAsLong();
-    try (Connection conn = dataSource.getConnection()) {
-      int nextVersion = 1;
-      try (PreparedStatement maxPs = conn.prepareStatement(
-          "SELECT COALESCE(MAX(version_no), 0) + 1 FROM tax_rule "
-              + "WHERE tenant_id = ? AND jurisdiction_code = ? AND tax_category_code = ?")) {
-        maxPs.setLong(1, tenantId);
-        maxPs.setString(2, jurisdictionCode.trim());
-        maxPs.setString(3, taxCategoryCode.trim());
-        try (ResultSet rs = maxPs.executeQuery()) {
-          if (rs.next()) {
-            nextVersion = rs.getInt(1);
-          }
-        }
-      }
-      try (PreparedStatement ps = conn.prepareStatement(
-          "INSERT INTO tax_rule (id, tenant_id, jurisdiction_code, tax_category_code, tax_mode, tax_rate, "
-              + "effective_from, effective_to, version_no, status, created_at, updated_at) "
-              + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?)")) {
-        ps.setLong(1, id);
-        ps.setLong(2, tenantId);
-        ps.setString(3, jurisdictionCode.trim());
-        ps.setString(4, taxCategoryCode.trim());
-        ps.setString(5, taxMode.trim());
-        ps.setBigDecimal(6, taxRate);
-        ps.setTimestamp(7, Timestamp.from(effFrom));
-        ps.setTimestamp(8, effectiveTo == null ? null : Timestamp.from(effectiveTo));
-        ps.setInt(9, nextVersion);
-        ps.setTimestamp(10, Timestamp.from(now));
-        ps.setTimestamp(11, Timestamp.from(now));
-        ps.executeUpdate();
-      }
-      return new TaxRuleRecord(id, tenantId, jurisdictionCode.trim(), taxCategoryCode.trim(),
-          taxMode.trim(), taxRate, effFrom, effectiveTo, nextVersion, "DRAFT");
+    String cleanJuris = jurisdictionCode.trim();
+    String cleanCat = taxCategoryCode.trim();
+    String cleanMode = taxMode.trim();
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      TaxMapper mapper = session.getMapper(TaxMapper.class);
+      int nextVersion = mapper.nextRuleVersionNo(tenantId, cleanJuris, cleanCat);
+      mapper.insertRule(
+          id, tenantId, cleanJuris, cleanCat, cleanMode, taxRate,
+          toUtc(effFrom), toUtc(effectiveTo), nextVersion, "DRAFT", toUtc(now));
+      return new TaxRuleRecord(id, tenantId, cleanJuris, cleanCat, cleanMode, taxRate, effFrom, effectiveTo, nextVersion, "DRAFT");
     }
   }
 
   public TaxRuleRecord publishDraftRule(long tenantId, long ruleId, Integer expectedVersion) throws SQLException {
-    try (Connection conn = dataSource.getConnection()) {
-      Integer currentVersion = null;
-      String currentStatus = null;
-      try (PreparedStatement sel = conn.prepareStatement(
-          "SELECT version_no, status FROM tax_rule WHERE tenant_id = ? AND id = ?")) {
-        sel.setLong(1, tenantId);
-        sel.setLong(2, ruleId);
-        try (ResultSet rs = sel.executeQuery()) {
-          if (rs.next()) {
-            currentVersion = rs.getInt("version_no");
-            currentStatus = rs.getString("status");
-          }
-        }
-      }
-      if (currentVersion == null) {
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      TaxMapper mapper = session.getMapper(TaxMapper.class);
+      Map<String, Object> row = mapper.findRuleVersionAndStatus(tenantId, ruleId);
+      if (row == null) {
+        session.rollback();
         throw new BusinessException(TAX_RULE_NOT_FOUND);
       }
+      int currentVersion = ((Number) col(row, "version_no")).intValue();
+      String currentStatus = (String) col(row, "status");
       if (!"DRAFT".equals(currentStatus)) {
+        session.rollback();
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
       int matchVersion = (expectedVersion != null && expectedVersion > 0) ? expectedVersion : currentVersion;
       Instant now = clock.instant();
-      boolean prev = conn.getAutoCommit();
-      conn.setAutoCommit(false);
-      boolean committed = false;
-      boolean rolledBack = false;
       try {
-        try (PreparedStatement upd = conn.prepareStatement(
-            "UPDATE tax_rule SET status = 'ACTIVE', updated_at = ? "
-                + "WHERE tenant_id = ? AND id = ? AND status = 'DRAFT' AND version_no = ?")) {
-          upd.setTimestamp(1, Timestamp.from(now));
-          upd.setLong(2, tenantId);
-          upd.setLong(3, ruleId);
-          upd.setInt(4, matchVersion);
-          if (upd.executeUpdate() != 1) {
-            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-          }
+        if (mapper.publishDraftRuleCas(tenantId, ruleId, matchVersion, toUtc(now)) != 1) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
         if (auditLogWriter != null) {
-          auditLogWriter.append(conn, AuditLogEntry.simple(
+          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
               tenantId, null, "TAX_RULE", ruleId, "PUBLISH_DRAFT",
               "{\"status\":\"DRAFT\",\"versionNo\":" + matchVersion + "}",
               "{\"status\":\"ACTIVE\",\"versionNo\":" + matchVersion + "}",
               "draft tax rule published", null, now));
         }
-        conn.commit();
-        committed = true;
+        session.commit();
       } catch (SQLException | RuntimeException | Error ex) {
-        if (!rolledBack) {
-          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
-        }
+        session.rollback();
         throw ex;
-      } finally {
-        if (committed || rolledBack) {
-          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
-        }
       }
-      return listRules(tenantId, null, null).stream()
-          .filter(r -> r.id() == ruleId)
-          .findFirst()
-          .orElseThrow(() -> new BusinessException(TAX_RULE_NOT_FOUND));
     }
-  }
-
-  private static String escJson(String raw) {
-    return raw == null ? "" : raw.replace("\\", "\\\\").replace("\"", "\\\"");
+    return listRules(tenantId, null, null).stream()
+        .filter(r -> r.id() == ruleId)
+        .findFirst()
+        .orElseThrow(() -> new BusinessException(TAX_RULE_NOT_FOUND));
   }
 
   public TaxCalculationResult calculateTax(
@@ -297,49 +197,52 @@ public class TaxRuleService {
     }
     String jurisdiction = (jurisdictionCode == null || jurisdictionCode.isBlank()) ? "CN" : jurisdictionCode.trim();
     Instant asOf = businessTime != null ? businessTime : clock.instant();
-    String mode = "NON_TAXABLE";
-    BigDecimal rate = BigDecimal.ZERO;
-
-    String sql = "SELECT tax_mode, tax_rate FROM tax_rule "
-        + "WHERE tenant_id IN (?, 0) AND jurisdiction_code = ? AND tax_category_code = ? AND status = 'ACTIVE' "
-        + "AND effective_from <= ? AND (effective_to IS NULL OR effective_to > ?) "
-        + "ORDER BY tenant_id DESC, version_no DESC LIMIT 1";
-    Timestamp ts = Timestamp.from(asOf);
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql)) {
-      ps.setLong(1, tenantId);
-      ps.setString(2, jurisdiction);
-      ps.setString(3, taxCategoryCode.trim());
-      ps.setTimestamp(4, ts);
-      ps.setTimestamp(5, ts);
-      try (ResultSet rs = ps.executeQuery()) {
-        if (rs.next()) {
-          mode = rs.getString("tax_mode");
-          rate = rs.getBigDecimal("tax_rate");
-        }
-      }
-    }
-
-    BigDecimal normalizedAmount = amount.setScale(2, RoundingMode.HALF_UP);
-    BigDecimal netAmount;
-    BigDecimal taxAmount;
-    BigDecimal grossAmount;
-    boolean inclusiveInput = "GROSS".equalsIgnoreCase(amountMode) || "TAX_INCLUSIVE".equalsIgnoreCase(mode);
-    if ("NON_TAXABLE".equalsIgnoreCase(mode) || rate.compareTo(BigDecimal.ZERO) == 0) {
-      netAmount = normalizedAmount;
-      taxAmount = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
-      grossAmount = normalizedAmount;
-    } else if (inclusiveInput) {
-      grossAmount = normalizedAmount;
-      netAmount = grossAmount.divide(BigDecimal.ONE.add(rate), 2, RoundingMode.HALF_UP);
-      taxAmount = grossAmount.subtract(netAmount);
+    BigDecimal rate = resolveEffectiveRate(tenantId, jurisdiction, taxCategoryCode.trim(), asOf)
+        .orElseThrow(() -> new BusinessException(TAX_RULE_NOT_FOUND));
+    boolean grossInput = "GROSS".equalsIgnoreCase(amountMode) || "TAX_INCLUSIVE".equalsIgnoreCase(amountMode);
+    BigDecimal scaledAmount = amount.setScale(2, RoundingMode.HALF_UP);
+    BigDecimal net;
+    BigDecimal tax;
+    BigDecimal gross;
+    if (grossInput) {
+      gross = scaledAmount;
+      net = gross.divide(BigDecimal.ONE.add(rate), 2, RoundingMode.HALF_UP);
+      tax = gross.subtract(net);
     } else {
-      netAmount = normalizedAmount;
-      taxAmount = netAmount.multiply(rate).setScale(2, RoundingMode.HALF_UP);
-      grossAmount = netAmount.add(taxAmount);
+      net = scaledAmount;
+      tax = net.multiply(rate).setScale(2, RoundingMode.HALF_UP);
+      gross = net.add(tax);
     }
     return new TaxCalculationResult(
-        jurisdiction, taxCategoryCode.trim(), mode, rate, currency.trim().toUpperCase(),
-        netAmount, taxAmount, grossAmount);
+        jurisdiction, taxCategoryCode.trim(), grossInput ? "TAX_INCLUSIVE" : "TAX_EXCLUSIVE",
+        rate, currency.trim().toUpperCase(Locale.ROOT), net, tax, gross);
+  }
+
+  private static String escJson(String raw) {
+    return raw == null ? "" : raw.replace("\\", "\\\\").replace("\"", "\\\"");
+  }
+
+  private static LocalDateTime toUtc(Instant instant) {
+    return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
+  }
+
+  private static Instant toInstant(Object val) {
+    if (val instanceof Instant i) return i;
+    if (val instanceof Timestamp ts) return ts.toInstant();
+    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
+    throw new IllegalStateException("Unexpected temporal value: " + val);
+  }
+
+  private static Instant toInstantNullable(Object val) {
+    return val == null ? null : toInstant(val);
+  }
+
+  private static BigDecimal toBigDecimal(Object val) {
+    if (val instanceof BigDecimal bd) return bd;
+    return val == null ? BigDecimal.ZERO : new BigDecimal(val.toString());
+  }
+
+  private static Object col(Map<String, Object> row, String key) {
+    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }
