@@ -1,5 +1,6 @@
 package com.company.alop.finance.infrastructure.config;
 
+import com.company.alop.finance.application.service.EscrowBankInstructionService;
 import com.company.alop.finance.application.service.FinanceAllocationService;
 import com.company.alop.finance.application.service.FinanceEnterpriseService;
 import com.company.alop.framework.audit.JdbcAuditLogWriter;
@@ -51,5 +52,10 @@ public class FinanceServiceConfiguration {
       ObjectProvider<InternalEventContext.Provider> contextProvider) {
     return new FinanceEnterpriseService(
         dataSource, ids::nextId, Clock.systemUTC(), outboxStore, contextProvider.getIfAvailable());
+  }
+
+  @Bean
+  EscrowBankInstructionService escrowBankInstructionService(DataSource dataSource, SnowflakeIdGenerator ids) {
+    return new EscrowBankInstructionService(dataSource, ids::nextId, Clock.systemUTC());
   }
 }

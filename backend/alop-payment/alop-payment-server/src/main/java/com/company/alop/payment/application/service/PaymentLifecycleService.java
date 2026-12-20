@@ -940,6 +940,56 @@ public class PaymentLifecycleService {
         Map.of("attemptNo", attemptNo, "channel", channel));
   }
 
+  public static final ErrorDefinition ESCROW_MERCHANT_NOT_CONFIGURED =
+      new ErrorDefinition("ESCROW_MERCHANT_NOT_CONFIGURED", 409, false, "未配置生效的预售监管专户商户");
+
+  /** Fail-closed lookup ensuring escrow-flagged sales payments bind strictly to an active ESCROW merchant. */
+  public long requireActiveEscrowMerchantConfigId(
+      long tenantId, String channel, long escrowAccountId) throws SQLException {
+    if (tenantId <= 0 || escrowAccountId <= 0 || channel == null || channel.isBlank()) {
+      throw new BusinessException(ESCROW_MERCHANT_NOT_CONFIGURED);
+    }
+    Timestamp nowTs = Timestamp.from(clock.instant());
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT id FROM tenant_payment_merchant "
+                 + "WHERE tenant_id = ? AND channel = ? AND status = 'ACTIVE' "
+                 + "AND account_purpose = 'ESCROW' AND escrow_account_id = ? "
+                 + "AND effective_from <= ? AND (effective_to IS NULL OR effective_to > ?) "
+                 + "ORDER BY priority ASC, id DESC LIMIT 1")) {
+      ps.setLong(1, tenantId);
+      ps.setString(2, channel.trim().toUpperCase());
+      ps.setLong(3, escrowAccountId);
+      ps.setTimestamp(4, nowTs);
+      ps.setTimestamp(5, nowTs);
+      try (ResultSet rs = ps.executeQuery()) {
+        if (!rs.next()) {
+          throw new BusinessException(ESCROW_MERCHANT_NOT_CONFIGURED);
+        }
+        return rs.getLong("id");
+      }
+    }
+  }
+
+  public PaymentMerchantView createEscrowMerchant(
+      long tenantId, String channel, String merchantMode, String merchantId, String appId,
+      String credentialRef, String certificateRef, Instant effectiveFrom, Instant effectiveTo,
+      long escrowAccountId, long createdBy) throws SQLException {
+    PaymentMerchantView created = createMerchant(
+        tenantId, channel, merchantMode, merchantId, appId, credentialRef, certificateRef,
+        effectiveFrom, effectiveTo, createdBy);
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "UPDATE tenant_payment_merchant SET account_purpose = 'ESCROW', escrow_account_id = ? "
+                 + "WHERE tenant_id = ? AND id = ?")) {
+      ps.setLong(1, escrowAccountId);
+      ps.setLong(2, tenantId);
+      ps.setLong(3, created.id());
+      ps.executeUpdate();
+    }
+    return created;
+  }
+
   private static long resolveActiveMerchantConfigId(
       Connection conn, long tenantId, String channel, Instant now) throws SQLException {
     Timestamp nowTs = Timestamp.from(now);

@@ -4,6 +4,9 @@ spring:
 server:
   port: 48114
 alop:
+  messaging:
+    internal:
+      service-name: alop-ap
   security:
     downstream:
       jwk-set-uri: ${ALOP_JWT_JWK_SET_URI:}

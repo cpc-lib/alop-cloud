@@ -1,6 +1,7 @@
 package com.company.alop.billing.infrastructure.config;
 
 import com.company.alop.billing.interfaces.mq.AgreementSignedConsumer;
+import com.company.alop.billing.interfaces.mq.SaleBillingRequestedConsumer;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
@@ -43,5 +44,26 @@ public class BillingMessagingConfiguration {
       InternalEventContext.Provider internalContextProvider,
       SnowflakeIdGenerator ids) {
     return new AgreementSignedConsumer(dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, ids::nextId);
+  }
+
+  @Bean
+  Queue saleBillingRequestedQueue(
+      @Value("${alop.billing.consumer.sale-billing-queue:alop-billing.sale-billing}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding saleBillingRequestedBinding(Queue saleBillingRequestedQueue, TopicExchange billingEventsExchange) {
+    return BindingBuilder.bind(saleBillingRequestedQueue)
+        .to(billingEventsExchange)
+        .with("sales.billing.requested.v1");
+  }
+
+  @Bean
+  SaleBillingRequestedConsumer saleBillingRequestedConsumer(
+      DataSource dataSource,
+      InternalEventContext.Provider internalContextProvider,
+      SnowflakeIdGenerator ids) {
+    return new SaleBillingRequestedConsumer(dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, ids::nextId);
   }
 }

@@ -13,12 +13,14 @@ import { NotificationTenantConsole } from '@/features/notification/NotificationT
 import { OperationsConsole } from '@/features/operations/OperationsConsole';
 import { OrganizationConsole } from '@/features/organization/OrganizationConsole';
 import { PaymentRefundConsole } from '@/features/payment/PaymentRefundConsole';
+import { SalesPresaleConsole } from '@/features/sales/SalesPresaleConsole';
 import { PermissionProvider } from '@/permissions/PermissionProvider';
 
 type TabKey =
   | 'asset'
   | 'crm'
   | 'agreement'
+  | 'sales'
   | 'finance'
   | 'payment'
   | 'invoice'
@@ -32,6 +34,7 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'asset', label: 'Assets' },
   { key: 'crm', label: 'CRM & Reservations' },
   { key: 'agreement', label: 'Agreements' },
+  { key: 'sales', label: 'Presale & Sales' },
   { key: 'finance', label: 'Billing & Finance' },
   { key: 'payment', label: 'Payments & Refunds' },
   { key: 'invoice', label: 'Invoice & Tax' },
@@ -116,6 +119,7 @@ export const App: React.FC = () => {
           {tab === 'asset' && <AssetDashboard />}
           {tab === 'crm' && <CrmReservationConsole />}
           {tab === 'agreement' && <AgreementConsole />}
+          {tab === 'sales' && <SalesPresaleConsole />}
           {tab === 'finance' && <FinanceConsole />}
           {tab === 'payment' && <PaymentRefundConsole />}
           {tab === 'invoice' && <InvoiceTaxConsole />}

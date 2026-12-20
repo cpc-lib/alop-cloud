@@ -132,14 +132,15 @@
 - **问题**：Pod 重启即全量丢失索引与平台支持会话；在 `replicas: 2` 下不同请求命中不同 Pod 会出现搜索结果不一致、支持会话查不到/无法撤销的脑裂问题。
 - **修复建议**：`alop-search` 接入 Elasticsearch/OpenSearch（或暂时改为 MySQL 只读投影索引）；`PlatformSupportSessionController` 持久化到 `alop_iam` 的 `support_session` 表及 Redis 撤销表，并补齐过期/吊销与审计记录。
 
-### ISSUE-009 `[业务]` 名为“房源租赁售卖系统”，但“售卖（Sales）”核心业务闭环严重缺位 — **⚠️ 部分修复（方式 1 一手预售垂直切片已落盘）**
-- **修复记录（2026-12-19）**：按 [2026-12-19-sales-presale-domain-design.md](docs/superpowers/specs/2026-12-19-sales-presale-domain-design.md)（**方式 1：零新建微服务**，严守 `spec/alop-v7.0/` 零改动）完成 Phase 1 落地：
-  1. **`alop-asset`**：修复 `AssetHierarchyService.java:129` 的 `"ON_SHELF"` 偏差为 `FOR_SALE`/`NOT_FOR_SALE`；`verifyReservationItems` 阻断 `SOLD`/`SALE_RESERVED` 房源新租赁预约；新增 `verifySaleItems`、`reserveResourceForSale`/`releaseResourceFromSale` 乐观 CAS 及 `POST /internal/asset/v1/sales/verify`（fail-closed `X-Internal-Token`）；补齐 `db/extensions/V100__sales_asset_extension.sql`（含 `estimated_area`/`measured_area` 与历史回填）。
-  2. **`alop-tax`**：新增 `SaleTaxBundleService` 与 `POST /internal/v1/tax/calculate-sale-bundle`（及 `db/extensions/V100__sales_tax_extension.sql`），实现 `SALE_FIRST_HAND` vs `LEASE` 差异计税（增值税一般计税差额扣除/简易/预征、契税阶梯、印花税、土增税预征估算；**零硬编码税率，缺必需规则 fail-closed `409 TAX_RULE_NOT_FOUND`**）。
-  3. **`alop-agreement`（`sale/` 隔离子包）**：新增 16 张 `sale_*` 扩展表（`db/extensions/V100__sales_presale_extension.sql`）、纯领域 `SalePresaleDomain`（`TIERED_3PCT` 面积误差补退差、`CONVERTIBLE` 定金净额抵扣里程碑、过户 5 门禁、退房 SoD）、无锁 `SalePresaleService`、`SalePresaleV1Controller`（`/api/admin/v1/sales/**`）、`SaleAgreementInternalController`（`/internal/agreement/v1/resource-future-leases`）、`SaleSubscriptionExpireJobConfiguration`，并扩展 `AgreementTenantTerminationReadinessController` 拦截未终态预售单据；同步接线 `alop-gateway` `/api/admin/v1/sales/**` 路由。
-  4. **下游扩展 DDL 与初始化脚本**：补齐 `alop-payment`/`alop-billing`/`alop-finance`/`alop-ap` `db/extensions/V100__sales_*.sql`，升级 `scripts/generate_full_init_sql.py` 自动追加各域扩展 SQL（`spec/alop-v7.0/` 零修改）。
-  5. 已由 `SaleTaxBundleServiceTest`、`SalePresaleDomainTest`、`SalePresaleServiceTest` 覆盖验证。
-- **剩余缺口**：`alop-billing`/`alop-finance`/`alop-ap` 售卖 MQ 消费者接线、监管商户下单强校验运行时开关、真实银行监管/住建网签外部适配器、管理端 & H5 售卖页面以及 Docker MySQL/RabbitMQ 端到端压测待续推。
+### ISSUE-009 `[业务]` 名为“房源租赁售卖系统”，但“售卖（Sales）”核心业务闭环严重缺位 — **⚠️ 部分修复（方式 1 Phase 1 + Phase 2 核心消费链、监管护栏、防腐端口与前端页已落盘）**
+- **修复记录（2026-12-19）**：按 [2026-12-19-sales-presale-domain-design.md](docs/superpowers/specs/2026-12-19-sales-presale-domain-design.md)（**方式 1：零新建微服务**，严守 `spec/alop-v7.0/` 零改动）完成 Phase 1 + Phase 2 落地：
+  1. **`alop-asset`**：修复 `AssetHierarchyService.java:129` 的 `"ON_SHELF"` 偏差为 `FOR_SALE`/`NOT_FOR_SALE`；`verifyReservationItems` 阻断 `SOLD`/`SALE_RESERVED`；新增 `verifySaleItems`、`reserveResourceForSale`/`releaseResourceFromSale` 乐观 CAS、`POST /internal/asset/v1/sales/verify`、`db/extensions/V100__sales_asset_extension.sql` 及 `SaleTitleTransferredConsumer`（`sales.title.transferred.v1` → `markResourceSold` → `asset.resource.sold.v1`）。
+  2. **`alop-tax`**：新增 `SaleTaxBundleService` 与 `POST /internal/v1/tax/calculate-sale-bundle`（零硬编码税率，缺规则 fail-closed `409 TAX_RULE_NOT_FOUND`）。
+  3. **`alop-agreement`（`sale/` 子包）**：16 张 `sale_*` 扩展表、`SalePresaleDomain`、`SalePresaleService`、`SalePresaleV1Controller`（`/api/admin/v1/sales/**`）、`SaleAgreementInternalController`、`SaleSubscriptionExpireJobConfiguration`、防腐端口 `SaleFilingProviderPort` / `SaleMortgageQueryPort`（默认 `unknownOnly()`），以及退租探针售卖拦截。
+  4. **下游消费与监管户资金**：`InternalEventContext` 纳入 `"alop-ap"`；新增 `SaleBillingRequestedConsumer`（`alop-billing`）、`SaleCommissionEligibleConsumer`（`alop-ap`）、`EscrowBankInstructionService`（`alop-finance` 对公按揭/退房 `UNKNOWN` 账本）与 `PaymentLifecycleService.requireActiveEscrowMerchantConfigId` / `createEscrowMerchant`（`409 ESCROW_MERCHANT_NOT_CONFIGURED` fail-closed）；补齐 4 域扩展 DDL 与 `generate_full_init_sql.py` 自动追加。
+  5. **前端页面（统一 `@/` 导入）**：新增 `alop-admin-web/src/api/sales.ts`、`SalesPresaleConsole.tsx` 与 `alop-miniapp/src/api/sales.ts`、`pages/sales/list.vue`（注：C 端 `/api/app/v1/sales/progress` 后端查询入口与真实政务/银行 SDK 仍待接入）。
+  6. 已由 `SaleTaxBundleServiceTest`、`SalePresaleDomainTest`、`SalePresaleServiceTest`、`SaleBillingRequestedConsumerTest`、`SaleCommissionEligibleConsumerTest`、`SaleTitleTransferredConsumerTest`、`EscrowBankInstructionServiceTest`、`PaymentEscrowRoutingTest` 覆盖验证。
+- **剩余缺口**：C 端 `/api/app/v1/sales/progress` 查询控制器、`SalePresaleService` 关键节点的 `Outbox` 主动投递接线、真实银行监管/住建网签外部适配器与 Docker MySQL/RabbitMQ 端到端压测。
 - **证据**：全仓 `backend/**/src/main` 检索 `SALE_CONTRACT`、`DEED_TRANSFER`、`DOWN_PAYMENT`、`PROPERTY_SALE`、`SELL_ORDER`、`TITLE_TRANSFER`、`sellable`，仅命中 `alop-asset` 的 **4 个文件**（仅维护了 `sellable` 布尔属性）。
 - **问题**：当前实现覆盖了租赁主链路（资产→看房→报价→预约→租赁合同→账单→支付→核销→开票），但缺少售卖业务必须的：
   - 认购书 / 定金与首付比例管控、分期付款计划、按揭/尾款节点；

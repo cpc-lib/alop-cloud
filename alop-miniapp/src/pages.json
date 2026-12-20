@@ -149,6 +149,12 @@
       "style": {
         "navigationBarTitleText": "个人资料"
       }
+    },
+    {
+      "path": "pages/sales/list",
+      "style": {
+        "navigationBarTitleText": "我的购房进度"
+      }
     }
   ],
   "globalStyle": {
