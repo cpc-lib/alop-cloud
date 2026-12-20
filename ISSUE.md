@@ -11,7 +11,7 @@
 |---|---:|---|
 | **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已覆盖 `alop-organization` 与 `Asset`/`CRM`/`Agreement`/`Invoice`/`Integration` 具备归属列的查询）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据与 TLS 开关及全 21/21 业务服务 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `alop-notification` + `* -> alop-search` 全链路生产者/消费者已接线，仅待 Docker 容器端到端复验） |
 | **P1（严重架构与业务缺陷）** | 9（2 已闭环、7 部分闭环、0 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-009`（方式 1 售卖/一手预售全链路已落盘，仅待真实政务/银行 SDK 与 Docker IT）、`ISSUE-010`（代码侧 Job 已全部落盘：预约过期、支付/退款/发票/红冲/出款/网签/按揭 `UNKNOWN` 核销、租户到期、应收逾期与周期账单生成）、`ISSUE-011`、`ISSUE-012`、`ISSUE-013`（**8/8** 核心域探针 + 退租售卖拦截）、`ISSUE-014`、**`ISSUE-015`（代码/REST 接线/K8s `secretKeyRef` 编排层已闭环，仅待部署注入真实商户凭据与沙箱/真机联调）** |
-| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 部分闭环、0 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；`ISSUE-016`（代码侧指标已收口：22/22 服务 Actuator/Prometheus + 5/5 中继服务 `alop.outbox.backlog` + `UNKNOWN` 存量 Gauge，仅待 Docker/K8s 实机抓取）、`ISSUE-017`（`alop-spring-boot-starter-audit` 已覆盖租户/IAM/核销/押金/合同/售卖/退款/发票 8 大高敏感域，待留存归档）、`ISSUE-018`（Gateway 安全头 + 非通配符 CORS + Redis Lua 分布式限流 K8s 接线 + 可选 `HttpOnly; SameSite=Strict` 会话 Cookie/双提交 CSRF 与 `alop-admin-web` Cookie 模式，待 MFA 与生产 Redis 实机联调）、`ISSUE-019`（密码复杂度 + Redis 失败锁定 + 单次轮换 Refresh Token + 受审计密钥轮换/退役 API，待 KMS/HSM 托管）、`ISSUE-022`（根目录 `README.md` 已同步，待基线脏文件归档与冻结矩阵缺口） |
+| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 部分闭环、0 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；`ISSUE-016`（代码侧指标已收口：22/22 服务 Actuator/Prometheus + 5/5 中继服务 `alop.outbox.backlog` + `UNKNOWN` 存量 Gauge，仅待 Docker/K8s 实机抓取）、`ISSUE-017`（代码侧审计与归档导出策略已收口：8 大高敏感域 + 7–10 年留存策略 + 只读 SHA-256 JSONL 归档导出器，待接入冷存储 WORM 定时任务）、`ISSUE-018`（Gateway 安全头 + 非通配符 CORS + Redis Lua 分布式限流 K8s 接线 + 可选 `HttpOnly; SameSite=Strict` 会话 Cookie/双提交 CSRF 与 `alop-admin-web` Cookie 模式，待 MFA 与生产 Redis 实机联调）、`ISSUE-019`（密码复杂度 + Redis 失败锁定 + 单次轮换 Refresh Token + 受审计密钥轮换/退役 API + `KeyEncryptionPort` KMS 信封加密 SPI，待真实 KMS/HSM 托管）、`ISSUE-022`（根目录 `README.md` 已同步，待基线脏文件归档与冻结矩阵缺口） |
 
 ---
 
@@ -247,12 +247,13 @@
 - **问题**：告警规则在集群部署后将长期处于 `NoData`/失效状态，网关 5xx、超时、JVM OOM、IAM 拒绝率与 Outbox 积压均无实时监控；`TASK-001` §6 要求的认证延迟/并发拒绝指标也尚未埋点。
 - **修复建议**：引入 `spring-boot-starter-actuator` + `micrometer-registry-prometheus`（仅内网管理端口暴露 `/actuator/prometheus` 与健康探针，禁止经 Gateway 公网暴露），补充认证/租户准入/Outbox 积压/资金 `UNKNOWN` 业务指标。
 
-### ISSUE-017 `[安全/审计][合规]` 不可篡改 `audit_log` 覆盖面极窄 — **⚠️ 部分修复（已落地统一 `starter-audit` 并接入 8 大高敏感域）**
+### ISSUE-017 `[安全/审计][合规]` 不可篡改 `audit_log` 覆盖面极窄 — **⚠️ 部分修复（已接入 8 大高敏感域并落盘 7–10 年留存与只读 SHA-256 归档导出器）**
 - **修复记录（2026-12-19）**：
   1. `alop-spring-boot-starter-audit` 新增纯 JDK `AuditLogEntry` 与只追加 `JdbcAuditLogWriter`（对齐冻结 `audit_log` 14 列，严禁 `UPDATE`/`DELETE`，支持调用方事务连接同事务原子落库或独立 `DataSource` 写入）。
   2. 已接入：`TenantLifecycleService`（`suspend`/`resume`/`requestTermination`/`finalizeTermination`）、`FinanceAllocationService.reverseAllocation`、`FinanceEnterpriseService`（`deductSecurityDeposit`/`refundSecurityDeposit`）、`AgreementLifecycleService`（`sign`/`close`）、`SalePresaleService`（预售备案/过户/退房/佣金）、`PaymentLifecycleService`（`createRefund`/`handleRefundCallback`）、`InvoiceService`（`issueBlueInvoice`/`redFlushInvoice`/核销对账）、`PlatformSupportSessionController`（`create`/`revoke`）、`PlatformSigningKeyController`（`rotate`/`retire`）与 `TenantRbacService`（用户/角色/成员变更，不记录密码哈希）。
-  3. 已由 `JdbcAuditLogWriterTest`、`PlatformSigningKeyControllerTest`、`FinanceEnterpriseServiceTest`、`PaymentLifecycleServiceTest`、`InvoiceServiceTest`、`SalePresaleServiceTest`、`TenantRbacServiceTest` 覆盖验证。
-- **剩余缺口**：财务/合同类 7–10 年合规防篡改归档/保留策略与剩余域操作审计待续补。
+  3. **合规留存与只读冷归档**：新增 [AuditRetentionPolicy.java](backend/alop-framework/alop-spring-boot-starter-audit/src/main/java/com/company/alop/framework/audit/AuditRetentionPolicy.java)（财务/税务/合同/预售 **10 年 / 3650 天**、IAM/安全 **7 年 / 2555 天**）与只读 [JdbcAuditLogArchiveExporter.java](backend/alop-framework/alop-spring-boot-starter-audit/src/main/java/com/company/alop/framework/audit/JdbcAuditLogArchiveExporter.java)（流式导出 JSONL 并计算 SHA-256 清单摘要供 WORM 对象存储核验，拒绝未满留存期的提前归档，绝不 `UPDATE`/`DELETE` 源表）。
+  4. 已由 `JdbcAuditLogWriterTest`、`JdbcAuditLogArchiveExporterTest`、`PlatformSigningKeyControllerTest`、`FinanceEnterpriseServiceTest`、`PaymentLifecycleServiceTest`、`InvoiceServiceTest`、`SalePresaleServiceTest`、`TenantRbacServiceTest` 覆盖验证。
+- **剩余缺口**：待生产对接 S3/MinIO Object Lock（WORM）冷归档定时任务与剩余次要域审计覆盖。
 - **证据**：全仓 `backend/**/src/main` 扫描 `audit_log` / `AuditLog` 仅命中 `alop-integration` 的 [IntegrationTaskService.java](backend/alop-integration/alop-integration-server/src/main/java/com/company/alop/integration/application/service/IntegrationTaskService.java#L248-L273)（共 10 处）。
 - **问题**：资金核销/冲正、退费、红冲开票、合同条款变更/终止、押金扣款、租户挂起/恢复/注销、RBAC 角色赋权、秘钥轮换与平台支持会话进入租户等高敏感操作缺乏统一可追溯审计日志（谁、何时、来源 IP、traceId、变更前后快照、原因）。
 - **修复建议**：基于 `alop-spring-boot-starter-audit` 落地统一审计表/异步只追加写入与保留策略（如财务/合同类 7–10 年防篡改归档）。
@@ -274,8 +275,8 @@
   1. **密码复杂度**：新增 `PasswordPolicy`（10–256 位、禁空白与用户名、大小写/数字/符号至少三类），接入 `TenantRbacService.createUser`。
   2. **防暴力破解锁定**：新增 `LoginAttemptGuard` 与 `RedisLoginAttemptGuard`（对账号哈希存储防注入与 PII 泄露，默认 5 次/15m 锁 15m），`AuthService.login` 对不存在账号同样计数以防账号枚举。
   3. **单次轮换 Refresh Token**：新增 `AuthRefreshTokenStore` 与 `RedisAuthRefreshTokenStore`（仅存 SHA-256 哈希、Redis 原子 `GETDEL` 单次消费防重放），在 `AuthService.refresh` / `logout` 与 `AuthV1Controller`（`POST /api/admin/v1/auth/refresh`）完成接线，同步更新 `alop-iam` 与 `alop-gateway` 精确 `public-paths`。
-  4. **受审计密钥轮换 API**：新增 `PlatformSigningKeyController`（`POST /api/platform/v1/signing-keys/{rotate,retire}`，默认复用冻结 `platform:tenant:suspend` 权限并可配置），落盘不可变 `audit_log`；已由 `PasswordPolicyTest`、`AuthHardeningTest`、`PlatformSigningKeyControllerTest`、`IamApplicationYamlPolicyTest`、`GatewayApplicationYamlPolicyTest` 覆盖验证。
-- **剩余缺口**：生产 KMS/HSM 信封加密（替代静态 `ALOP_IAM_KEY_ENCRYPTION_KEY`）、密码历史防复用与强制过期修改仍待接入。
+  4. **受审计密钥轮换 API 与 KMS 信封加密 SPI**：新增 `PlatformSigningKeyController`（`POST /api/platform/v1/signing-keys/{rotate,retire}`，默认复用冻结 `platform:tenant:suspend` 权限并可配置），落盘不可变 `audit_log`；新增 [KeyEncryptionPort.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/application/service/KeyEncryptionPort.java) 解耦 `IamSigningKeyService` 与本地 `AesGcmPrivateKeyCipher`，并提供纯 JDK HTTPS 信封加密适配器 [HttpKmsEnvelopeKeyEncryptionAdapter.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/infrastructure/integration/HttpKmsEnvelopeKeyEncryptionAdapter.java)（本地生成 32 字节 DEK + AES-256-GCM AAD 绑定，DEK 委托 KMS `/wrap`、`/unwrap`）；已由 `PasswordPolicyTest`、`AuthHardeningTest`、`PlatformSigningKeyControllerTest`、`HttpKmsEnvelopeKeyEncryptionAdapterTest`、`IamApplicationYamlPolicyTest`、`GatewayApplicationYamlPolicyTest` 覆盖验证。
+- **剩余缺口**：生产 KMS/HSM 实例地址与凭据待注入（替代本地 `ALOP_IAM_KEY_ENCRYPTION_KEY`）；密码历史防复用与强制过期修改仍待接入。
 - **证据**：
   - [JwtTokenIssuer.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/application/service/JwtTokenIssuer.java) / [AuthV1Controller.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/interfaces/rest/AuthV1Controller.java#L38)
   - 扫描 `rotateKey` / `SigningKeyController` 命中 **0 处**（仅 `IamSigningKeyService` 内部方法）。

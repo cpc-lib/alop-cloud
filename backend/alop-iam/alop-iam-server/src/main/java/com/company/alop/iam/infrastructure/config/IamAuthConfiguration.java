@@ -10,6 +10,7 @@ import com.company.alop.iam.application.service.AuthSessionStore;
 import com.company.alop.iam.application.service.IamSigningKeyRepository;
 import com.company.alop.iam.application.service.IamSigningKeyService;
 import com.company.alop.iam.application.service.JwtTokenIssuer;
+import com.company.alop.iam.application.service.KeyEncryptionPort;
 import com.company.alop.iam.application.service.LoginAttemptGuard;
 import com.company.alop.iam.application.service.SupportSessionStore;
 import com.company.alop.iam.application.service.TenantDirectoryClient;
@@ -81,17 +82,19 @@ public class IamAuthConfiguration {
   }
 
   @Bean
+  @ConditionalOnMissingBean(KeyEncryptionPort.class)
   @ConditionalOnProperty(prefix = "alop.security.auth", name = "key-encryption-key")
-  AesGcmPrivateKeyCipher aesGcmPrivateKeyCipher(
+  KeyEncryptionPort keyEncryptionPort(
       @Value("${alop.security.auth.key-encryption-key}") String masterKey) {
     return new AesGcmPrivateKeyCipher(masterKey);
   }
 
   @Bean
+  @ConditionalOnMissingBean(IamSigningKeyService.class)
   @ConditionalOnProperty(prefix = "alop.security.auth", name = "key-encryption-key")
   IamSigningKeyService iamSigningKeyService(
-      IamSigningKeyRepository repository, AesGcmPrivateKeyCipher cipher) {
-    return new IamSigningKeyService(repository, cipher);
+      IamSigningKeyRepository repository, KeyEncryptionPort keyEncryptionPort) {
+    return new IamSigningKeyService(repository, keyEncryptionPort);
   }
 
   @Bean

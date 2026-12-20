@@ -13,7 +13,7 @@ import javax.crypto.spec.SecretKeySpec;
 /**
  * Encrypts and decrypts RSA private key bytes using AES-256-GCM with an externally supplied master key.
  */
-public class AesGcmPrivateKeyCipher {
+public class AesGcmPrivateKeyCipher implements KeyEncryptionPort {
 
   private static final String TRANSFORMATION = "AES/GCM/NoPadding";
   private static final int KEY_BYTES = 32;
@@ -39,6 +39,12 @@ public class AesGcmPrivateKeyCipher {
     this.masterKey = new SecretKeySpec(raw, "AES");
   }
 
+  @Override
+  public String providerId() {
+    return "local-aes-gcm";
+  }
+
+  @Override
   public String encrypt(byte[] privateKeyPkcs8, String kid, String algorithm) {
     Objects.requireNonNull(privateKeyPkcs8, "privateKeyPkcs8 must not be null");
     byte[] iv = new byte[IV_BYTES];
@@ -57,6 +63,7 @@ public class AesGcmPrivateKeyCipher {
     }
   }
 
+  @Override
   public byte[] decrypt(String encodedCiphertext, String kid, String algorithm) {
     if (encodedCiphertext == null || encodedCiphertext.isBlank()) {
       throw new IllegalStateException("Encrypted private key payload is empty");

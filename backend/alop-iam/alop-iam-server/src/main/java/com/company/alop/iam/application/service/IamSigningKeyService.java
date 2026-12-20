@@ -33,9 +33,9 @@ public class IamSigningKeyService {
   private static final int RSA_KEY_SIZE = 2048;
 
   private final IamSigningKeyRepository repository;
-  private final AesGcmPrivateKeyCipher cipher;
+  private final KeyEncryptionPort cipher;
 
-  public IamSigningKeyService(IamSigningKeyRepository repository, AesGcmPrivateKeyCipher cipher) {
+  public IamSigningKeyService(IamSigningKeyRepository repository, KeyEncryptionPort cipher) {
     this.repository = Objects.requireNonNull(repository, "repository must not be null");
     this.cipher = Objects.requireNonNull(cipher, "cipher must not be null");
   }
