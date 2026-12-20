@@ -10,8 +10,8 @@
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
 | **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已覆盖 `alop-organization` 与 `Asset`/`CRM`/`Agreement`/`Invoice`/`Integration` 具备归属列的查询）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据与 TLS 开关及全 21/21 业务服务 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `alop-notification` + `* -> alop-search` 全链路生产者/消费者已接线，仅待 Docker 容器端到端复验） |
-| **P1（严重架构与业务缺陷）** | 9（2 已闭环、7 部分闭环、0 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-009`（方式 1 售卖/一手预售全链路已落盘，仅待真实政务/银行 SDK 与 Docker IT）、`ISSUE-010`（已落盘预约过期、支付/退款/发票/红冲/出款/网签/按揭 `UNKNOWN` 核销、租户到期与应收逾期 Job）、`ISSUE-011`、`ISSUE-012`、`ISSUE-013`（**8/8** 核心域探针 + 退租售卖拦截）、`ISSUE-014`、**`ISSUE-015`（代码/REST 接线/K8s `secretKeyRef` 编排层已闭环，仅待部署注入真实商户凭据与沙箱/真机联调）** |
-| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 部分闭环、0 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；`ISSUE-016`（代码侧指标已收口：22/22 服务 Actuator/Prometheus + 5/5 中继服务 `alop.outbox.backlog` + `UNKNOWN` 存量 Gauge，仅待 Docker/K8s 实机抓取）、`ISSUE-017`（`alop-spring-boot-starter-audit` 已覆盖租户/IAM/核销/押金/合同/售卖/退款/发票 8 大高敏感域，待留存归档）、`ISSUE-018`（Gateway 安全头 + 限流 + 非通配符 CORS，待前端 Cookie/MFA/分布式限流）、`ISSUE-019`（密码复杂度 + Redis 失败锁定 + 单次轮换 Refresh Token + 受审计密钥轮换/退役 API，待 KMS/HSM 托管）、`ISSUE-022`（根目录 `README.md` 已同步，待基线脏文件归档与冻结矩阵缺口） |
+| **P1（严重架构与业务缺陷）** | 9（2 已闭环、7 部分闭环、0 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-009`（方式 1 售卖/一手预售全链路已落盘，仅待真实政务/银行 SDK 与 Docker IT）、`ISSUE-010`（代码侧 Job 已全部落盘：预约过期、支付/退款/发票/红冲/出款/网签/按揭 `UNKNOWN` 核销、租户到期、应收逾期与周期账单生成）、`ISSUE-011`、`ISSUE-012`、`ISSUE-013`（**8/8** 核心域探针 + 退租售卖拦截）、`ISSUE-014`、**`ISSUE-015`（代码/REST 接线/K8s `secretKeyRef` 编排层已闭环，仅待部署注入真实商户凭据与沙箱/真机联调）** |
+| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 部分闭环、0 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；`ISSUE-016`（代码侧指标已收口：22/22 服务 Actuator/Prometheus + 5/5 中继服务 `alop.outbox.backlog` + `UNKNOWN` 存量 Gauge，仅待 Docker/K8s 实机抓取）、`ISSUE-017`（`alop-spring-boot-starter-audit` 已覆盖租户/IAM/核销/押金/合同/售卖/退款/发票 8 大高敏感域，待留存归档）、`ISSUE-018`（Gateway 安全头 + 非通配符 CORS + 可插拔 `GatewayRateLimiter` SPI / Redis Lua 分布式限流与单机有界回退，待前端 Cookie 与 MFA）、`ISSUE-019`（密码复杂度 + Redis 失败锁定 + 单次轮换 Refresh Token + 受审计密钥轮换/退役 API，待 KMS/HSM 托管）、`ISSUE-022`（根目录 `README.md` 已同步，待基线脏文件归档与冻结矩阵缺口） |
 
 ---
 
@@ -148,7 +148,7 @@
   - 产权交接/过户状态追踪、退房违约金/退定规则、销售渠道/经纪人佣金结算。
 - **修复建议**：明确产品边界——若 V1 仅交付“租赁”，应在系统定位与文档中收敛范围；若必须支持“租售并举”，需补充售卖域模型、状态机、计费计划、契约与税费差异规则（如印花税/契税/增值税计税方式差异）。
 
-### ISSUE-010 `[架构][资金][业务]` 全仓零定时任务，缺失 `UNKNOWN` 资金核查、超期释放与账务日终调度 — **⚠️ 部分修复（已落盘预约过期、支付/退款/发票/红冲/网签/按揭 `UNKNOWN` 查单、租户到期与应收逾期 Job）**
+### ISSUE-010 `[架构][资金][业务]` 全仓零定时任务，缺失 `UNKNOWN` 资金核查、超期释放与账务日终调度 — **⚠️ 代码侧 Job 已全部落盘（仅待真实渠道凭据与分布式任务中心）**
 - **修复记录（2026-12-19）**：
   1. `ReservationService` 新增无锁批量过期 `expireOverdueReservations(int batchSize)` 与 [ReservationExpireJobConfiguration.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/infrastructure/config/ReservationExpireJobConfiguration.java)（K8s 已启用 `ALOP_RESERVATION_EXPIRE_JOB_ENABLED=true`）。
   2. `alop-payment` 新增 `PaymentProviderQueryPort`（默认 `unknownOnly()`，严禁伪造 `SUCCEEDED`）、`PaymentLifecycleService.reconcileUnknownPayments` / `reconcileUnknownRefunds`（事务外查单、`SUCCEEDED` 经回调校验入账并写入 Outbox、`FAILED`/`CLOSED` 条件 CAS 推进、`UNKNOWN`/`PENDING` 原状保留）与可选启用 [PaymentUnknownQueryJobConfiguration.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/infrastructure/config/PaymentUnknownQueryJobConfiguration.java)。
@@ -156,8 +156,9 @@
   4. `alop-finance` 新增 `FinanceAllocationService.markOverdueReceivables`（无锁 `OPEN`/`PARTIAL` -> `OVERDUE` 条件 CAS）与 [ReceivableOverdueJobConfiguration.java](backend/alop-finance/alop-finance-server/src/main/java/com/company/alop/finance/infrastructure/config/ReceivableOverdueJobConfiguration.java)（K8s 已启用 `ALOP_FINANCE_OVERDUE_JOB_ENABLED=true`）。
   5. `alop-invoice` 新增 `InvoiceProviderQueryPort`（默认 `unknownOnly()`）、`InvoiceService.reconcileUnknownInvoices` / `reconcileUnknownRedFlushes`（事务外查单、条件 CAS + `audit_log`）与可选启用 [InvoiceUnknownQueryJobConfiguration.java](backend/alop-invoice/alop-invoice-server/src/main/java/com/company/alop/invoice/infrastructure/config/InvoiceUnknownQueryJobConfiguration.java)；`alop-agreement` 已落盘 `SaleUnknownQueryJobConfiguration`。
   6. `alop-ap` 新增 `ApPayoutQueryPort`（默认 `unknownOnly()`）、纯 JDK HTTPS `HmacSHA256` `HttpApPayoutQueryAdapter`、`ApPayableService.reconcileUnknownPayouts`（事务外查单、CAS 更新并原子核销 `payable`）与可选启用 [ApPayoutUnknownQueryJobConfiguration.java](backend/alop-ap/alop-ap-server/src/main/java/com/company/alop/ap/infrastructure/config/ApPayoutUnknownQueryJobConfiguration.java)。
-  7. 已由 `ReservationServiceTest`、`PaymentLifecycleServiceTest`、`TenantExpiryServiceTest`、`FinanceAllocationServiceTest`、`InvoiceServiceTest`、`SalePresaleServiceTest`、`ApPayableServiceTest` 覆盖验证。
-- **剩余缺口**：真实支付/税控/网签/银行查单凭据待注入；周期账单生成 Job 待补；调度尚未接入分布式任务中心/租约锁（当前靠乐观 CAS 幂等保障）。
+  7. `alop-billing` 新增 `BillingService.generateDuePeriodicBills`（基于冻结 `billing_plan_item`，确定性单号 `PLAN-<planItemId>` 防多副本重复出账）与可选启用 [BillingGenerateJobConfiguration.java](backend/alop-billing/alop-billing-server/src/main/java/com/company/alop/billing/infrastructure/config/BillingGenerateJobConfiguration.java)。
+  8. 已由 `ReservationServiceTest`、`PaymentLifecycleServiceTest`、`TenantExpiryServiceTest`、`FinanceAllocationServiceTest`、`InvoiceServiceTest`、`SalePresaleServiceTest`、`ApPayableServiceTest`、`BillingServiceTest` 覆盖验证。
+- **剩余缺口**：真实支付/税控/网签/银行查单凭据待注入；调度尚未接入分布式任务中心/租约锁（当前靠乐观 CAS 与唯一键幂等保障）。
 - **证据**：全仓 `backend/**/src/main` 扫描 `@Scheduled` 与 `XxlJob` 命中 **0 处**。
 - **问题**：缺失关键后台自动化任务：
   - 资金 `UNKNOWN` 主动查单（`PaymentUnknownQueryJob`、`RefundUnknownQueryJob`、`InvoiceUnknownQueryJob`、`RedFlushUnknownQueryJob`、`PayoutUnknownQueryJob`）；
@@ -256,9 +257,9 @@
 - **问题**：资金核销/冲正、退费、红冲开票、合同条款变更/终止、押金扣款、租户挂起/恢复/注销、RBAC 角色赋权、秘钥轮换与平台支持会话进入租户等高敏感操作缺乏统一可追溯审计日志（谁、何时、来源 IP、traceId、变更前后快照、原因）。
 - **修复建议**：基于 `alop-spring-boot-starter-audit` 落地统一审计表/异步只追加写入与保留策略（如财务/合同类 7–10 年防篡改归档）。
 
-### ISSUE-018 `[安全/审计][前端]` `alop-admin-web` 明文 `localStorage` 存储 JWT 且网关缺限流/CORS/防暴力破解 — **⚠️ 部分修复（Gateway 安全响应头、有界限流与非通配符 CORS 已落盘）**
-- **修复记录（2026-12-19）**：`alop-gateway` 新增 `GatewaySecurityHeadersFilter`（`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Permissions-Policy` 与 `Content-Security-Policy`，覆盖早退 `401`/`403`/`429`）、`GatewayRateLimitFilter`（有界固定窗口、容量上限防 IP 伪造 OOM、默认不信任未配置代理的 `X-Forwarded-For`，保护登录与回调端点并返 `429` + `Retry-After`）以及 `GatewayEdgeSecurityConfiguration`（`CorsWebFilter` 显式白名单、严禁 `*` 通配符）；已由 `GatewayEdgeSecurityTest` 覆盖验证。
-- **剩余缺口**：`alop-admin-web` `localStorage` JWT 迁移 `HttpOnly` Cookie（配 CSRF）、多副本 Redis 分布式限流、账号级失败锁定与 MFA/真实验证码校验仍待补齐。
+### ISSUE-018 `[安全/审计][前端]` `alop-admin-web` 明文 `localStorage` 存储 JWT 且网关缺限流/CORS/防暴力破解 — **⚠️ 部分修复（Gateway 安全响应头、非通配符 CORS 与可插拔 Redis/内存双模限流 SPI 已落盘）**
+- **修复记录（2026-12-19）**：`alop-gateway` 新增 `GatewaySecurityHeadersFilter`（`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Permissions-Policy` 与 `Content-Security-Policy`，覆盖早退 `401`/`403`/`429`）、`GatewayRateLimiter` SPI + `InMemoryGatewayRateLimiter` + 原子 Redis Lua `RedisGatewayRateLimiter`（key 经 SHA-256 摘要防注入，Redis 异常自动回退单机有界限流；经 `alop.gateway.security.rate-limit.store=memory|redis` 切换）以及 `GatewayEdgeSecurityConfiguration`（`CorsWebFilter` 显式白名单、严禁 `*` 通配符）；已由 `GatewayEdgeSecurityTest` 覆盖验证。
+- **剩余缺口**：`alop-admin-web` `localStorage` JWT 迁移 `HttpOnly` Cookie（配 CSRF）、MFA/真实验证码校验与生产 Gateway Redis 连接配置仍待补齐。
 - **证据**：
   - [client.ts](alop-admin-web/src/api/client.ts#L12-L31)（JWT 与 `tenantId` 写入 `localStorage`）
   - 全仓 `backend/` 扫描 `RateLimiter` / `RequestRateLimiter` / `CorsConfiguration` 命中 **0 处**。

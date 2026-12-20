@@ -3,9 +3,11 @@ package com.company.alop.gateway.security;
 import java.time.Clock;
 import java.util.Arrays;
 import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.reactive.CorsWebFilter;
 import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
@@ -24,16 +26,31 @@ public class GatewayEdgeSecurityConfiguration {
   }
 
   @Bean
+  GatewayRateLimiter gatewayRateLimiter(
+      @Value("${alop.gateway.security.rate-limit.store:memory}") String store,
+      @Value("${alop.gateway.security.rate-limit.max-entries:10000}") int maxEntries,
+      ObjectProvider<ReactiveStringRedisTemplate> redisTemplateProvider) {
+    InMemoryGatewayRateLimiter fallback = new InMemoryGatewayRateLimiter(maxEntries);
+    if ("redis".equalsIgnoreCase(store == null ? "" : store.trim())) {
+      ReactiveStringRedisTemplate template = redisTemplateProvider.getIfAvailable();
+      if (template != null) {
+        return new RedisGatewayRateLimiter(template, fallback);
+      }
+    }
+    return fallback;
+  }
+
+  @Bean
   GatewayRateLimitFilter gatewayRateLimitFilter(
       @Value("${alop.gateway.security.rate-limit.enabled:true}") boolean enabled,
       @Value("${alop.gateway.security.rate-limit.login-max-requests:20}") int loginMaxRequests,
       @Value("${alop.gateway.security.rate-limit.callback-max-requests:120}") int callbackMaxRequests,
       @Value("${alop.gateway.security.rate-limit.window-seconds:60}") long windowSeconds,
-      @Value("${alop.gateway.security.rate-limit.max-entries:10000}") int maxEntries,
-      @Value("${alop.gateway.security.rate-limit.trust-forwarded-for:false}") boolean trustForwardedFor) {
+      @Value("${alop.gateway.security.rate-limit.trust-forwarded-for:false}") boolean trustForwardedFor,
+      GatewayRateLimiter gatewayRateLimiter) {
     return new GatewayRateLimitFilter(
-        enabled, loginMaxRequests, callbackMaxRequests, windowSeconds, maxEntries, trustForwardedFor,
-        Clock.systemUTC());
+        enabled, loginMaxRequests, callbackMaxRequests, windowSeconds, trustForwardedFor,
+        Clock.systemUTC(), gatewayRateLimiter);
   }
 
   @Bean

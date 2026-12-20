@@ -3,11 +3,8 @@ package com.company.alop.gateway.security;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.util.Iterator;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -20,7 +17,7 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 /**
- * Bounded in-memory fixed-window rate limiter protecting auth login and callback endpoints
+ * Pluggable fixed-window rate limiter protecting auth login and callback endpoints
  * before JWT/IAM/Tenant checks execute. Uses direct socket peer IP by default to prevent
  * {@code X-Forwarded-For} spoofing unless explicitly enabled behind a trusted proxy.
  */
@@ -34,10 +31,9 @@ public final class GatewayRateLimitFilter implements GlobalFilter, Ordered {
   private final int loginMaxRequests;
   private final int callbackMaxRequests;
   private final long windowSeconds;
-  private final int maxEntries;
   private final boolean trustForwardedFor;
   private final Clock clock;
-  private final ConcurrentHashMap<String, WindowBucket> buckets = new ConcurrentHashMap<>();
+  private final GatewayRateLimiter rateLimiter;
 
   public GatewayRateLimitFilter(
       boolean enabled,
@@ -47,13 +43,25 @@ public final class GatewayRateLimitFilter implements GlobalFilter, Ordered {
       int maxEntries,
       boolean trustForwardedFor,
       Clock clock) {
+    this(enabled, loginMaxRequests, callbackMaxRequests, windowSeconds, trustForwardedFor,
+        clock, new InMemoryGatewayRateLimiter(maxEntries));
+  }
+
+  public GatewayRateLimitFilter(
+      boolean enabled,
+      int loginMaxRequests,
+      int callbackMaxRequests,
+      long windowSeconds,
+      boolean trustForwardedFor,
+      Clock clock,
+      GatewayRateLimiter rateLimiter) {
     this.enabled = enabled;
     this.loginMaxRequests = Math.max(1, loginMaxRequests);
     this.callbackMaxRequests = Math.max(1, callbackMaxRequests);
     this.windowSeconds = Math.max(1L, windowSeconds);
-    this.maxEntries = Math.max(10, maxEntries);
     this.trustForwardedFor = trustForwardedFor;
     this.clock = Objects.requireNonNull(clock, "clock");
+    this.rateLimiter = Objects.requireNonNull(rateLimiter, "rateLimiter");
   }
 
   @Override
@@ -73,27 +81,10 @@ public final class GatewayRateLimitFilter implements GlobalFilter, Ordered {
     }
     String clientKey = policy.name() + "|" + resolveClientIp(exchange);
     long nowSec = clock.instant().getEpochSecond();
-    long windowStart = (nowSec / windowSeconds) * windowSeconds;
-
-    if (!buckets.containsKey(clientKey) && buckets.size() >= maxEntries) {
-      evictExpired(windowStart);
-      if (buckets.size() >= maxEntries) {
-        return writeRateLimited(exchange, windowSeconds);
-      }
-    }
-
-    WindowBucket updated = buckets.compute(clientKey, (key, existing) -> {
-      if (existing == null || existing.windowStart() != windowStart) {
-        return new WindowBucket(windowStart, 1);
-      }
-      return new WindowBucket(windowStart, existing.count() + 1);
-    });
-
-    if (updated != null && updated.count() > policy.maxRequests()) {
-      long retryAfter = Math.max(1L, (windowStart + windowSeconds) - nowSec);
-      return writeRateLimited(exchange, retryAfter);
-    }
-    return chain.filter(exchange);
+    return rateLimiter.checkAndConsume(clientKey, policy.maxRequests(), windowSeconds, nowSec)
+        .flatMap(decision -> decision.allowed()
+            ? chain.filter(exchange)
+            : writeRateLimited(exchange, decision.retryAfterSeconds()));
   }
 
   private BucketPolicy resolvePolicy(String path) {
@@ -127,15 +118,6 @@ public final class GatewayRateLimitFilter implements GlobalFilter, Ordered {
     return "unknown";
   }
 
-  private void evictExpired(long currentWindowStart) {
-    Iterator<Map.Entry<String, WindowBucket>> it = buckets.entrySet().iterator();
-    while (it.hasNext()) {
-      if (it.next().getValue().windowStart() < currentWindowStart) {
-        it.remove();
-      }
-    }
-  }
-
   private static Mono<Void> writeRateLimited(ServerWebExchange exchange, long retryAfterSeconds) {
     ServerHttpResponse response = exchange.getResponse();
     response.setStatusCode(HttpStatus.TOO_MANY_REQUESTS);
@@ -147,6 +129,4 @@ public final class GatewayRateLimitFilter implements GlobalFilter, Ordered {
   }
 
   private record BucketPolicy(String name, int maxRequests) {}
-
-  private record WindowBucket(long windowStart, int count) {}
 }

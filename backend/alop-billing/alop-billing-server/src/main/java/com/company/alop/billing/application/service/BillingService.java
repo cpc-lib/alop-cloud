@@ -268,6 +268,88 @@ public class BillingService {
     return s.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
+  /**
+   * Idempotently generates {@code DRAFT} bills from active {@code billing_plan_item} rows due on or
+   * before {@code targetDate}. Uses deterministic {@code bill_no = "PLAN-<planItemId>"} so concurrent
+   * replicas never duplicate bills (protected by {@code uk_bill (tenant_id, bill_no)}).
+   */
+  public int generateDuePeriodicBills(LocalDate targetDate, int batchSize) throws SQLException {
+    LocalDate cutoff = targetDate == null ? LocalDate.now(clock) : targetDate;
+    int limit = Math.max(1, Math.min(batchSize, 500));
+    record DuePlanItem(
+        long tenantId, long agreementId, long planItemId, long sourceRuleId, String chargeType,
+        Instant periodStart, Instant periodEnd, LocalDate dueDate, BigDecimal plannedAmount, String calcTrace) {}
+    List<DuePlanItem> candidates = new java.util.ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT p.tenant_id, p.agreement_id, i.id, i.source_rule_id, i.charge_type, "
+                 + "i.period_start, i.period_end, i.due_date, i.planned_amount, i.calculation_trace "
+                 + "FROM billing_plan_item i "
+                 + "JOIN billing_plan p ON p.tenant_id = i.tenant_id AND p.id = i.billing_plan_id "
+                 + "WHERE i.due_date <= ? AND p.status = 'ACTIVE' "
+                 + "ORDER BY i.due_date ASC, i.id ASC LIMIT ?")) {
+      ps.setDate(1, Date.valueOf(cutoff));
+      ps.setInt(2, limit);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          candidates.add(new DuePlanItem(
+              rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getString(5),
+              rs.getTimestamp(6).toInstant(), rs.getTimestamp(7).toInstant(),
+              rs.getDate(8).toLocalDate(), rs.getBigDecimal(9), rs.getString(10)));
+        }
+      }
+    }
+    int created = 0;
+    for (DuePlanItem item : candidates) {
+      String billNo = "PLAN-" + item.planItemId();
+      if (billNoExists(item.tenantId(), billNo)) {
+        continue;
+      }
+      long customerId = findLastAgreementCustomerId(item.tenantId(), item.agreementId());
+      try {
+        createDraftBill(
+            item.tenantId(), billNo, item.agreementId(), customerId,
+            item.periodStart(), item.periodEnd(), item.dueDate(),
+            List.of(new BillItemCmd(
+                item.chargeType(), "Periodic " + item.chargeType() + " (" + item.dueDate() + ")",
+                BigDecimal.ONE, item.plannedAmount(), BigDecimal.ZERO,
+                item.sourceRuleId(), item.calcTrace())));
+        created++;
+      } catch (SQLException ex) {
+        if (ex.getErrorCode() == 1062 || "23505".equals(ex.getSQLState())) {
+          // Concurrent replica already created this deterministic bill_no.
+          continue;
+        }
+        throw ex;
+      }
+    }
+    return created;
+  }
+
+  private boolean billNoExists(long tenantId, String billNo) throws SQLException {
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT 1 FROM bill WHERE tenant_id = ? AND bill_no = ?")) {
+      ps.setLong(1, tenantId);
+      ps.setString(2, billNo);
+      try (ResultSet rs = ps.executeQuery()) {
+        return rs.next();
+      }
+    }
+  }
+
+  private long findLastAgreementCustomerId(long tenantId, long agreementId) throws SQLException {
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT customer_id FROM bill WHERE tenant_id = ? AND agreement_id = ? ORDER BY id DESC LIMIT 1")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, agreementId);
+      try (ResultSet rs = ps.executeQuery()) {
+        return rs.next() ? rs.getLong(1) : 0L;
+      }
+    }
+  }
+
   public Optional<BillRecord> findBill(long tenantId, long billId) throws SQLException {
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(

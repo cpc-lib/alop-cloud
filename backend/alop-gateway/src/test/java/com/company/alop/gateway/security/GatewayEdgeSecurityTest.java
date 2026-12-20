@@ -119,4 +119,30 @@ class GatewayEdgeSecurityTest {
     assertEquals(1.0, registry.counter("alop.gateway.auth.requests", "outcome", "admitted", "reason", "none").count());
     assertEquals(1L, registry.timer("alop.gateway.auth.duration", "outcome", "admitted").count());
   }
+
+  @Test
+  void redisRateLimiterEnforcesWindowHashesKeyAndFallsBackOnError() {
+    java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+    java.util.concurrent.atomic.AtomicReference<String> seenKey = new java.util.concurrent.atomic.AtomicReference<>();
+    var fallback = new InMemoryGatewayRateLimiter(100);
+    var limiter = new RedisGatewayRateLimiter((key, ttl) -> {
+      seenKey.set(key);
+      assertEquals(61L, ttl);
+      return Mono.just((long) seq.incrementAndGet());
+    }, fallback);
+
+    assertTrue(limiter.checkAndConsume("login|10.0.0.1", 2, 60, NOW.getEpochSecond()).block().allowed());
+    assertTrue(limiter.checkAndConsume("login|10.0.0.1", 2, 60, NOW.getEpochSecond()).block().allowed());
+    var rejected = limiter.checkAndConsume("login|10.0.0.1", 2, 60, NOW.getEpochSecond()).block();
+    assertEquals(false, rejected.allowed());
+    assertEquals(60L, rejected.retryAfterSeconds());
+    assertTrue(seenKey.get().startsWith("alop:gw:rl:"));
+    assertEquals(false, seenKey.get().contains("10.0.0.1"));
+
+    // On Redis error, falls back to bounded in-memory limiter rather than allowing unbounded traffic
+    var degraded = new RedisGatewayRateLimiter((key, ttl) -> Mono.error(new RuntimeException("redis down")),
+        new InMemoryGatewayRateLimiter(100));
+    assertTrue(degraded.checkAndConsume("login|10.0.0.2", 1, 60, NOW.getEpochSecond()).block().allowed());
+    assertEquals(false, degraded.checkAndConsume("login|10.0.0.2", 1, 60, NOW.getEpochSecond()).block().allowed());
+  }
 }

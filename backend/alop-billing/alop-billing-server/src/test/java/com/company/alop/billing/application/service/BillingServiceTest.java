@@ -85,5 +85,24 @@ class BillingServiceTest {
       assertEquals(true, payload.contains("\"chargeType\":\"RENT\""));
       assertEquals(true, payload.contains("\"payableAmount\":\"8000.00\""));
     }
+
+    // Periodic bill generation job: generates due DRAFT bills idempotently via PLAN-<planItemId>
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("INSERT INTO billing_plan VALUES (950, 10, 200, 2, 'ACTIVE', CURRENT_TIMESTAMP)");
+      st.execute("INSERT INTO billing_plan_item VALUES (951, 10, 950, 901, 'RENT', TIMESTAMP '2026-12-01 00:00:00', TIMESTAMP '2026-12-31 23:59:59', DATE '2026-12-19', 4500.00, '{\"rule\":901}')");
+      st.execute("INSERT INTO billing_plan_item VALUES (952, 10, 950, 901, 'RENT', TIMESTAMP '2027-01-01 00:00:00', TIMESTAMP '2027-01-31 23:59:59', DATE '2027-01-19', 4500.00, '{\"rule\":901}')");
+    }
+    // Expect 2: the materialized plan item from billing_rule 901 (due Dec 2026) + PLAN-951 (future PLAN-952 skipped)
+    assertEquals(2, service.generateDuePeriodicBills(LocalDate.of(2026, 12, 19), 50));
+    assertEquals(0, service.generateDuePeriodicBills(LocalDate.of(2026, 12, 19), 50));
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         java.sql.ResultSet rs = st.executeQuery(
+             "SELECT status, payable_amount, customer_id FROM bill WHERE tenant_id = 10 AND bill_no = 'PLAN-951'")) {
+      assertEquals(true, rs.next());
+      assertEquals("DRAFT", rs.getString(1));
+      assertEquals(new BigDecimal("4500.00"), rs.getBigDecimal(2));
+      assertEquals(300L, rs.getLong(3));
+    }
   }
 }
