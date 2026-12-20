@@ -8,6 +8,7 @@ import com.company.alop.iam.application.service.AuthService;
 import com.company.alop.iam.application.service.AuthSession;
 import com.company.alop.iam.application.service.AuthSessionStore;
 import com.company.alop.iam.application.service.JwtTokenIssuer;
+import com.company.alop.iam.application.service.MiniAppOAuthPort;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -18,6 +19,7 @@ import java.util.Map;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -42,6 +44,7 @@ public class AppAuthV1Controller {
   private final ObjectProvider<JwtTokenIssuer> tokenIssuerProvider;
   private final ObjectProvider<AuthSessionStore> sessionStoreProvider;
   private final ObjectProvider<DataSource> dataSourceProvider;
+  private final ObjectProvider<MiniAppOAuthPort> oauthPortProvider;
 
   public AppAuthV1Controller(
       ObjectProvider<AuthService> authServiceProvider,
@@ -49,11 +52,24 @@ public class AppAuthV1Controller {
       ObjectProvider<JwtTokenIssuer> tokenIssuerProvider,
       ObjectProvider<AuthSessionStore> sessionStoreProvider,
       ObjectProvider<DataSource> dataSourceProvider) {
+    this(authServiceProvider, authRepositoryProvider, tokenIssuerProvider, sessionStoreProvider,
+        dataSourceProvider, null);
+  }
+
+  @Autowired
+  public AppAuthV1Controller(
+      ObjectProvider<AuthService> authServiceProvider,
+      ObjectProvider<AuthRepository> authRepositoryProvider,
+      ObjectProvider<JwtTokenIssuer> tokenIssuerProvider,
+      ObjectProvider<AuthSessionStore> sessionStoreProvider,
+      ObjectProvider<DataSource> dataSourceProvider,
+      ObjectProvider<MiniAppOAuthPort> oauthPortProvider) {
     this.authServiceProvider = authServiceProvider;
     this.authRepositoryProvider = authRepositoryProvider;
     this.tokenIssuerProvider = tokenIssuerProvider;
     this.sessionStoreProvider = sessionStoreProvider;
     this.dataSourceProvider = dataSourceProvider;
+    this.oauthPortProvider = oauthPortProvider;
   }
 
   public record AppLoginReq(
@@ -86,12 +102,19 @@ public class AppAuthV1Controller {
         AuthService.LoginResult loginResult = authService.login(req.account(), req.password(), req.tenantCode());
         return ResponseEntity.ok(envelope("0", "success", tid, loginResult));
       }
-      // Fail closed: never treat an unverified OAuth/mini-program code as a username or mint a JWT without verification.
-      return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED)
-          .body(Map.of(
-              "code", "OAUTH_PROVIDER_NOT_CONFIGURED",
-              "message", "External mini-program code exchange provider is not configured; use account and password login",
-              "traceId", tid));
+      // Exchange external mini-program code via pluggable MiniAppOAuthPort (defaults fail-closed 501).
+      MiniAppOAuthPort oauthPort = oauthPortProvider == null
+          ? MiniAppOAuthPort.unconfigured()
+          : oauthPortProvider.getIfAvailable(MiniAppOAuthPort::unconfigured);
+      MiniAppOAuthPort.VerifiedExternalIdentity identity = oauthPort.exchangeCode(
+          new MiniAppOAuthPort.ExchangeRequest(
+              req.code().trim(), req.encryptedData(), req.iv(), req.tenantCode()));
+      if (authService == null) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .body(Map.of("code", "IAM_UNAVAILABLE", "message", "App portal auth dependency unavailable", "traceId", tid));
+      }
+      AuthService.LoginResult loginResult = authService.loginWithOAuthIdentity(identity, req.tenantCode());
+      return ResponseEntity.ok(envelope("0", "success", tid, loginResult));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));

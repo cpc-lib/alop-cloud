@@ -10,7 +10,7 @@
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
 | **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已覆盖 `alop-organization` 与 `Asset`/`CRM`/`Agreement`/`Invoice`/`Integration` 具备归属列的查询）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据与 TLS 开关及全 21/21 业务服务 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `alop-notification` + `* -> alop-search` 全链路生产者/消费者已接线，仅待 Docker 容器端到端复验） |
-| **P1（严重架构与业务缺陷）** | 9（2 已闭环、6 部分闭环、1 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-009`（方式 1 售卖/一手预售全链路已落盘，仅待真实政务/银行 SDK 与 Docker IT）、`ISSUE-010`（已落盘预约过期、支付/退款/发票/红冲/网签/按揭 `UNKNOWN` 核销、租户到期与应收逾期 Job）、`ISSUE-011`、`ISSUE-012`、`ISSUE-013`（6 大核心域探针 + 退租售卖拦截）、`ISSUE-014`；仅剩 **`ISSUE-015`**（外部 SDK/OAuth 凭据待接入） |
+| **P1（严重架构与业务缺陷）** | 9（2 已闭环、7 部分闭环、0 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-009`（方式 1 售卖/一手预售全链路已落盘，仅待真实政务/银行 SDK 与 Docker IT）、`ISSUE-010`（已落盘预约过期、支付/退款/发票/红冲/网签/按揭 `UNKNOWN` 核销、租户到期与应收逾期 Job）、`ISSUE-011`、`ISSUE-012`、`ISSUE-013`（6 大核心域探针 + 退租售卖拦截）、`ISSUE-014`、**`ISSUE-015`（部分闭环：`MiniAppOAuthPort` 热插拔防腐层与 `CHANGE_ME` SDK 模板已落盘，待真实凭据与其余外部 SDK）** |
 | **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 部分闭环、0 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；`ISSUE-016`（代码侧指标已收口：22/22 服务 Actuator/Prometheus + 5/5 中继服务 `alop.outbox.backlog` + `UNKNOWN` 存量 Gauge，仅待 Docker/K8s 实机抓取）、`ISSUE-017`（`alop-spring-boot-starter-audit` 已覆盖租户/IAM/核销/押金/合同/售卖/退款/发票 8 大高敏感域，待留存归档）、`ISSUE-018`（Gateway 安全头 + 限流 + 非通配符 CORS，待前端 Cookie/MFA/分布式限流）、`ISSUE-019`（密码复杂度 + Redis 失败锁定 + 单次轮换 Refresh Token + 受审计密钥轮换/退役 API，待 KMS/HSM 托管）、`ISSUE-022`（根目录 `README.md` 已同步，待基线脏文件归档与冻结矩阵缺口） |
 
 ---
@@ -211,7 +211,12 @@
   3. `/api/platform/`（平台管理员接口）与公网 C 端/回调混在统一 Ingress 规则下，缺乏独立域名/内网 Ingress、IP 白名单与限流注解。
 - **修复建议**：强制 HTTPS + HSTS、补齐 `/callbacks/` 路由至 `alop-gateway`、将 `/api/platform/` 拆分为内网/VPN 限定 Ingress，并在 Ingress/网关层配置请求体限制与速率限制。
 
-### ISSUE-015 `[业务]` 外部关键基础设施 Provider 仍为占位或未接入
+### ISSUE-015 `[业务]` 外部关键基础设施 Provider 仍为占位或未接入 — **⚠️ 部分修复（已落地 `MiniAppOAuthPort` 热插拔防腐层与外部 SDK `CHANGE_ME` 配置模板）**
+- **修复记录（2026-12-19）**：
+  1. 新增 [MiniAppOAuthPort.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/application/service/MiniAppOAuthPort.java) 与 [ExternalIdentityBindingResolver.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/application/service/ExternalIdentityBindingResolver.java)：默认 fail-closed 返回 `501 OAUTH_PROVIDER_NOT_CONFIGURED`，未绑定 `openId` 返回 `404 OAUTH_USER_NOT_BOUND`（严禁自动建号或绕过成员/租户准入校验）。
+  2. 新增可热插拔 [WechatMiniAppOAuthAdapter.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/infrastructure/integration/WechatMiniAppOAuthAdapter.java)（强制 HTTPS、禁重定向、2s 超时、占位符 fail-closed、不记录 `code`/`secret`）、[AlipayMiniAppOAuthAdapter.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/infrastructure/integration/AlipayMiniAppOAuthAdapter.java)（未注入真实 RSA2 SDK Bean 前始终 fail-closed `501`）与 [MiniAppOAuthConfiguration.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/infrastructure/config/MiniAppOAuthConfiguration.java)（按 `alop.security.oauth.provider=none|wechat|alipay` 切换）。
+  3. `AuthService` 新增 `loginWithOAuthIdentity(...)` 复用 `issueSessionForMembership(...)`；`AppAuthV1Controller` 通过 `ObjectProvider<MiniAppOAuthPort>` 接线；[application.yml](backend/alop-iam/alop-iam-server/src/main/resources/application.yml) 与 [secrets.example.yaml](deployment/k8s/secrets.example.yaml) 已补齐 `CHANGE_ME` 配置占位模板（含微信/支付宝/税控/SMS/MinIO）。已由 `MiniAppOAuthAdapterTest` 与 `AppAuthV1ControllerTest` 覆盖验证。
+- **剩余缺口**：外部绑定关系持久化表、真实微信/支付宝凭据与 RSA2 SDK、微信/支付宝统一下单与查单 SDK、税控开票（如诺诺）、真实 SMS/SMTP 投递与 MinIO 预签名直传/病毒扫描仍待接入。
 - **证据**：
   - [AppAuthV1Controller.java](backend/alop-iam/alop-iam-server/src/main/java/com/company/alop/iam/interfaces/rest/AppAuthV1Controller.java#L90-L94)（小程序 `code` 登录固定返 `501 OAUTH_PROVIDER_NOT_CONFIGURED`）
   - 全仓无真实微信/支付宝统一下单与查单 SDK、无真实税控开票（如诺诺）对接、无真实 SMS/SMTP 投递、无真实 MinIO 对象存储预签名直传与病毒扫描集成。

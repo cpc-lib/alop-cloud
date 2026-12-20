@@ -195,6 +195,31 @@ public class AuthService {
     return issueSessionForMembership(user, selected, memberships, directory);
   }
 
+  /**
+   * Issues a session for a verified external OAuth identity strictly bound to an active local user.
+   * Never auto-provisions accounts or bypasses membership / tenant directory checks.
+   */
+  public LoginResult loginWithOAuthIdentity(
+      MiniAppOAuthPort.VerifiedExternalIdentity identity, String requestedTenantCode) throws SQLException {
+    if (identity == null || identity.openId() == null || identity.openId().isBlank()) {
+      throw new BusinessException(MiniAppOAuthPort.OAUTH_CODE_INVALID);
+    }
+    if (identity.boundUserId() == null || identity.boundUserId() <= 0) {
+      throw new BusinessException(MiniAppOAuthPort.OAUTH_USER_NOT_BOUND);
+    }
+    AuthRepository.UserRecord user = authRepository.findUserById(identity.boundUserId())
+        .filter(u -> "ACTIVE".equals(u.status()))
+        .orElseThrow(() -> new BusinessException(MiniAppOAuthPort.OAUTH_USER_NOT_BOUND));
+    List<AuthRepository.MembershipRecord> memberships = authRepository.findActiveMembershipsByUserId(user.userId());
+    if (memberships.isEmpty()) {
+      throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+    }
+    List<Long> tenantIds = memberships.stream().map(AuthRepository.MembershipRecord::tenantId).distinct().toList();
+    Map<Long, TenantDirectoryItem> directory = tenantDirectoryClient.batchQuery(tenantIds);
+    AuthRepository.MembershipRecord selected = selectMembership(memberships, directory, requestedTenantCode);
+    return issueSessionForMembership(user, selected, memberships, directory);
+  }
+
   public LoginResult switchTenant(String accessToken, long targetTenantId) throws SQLException {
     if (targetTenantId <= 0) {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);

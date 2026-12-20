@@ -7,6 +7,7 @@ import com.company.alop.iam.application.service.AuthRepository;
 import com.company.alop.iam.application.service.AuthService;
 import com.company.alop.iam.application.service.AuthSessionStore;
 import com.company.alop.iam.application.service.JwtTokenIssuer;
+import com.company.alop.iam.application.service.MiniAppOAuthPort;
 import java.util.Map;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
@@ -45,6 +46,31 @@ class AppAuthV1ControllerTest {
         new AppAuthV1Controller.AppLoginReq(null, null, null, null, "alice", "   "), "trace-nopwd");
     assertEquals(HttpStatus.BAD_REQUEST, noPwd.getStatusCode());
     assertEquals("INVALID_REQUEST", noPwd.getBody().get("code"));
+
+    // Custom MiniAppOAuthPort plugged in without AuthService still fails closed with 503 (never mints unverified JWT)
+    StaticListableBeanFactory bf = new StaticListableBeanFactory();
+    bf.addBean("oauthPort", (MiniAppOAuthPort) new MiniAppOAuthPort() {
+      @Override
+      public String provider() {
+        return "WECHAT";
+      }
+
+      @Override
+      public VerifiedExternalIdentity exchangeCode(ExchangeRequest request) {
+        return new VerifiedExternalIdentity("WECHAT", "wx-app", "oid-1", null, 42L);
+      }
+    });
+    AppAuthV1Controller withOAuth = new AppAuthV1Controller(
+        bf.getBeanProvider(AuthService.class),
+        bf.getBeanProvider(AuthRepository.class),
+        bf.getBeanProvider(JwtTokenIssuer.class),
+        bf.getBeanProvider(AuthSessionStore.class),
+        bf.getBeanProvider(DataSource.class),
+        bf.getBeanProvider(MiniAppOAuthPort.class));
+    ResponseEntity<Map<String, Object>> res = withOAuth.login(
+        new AppAuthV1Controller.AppLoginReq("valid-code", null, null, null, null, null), "trace-oauth");
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, res.getStatusCode());
+    assertEquals("IAM_UNAVAILABLE", res.getBody().get("code"));
   }
 
   @Test
