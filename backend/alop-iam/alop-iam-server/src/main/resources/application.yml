@@ -44,6 +44,11 @@ alop:
       password:
         history-depth: ${ALOP_IAM_PASSWORD_HISTORY_DEPTH:5}
         max-age: ${ALOP_IAM_PASSWORD_MAX_AGE:90d}
+      captcha:
+        enabled: ${ALOP_IAM_CAPTCHA_ENABLED:false}
+        endpoint: ${ALOP_IAM_CAPTCHA_ENDPOINT:}
+        secret: ${ALOP_IAM_CAPTCHA_SECRET:}
+        timeout: ${ALOP_IAM_CAPTCHA_TIMEOUT:2s}
     oauth:
       provider: ${ALOP_OAUTH_PROVIDER:none}
       wechat:

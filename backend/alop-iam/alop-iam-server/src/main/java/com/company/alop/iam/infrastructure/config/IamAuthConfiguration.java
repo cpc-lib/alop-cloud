@@ -7,6 +7,7 @@ import com.company.alop.iam.application.service.AuthRefreshTokenStore;
 import com.company.alop.iam.application.service.AuthRepository;
 import com.company.alop.iam.application.service.AuthService;
 import com.company.alop.iam.application.service.AuthSessionStore;
+import com.company.alop.iam.application.service.CaptchaVerificationPort;
 import com.company.alop.iam.application.service.IamSigningKeyRepository;
 import com.company.alop.iam.application.service.IamSigningKeyService;
 import com.company.alop.iam.application.service.JwtTokenIssuer;
@@ -20,6 +21,7 @@ import com.company.alop.iam.application.service.TenantRbacRepository;
 import com.company.alop.iam.application.service.TenantRbacService;
 import com.company.alop.iam.infrastructure.client.HttpTenantDirectoryClient;
 import com.company.alop.iam.infrastructure.client.HttpTenantSupportSessionStore;
+import com.company.alop.iam.infrastructure.integration.HttpCaptchaVerificationAdapter;
 import com.company.alop.iam.infrastructure.integration.HttpKmsEnvelopeKeyEncryptionAdapter;
 import com.company.alop.iam.infrastructure.integration.RedisAuthRefreshTokenStore;
 import com.company.alop.iam.infrastructure.integration.RedisAuthSessionStore;
@@ -189,6 +191,21 @@ public class IamAuthConfiguration {
         .connectTimeout(timeout)
         .build();
     return new HttpTenantSupportSessionStore(client, uri.toString(), internalAuthToken, timeout);
+  }
+
+  @Bean
+  @ConditionalOnMissingBean(CaptchaVerificationPort.class)
+  @ConditionalOnProperty(prefix = "alop.security.auth.captcha", name = "enabled", havingValue = "true")
+  CaptchaVerificationPort captchaVerificationPort(
+      @Value("${alop.security.auth.captcha.endpoint:}") String endpoint,
+      @Value("${alop.security.auth.captcha.secret:}") String secret,
+      @Value("${alop.security.auth.captcha.timeout:2s}") Duration timeout) {
+    HttpCaptchaVerificationAdapter adapter = new HttpCaptchaVerificationAdapter(endpoint, secret, timeout);
+    if (!adapter.isConfigured()) {
+      throw new IllegalStateException(
+          "alop.security.auth.captcha.enabled=true requires HTTPS endpoint and secret");
+    }
+    return adapter;
   }
 
   @Bean

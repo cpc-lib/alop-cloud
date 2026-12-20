@@ -4,6 +4,7 @@ import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.iam.application.service.AuthService;
 import com.company.alop.iam.application.service.AuthSessionUnavailableException;
+import com.company.alop.iam.application.service.CaptchaVerificationPort;
 import com.company.alop.iam.application.service.PasswordCredentialService;
 import java.security.SecureRandom;
 import java.sql.SQLException;
@@ -41,25 +42,28 @@ public class AuthV1Controller {
 
   private final AuthService authService;
   private final PasswordCredentialService credentialService;
+  private final CaptchaVerificationPort captchaPort;
   private final boolean cookieEnabled;
   private final boolean cookieSecure;
 
   public AuthV1Controller(AuthService authService) {
-    this(authService, (PasswordCredentialService) null, false, true);
+    this(authService, (PasswordCredentialService) null, null, false, true);
   }
 
   public AuthV1Controller(AuthService authService, boolean cookieEnabled, boolean cookieSecure) {
-    this(authService, (PasswordCredentialService) null, cookieEnabled, cookieSecure);
+    this(authService, (PasswordCredentialService) null, null, cookieEnabled, cookieSecure);
   }
 
   @Autowired
   public AuthV1Controller(
       AuthService authService,
       org.springframework.beans.factory.ObjectProvider<PasswordCredentialService> credentialServiceProvider,
+      org.springframework.beans.factory.ObjectProvider<CaptchaVerificationPort> captchaPortProvider,
       @Value("${alop.security.auth.cookie.enabled:false}") boolean cookieEnabled,
       @Value("${alop.security.auth.cookie.secure:true}") boolean cookieSecure) {
     this(authService,
         credentialServiceProvider == null ? null : credentialServiceProvider.getIfAvailable(),
+        captchaPortProvider == null ? null : captchaPortProvider.getIfAvailable(),
         cookieEnabled,
         cookieSecure);
   }
@@ -69,8 +73,18 @@ public class AuthV1Controller {
       PasswordCredentialService credentialService,
       boolean cookieEnabled,
       boolean cookieSecure) {
+    this(authService, credentialService, null, cookieEnabled, cookieSecure);
+  }
+
+  AuthV1Controller(
+      AuthService authService,
+      PasswordCredentialService credentialService,
+      CaptchaVerificationPort captchaPort,
+      boolean cookieEnabled,
+      boolean cookieSecure) {
     this.authService = Objects.requireNonNull(authService, "authService must not be null");
     this.credentialService = credentialService;
+    this.captchaPort = captchaPort;
     this.cookieEnabled = cookieEnabled;
     this.cookieSecure = cookieSecure;
   }
@@ -102,6 +116,9 @@ public class AuthV1Controller {
       return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "account and password are invalid", tid);
     }
     try {
+      if (captchaPort != null) {
+        captchaPort.verifyOrThrow(request.captchaToken());
+      }
       AuthService.LoginResult result = authService.login(request.account(), request.password(), request.tenantCode());
       return withSessionCookies(ResponseEntity.ok(), result).body(envelope("0", "success", tid, result));
     } catch (BusinessException ex) {
