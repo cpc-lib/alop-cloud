@@ -5,6 +5,9 @@ import com.company.alop.framework.audit.AuditLogEntry;
 import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.common.messaging.InternalEventContext;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
+import com.company.alop.framework.outbox.OutboxEvent;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Date;
@@ -32,17 +35,31 @@ public class SalePresaleService {
   private final LongSupplier idGenerator;
   private final Clock clock;
   private final JdbcAuditLogWriter auditLogWriter;
+  private final JdbcOutboxStore outboxStore;
+  private final InternalEventContext.Provider internalContextProvider;
 
   public SalePresaleService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
-    this(dataSource, idGenerator, clock, null);
+    this(dataSource, idGenerator, clock, null, null, null);
   }
 
   public SalePresaleService(
       DataSource dataSource, LongSupplier idGenerator, Clock clock, JdbcAuditLogWriter auditLogWriter) {
+    this(dataSource, idGenerator, clock, auditLogWriter, null, null);
+  }
+
+  public SalePresaleService(
+      DataSource dataSource,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcAuditLogWriter auditLogWriter,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
     this.auditLogWriter = auditLogWriter;
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
   }
 
   public record SubscriptionItemCmd(long resourceUnitId, BigDecimal estimatedArea, BigDecimal listUnitPrice, BigDecimal agreedAmount) {}
@@ -60,6 +77,14 @@ public class SalePresaleService {
   public record CommissionView(
       long id, String commissionNo, long contractId, long beneficiarySupplierId,
       BigDecimal grossCommission, BigDecimal clawbackAmount, String triggerStage, String status) {}
+
+  public record AppSaleProgressView(
+      String contractNo,
+      String status,
+      String filingStatus,
+      String areaSettlementStatus,
+      String escrowStatus,
+      String plannedDeliveryDate) {}
 
   public long createPermit(
       long tenantId, long assetId, String permitNo, String authority,
@@ -398,13 +423,14 @@ public class SalePresaleService {
           paymentMethod, totalAmount, depositAmount, depositRule, downPaymentRatio,
           LocalDate.ofInstant(now, java.time.ZoneOffset.UTC), escrowAccountId);
       for (SalePresaleDomain.MilestoneSpec spec : specs) {
+        long milestoneId = idGenerator.getAsLong();
         String msStatus = "SUBSCRIPTION_DEPOSIT".equals(spec.milestoneType()) ? "SETTLED" : "PLANNED";
         BigDecimal paid = "SUBSCRIPTION_DEPOSIT".equals(spec.milestoneType()) ? spec.plannedAmount() : BigDecimal.ZERO;
         try (PreparedStatement ps = conn.prepareStatement(
             "INSERT INTO sale_payment_milestone (id, tenant_id, contract_id, milestone_seq, milestone_type, "
                 + "due_date, planned_amount, paid_amount, escrow_required, escrow_account_id, status, version) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)")) {
-          ps.setLong(1, idGenerator.getAsLong());
+          ps.setLong(1, milestoneId);
           ps.setLong(2, tenantId);
           ps.setLong(3, contractId);
           ps.setInt(4, spec.seq());
@@ -416,6 +442,11 @@ public class SalePresaleService {
           ps.setLong(10, spec.escrowAccountId());
           ps.setString(11, msStatus);
           ps.executeUpdate();
+        }
+        if ("PLANNED".equals(msStatus) && spec.plannedAmount().compareTo(BigDecimal.ZERO) > 0) {
+          enqueueSaleBillingRequested(
+              conn, tenantId, contractId, customerId, milestoneId, spec.escrowAccountId(),
+              spec.milestoneType(), spec.plannedAmount(), spec.dueDate(), 1L, now);
         }
       }
 
@@ -496,7 +527,8 @@ public class SalePresaleService {
         }
       }
       if ("FILED".equals(norm)) {
-        insertSnapshot(conn, tenantId, contractId, expectedVersion + 2, "FILING",
+        int snapVer = nextSnapshotVersion(conn, tenantId, contractId, "FILING");
+        insertSnapshot(conn, tenantId, contractId, snapVer, "FILING",
             "{\"govFilingNo\":\"" + safeJson(govFilingNo) + "\"}", now);
       }
       appendAudit(conn, tenantId, operatorId, "SALE_FILING", filingId, "FILING_" + norm,
@@ -515,8 +547,9 @@ public class SalePresaleService {
       BigDecimal estimatedArea;
       BigDecimal unitPrice;
       long escrowId;
+      long customerId;
       try (PreparedStatement sel = conn.prepareStatement(
-          "SELECT estimated_area, unit_price, escrow_account_id FROM sale_contract WHERE tenant_id = ? AND id = ?")) {
+          "SELECT estimated_area, unit_price, escrow_account_id, customer_id FROM sale_contract WHERE tenant_id = ? AND id = ?")) {
         sel.setLong(1, tenantId);
         sel.setLong(2, contractId);
         try (ResultSet rs = sel.executeQuery()) {
@@ -526,6 +559,7 @@ public class SalePresaleService {
           estimatedArea = rs.getBigDecimal("estimated_area");
           unitPrice = rs.getBigDecimal("unit_price");
           escrowId = rs.getLong("escrow_account_id");
+          customerId = rs.getLong("customer_id");
         }
       }
       SalePresaleDomain.AreaSettlementResult calc = SalePresaleDomain.calculateAreaSettlement(
@@ -553,21 +587,28 @@ public class SalePresaleService {
       }
       if (calc.buyerPayableDiff().compareTo(BigDecimal.ZERO) != 0) {
         int nextSeq = nextMilestoneSeq(conn, tenantId, contractId);
+        long milestoneId = idGenerator.getAsLong();
+        LocalDate dueDate = LocalDate.ofInstant(now, java.time.ZoneOffset.UTC).plusDays(15);
+        BigDecimal absAmt = calc.buyerPayableDiff().abs();
         String msType = calc.buyerPayableDiff().compareTo(BigDecimal.ZERO) > 0
             ? "AREA_DIFF_SUPPLEMENT" : "AREA_DIFF_REFUND";
         try (PreparedStatement ps = conn.prepareStatement(
             "INSERT INTO sale_payment_milestone (id, tenant_id, contract_id, milestone_seq, milestone_type, "
                 + "due_date, planned_amount, paid_amount, escrow_required, escrow_account_id, status, version) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?, 'PLANNED', 0)")) {
-          ps.setLong(1, idGenerator.getAsLong());
+          ps.setLong(1, milestoneId);
           ps.setLong(2, tenantId);
           ps.setLong(3, contractId);
           ps.setInt(4, nextSeq);
           ps.setString(5, msType);
-          ps.setDate(6, Date.valueOf(LocalDate.ofInstant(now, java.time.ZoneOffset.UTC).plusDays(15)));
-          ps.setBigDecimal(7, calc.buyerPayableDiff().abs());
+          ps.setDate(6, Date.valueOf(dueDate));
+          ps.setBigDecimal(7, absAmt);
           ps.setLong(8, escrowId);
           ps.executeUpdate();
+        }
+        if ("AREA_DIFF_SUPPLEMENT".equals(msType)) {
+          enqueueSaleBillingRequested(
+              conn, tenantId, contractId, customerId, milestoneId, escrowId, msType, absAmt, dueDate, 1L, now);
         }
       }
       insertSnapshot(conn, tenantId, contractId, 1, "AREA_SETTLEMENT",
@@ -639,9 +680,11 @@ public class SalePresaleService {
     Instant now = clock.instant();
     inTx(conn -> {
       String paymentMethod;
+      String contractNo;
+      long buyerCustomerId;
       int contractVer;
       try (PreparedStatement sel = conn.prepareStatement(
-          "SELECT payment_method, version FROM sale_contract WHERE tenant_id = ? AND id = ?")) {
+          "SELECT payment_method, contract_no, customer_id, version FROM sale_contract WHERE tenant_id = ? AND id = ?")) {
         sel.setLong(1, tenantId);
         sel.setLong(2, contractId);
         try (ResultSet rs = sel.executeQuery()) {
@@ -649,6 +692,8 @@ public class SalePresaleService {
             throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
           }
           paymentMethod = rs.getString("payment_method");
+          contractNo = rs.getString("contract_no");
+          buyerCustomerId = rs.getLong("customer_id");
           contractVer = rs.getInt("version");
         }
       }
@@ -706,6 +751,21 @@ public class SalePresaleService {
         updGuard.setLong(2, tenantId);
         updGuard.setLong(3, contractId);
         updGuard.executeUpdate();
+      }
+      List<Long> unitIds = new ArrayList<>();
+      try (PreparedStatement selUnits = conn.prepareStatement(
+          "SELECT resource_unit_id FROM sale_contract_item WHERE tenant_id = ? AND contract_id = ?")) {
+        selUnits.setLong(1, tenantId);
+        selUnits.setLong(2, contractId);
+        try (ResultSet rs = selUnits.executeQuery()) {
+          while (rs.next()) {
+            unitIds.add(rs.getLong(1));
+          }
+        }
+      }
+      for (Long unitId : unitIds) {
+        enqueueTitleTransferred(
+            conn, tenantId, contractId, contractNo, unitId, buyerCustomerId, certNo, contractVer + 1L, now);
       }
       appendAudit(conn, tenantId, operatorId, "SALE_TRANSFER", transferId, "TITLE_TRANSFERRED",
           null, "{\"certNo\":\"" + safeJson(certNo) + "\"}", null, now);
@@ -799,26 +859,269 @@ public class SalePresaleService {
     String no = "COM-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
     BigDecimal gross = baseAmount.multiply(rate).setScale(2, java.math.RoundingMode.HALF_UP);
     String status = (initialStatus == null || initialStatus.isBlank()) ? "ACCRUED" : initialStatus.trim().toUpperCase();
+    Instant now = clock.instant();
+    inTx(conn -> {
+      try (PreparedStatement ps = conn.prepareStatement(
+          "INSERT INTO sale_commission_record (id, tenant_id, commission_no, contract_id, channel_type, "
+              + "beneficiary_supplier_id, commission_base_amount, commission_rate, gross_commission, "
+              + "clawback_amount, trigger_stage, status, version) "
+              + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0)")) {
+        ps.setLong(1, id);
+        ps.setLong(2, tenantId);
+        ps.setString(3, no);
+        ps.setLong(4, contractId);
+        ps.setString(5, channelType.trim().toUpperCase());
+        ps.setLong(6, supplierId);
+        ps.setBigDecimal(7, baseAmount);
+        ps.setBigDecimal(8, rate);
+        ps.setBigDecimal(9, gross);
+        ps.setString(10, triggerStage.trim().toUpperCase());
+        ps.setString(11, status);
+        ps.executeUpdate();
+      }
+      if ("ELIGIBLE".equals(status)) {
+        enqueueCommissionEligible(conn, tenantId, id, supplierId, gross, 1L, now);
+      }
+      return null;
+    });
+    return new CommissionView(id, no, contractId, supplierId, gross, BigDecimal.ZERO, triggerStage, status);
+  }
+
+  public void markCommissionEligible(long tenantId, long commissionId, int expectedVersion, long operatorId)
+      throws SQLException {
+    Instant now = clock.instant();
+    inTx(conn -> {
+      long supplierId;
+      BigDecimal gross;
+      try (PreparedStatement sel = conn.prepareStatement(
+          "SELECT beneficiary_supplier_id, gross_commission FROM sale_commission_record "
+              + "WHERE tenant_id = ? AND id = ? AND status = 'ACCRUED'")) {
+        sel.setLong(1, tenantId);
+        sel.setLong(2, commissionId);
+        try (ResultSet rs = sel.executeQuery()) {
+          if (!rs.next()) {
+            throw new BusinessException(SalePresaleDomain.SALE_INVALID_STATE);
+          }
+          supplierId = rs.getLong(1);
+          gross = rs.getBigDecimal(2);
+        }
+      }
+      try (PreparedStatement upd = conn.prepareStatement(
+          "UPDATE sale_commission_record SET status = 'ELIGIBLE', version = version + 1 "
+              + "WHERE tenant_id = ? AND id = ? AND status = 'ACCRUED' AND version = ?")) {
+        upd.setLong(1, tenantId);
+        upd.setLong(2, commissionId);
+        upd.setInt(3, expectedVersion);
+        if (upd.executeUpdate() != 1) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+      }
+      enqueueCommissionEligible(conn, tenantId, commissionId, supplierId, gross, expectedVersion + 1L, now);
+      appendAudit(conn, tenantId, operatorId, "SALE_COMMISSION", commissionId, "COMMISSION_ELIGIBLE",
+          "{\"status\":\"ACCRUED\"}", "{\"status\":\"ELIGIBLE\"}", null, now);
+      return null;
+    });
+  }
+
+  /** Strictly tenant-and-customer-scoped read view for {@code GET /api/app/v1/sales/progress}. */
+  public List<AppSaleProgressView> listCustomerSaleProgress(long tenantId, long customerUserId) throws SQLException {
+    List<AppSaleProgressView> items = new ArrayList<>();
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO sale_commission_record (id, tenant_id, commission_no, contract_id, channel_type, "
-                 + "beneficiary_supplier_id, commission_base_amount, commission_rate, gross_commission, "
-                 + "clawback_amount, trigger_stage, status, version) "
-                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0)")) {
-      ps.setLong(1, id);
-      ps.setLong(2, tenantId);
-      ps.setString(3, no);
-      ps.setLong(4, contractId);
-      ps.setString(5, channelType.trim().toUpperCase());
-      ps.setLong(6, supplierId);
-      ps.setBigDecimal(7, baseAmount);
-      ps.setBigDecimal(8, rate);
-      ps.setBigDecimal(9, gross);
-      ps.setString(10, triggerStage.trim().toUpperCase());
-      ps.setString(11, status);
-      ps.executeUpdate();
+             "SELECT id, contract_no, status, escrow_account_id, planned_delivery_date "
+                 + "FROM sale_contract WHERE tenant_id = ? AND customer_id = ? ORDER BY id DESC LIMIT 50")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, customerUserId);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          long cid = rs.getLong("id");
+          long escrowId = rs.getLong("escrow_account_id");
+          String filing = singleString(conn,
+              "SELECT status FROM sale_online_filing WHERE tenant_id = ? AND contract_id = ? ORDER BY id DESC LIMIT 1",
+              tenantId, cid);
+          String area = singleString(conn,
+              "SELECT status FROM sale_area_settlement WHERE tenant_id = ? AND contract_id = ? ORDER BY id DESC LIMIT 1",
+              tenantId, cid);
+          String escrow = singleString(conn,
+              "SELECT status FROM sale_escrow_account WHERE tenant_id = ? AND id = ?",
+              tenantId, escrowId);
+          Date delivery = rs.getDate("planned_delivery_date");
+          items.add(new AppSaleProgressView(
+              rs.getString("contract_no"),
+              rs.getString("status"),
+              filing == null ? "NOT_SUBMITTED" : filing,
+              area == null ? "PENDING" : area,
+              escrow == null ? "UNKNOWN" : escrow,
+              delivery == null ? "" : delivery.toLocalDate().toString()));
+        }
+      }
     }
-    return new CommissionView(id, no, contractId, supplierId, gross, BigDecimal.ZERO, triggerStage, status);
+    return List.copyOf(items);
+  }
+
+  /** Reconciles {@code UNKNOWN} online filings outside DB TX; never blind-retries or fabricates {@code FILED}. */
+  public int reconcileUnknownFilings(SaleFilingProviderPort port, int batchSize) throws SQLException {
+    Objects.requireNonNull(port, "port must not be null");
+    int limit = Math.max(1, Math.min(batchSize, 200));
+    List<Object[]> rows = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT tenant_id, id, filing_request_no, version FROM sale_online_filing "
+                 + "WHERE status = 'UNKNOWN' ORDER BY updated_at ASC, id ASC LIMIT ?")) {
+      ps.setInt(1, limit);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          rows.add(new Object[]{rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getInt(4)});
+        }
+      }
+    }
+    int resolved = 0;
+    for (Object[] r : rows) {
+      long tenantId = (long) r[0];
+      long filingId = (long) r[1];
+      String reqNo = (String) r[2];
+      int version = (int) r[3];
+      SaleFilingProviderPort.FilingQueryOutcome outcome = port.queryFilingStatus(tenantId, reqNo);
+      if (outcome == null) {
+        continue;
+      }
+      String norm = outcome.status() == null ? "UNKNOWN" : outcome.status().trim().toUpperCase();
+      if ("FILED".equals(norm) || "REJECTED".equals(norm)) {
+        try {
+          confirmFilingResult(tenantId, filingId, version, norm, outcome.govFilingNo(), 0L);
+          resolved++;
+        } catch (BusinessException conflict) {
+          // Concurrent update already resolved this row.
+        }
+      }
+    }
+    return resolved;
+  }
+
+  /** Reconciles {@code UNKNOWN} mortgage disbursements outside DB TX via CAS. */
+  public int reconcileUnknownMortgages(SaleMortgageQueryPort port, int batchSize) throws SQLException {
+    Objects.requireNonNull(port, "port must not be null");
+    int limit = Math.max(1, Math.min(batchSize, 200));
+    List<Object[]> rows = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT tenant_id, id, mortgage_no, provider_ref, version FROM sale_mortgage_application "
+                 + "WHERE status = 'UNKNOWN' ORDER BY updated_at ASC, id ASC LIMIT ?")) {
+      ps.setInt(1, limit);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          rows.add(new Object[]{rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getInt(5)});
+        }
+      }
+    }
+    int resolved = 0;
+    Instant now = clock.instant();
+    for (Object[] r : rows) {
+      long tenantId = (long) r[0];
+      long mortgageId = (long) r[1];
+      String mortgageNo = (String) r[2];
+      String providerRef = (String) r[3];
+      int version = (int) r[4];
+      SaleMortgageQueryPort.MortgageQueryOutcome outcome = port.queryDisbursement(tenantId, mortgageNo, providerRef);
+      if (outcome == null) {
+        continue;
+      }
+      String norm = outcome.status() == null ? "UNKNOWN" : outcome.status().trim().toUpperCase();
+      if ("DISBURSED".equals(norm) || "REJECTED".equals(norm)) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement upd = conn.prepareStatement(
+                 "UPDATE sale_mortgage_application SET status = ?, disbursed_amount = ?, "
+                     + "provider_ref = COALESCE(?, provider_ref), version = version + 1, updated_at = ? "
+                     + "WHERE tenant_id = ? AND id = ? AND status = 'UNKNOWN' AND version = ?")) {
+          upd.setString(1, norm);
+          upd.setBigDecimal(2, "DISBURSED".equals(norm) && outcome.disbursedAmount() != null
+              ? outcome.disbursedAmount() : BigDecimal.ZERO);
+          upd.setString(3, outcome.bankRef());
+          upd.setTimestamp(4, Timestamp.from(now));
+          upd.setLong(5, tenantId);
+          upd.setLong(6, mortgageId);
+          upd.setInt(7, version);
+          if (upd.executeUpdate() == 1) {
+            resolved++;
+          }
+        }
+      }
+    }
+    return resolved;
+  }
+
+  private void enqueueSaleBillingRequested(
+      Connection conn, long tenantId, long contractId, long customerId, long milestoneId,
+      long escrowAccountId, String milestoneType, BigDecimal plannedAmount, LocalDate dueDate,
+      long aggregateVersion, Instant now) throws SQLException {
+    if (outboxStore == null || internalContextProvider == null) {
+      return;
+    }
+    String eventId = "evt-" + UUID.randomUUID();
+    String payload = "{\"eventId\":\"" + eventId
+        + "\",\"eventType\":\"sales.billing.requested.v1\",\"eventVersion\":\"1.0\""
+        + ",\"aggregateType\":\"SaleContract\",\"aggregateId\":\"" + contractId
+        + "\",\"aggregateVersion\":" + aggregateVersion
+        + ",\"tenantId\":\"" + tenantId + "\",\"traceId\":\"" + eventId
+        + "\",\"occurredAt\":\"" + now
+        + "\",\"data\":{\"contractId\":" + contractId
+        + ",\"customerId\":" + customerId
+        + ",\"milestoneId\":" + milestoneId
+        + ",\"escrowAccountId\":" + escrowAccountId
+        + ",\"milestoneType\":\"" + safeJson(milestoneType)
+        + "\",\"plannedAmount\":\"" + plannedAmount.toPlainString()
+        + "\",\"dueDate\":\"" + dueDate + "\"}}";
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, "SaleContract",
+        Long.toString(contractId), aggregateVersion, "sales.billing.requested.v1", "1.0", payload);
+    outboxStore.enqueue(conn, internalContextProvider.context(), "alop-agreement", evt);
+  }
+
+  private void enqueueTitleTransferred(
+      Connection conn, long tenantId, long contractId, String contractNo, long resourceUnitId,
+      long buyerCustomerId, String certNo, long aggregateVersion, Instant now) throws SQLException {
+    if (outboxStore == null || internalContextProvider == null) {
+      return;
+    }
+    String eventId = "evt-" + UUID.randomUUID();
+    String payload = "{\"eventId\":\"" + eventId
+        + "\",\"eventType\":\"sales.title.transferred.v1\",\"eventVersion\":\"1.0\""
+        + ",\"aggregateType\":\"SaleContract\",\"aggregateId\":\"" + contractId
+        + "\",\"aggregateVersion\":" + aggregateVersion
+        + ",\"tenantId\":\"" + tenantId + "\",\"traceId\":\"" + eventId
+        + "\",\"occurredAt\":\"" + now
+        + "\",\"data\":{\"contractId\":" + contractId
+        + ",\"contractNo\":\"" + safeJson(contractNo)
+        + "\",\"resourceUnitId\":" + resourceUnitId
+        + ",\"buyerCustomerId\":" + buyerCustomerId
+        + ",\"certNo\":\"" + safeJson(certNo) + "\"}}";
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, "SaleContract",
+        Long.toString(contractId), aggregateVersion, "sales.title.transferred.v1", "1.0", payload);
+    outboxStore.enqueue(conn, internalContextProvider.context(), "alop-agreement", evt);
+  }
+
+  private void enqueueCommissionEligible(
+      Connection conn, long tenantId, long commissionId, long supplierId,
+      BigDecimal grossCommission, long aggregateVersion, Instant now) throws SQLException {
+    if (outboxStore == null || internalContextProvider == null) {
+      return;
+    }
+    String eventId = "evt-" + UUID.randomUUID();
+    String payload = "{\"eventId\":\"" + eventId
+        + "\",\"eventType\":\"sales.commission.eligible.v1\",\"eventVersion\":\"1.0\""
+        + ",\"aggregateType\":\"SaleCommission\",\"aggregateId\":\"" + commissionId
+        + "\",\"aggregateVersion\":" + aggregateVersion
+        + ",\"tenantId\":\"" + tenantId + "\",\"traceId\":\"" + eventId
+        + "\",\"occurredAt\":\"" + now
+        + "\",\"data\":{\"commissionId\":" + commissionId
+        + ",\"beneficiarySupplierId\":" + supplierId
+        + ",\"grossCommission\":\"" + grossCommission.toPlainString()
+        + "\",\"currency\":\"CNY\"}}";
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, "SaleCommission",
+        Long.toString(commissionId), aggregateVersion, "sales.commission.eligible.v1", "1.0", payload);
+    outboxStore.enqueue(conn, internalContextProvider.context(), "alop-agreement", evt);
   }
 
   public boolean hasFutureLease(long tenantId, long resourceUnitId, Instant after) throws SQLException {
@@ -942,6 +1245,20 @@ public class SalePresaleService {
     if (auditLogWriter != null) {
       auditLogWriter.append(conn, AuditLogEntry.simple(
           tenantId, operatorId, bizType, bizId, action, beforeJson, afterJson, reason, null, now));
+    }
+  }
+
+  private static int nextSnapshotVersion(Connection conn, long tenantId, long contractId, String type)
+      throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT COALESCE(MAX(snapshot_version), 0) + 1 FROM sale_contract_snapshot "
+            + "WHERE tenant_id = ? AND contract_id = ? AND snapshot_type = ?")) {
+      ps.setLong(1, tenantId);
+      ps.setLong(2, contractId);
+      ps.setString(3, type);
+      try (ResultSet rs = ps.executeQuery()) {
+        return rs.next() ? rs.getInt(1) : 1;
+      }
     }
   }
 

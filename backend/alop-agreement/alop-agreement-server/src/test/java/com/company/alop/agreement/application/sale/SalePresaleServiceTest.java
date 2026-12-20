@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
+import com.company.alop.framework.common.messaging.InternalEventContext;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,6 +43,8 @@ class SalePresaleServiceTest {
       st.execute("CREATE TABLE agreement (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, agreement_type VARCHAR(32) NOT NULL, status VARCHAR(32) NOT NULL)");
       st.execute("CREATE TABLE agreement_item (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, agreement_id BIGINT NOT NULL, resource_unit_id BIGINT NOT NULL, end_time TIMESTAMP NOT NULL)");
       st.execute("CREATE TABLE audit_log (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, operator_id BIGINT NULL, support_session_id BIGINT NULL, business_type VARCHAR(32) NOT NULL, business_id BIGINT NOT NULL, action VARCHAR(128) NOT NULL, before_snapshot JSON NULL, after_snapshot JSON NULL, reason VARCHAR(1024) NULL, ip VARCHAR(64) NULL, device VARCHAR(256) NULL, trace_id VARCHAR(128) NULL, created_at TIMESTAMP NOT NULL)");
+      st.execute("CREATE ALIAS IF NOT EXISTS UTC_TIMESTAMP AS 'java.sql.Timestamp utcTs(int scale) { return new java.sql.Timestamp(System.currentTimeMillis()); }'");
+      st.execute("CREATE TABLE mq_outbox (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, event_id VARCHAR(64) NOT NULL, aggregate_type VARCHAR(64) NOT NULL, aggregate_id VARCHAR(64) NOT NULL, aggregate_version BIGINT NOT NULL, event_type VARCHAR(128) NOT NULL, event_version VARCHAR(16) NOT NULL, payload VARCHAR(4096) NOT NULL, status VARCHAR(16) NOT NULL, retry_count INT NOT NULL DEFAULT 0, next_retry_at TIMESTAMP NULL, claim_token VARCHAR(128) NULL, created_at TIMESTAMP NOT NULL, published_at TIMESTAMP NULL)");
       for (String stmt : extSql.split(";")) {
         String s = stmt.trim();
         if (!s.isEmpty()) {
@@ -54,8 +58,12 @@ class SalePresaleServiceTest {
 
     AtomicLong ids = new AtomicLong(1000L);
     Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    var factory = InternalEventContext.class.getDeclaredMethod("provider", String.class);
+    factory.setAccessible(true);
+    var provider = (InternalEventContext.Provider) factory.invoke(null, "alop-agreement");
     SalePresaleService svc = new SalePresaleService(
-        ds, ids::incrementAndGet, clock, new JdbcAuditLogWriter(ids::incrementAndGet));
+        ds, ids::incrementAndGet, clock, new JdbcAuditLogWriter(ids::incrementAndGet),
+        new JdbcOutboxStore(), provider);
 
     long permitId = svc.createPermit(10L, 50L, "YS-2026-001", "SH-HOUSING",
         new BigDecimal("10000.00"), 100, NOW.minusSeconds(3600), null);
@@ -151,5 +159,70 @@ class SalePresaleServiceTest {
             303L, new BigDecimal("50.00"), new BigDecimal("20000.00"), new BigDecimal("1000000.00"))));
     assertEquals(1, svc.expireOverdueSubscriptions(50));
     assertFalse(expSub.id() <= 0);
+
+    // Commission markCommissionEligible CAS -> emits sales.commission.eligible.v1
+    var accrued = svc.accrueCommission(10L, contract.id(), "DIRECT_CHANNEL", 666L,
+        new BigDecimal("2000000.00"), new BigDecimal("0.005"), "TITLE_TRANSFER", "ACCRUED");
+    assertThrows(BusinessException.class, () -> svc.markCommissionEligible(10L, accrued.id(), 99, 10L));
+    svc.markCommissionEligible(10L, accrued.id(), 0, 10L);
+
+    // Customer-scoped progress query isolates strictly by tenantId + customerUserId
+    var buyerProgress = svc.listCustomerSaleProgress(10L, 300L);
+    assertEquals(1, buyerProgress.size());
+    assertEquals(contract.contractNo(), buyerProgress.get(0).contractNo());
+    assertEquals("FILED", buyerProgress.get(0).filingStatus());
+    assertEquals("SETTLED", buyerProgress.get(0).areaSettlementStatus());
+    assertTrue(svc.listCustomerSaleProgress(10L, 999L).isEmpty());
+    assertTrue(svc.listCustomerSaleProgress(20L, 300L).isEmpty());
+
+    // Verify atomic mq_outbox rows emitted for billing, title transfer (2 units), and commission eligible
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      try (ResultSet rs = st.executeQuery(
+          "SELECT COUNT(1) FROM mq_outbox WHERE event_type='sales.billing.requested.v1'")) {
+        assertTrue(rs.next());
+        assertTrue(rs.getLong(1) >= 2L);
+      }
+      try (ResultSet rs = st.executeQuery(
+          "SELECT COUNT(1) FROM mq_outbox WHERE event_type='sales.title.transferred.v1'")) {
+        assertTrue(rs.next());
+        assertEquals(2L, rs.getLong(1));
+      }
+      try (ResultSet rs = st.executeQuery(
+          "SELECT COUNT(1) FROM mq_outbox WHERE event_type='sales.commission.eligible.v1'")) {
+        assertTrue(rs.next());
+        assertEquals(1L, rs.getLong(1));
+      }
+    }
+
+    // UNKNOWN filing and mortgage reconciliation: default unknownOnly() leaves rows intact
+    var unknownFiling = svc.submitFiling(10L, contract.id(), "GOV_ADAPTER", true, 1L);
+    assertEquals("UNKNOWN", unknownFiling.status());
+    assertEquals(0, svc.reconcileUnknownFilings(SaleFilingProviderPort.unknownOnly(), 10));
+    assertEquals(1, svc.reconcileUnknownFilings(
+        (tid, reqNo) -> new SaleFilingProviderPort.FilingQueryOutcome("FILED", "GOV-RECON-999", "verified"), 10));
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         ResultSet rs = st.executeQuery(
+             "SELECT status, gov_filing_no FROM sale_online_filing WHERE id=" + unknownFiling.id())) {
+      assertTrue(rs.next());
+      assertEquals("FILED", rs.getString(1));
+      assertEquals("GOV-RECON-999", rs.getString(2));
+    }
+
+    long unknownMortgageId = svc.createAndUpdateMortgage(
+        10L, contract.id(), "CCB", "CCB", new BigDecimal("500000.00"), 240, escrowId, "UNKNOWN");
+    assertEquals(0, svc.reconcileUnknownMortgages(SaleMortgageQueryPort.unknownOnly(), 10));
+    assertEquals(1, svc.reconcileUnknownMortgages(
+        (tid, mortgageNo, providerRef) -> new SaleMortgageQueryPort.MortgageQueryOutcome(
+            "DISBURSED", new BigDecimal("500000.00"), "BANK-REF-1"), 10));
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         ResultSet rs = st.executeQuery(
+             "SELECT status, disbursed_amount, provider_ref FROM sale_mortgage_application WHERE id=" + unknownMortgageId)) {
+      assertTrue(rs.next());
+      assertEquals("DISBURSED", rs.getString(1));
+      assertEquals(new BigDecimal("500000.00"), rs.getBigDecimal(2));
+      assertEquals("BANK-REF-1", rs.getString(3));
+    }
   }
 }

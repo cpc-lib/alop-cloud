@@ -629,6 +629,8 @@ spec:
               key: SPRING_RABBITMQ_PASSWORD
         - name: ALOP_OUTBOX_RELAY_ENABLED
           value: 'true'
+        - name: ALOP_ASSET_CONSUMER_ENABLED
+          value: 'true'
         readinessProbe:
           httpGet:
             path: /actuator/health/readiness
@@ -1635,6 +1637,18 @@ spec:
               key: ALOP_MTLS_STORE_PASSWORD
         - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
           value: ap-client
+        - name: ALOP_AP_CONSUMER_ENABLED
+          value: 'true'
+        - name: SPRING_RABBITMQ_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_USERNAME
+        - name: SPRING_RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_RABBITMQ_PASSWORD
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"ap-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:

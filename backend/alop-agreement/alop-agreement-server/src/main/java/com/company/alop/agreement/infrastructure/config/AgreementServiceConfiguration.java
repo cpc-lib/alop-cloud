@@ -51,7 +51,13 @@ public class AgreementServiceConfiguration {
 
   @Bean
   SalePresaleService salePresaleService(
-      DataSource dataSource, SnowflakeIdGenerator ids, JdbcAuditLogWriter agreementAuditLogWriter) {
-    return new SalePresaleService(dataSource, ids::nextId, Clock.systemUTC(), agreementAuditLogWriter);
+      DataSource dataSource,
+      SnowflakeIdGenerator ids,
+      JdbcAuditLogWriter agreementAuditLogWriter,
+      JdbcOutboxStore outboxStore,
+      ObjectProvider<InternalEventContext.Provider> internalContextProvider) {
+    return new SalePresaleService(
+        dataSource, ids::nextId, Clock.systemUTC(), agreementAuditLogWriter,
+        outboxStore, internalContextProvider.getIfAvailable());
   }
 }
