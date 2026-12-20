@@ -11,7 +11,7 @@
 |---|---:|---|
 | **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已覆盖 `alop-organization` 与 `Asset`/`CRM`/`Agreement`/`Invoice`/`Integration` 具备归属列的查询）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据与 TLS 开关及全 21/21 业务服务 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `alop-notification` + `* -> alop-search` 全链路生产者/消费者已接线，仅待 Docker 容器端到端复验） |
 | **P1（严重架构与业务缺陷）** | 9（2 已闭环、6 部分闭环、1 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-009`（方式 1 售卖/一手预售全链路已落盘，仅待真实政务/银行 SDK 与 Docker IT）、`ISSUE-010`（已落盘预约过期、支付/退款/发票/红冲/网签/按揭 `UNKNOWN` 核销、租户到期与应收逾期 Job）、`ISSUE-011`、`ISSUE-012`、`ISSUE-013`（6 大核心域探针 + 退租售卖拦截）、`ISSUE-014`；仅剩 **`ISSUE-015`**（外部 SDK/OAuth 凭据待接入） |
-| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 部分闭环、0 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；`ISSUE-016`（22/22 服务 Actuator/Prometheus + 自定义指标 + Outbox 积压/`UNKNOWN` 存量 Gauge，待实机抓取）、`ISSUE-017`（`alop-spring-boot-starter-audit` 已覆盖租户/IAM/核销/押金/合同/售卖/退款/发票 8 大高敏感域，待留存归档）、`ISSUE-018`（Gateway 安全头 + 限流 + 非通配符 CORS，待前端 Cookie/MFA/分布式限流）、`ISSUE-019`（密码复杂度 + Redis 失败锁定 + 单次轮换 Refresh Token + 受审计密钥轮换/退役 API，待 KMS/HSM 托管）、`ISSUE-022`（根目录 `README.md` 已同步，待基线脏文件归档与冻结矩阵缺口） |
+| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 部分闭环、0 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；`ISSUE-016`（代码侧指标已收口：22/22 服务 Actuator/Prometheus + 5/5 中继服务 `alop.outbox.backlog` + `UNKNOWN` 存量 Gauge，仅待 Docker/K8s 实机抓取）、`ISSUE-017`（`alop-spring-boot-starter-audit` 已覆盖租户/IAM/核销/押金/合同/售卖/退款/发票 8 大高敏感域，待留存归档）、`ISSUE-018`（Gateway 安全头 + 限流 + 非通配符 CORS，待前端 Cookie/MFA/分布式限流）、`ISSUE-019`（密码复杂度 + Redis 失败锁定 + 单次轮换 Refresh Token + 受审计密钥轮换/退役 API，待 KMS/HSM 托管）、`ISSUE-022`（根目录 `README.md` 已同步，待基线脏文件归档与冻结矩阵缺口） |
 
 ---
 
@@ -222,12 +222,12 @@
 
 ## P2 — 可观测性、合规、前端安全与工程治理
 
-### ISSUE-016 `[运维/部署][可观测性]` Prometheus 告警规则引用的指标在后端零接入 — **⚠️ 部分修复（全 22/22 服务已接入 Actuator/Prometheus，已补自定义业务指标与积压/`UNKNOWN` 存量 Gauge）**
+### ISSUE-016 `[运维/部署][可观测性]` Prometheus 告警规则引用的指标在后端零接入 — **⚠️ 部分修复（代码侧指标已全部收口：22/22 Actuator/Prometheus + 5/5 中继 `alop.outbox.backlog` + `UNKNOWN` 存量 Gauge）**
 - **修复记录（2026-12-19）**：
   1. `alop-gateway` 及全部 21 个业务 `*-server` 均已引入 `spring-boot-starter-actuator` 与 `micrometer-registry-prometheus`，隔离管理端口 `48090`（`ssl.enabled: false`，仅暴露 `health,prometheus`，开启 `probes`、`show-details: never`，注入 `metrics.tags.application`），K8s 清单切换为 HTTP 探针并补充 `prometheus.io/*` 注解。
   2. 自定义业务指标已落盘：`GatewayJwtTenantFilter` 记录 `alop.gateway.auth.requests`（`outcome`/`reason`）与 `alop.gateway.auth.duration`；`OutboxRelay`（纯 JDK 回调，无 POM 变更）在 5 个中继服务（`agreement`/`asset`/`billing`/`finance`/`payment`）记录 `alop.outbox.relay.events`（`service`/`outcome`）；`PaymentCallbackV1Controller` 记录 `alop.payment.callback.requests`（`kind`/`outcome`）。
-  3. 后台定时刷新存量 Gauge（避免 `/actuator/prometheus` 抓取时同步查库）：`PaymentBacklogGaugePoller` 暴露 `alop.outbox.backlog{service="alop-payment",status}` 与 `alop.payment.unknown.count{kind="payment|refund"}`；`AgreementBacklogGaugePoller` 暴露 `alop.outbox.backlog{service="alop-agreement",status}` 与 `alop.sales.unknown.count{kind="filing|mortgage"}`。已由 `GatewayEdgeSecurityTest`、`PaymentCallbackV1ControllerTest`、`PaymentBacklogGaugePollerTest`、`AgreementBacklogGaugePollerTest` 覆盖验证。
-- **剩余缺口**：其余中继服务（`asset`/`billing`/`finance`）积压 Gauge 待扩展；待 Docker/K8s 启动后实测 `/actuator/prometheus` 抓取。
+  3. 全部 **5/5** 中继服务均已通过后台定时刷新 `AtomicLong` 暴露 `alop.outbox.backlog`（`service`/`status=PENDING|RETRY|DEAD`，避免 `/actuator/prometheus` 抓取时同步查库）：`PaymentBacklogGaugePoller`（另含 `alop.payment.unknown.count{kind="payment|refund"}`）、`AgreementBacklogGaugePoller`（另含 `alop.sales.unknown.count{kind="filing|mortgage"}`）、`AssetBacklogGaugePoller`、`BillingBacklogGaugePoller`、`FinanceBacklogGaugePoller`。已由 `GatewayEdgeSecurityTest`、`PaymentCallbackV1ControllerTest` 及 5 份 `*BacklogGaugePollerTest` 覆盖验证。
+- **剩余缺口**：待 Docker/K8s 启动后实测 `/actuator/prometheus` 抓取与 Prometheus 告警规则联动。
 - **证据**：
   - [prometheus-alerts.yaml](deployment/k8s/prometheus-alerts.yaml#L15-L48)（引用 `http_server_requests_seconds_*`、`jvm_memory_*`）
   - 全仓 `backend/` 扫描 `spring-boot-starter-actuator` / `micrometer` / `MeterRegistry` 命中 **0 处**。
