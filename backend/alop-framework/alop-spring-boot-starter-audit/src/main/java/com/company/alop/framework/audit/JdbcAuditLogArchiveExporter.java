@@ -1,5 +1,6 @@
 package com.company.alop.framework.audit;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -97,6 +98,24 @@ public final class JdbcAuditLogArchiveExporter {
     digestOut.flush();
     return new ArchiveManifest(
         count, minId, maxId, archiveCutoff, asOf, HexFormat.of().formatHex(md.digest()));
+  }
+
+  /** Exports eligible rows read-only and uploads non-empty batches to an append-only archive sink. */
+  public java.util.Optional<AuditArchiveSink.StoredArchive> exportAndArchive(
+      DataSource dataSource,
+      Long tenantId,
+      Instant archiveCutoff,
+      Instant asOf,
+      int batchSize,
+      String keyPrefix,
+      AuditArchiveSink sink) throws SQLException, IOException {
+    Objects.requireNonNull(sink, "sink must not be null");
+    ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+    ArchiveManifest manifest = exportEligibleJsonl(dataSource, tenantId, archiveCutoff, asOf, batchSize, buffer);
+    if (manifest.recordCount() <= 0) {
+      return java.util.Optional.empty();
+    }
+    return java.util.Optional.of(sink.store(keyPrefix, buffer.toByteArray(), manifest));
   }
 
   private static String toJsonLine(ResultSet rs, long id, String bizType, Instant createdAt) throws SQLException {

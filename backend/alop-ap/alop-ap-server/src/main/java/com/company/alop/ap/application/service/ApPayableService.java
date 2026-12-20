@@ -1,5 +1,7 @@
 package com.company.alop.ap.application.service;
 
+import com.company.alop.framework.audit.AuditLogEntry;
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
@@ -28,6 +30,7 @@ public class ApPayableService {
   private final DataSource dataSource;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcAuditLogWriter auditLogWriter;
 
   public static final ErrorDefinition AP_NOT_FOUND =
       new ErrorDefinition("AP_RESOURCE_NOT_FOUND", 404, false, "AP resource not found");
@@ -52,9 +55,15 @@ public class ApPayableService {
       String currency, BigDecimal amount, String status, Instant succeededAt) {}
 
   public ApPayableService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
+    this(dataSource, idGenerator, clock, null);
+  }
+
+  public ApPayableService(
+      DataSource dataSource, LongSupplier idGenerator, Clock clock, JdbcAuditLogWriter auditLogWriter) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.auditLogWriter = auditLogWriter;
   }
 
   public long createPayable(
@@ -91,22 +100,48 @@ public class ApPayableService {
     if (payoutAmount == null || payoutAmount.compareTo(BigDecimal.ZERO) <= 0) {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "UPDATE payable SET paid_amount = paid_amount + ?, outstanding_amount = outstanding_amount - ?, "
-                 + "status = CASE WHEN outstanding_amount - ? = 0 THEN 'PAID' ELSE 'PARTIAL' END, "
-                 + "version = version + 1, updated_at = ? "
-                 + "WHERE tenant_id = ? AND id = ? AND version = ? AND outstanding_amount >= ?")) {
-      ps.setBigDecimal(1, payoutAmount);
-      ps.setBigDecimal(2, payoutAmount);
-      ps.setBigDecimal(3, payoutAmount);
-      ps.setTimestamp(4, Timestamp.from(clock.instant()));
-      ps.setLong(5, tenantId);
-      ps.setLong(6, payableId);
-      ps.setInt(7, expectedVersion);
-      ps.setBigDecimal(8, payoutAmount);
-      if (ps.executeUpdate() != 1) {
-        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+    Instant now = clock.instant();
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      boolean rolledBack = false;
+      try {
+        try (PreparedStatement ps = conn.prepareStatement(
+            "UPDATE payable SET paid_amount = paid_amount + ?, outstanding_amount = outstanding_amount - ?, "
+                + "status = CASE WHEN outstanding_amount - ? = 0 THEN 'PAID' ELSE 'PARTIAL' END, "
+                + "version = version + 1, updated_at = ? "
+                + "WHERE tenant_id = ? AND id = ? AND version = ? AND outstanding_amount >= ?")) {
+          ps.setBigDecimal(1, payoutAmount);
+          ps.setBigDecimal(2, payoutAmount);
+          ps.setBigDecimal(3, payoutAmount);
+          ps.setTimestamp(4, Timestamp.from(now));
+          ps.setLong(5, tenantId);
+          ps.setLong(6, payableId);
+          ps.setInt(7, expectedVersion);
+          ps.setBigDecimal(8, payoutAmount);
+          if (ps.executeUpdate() != 1) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+        }
+        if (auditLogWriter != null) {
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, null, "AP_PAYABLE", payableId, "PAYOUT",
+              "{\"version\":" + expectedVersion + "}",
+              "{\"payoutAmount\":\"" + payoutAmount.toPlainString() + "\",\"version\":" + (expectedVersion + 1) + "}",
+              "payable payout recorded", null, now));
+        }
+        conn.commit();
+        committed = true;
+      } catch (SQLException | RuntimeException | Error ex) {
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
+        throw ex;
+      } finally {
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
       }
     }
   }
@@ -297,6 +332,7 @@ public class ApPayableService {
       boolean prev = conn.getAutoCommit();
       conn.setAutoCommit(false);
       boolean committed = false;
+      boolean rolledBack = false;
       try {
         String status = null;
         int version = 0;
@@ -321,11 +357,13 @@ public class ApPayableService {
         }
         if ("EXECUTED".equals(status)) {
           conn.rollback();
+          rolledBack = true;
           return new PayoutOrderView(
               "PAYOUT-" + paymentRequestId, paymentRequestId, supplierId, currency, requestedAmount, "SUCCESS", now);
         }
         if (!"SUBMITTED".equals(status) && !"APPROVED".equals(status)) {
           conn.rollback();
+          rolledBack = true;
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
 
@@ -338,6 +376,7 @@ public class ApPayableService {
           upd.setInt(4, version);
           if (upd.executeUpdate() != 1) {
             conn.rollback();
+            rolledBack = true;
             throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
           }
         }
@@ -381,20 +420,31 @@ public class ApPayableService {
             payUpd.setBigDecimal(8, item.amount());
             if (payUpd.executeUpdate() != 1) {
               conn.rollback();
+              rolledBack = true;
               throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
             }
           }
+        }
+        if (auditLogWriter != null) {
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, null, "AP_PAYMENT_REQUEST", paymentRequestId, "EXECUTE",
+              "{\"status\":\"" + status + "\",\"version\":" + version + "}",
+              "{\"status\":\"EXECUTED\",\"amount\":\"" + requestedAmount.toPlainString()
+                  + "\",\"currency\":\"" + currency + "\",\"version\":" + (version + 1) + "}",
+              "payment request executed", null, now));
         }
         conn.commit();
         committed = true;
         return new PayoutOrderView(
             "PAYOUT-" + paymentRequestId, paymentRequestId, supplierId, currency, requestedAmount, "SUCCESS", now);
       } catch (SQLException | RuntimeException | Error ex) {
-        try { conn.rollback(); } catch (SQLException ignored) {}
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
         throw ex;
       } finally {
-        if (committed) {
-          conn.setAutoCommit(prev);
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
         }
       }
     }
@@ -482,6 +532,13 @@ public class ApPayableService {
             }
           }
           if (updated == 1) {
+            if (auditLogWriter != null) {
+              auditLogWriter.append(conn, AuditLogEntry.simple(
+                  tenantId, null, "AP_PAYMENT_REQUEST", reqId, "RECONCILE_UNKNOWN",
+                  "{\"status\":\"UNKNOWN\",\"version\":" + version + "}",
+                  "{\"status\":\"" + targetStatus + "\",\"version\":" + (version + 1) + "}",
+                  "unknown payout reconciled via provider query", null, now));
+            }
             conn.commit();
             committed = true;
             resolved++;

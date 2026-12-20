@@ -1,5 +1,7 @@
 package com.company.alop.tax.application.service;
 
+import com.company.alop.framework.audit.AuditLogEntry;
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
@@ -28,6 +30,7 @@ public class TaxRuleService {
   private final DataSource dataSource;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcAuditLogWriter auditLogWriter;
 
   public static final ErrorDefinition TAX_RULE_NOT_FOUND =
       new ErrorDefinition("TAX_RULE_NOT_FOUND", 404, false, "Tax rule not found");
@@ -44,9 +47,15 @@ public class TaxRuleService {
   }
 
   public TaxRuleService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
+    this(dataSource, idGenerator, clock, null);
+  }
+
+  public TaxRuleService(
+      DataSource dataSource, LongSupplier idGenerator, Clock clock, JdbcAuditLogWriter auditLogWriter) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.auditLogWriter = auditLogWriter;
   }
 
   public long publishRule(
@@ -54,23 +63,51 @@ public class TaxRuleService {
       BigDecimal taxRate, Instant effectiveFrom, Instant effectiveTo, int versionNo) throws SQLException {
     long id = idGenerator.getAsLong();
     Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO tax_rule (id, tenant_id, jurisdiction_code, tax_category_code, tax_mode, tax_rate, "
-                 + "effective_from, effective_to, version_no, status, created_at, updated_at) "
-                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)")) {
-      ps.setLong(1, id);
-      ps.setLong(2, tenantId);
-      ps.setString(3, jurisdictionCode);
-      ps.setString(4, taxCategoryCode);
-      ps.setString(5, taxMode);
-      ps.setBigDecimal(6, taxRate);
-      ps.setTimestamp(7, Timestamp.from(effectiveFrom));
-      ps.setTimestamp(8, effectiveTo == null ? null : Timestamp.from(effectiveTo));
-      ps.setInt(9, versionNo);
-      ps.setTimestamp(10, Timestamp.from(now));
-      ps.setTimestamp(11, Timestamp.from(now));
-      ps.executeUpdate();
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      boolean rolledBack = false;
+      try {
+        try (PreparedStatement ps = conn.prepareStatement(
+            "INSERT INTO tax_rule (id, tenant_id, jurisdiction_code, tax_category_code, tax_mode, tax_rate, "
+                + "effective_from, effective_to, version_no, status, created_at, updated_at) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)")) {
+          ps.setLong(1, id);
+          ps.setLong(2, tenantId);
+          ps.setString(3, jurisdictionCode);
+          ps.setString(4, taxCategoryCode);
+          ps.setString(5, taxMode);
+          ps.setBigDecimal(6, taxRate);
+          ps.setTimestamp(7, Timestamp.from(effectiveFrom));
+          ps.setTimestamp(8, effectiveTo == null ? null : Timestamp.from(effectiveTo));
+          ps.setInt(9, versionNo);
+          ps.setTimestamp(10, Timestamp.from(now));
+          ps.setTimestamp(11, Timestamp.from(now));
+          ps.executeUpdate();
+        }
+        if (auditLogWriter != null) {
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, null, "TAX_RULE", id, "PUBLISH",
+              null,
+              "{\"jurisdiction\":\"" + escJson(jurisdictionCode)
+                  + "\",\"category\":\"" + escJson(taxCategoryCode)
+                  + "\",\"taxRate\":\"" + taxRate.toPlainString()
+                  + "\",\"versionNo\":" + versionNo + ",\"status\":\"ACTIVE\"}",
+              "tax rule published", null, now));
+        }
+        conn.commit();
+        committed = true;
+      } catch (SQLException | RuntimeException | Error ex) {
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
+        throw ex;
+      } finally {
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
+      }
     }
     return id;
   }
@@ -205,15 +242,40 @@ public class TaxRuleService {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
       int matchVersion = (expectedVersion != null && expectedVersion > 0) ? expectedVersion : currentVersion;
-      try (PreparedStatement upd = conn.prepareStatement(
-          "UPDATE tax_rule SET status = 'ACTIVE', updated_at = ? "
-              + "WHERE tenant_id = ? AND id = ? AND status = 'DRAFT' AND version_no = ?")) {
-        upd.setTimestamp(1, Timestamp.from(clock.instant()));
-        upd.setLong(2, tenantId);
-        upd.setLong(3, ruleId);
-        upd.setInt(4, matchVersion);
-        if (upd.executeUpdate() != 1) {
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      Instant now = clock.instant();
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      boolean rolledBack = false;
+      try {
+        try (PreparedStatement upd = conn.prepareStatement(
+            "UPDATE tax_rule SET status = 'ACTIVE', updated_at = ? "
+                + "WHERE tenant_id = ? AND id = ? AND status = 'DRAFT' AND version_no = ?")) {
+          upd.setTimestamp(1, Timestamp.from(now));
+          upd.setLong(2, tenantId);
+          upd.setLong(3, ruleId);
+          upd.setInt(4, matchVersion);
+          if (upd.executeUpdate() != 1) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+        }
+        if (auditLogWriter != null) {
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, null, "TAX_RULE", ruleId, "PUBLISH_DRAFT",
+              "{\"status\":\"DRAFT\",\"versionNo\":" + matchVersion + "}",
+              "{\"status\":\"ACTIVE\",\"versionNo\":" + matchVersion + "}",
+              "draft tax rule published", null, now));
+        }
+        conn.commit();
+        committed = true;
+      } catch (SQLException | RuntimeException | Error ex) {
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
+        throw ex;
+      } finally {
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
         }
       }
       return listRules(tenantId, null, null).stream()
@@ -221,6 +283,10 @@ public class TaxRuleService {
           .findFirst()
           .orElseThrow(() -> new BusinessException(TAX_RULE_NOT_FOUND));
     }
+  }
+
+  private static String escJson(String raw) {
+    return raw == null ? "" : raw.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
   public TaxCalculationResult calculateTax(
