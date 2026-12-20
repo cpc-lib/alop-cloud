@@ -10,7 +10,7 @@
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
 | **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已覆盖 `alop-organization` 与 `Asset`/`CRM`/`Agreement`/`Invoice`/`Integration` 具备归属列的查询）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据与 TLS 开关及全 21/21 业务服务 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `alop-notification` + `* -> alop-search` 全链路生产者/消费者已接线，仅待 Docker 容器端到端复验） |
-| **P1（严重架构与业务缺陷）** | 9（2 已闭环、7 部分闭环、0 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-009`（方式 1 售卖/一手预售全链路已落盘，仅待真实政务/银行 SDK 与 Docker IT）、`ISSUE-010`（已落盘预约过期、支付/退款/发票/红冲/网签/按揭 `UNKNOWN` 核销、租户到期与应收逾期 Job）、`ISSUE-011`、`ISSUE-012`、`ISSUE-013`（6 大核心域探针 + 退租售卖拦截）、`ISSUE-014`、**`ISSUE-015`（代码/REST 接线/K8s `secretKeyRef` 编排层已闭环，仅待部署注入真实商户凭据与沙箱/真机联调）** |
+| **P1（严重架构与业务缺陷）** | 9（2 已闭环、7 部分闭环、0 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-009`（方式 1 售卖/一手预售全链路已落盘，仅待真实政务/银行 SDK 与 Docker IT）、`ISSUE-010`（已落盘预约过期、支付/退款/发票/红冲/出款/网签/按揭 `UNKNOWN` 核销、租户到期与应收逾期 Job）、`ISSUE-011`、`ISSUE-012`、`ISSUE-013`（**8/8** 核心域探针 + 退租售卖拦截）、`ISSUE-014`、**`ISSUE-015`（代码/REST 接线/K8s `secretKeyRef` 编排层已闭环，仅待部署注入真实商户凭据与沙箱/真机联调）** |
 | **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 部分闭环、0 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；`ISSUE-016`（代码侧指标已收口：22/22 服务 Actuator/Prometheus + 5/5 中继服务 `alop.outbox.backlog` + `UNKNOWN` 存量 Gauge，仅待 Docker/K8s 实机抓取）、`ISSUE-017`（`alop-spring-boot-starter-audit` 已覆盖租户/IAM/核销/押金/合同/售卖/退款/发票 8 大高敏感域，待留存归档）、`ISSUE-018`（Gateway 安全头 + 限流 + 非通配符 CORS，待前端 Cookie/MFA/分布式限流）、`ISSUE-019`（密码复杂度 + Redis 失败锁定 + 单次轮换 Refresh Token + 受审计密钥轮换/退役 API，待 KMS/HSM 托管）、`ISSUE-022`（根目录 `README.md` 已同步，待基线脏文件归档与冻结矩阵缺口） |
 
 ---
@@ -155,8 +155,9 @@
   3. `alop-tenant` 新增 `TenantExpiryService.expireOverdueTenants`（无锁 `ACTIVE -> EXPIRED` 条件 CAS）与 [TenantExpiryJobConfiguration.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/infrastructure/config/TenantExpiryJobConfiguration.java)（K8s 已启用 `ALOP_TENANT_EXPIRY_JOB_ENABLED=true`）。
   4. `alop-finance` 新增 `FinanceAllocationService.markOverdueReceivables`（无锁 `OPEN`/`PARTIAL` -> `OVERDUE` 条件 CAS）与 [ReceivableOverdueJobConfiguration.java](backend/alop-finance/alop-finance-server/src/main/java/com/company/alop/finance/infrastructure/config/ReceivableOverdueJobConfiguration.java)（K8s 已启用 `ALOP_FINANCE_OVERDUE_JOB_ENABLED=true`）。
   5. `alop-invoice` 新增 `InvoiceProviderQueryPort`（默认 `unknownOnly()`）、`InvoiceService.reconcileUnknownInvoices` / `reconcileUnknownRedFlushes`（事务外查单、条件 CAS + `audit_log`）与可选启用 [InvoiceUnknownQueryJobConfiguration.java](backend/alop-invoice/alop-invoice-server/src/main/java/com/company/alop/invoice/infrastructure/config/InvoiceUnknownQueryJobConfiguration.java)；`alop-agreement` 已落盘 `SaleUnknownQueryJobConfiguration`。
-  6. 已由 `ReservationServiceTest`、`PaymentLifecycleServiceTest`、`TenantExpiryServiceTest`、`FinanceAllocationServiceTest`、`InvoiceServiceTest`、`SalePresaleServiceTest` 覆盖验证。
-- **剩余缺口**：真实支付/税控/网签/银行查单适配器待接入；出款 `UNKNOWN` 查单与周期账单生成 Job 待补；调度尚未接入分布式任务中心/租约锁（当前靠乐观 CAS 幂等保障）。
+  6. `alop-ap` 新增 `ApPayoutQueryPort`（默认 `unknownOnly()`）、纯 JDK HTTPS `HmacSHA256` `HttpApPayoutQueryAdapter`、`ApPayableService.reconcileUnknownPayouts`（事务外查单、CAS 更新并原子核销 `payable`）与可选启用 [ApPayoutUnknownQueryJobConfiguration.java](backend/alop-ap/alop-ap-server/src/main/java/com/company/alop/ap/infrastructure/config/ApPayoutUnknownQueryJobConfiguration.java)。
+  7. 已由 `ReservationServiceTest`、`PaymentLifecycleServiceTest`、`TenantExpiryServiceTest`、`FinanceAllocationServiceTest`、`InvoiceServiceTest`、`SalePresaleServiceTest`、`ApPayableServiceTest` 覆盖验证。
+- **剩余缺口**：真实支付/税控/网签/银行查单凭据待注入；周期账单生成 Job 待补；调度尚未接入分布式任务中心/租约锁（当前靠乐观 CAS 幂等保障）。
 - **证据**：全仓 `backend/**/src/main` 扫描 `@Scheduled` 与 `XxlJob` 命中 **0 处**。
 - **问题**：缺失关键后台自动化任务：
   - 资金 `UNKNOWN` 主动查单（`PaymentUnknownQueryJob`、`RefundUnknownQueryJob`、`InvoiceUnknownQueryJob`、`RedFlushUnknownQueryJob`、`PayoutUnknownQueryJob`）；
@@ -187,13 +188,13 @@
   3. `NotificationCallbackController` 仅按 `(channel, provider_code, provider_message_id)` 更新状态，未限制租户归属与终态不可逆（已 `DELIVERED` 可能被晚到的失败回执覆写）。
 - **修复建议**：接入按商户/租户维度动态加载的渠道验签适配器（带时间戳+Nonce 窗口及 `keyId` 双秘钥平滑轮换），并在更新回执状态时增加终态保护条件 CAS。
 
-### ISSUE-013 `[业务][多租户]` 租户注销闭环缺失（无跨服务就绪检查与 `finalizeTermination` 触发入口） — **⚠️ 部分修复（6 大核心域只读就绪探针 + 聚合核验器 + `finalize-termination` 入口已落盘）**
+### ISSUE-013 `[业务][多租户]` 租户注销闭环缺失（无跨服务就绪检查与 `finalizeTermination` 触发入口） — **⚠️ 部分修复（8 大财务/税务/结算域只读就绪探针 + 聚合核验器 + `finalize-termination` 入口已落盘）**
 - **修复记录（2026-12-19）**：
   1. `alop-tenant` 新增 `CompositeTenantTerminationReadinessChecker`（支持按 `alop.tenant.termination.readiness-urls` 逗号列表携带 `X-Internal-Token` 核验下游只读就绪探针，空列表/缺令牌/任一非 200/非 `ready:true` 一律 fail-closed `blocked()`），并在 `TenantLifecycleV1Controller` 新增 `POST /api/platform/v1/tenants/{tenantId}/finalize-termination` 入口（`TERMINATING -> TERMINATED` 乐观 CAS + `tenant.tenant.terminated.v1`）。
-  2. `alop-spring-boot-starter-security` 新增恒定时间 fail-closed `InternalTokenVerifier`；`alop-agreement`、`alop-billing`、`alop-payment`、`alop-finance`、`alop-invoice`、`alop-ap` 6 大核心服务均已落盘只读 `GET /internal/{svc}/v1/tenant-termination-readiness` 探针（核查未终态合同/变更/交接、账单、支付/退款、`OPEN`/`PARTIAL`/`OVERDUE` 应收、待认领来款、活跃押金余额 `available_balance`、退款预占、未闭环对账差异、开票/红冲申请、应付/付款申请），零 `FOR UPDATE`。
-  3. [configmap-common.yaml](deployment/k8s/configmap-common.yaml) 已配置 `ALOP_TENANT_TERMINATION_READINESS_URLS`；[services.yaml](deployment/k8s/services.yaml) 已最小权限为 6 个目标服务挂载 `ALOP_INTERNAL_AUTH_TOKEN`。
-  4. 已由 `InternalTokenVerifierTest`、`CompositeTenantTerminationReadinessCheckerTest`、`PaymentTenantTerminationReadinessControllerTest`、`FinanceTenantTerminationReadinessControllerTest` 覆盖验证。
-- **剩余缺口**：合规数据留存归档/销毁工作流与 `alop-owner-settlement`/`alop-tax` 等补充域探针待按上线需求扩展；待 Docker/K8s 启动后做跨容器实机联调。
+  2. `alop-spring-boot-starter-security` 新增恒定时间 fail-closed `InternalTokenVerifier`；`alop-agreement`、`alop-billing`、`alop-tax`（仅校验 `tenant_id = ?` 租户级规则，全局 `tenant_id=0` 不阻断）、`alop-payment`、`alop-finance`、`alop-invoice`、`alop-ap`、`alop-owner-settlement` 共 **8/8** 核心财务/税务/结算服务均已落盘只读 `GET /internal/{svc}/v1/tenant-termination-readiness` 探针，零 `FOR UPDATE`。
+  3. [configmap-common.yaml](deployment/k8s/configmap-common.yaml) 已配置全部 8 条 `ALOP_TENANT_TERMINATION_READINESS_URLS`；[services.yaml](deployment/k8s/services.yaml) 已最小权限为 8 个目标服务挂载 `ALOP_INTERNAL_AUTH_TOKEN`。
+  4. 已由 `InternalTokenVerifierTest`、`CompositeTenantTerminationReadinessCheckerTest`、`PaymentTenantTerminationReadinessControllerTest`、`FinanceTenantTerminationReadinessControllerTest`、`OwnerSettlementTenantTerminationReadinessControllerTest`、`TaxTenantTerminationReadinessControllerTest` 覆盖验证。
+- **剩余缺口**：合规数据留存归档/销毁工作流待按上线需求扩展；待 Docker/K8s 启动后做跨容器实机联调。
 - **证据**：
   - [FailClosedTenantTerminationReadinessChecker.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/infrastructure/security/FailClosedTenantTerminationReadinessChecker.java#L10)
   - [TenantLifecycleService.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/application/service/TenantLifecycleService.java#L57)

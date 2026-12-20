@@ -42,5 +42,17 @@ class ApPayableServiceTest {
         10L, "CNY", List.of(new ApPayableService.PaymentRequestItemCmd(pid, new BigDecimal("3000.00"))));
     assertEquals("SUCCESS", service.executePaymentRequest(10L, req.id()).status());
     assertEquals(new BigDecimal("0.00"), service.findOutstanding(10L, pid));
+
+    // Reconcile UNKNOWN payout request (default unknownOnly leaves row intact)
+    long pid2 = service.createPayable(10L, "AP-002", sup.id(), "SALE_COMMISSION", 801L, "CNY", new BigDecimal("1000.00"), LocalDate.of(2026, 12, 25));
+    var req2 = service.createPaymentRequest(
+        10L, "CNY", List.of(new ApPayableService.PaymentRequestItemCmd(pid2, new BigDecimal("1000.00"))));
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("UPDATE payment_request SET status = 'UNKNOWN' WHERE id = " + req2.id());
+    }
+    assertEquals(0, service.reconcileUnknownPayouts(ApPayoutQueryPort.unknownOnly(), 10));
+    assertEquals(1, service.reconcileUnknownPayouts(
+        (tid, reqNo) -> new ApPayoutQueryPort.PayoutQueryOutcome("EXECUTED", "BANK-99"), 10));
+    assertEquals(new BigDecimal("0.00"), service.findOutstanding(10L, pid2));
   }
 }

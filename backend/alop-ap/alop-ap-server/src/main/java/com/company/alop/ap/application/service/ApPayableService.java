@@ -399,4 +399,108 @@ public class ApPayableService {
       }
     }
   }
+
+  /** Reconciles {@code UNKNOWN} AP payment requests outside DB TX; never blind-retries or fabricates {@code EXECUTED}. */
+  public int reconcileUnknownPayouts(ApPayoutQueryPort port, int batchSize) throws SQLException {
+    Objects.requireNonNull(port, "port must not be null");
+    int limit = Math.max(1, Math.min(batchSize, 200));
+    List<Object[]> rows = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT tenant_id, id, request_no, version FROM payment_request "
+                 + "WHERE status = 'UNKNOWN' ORDER BY id ASC LIMIT ?")) {
+      ps.setInt(1, limit);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          rows.add(new Object[]{rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getInt(4)});
+        }
+      }
+    }
+    int resolved = 0;
+    Instant now = clock.instant();
+    for (Object[] r : rows) {
+      long tenantId = (long) r[0];
+      long reqId = (long) r[1];
+      String reqNo = (String) r[2];
+      int version = (int) r[3];
+      ApPayoutQueryPort.PayoutQueryOutcome outcome = port.queryPayout(tenantId, reqNo);
+      if (outcome == null || outcome.status() == null) {
+        continue;
+      }
+      String norm = outcome.status().trim().toUpperCase();
+      boolean succeeded = "EXECUTED".equals(norm) || "SUCCEEDED".equals(norm);
+      if (!succeeded && !"FAILED".equals(norm) && !"REJECTED".equals(norm)) {
+        continue;
+      }
+      String targetStatus = succeeded ? "EXECUTED" : norm;
+      try (Connection conn = dataSource.getConnection()) {
+        boolean prev = conn.getAutoCommit();
+        conn.setAutoCommit(false);
+        boolean committed = false;
+        boolean rolledBack = false;
+        try {
+          int updated;
+          try (PreparedStatement upd = conn.prepareStatement(
+              "UPDATE payment_request SET status = ?, version = version + 1, updated_at = ? "
+                  + "WHERE tenant_id = ? AND id = ? AND status = 'UNKNOWN' AND version = ?")) {
+            upd.setString(1, targetStatus);
+            upd.setTimestamp(2, Timestamp.from(now));
+            upd.setLong(3, tenantId);
+            upd.setLong(4, reqId);
+            upd.setInt(5, version);
+            updated = upd.executeUpdate();
+          }
+          if (updated == 1 && succeeded) {
+            List<PaymentRequestItemCmd> items = new ArrayList<>();
+            try (PreparedStatement selItems = conn.prepareStatement(
+                "SELECT payable_id, amount FROM payment_request_item WHERE tenant_id = ? AND payment_request_id = ?")) {
+              selItems.setLong(1, tenantId);
+              selItems.setLong(2, reqId);
+              try (ResultSet rs = selItems.executeQuery()) {
+                while (rs.next()) {
+                  items.add(new PaymentRequestItemCmd(rs.getLong("payable_id"), rs.getBigDecimal("amount")));
+                }
+              }
+            }
+            for (PaymentRequestItemCmd item : items) {
+              try (PreparedStatement payUpd = conn.prepareStatement(
+                  "UPDATE payable SET paid_amount = paid_amount + ?, outstanding_amount = outstanding_amount - ?, "
+                      + "status = CASE WHEN outstanding_amount - ? = 0 THEN 'PAID' ELSE 'PARTIAL' END, "
+                      + "version = version + 1, updated_at = ? "
+                      + "WHERE tenant_id = ? AND id = ? AND outstanding_amount >= ?")) {
+                payUpd.setBigDecimal(1, item.amount());
+                payUpd.setBigDecimal(2, item.amount());
+                payUpd.setBigDecimal(3, item.amount());
+                payUpd.setTimestamp(4, Timestamp.from(now));
+                payUpd.setLong(5, tenantId);
+                payUpd.setLong(6, item.payableId());
+                payUpd.setBigDecimal(7, item.amount());
+                if (payUpd.executeUpdate() != 1) {
+                  throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+                }
+              }
+            }
+          }
+          if (updated == 1) {
+            conn.commit();
+            committed = true;
+            resolved++;
+          } else {
+            conn.rollback();
+            rolledBack = true;
+          }
+        } catch (SQLException | RuntimeException | Error ex) {
+          if (!rolledBack) {
+            try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+          }
+          throw ex;
+        } finally {
+          if (committed || rolledBack) {
+            try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+          }
+        }
+      }
+    }
+    return resolved;
+  }
 }
