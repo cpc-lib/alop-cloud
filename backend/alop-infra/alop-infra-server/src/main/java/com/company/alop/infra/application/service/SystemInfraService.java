@@ -2,29 +2,31 @@ package com.company.alop.infra.application.service;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import com.company.alop.infra.infrastructure.persistence.mapper.SystemInfraMapper;
 import java.sql.SQLException;
-import java.sql.Statement;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
-import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * Infrastructure service managing versioned config dictionaries, database health probes,
- * opaque secret references (never plaintext secrets), and runtime metadata.
+ * Infrastructure service (MyBatis-Plus + XML) managing versioned config dictionaries,
+ * database health probes, opaque secret references (never plaintext secrets), and runtime metadata.
  */
 public class SystemInfraService {
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
   private final Instant startedAt;
@@ -51,13 +53,21 @@ public class SystemInfraService {
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(24);
 
   public SystemInfraService(DataSource dataSource, String serviceName, String activeProfile) {
-    this(dataSource, DEFAULT_IDS::nextId,
-        Clock.systemUTC(), serviceName, activeProfile);
+    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC(), serviceName, activeProfile);
   }
 
   public SystemInfraService(
       DataSource dataSource, LongSupplier idGenerator, Clock clock, String serviceName, String activeProfile) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(MybatisSqlSessionFactoryHelper.build(
+        Objects.requireNonNull(dataSource, "dataSource must not be null"),
+        List.of(SystemInfraMapper.class),
+        List.of("mapper/SystemInfraMapper.xml")), idGenerator, clock, serviceName, activeProfile);
+  }
+
+  public SystemInfraService(
+      SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator, Clock clock,
+      String serviceName, String activeProfile) {
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
     this.startedAt = this.clock.instant();
@@ -73,58 +83,28 @@ public class SystemInfraService {
     }
     String cleanKey = configKey.trim();
     String cleanType = (valueType != null && !valueType.isBlank()) ? valueType.trim() : "STRING";
-    Instant now = clock.instant();
+    LocalDateTime now = toUtc(clock.instant());
 
-    try (Connection conn = dataSource.getConnection()) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      SystemInfraMapper mapper = session.getMapper(SystemInfraMapper.class);
       if (expectedVersion == null) {
         long id = idGenerator.getAsLong();
-        try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO system_config (id, tenant_id, config_key, config_value, value_type, status, version, updated_at) "
-                + "VALUES (?, ?, ?, ?, ?, 'ACTIVE', 0, ?)")) {
-          ps.setLong(1, id);
-          ps.setLong(2, tenantId);
-          ps.setString(3, cleanKey);
-          ps.setString(4, configValue);
-          ps.setString(5, cleanType);
-          ps.setTimestamp(6, Timestamp.from(now));
-          ps.executeUpdate();
-          return new ConfigEntry(id, tenantId, cleanKey, configValue, cleanType, "ACTIVE", 0);
-        }
+        mapper.insertConfig(id, tenantId, cleanKey, configValue, cleanType, now);
+        return new ConfigEntry(id, tenantId, cleanKey, configValue, cleanType, "ACTIVE", 0);
       }
-      try (PreparedStatement ps = conn.prepareStatement(
-          "UPDATE system_config SET config_value=?, value_type=?, version=version+1, updated_at=? "
-              + "WHERE tenant_id=? AND config_key=? AND version=?")) {
-        ps.setString(1, configValue);
-        ps.setString(2, cleanType);
-        ps.setTimestamp(3, Timestamp.from(now));
-        ps.setLong(4, tenantId);
-        ps.setString(5, cleanKey);
-        ps.setInt(6, expectedVersion);
-        if (ps.executeUpdate() != 1) {
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-        }
+      if (mapper.updateConfigCas(tenantId, cleanKey, configValue, cleanType, expectedVersion, now) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      return findConfig(conn, tenantId, cleanKey);
+      return mapConfig(mapper.findConfig(tenantId, cleanKey));
     }
   }
 
   public List<ConfigEntry> listConfigs(long tenantId) throws SQLException {
-    List<ConfigEntry> list = new ArrayList<>();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, tenant_id, config_key, config_value, value_type, status, version "
-                 + "FROM system_config WHERE tenant_id=? ORDER BY config_key ASC")) {
-      ps.setLong(1, tenantId);
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          list.add(new ConfigEntry(
-              rs.getLong("id"), rs.getLong("tenant_id"), rs.getString("config_key"),
-              rs.getString("config_value"), rs.getString("value_type"),
-              rs.getString("status"), rs.getInt("version")));
-        }
-      }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(SystemInfraMapper.class).listConfigs(tenantId).stream()
+          .map(SystemInfraService::mapConfig)
+          .toList();
     }
-    return List.copyOf(list);
   }
 
   public DictItem createDictItem(
@@ -134,40 +114,26 @@ public class SystemInfraService {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
     long id = idGenerator.getAsLong();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO system_dict (id, tenant_id, dict_type, item_code, item_label, sort_order, status) "
-                 + "VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')")) {
-      ps.setLong(1, id);
-      ps.setLong(2, tenantId);
-      ps.setString(3, dictType.trim());
-      ps.setString(4, itemCode.trim());
-      ps.setString(5, itemLabel.trim());
-      ps.setInt(6, sortOrder);
-      ps.executeUpdate();
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      session.getMapper(SystemInfraMapper.class).insertDictItem(
+          id, tenantId, dictType.trim(), itemCode.trim(), itemLabel.trim(), sortOrder);
     }
     return new DictItem(id, tenantId, dictType.trim(), itemCode.trim(), itemLabel.trim(), sortOrder, "ACTIVE");
   }
 
   public List<DictItem> listDictItems(long tenantId, String dictType) throws SQLException {
-    List<DictItem> list = new ArrayList<>();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, tenant_id, dict_type, item_code, item_label, sort_order, status "
-                 + "FROM system_dict WHERE tenant_id=? AND dict_type=? AND status='ACTIVE' "
-                 + "ORDER BY sort_order ASC, id ASC")) {
-      ps.setLong(1, tenantId);
-      ps.setString(2, dictType);
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          list.add(new DictItem(
-              rs.getLong("id"), rs.getLong("tenant_id"), rs.getString("dict_type"),
-              rs.getString("item_code"), rs.getString("item_label"),
-              rs.getInt("sort_order"), rs.getString("status")));
-        }
-      }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(SystemInfraMapper.class).listDictItems(tenantId, dictType).stream()
+          .map(r -> new DictItem(
+              ((Number) col(r, "id")).longValue(),
+              ((Number) col(r, "tenant_id")).longValue(),
+              (String) col(r, "dict_type"),
+              (String) col(r, "item_code"),
+              (String) col(r, "item_label"),
+              ((Number) col(r, "sort_order")).intValue(),
+              (String) col(r, "status")))
+          .toList();
     }
-    return List.copyOf(list);
   }
 
   /** Registers an opaque KMS/Vault secret reference (rejects raw plaintext inputs). */
@@ -182,20 +148,10 @@ public class SystemInfraService {
       throw new BusinessException(CommonErrors.TENANT_INVALID_STATE);
     }
     long id = idGenerator.getAsLong();
-    Instant now = clock.instant();
     String preview = (maskedPreview != null && !maskedPreview.isBlank()) ? maskedPreview.trim() : "****";
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO secret_ref (id, tenant_id, secret_key, provider, vault_path, key_version, "
-                 + "masked_preview, status, version, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, 'ACTIVE', 0, ?)")) {
-      ps.setLong(1, id);
-      ps.setLong(2, tenantId);
-      ps.setString(3, secretKey.trim());
-      ps.setString(4, provider.trim());
-      ps.setString(5, vaultPath.trim());
-      ps.setString(6, preview);
-      ps.setTimestamp(7, Timestamp.from(now));
-      ps.executeUpdate();
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      session.getMapper(SystemInfraMapper.class).insertSecretRef(
+          id, tenantId, secretKey.trim(), provider.trim(), vaultPath.trim(), preview, toUtc(clock.instant()));
     }
     return new SecretRefRecord(id, tenantId, secretKey.trim(), provider.trim(),
         vaultPath.trim(), 1, preview, "ACTIVE", 0);
@@ -206,46 +162,36 @@ public class SystemInfraService {
     if (newVaultPath == null || (!newVaultPath.trim().startsWith("vault://") && !newVaultPath.trim().startsWith("kms://"))) {
       throw new BusinessException(CommonErrors.TENANT_INVALID_STATE);
     }
-    Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      try (PreparedStatement ps = conn.prepareStatement(
-          "UPDATE secret_ref SET vault_path=?, key_version=key_version+1, version=version+1, updated_at=? "
-              + "WHERE tenant_id=? AND secret_key=? AND status='ACTIVE' AND version=?")) {
-        ps.setString(1, newVaultPath.trim());
-        ps.setTimestamp(2, Timestamp.from(now));
-        ps.setLong(3, tenantId);
-        ps.setString(4, secretKey.trim());
-        ps.setInt(5, expectedVersion);
-        if (ps.executeUpdate() != 1) {
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-        }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      SystemInfraMapper mapper = session.getMapper(SystemInfraMapper.class);
+      if (mapper.rotateSecretRefCas(
+          tenantId, secretKey.trim(), newVaultPath.trim(), expectedVersion, toUtc(clock.instant())) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      try (PreparedStatement ps = conn.prepareStatement(
-          "SELECT id, tenant_id, secret_key, provider, vault_path, key_version, masked_preview, status, version "
-              + "FROM secret_ref WHERE tenant_id=? AND secret_key=?")) {
-        ps.setLong(1, tenantId);
-        ps.setString(2, secretKey.trim());
-        try (ResultSet rs = ps.executeQuery()) {
-          if (!rs.next()) {
-            throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
-          }
-          return new SecretRefRecord(
-              rs.getLong("id"), rs.getLong("tenant_id"), rs.getString("secret_key"),
-              rs.getString("provider"), rs.getString("vault_path"), rs.getInt("key_version"),
-              rs.getString("masked_preview"), rs.getString("status"), rs.getInt("version"));
-        }
+      Map<String, Object> row = mapper.findSecretRef(tenantId, secretKey.trim());
+      if (row == null) {
+        throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
       }
+      return new SecretRefRecord(
+          ((Number) col(row, "id")).longValue(),
+          ((Number) col(row, "tenant_id")).longValue(),
+          (String) col(row, "secret_key"),
+          (String) col(row, "provider"),
+          (String) col(row, "vault_path"),
+          ((Number) col(row, "key_version")).intValue(),
+          (String) col(row, "masked_preview"),
+          (String) col(row, "status"),
+          ((Number) col(row, "version")).intValue());
     }
   }
 
   public HealthProbeResult checkHealth() {
     Instant t0 = clock.instant();
     boolean reachable = false;
-    try (Connection conn = dataSource.getConnection();
-         Statement st = conn.createStatement();
-         ResultSet rs = st.executeQuery("SELECT 1")) {
-      reachable = rs.next() && rs.getInt(1) == 1;
-    } catch (SQLException ignored) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      Integer res = session.getMapper(SystemInfraMapper.class).ping();
+      reachable = res != null && res == 1;
+    } catch (RuntimeException ignored) {
       reachable = false;
     }
     Instant now = clock.instant();
@@ -265,21 +211,25 @@ public class SystemInfraService {
         now);
   }
 
-  private static ConfigEntry findConfig(Connection conn, long tenantId, String key) throws SQLException {
-    try (PreparedStatement ps = conn.prepareStatement(
-        "SELECT id, tenant_id, config_key, config_value, value_type, status, version "
-            + "FROM system_config WHERE tenant_id=? AND config_key=?")) {
-      ps.setLong(1, tenantId);
-      ps.setString(2, key);
-      try (ResultSet rs = ps.executeQuery()) {
-        if (!rs.next()) {
-          throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
-        }
-        return new ConfigEntry(
-            rs.getLong("id"), rs.getLong("tenant_id"), rs.getString("config_key"),
-            rs.getString("config_value"), rs.getString("value_type"),
-            rs.getString("status"), rs.getInt("version"));
-      }
+  private static ConfigEntry mapConfig(Map<String, Object> r) {
+    if (r == null) {
+      throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
     }
+    return new ConfigEntry(
+        ((Number) col(r, "id")).longValue(),
+        ((Number) col(r, "tenant_id")).longValue(),
+        (String) col(r, "config_key"),
+        (String) col(r, "config_value"),
+        (String) col(r, "value_type"),
+        (String) col(r, "status"),
+        ((Number) col(r, "version")).intValue());
+  }
+
+  private static LocalDateTime toUtc(Instant instant) {
+    return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
+  }
+
+  private static Object col(Map<String, Object> row, String key) {
+    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }

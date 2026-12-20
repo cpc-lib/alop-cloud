@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.file.infrastructure.persistence.mapper.FileStorageMapper">
+
+  <select id="findQuota" resultType="java.util.LinkedHashMap">
+    SELECT max_storage_bytes, used_storage_bytes, version
+    FROM tenant_storage_quota
+    WHERE tenant_id = #{tenantId}
+  </select>
+
+  <update id="consumeQuotaCas">
+    UPDATE tenant_storage_quota
+    SET used_storage_bytes = used_storage_bytes + #{sizeBytes},
+        version = version + 1
+    WHERE tenant_id = #{tenantId}
+      AND used_storage_bytes + #{sizeBytes} &lt;= max_storage_bytes
+      AND version = #{version}
+  </update>
+
+  <insert id="insertFileObject">
+    INSERT INTO file_object (
+      id, tenant_id, object_key, bucket, original_name, content_type,
+      size_bytes, sha256, virus_scan_status, status, uploaded_by, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{objectKey}, #{bucket}, #{originalName}, #{contentType},
+      #{sizeBytes}, #{sha256}, 'PENDING', 'PENDING', #{uploadedBy}, 0, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="completeFileCas">
+    UPDATE file_object
+    SET virus_scan_status = #{scanResult},
+        status = #{status},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+      AND status = 'PENDING'
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findFile" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, object_key, bucket, original_name, content_type,
+           size_bytes, sha256, virus_scan_status, status, version
+    FROM file_object
+    WHERE id = #{fileId} AND tenant_id = #{tenantId}
+  </select>
+
+  <insert id="insertBinding">
+    INSERT INTO file_binding (
+      id, tenant_id, file_id, business_type, business_id, tag, bound_by, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{fileId}, #{businessType}, #{businessId}, #{tag}, #{boundBy}, #{now}
+    )
+  </insert>
+
+  <select id="listBindings" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, file_id, business_type, business_id, tag, bound_by
+    FROM file_binding
+    WHERE tenant_id = #{tenantId}
+      AND business_type = #{businessType}
+      AND business_id = #{businessId}
+    ORDER BY id ASC
+  </select>
+
+</mapper>

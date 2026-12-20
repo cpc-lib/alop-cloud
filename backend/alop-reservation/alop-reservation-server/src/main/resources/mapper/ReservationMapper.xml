@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.reservation.infrastructure.persistence.mapper.ReservationMapper">
+
+  <select id="queryGuardVersion" resultType="java.lang.Long">
+    SELECT schedule_version
+    FROM resource_schedule_guard
+    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+  </select>
+
+  <insert id="insertGuard">
+    INSERT INTO resource_schedule_guard (tenant_id, resource_unit_id, schedule_version, updated_at)
+    VALUES (#{tenantId}, #{resourceUnitId}, 0, #{updatedAt})
+  </insert>
+
+  <update id="bumpGuardVersionCas">
+    UPDATE resource_schedule_guard
+    SET schedule_version = schedule_version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND resource_unit_id = #{resourceUnitId}
+      AND schedule_version = #{expectedVersion}
+  </update>
+
+  <select id="hasOverlappingOccupancy" resultType="java.lang.Integer">
+    SELECT 1
+    FROM resource_occupancy
+    WHERE tenant_id = #{tenantId}
+      AND status IN ('HELD', 'OCCUPIED')
+      AND resource_unit_id IN
+      <foreach collection="resourceIds" item="rid" open="(" separator="," close=")">
+        #{rid}
+      </foreach>
+      AND start_time &lt; #{endTime}
+      AND end_time &gt; #{startTime}
+    LIMIT 1
+  </select>
+
+  <insert id="insertReservation">
+    INSERT INTO reservation (
+      id, tenant_id, reservation_no, customer_id, quotation_version_id, hold_expire_at,
+      deposit_required, deposit_amount, deposit_paid_amount, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{reservationNo}, #{customerId}, #{quotationVersionId}, #{holdExpireAt},
+      0, 0, 0, 'HELD', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <insert id="insertReservationItem">
+    INSERT INTO reservation_item (
+      id, tenant_id, reservation_id, resource_unit_id, offering_id, start_time, end_time, quoted_price
+    ) VALUES (
+      #{id}, #{tenantId}, #{reservationId}, #{resourceUnitId}, #{offeringId}, #{startTime}, #{endTime}, #{quotedPrice}
+    )
+  </insert>
+
+  <insert id="insertOccupancy">
+    INSERT INTO resource_occupancy (
+      id, tenant_id, resource_unit_id, occupancy_type, start_time, end_time, source_type, source_id, status, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{resourceUnitId}, 'RESERVATION_HOLD', #{startTime}, #{endTime}, 'RESERVATION', #{sourceId}, 'HELD', 0
+    )
+  </insert>
+
+  <update id="cancelReservationCas">
+    UPDATE reservation
+    SET status = 'CANCELLED',
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{reservationId}
+      AND status = 'HELD'
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="releaseHeldOccupancyByReservation">
+    UPDATE resource_occupancy
+    SET status = 'RELEASED',
+        version = version + 1
+    WHERE tenant_id = #{tenantId}
+      AND source_type = 'RESERVATION'
+      AND source_id = #{reservationId}
+      AND status = 'HELD'
+  </update>
+
+  <select id="countReservations" resultType="long">
+    SELECT COUNT(*)
+    FROM reservation
+    WHERE tenant_id = #{tenantId}
+    <if test="customerId != null">
+      AND customer_id = #{customerId}
+    </if>
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+  </select>
+
+  <select id="listReservations" resultType="java.util.LinkedHashMap">
+    SELECT id, reservation_no, customer_id, quotation_version_id, hold_expire_at,
+           status, converted_agreement_id, version, created_at, updated_at
+    FROM reservation
+    WHERE tenant_id = #{tenantId}
+    <if test="customerId != null">
+      AND customer_id = #{customerId}
+    </if>
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <select id="findReservationSummary" resultType="java.util.LinkedHashMap">
+    SELECT id, reservation_no, customer_id, quotation_version_id, hold_expire_at,
+           status, converted_agreement_id, version, created_at, updated_at
+    FROM reservation
+    WHERE tenant_id = #{tenantId} AND id = #{reservationId}
+  </select>
+
+  <select id="listReservationItems" resultType="java.util.LinkedHashMap">
+    SELECT id, resource_unit_id, offering_id, start_time, end_time, quoted_price
+    FROM reservation_item
+    WHERE tenant_id = #{tenantId} AND reservation_id = #{reservationId}
+    ORDER BY id
+  </select>
+
+  <select id="listOverdueHeldReservations" resultType="java.util.LinkedHashMap">
+    SELECT tenant_id, id, version
+    FROM reservation
+    WHERE status = 'HELD' AND hold_expire_at &lt;= #{now}
+    ORDER BY hold_expire_at ASC
+    LIMIT #{limit}
+  </select>
+
+  <update id="transitionReservationCas">
+    UPDATE reservation
+    SET status = #{targetStatus},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    <if test="convertedAgreementId != null">
+      , converted_agreement_id = #{convertedAgreementId}
+    </if>
+    WHERE tenant_id = #{tenantId}
+      AND id = #{reservationId}
+      AND status IN
+      <foreach collection="allowedFromStatuses" item="st" open="(" separator="," close=")">
+        #{st}
+      </foreach>
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="updateOccupancyByReservation">
+    UPDATE resource_occupancy
+    SET
+    <choose>
+      <when test="targetStatus == 'OCCUPIED'">
+        occupancy_type = 'AGREEMENT_COMMITTED',
+        status = 'OCCUPIED',
+      </when>
+      <otherwise>
+        status = #{targetStatus},
+      </otherwise>
+    </choose>
+        version = version + 1
+    WHERE tenant_id = #{tenantId}
+      AND source_type = 'RESERVATION'
+      AND source_id = #{reservationId}
+      AND status IN ('HELD', 'OCCUPIED')
+  </update>
+
+</mapper>

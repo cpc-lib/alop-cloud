@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.workflow.infrastructure.persistence.mapper.WorkflowApprovalMapper">
+
+  <insert id="insertInstance">
+    INSERT INTO workflow_instance (
+      id, tenant_id, instance_id, process_key, process_version,
+      business_type, business_id, starter_id, status, variables_json, version, started_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{instanceId}, #{processKey}, #{processVersion},
+      #{businessType}, #{businessId}, #{starterId}, 'RUNNING', #{variablesJson}, 0, #{startedAt}
+    )
+  </insert>
+
+  <insert id="insertInitialTask">
+    INSERT INTO workflow_task (
+      id, tenant_id, workflow_instance_id, task_key, task_name, assignee_role, status, version, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{workflowInstanceId}, 'approver', 'Approver Review', 'TENANT_ADMIN', 'PENDING', 0, #{createdAt}
+    )
+  </insert>
+
+  <select id="findTaskWithInstanceVersion" resultType="java.util.LinkedHashMap">
+    SELECT t.workflow_instance_id AS workflow_instance_id, i.version AS instance_version
+    FROM workflow_task t
+    INNER JOIN workflow_instance i ON i.id = t.workflow_instance_id AND i.tenant_id = t.tenant_id
+    WHERE t.id = #{taskId} AND t.tenant_id = #{tenantId}
+  </select>
+
+  <update id="completeTaskCas">
+    UPDATE workflow_task
+    SET assignee_id = #{actorId},
+        status = #{decision},
+        decision = #{decision},
+        comment = #{comment},
+        version = version + 1,
+        completed_at = #{completedAt}
+    WHERE id = #{taskId}
+      AND tenant_id = #{tenantId}
+      AND status = 'PENDING'
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="completeInstanceCas">
+    UPDATE workflow_instance
+    SET status = #{decision},
+        version = version + 1,
+        completed_at = #{completedAt}
+    WHERE id = #{instanceId}
+      AND tenant_id = #{tenantId}
+      AND status = 'RUNNING'
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="listPendingTasks" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, workflow_instance_id, task_key, task_name,
+           assignee_role, assignee_id, status, decision, comment, version
+    FROM workflow_task
+    WHERE tenant_id = #{tenantId} AND status = 'PENDING'
+    ORDER BY id ASC
+  </select>
+
+  <select id="findInstanceByBusiness" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, instance_id, process_key, process_version,
+           business_type, business_id, starter_id, status, version
+    FROM workflow_instance
+    WHERE tenant_id = #{tenantId} AND business_type = #{businessType} AND business_id = #{businessId}
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <select id="findInstanceById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, instance_id, process_key, process_version,
+           business_type, business_id, starter_id, status, version
+    FROM workflow_instance
+    WHERE id = #{id} AND tenant_id = #{tenantId}
+  </select>
+
+</mapper>

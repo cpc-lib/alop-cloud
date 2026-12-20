@@ -2,30 +2,32 @@ package com.company.alop.integration.application.service;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.datascope.DataScopeContext;
 import com.company.alop.framework.datascope.DataScopeContextHolder;
-import com.company.alop.framework.datascope.DataScopeSqlBuilder;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import com.company.alop.integration.infrastructure.persistence.mapper.IntegrationTaskMapper;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
-import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * Lock-free (optimistic CAS state-guard) IntegrationTask, ExportTask, ImportTask, and immutable
- * AuditLog service aligned with {@code platform-integration/STATE-MACHINE.md} and {@code integration/V1__init.sql}.
+ * Lock-free (optimistic CAS state-guard) MyBatis-Plus + XML IntegrationTask, ExportTask,
+ * ImportTask, and immutable AuditLog service aligned with {@code platform-integration/STATE-MACHINE.md}.
  */
 public class IntegrationTaskService {
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
 
@@ -44,7 +46,14 @@ public class IntegrationTaskService {
   }
 
   public IntegrationTaskService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(MybatisSqlSessionFactoryHelper.build(
+        Objects.requireNonNull(dataSource, "dataSource must not be null"),
+        List.of(IntegrationTaskMapper.class),
+        List.of("mapper/IntegrationTaskMapper.xml")), idGenerator, clock);
+  }
+
+  public IntegrationTaskService(SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator, Clock clock) {
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
   }
@@ -52,26 +61,18 @@ public class IntegrationTaskService {
   /** Transitions OPEN|WAITING_MANUAL -> RETRYING via conditional CAS + writes immutable audit_log. */
   public IntegrationTaskRecord retryTask(long tenantId, long operatorId, long taskId, String reason, String traceId)
       throws SQLException {
-    Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      conn.setAutoCommit(false);
+    LocalDateTime now = toUtc(clock.instant());
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      IntegrationTaskMapper mapper = session.getMapper(IntegrationTaskMapper.class);
       try {
-        try (PreparedStatement ps = conn.prepareStatement(
-            "UPDATE integration_task SET status='RETRYING', retry_count=retry_count+1, "
-                + "owner_user_id=?, manual_required=0, updated_at=? "
-                + "WHERE id=? AND tenant_id=? AND status IN ('OPEN','WAITING_MANUAL')")) {
-          ps.setLong(1, operatorId);
-          ps.setTimestamp(2, Timestamp.from(now));
-          ps.setLong(3, taskId);
-          ps.setLong(4, tenantId);
-          if (ps.executeUpdate() != 1) {
-            throw conflictOrDenied(conn, tenantId, taskId);
-          }
+        if (mapper.retryTaskCas(taskId, tenantId, operatorId, now) != 1) {
+          throw conflictOrDenied(mapper, tenantId, taskId);
         }
-        appendAudit(conn, tenantId, operatorId, "INTEGRATION_TASK", taskId, "RETRY", reason, traceId, now);
-        conn.commit();
-      } catch (SQLException | RuntimeException ex) {
-        conn.rollback();
+        mapper.insertAuditLog(idGenerator.getAsLong(), tenantId, operatorId,
+            "INTEGRATION_TASK", taskId, "RETRY", reason, traceId, now);
+        session.commit();
+      } catch (RuntimeException ex) {
+        session.rollback();
         throw ex;
       }
     }
@@ -82,27 +83,18 @@ public class IntegrationTaskService {
   public IntegrationTaskRecord markManualRequired(
       long tenantId, long operatorId, long taskId, String errorCode, String errorMessage, String traceId)
       throws SQLException {
-    Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      conn.setAutoCommit(false);
+    LocalDateTime now = toUtc(clock.instant());
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      IntegrationTaskMapper mapper = session.getMapper(IntegrationTaskMapper.class);
       try {
-        try (PreparedStatement ps = conn.prepareStatement(
-            "UPDATE integration_task SET status='WAITING_MANUAL', manual_required=1, "
-                + "last_error_code=?, last_error_message=?, updated_at=? "
-                + "WHERE id=? AND tenant_id=? AND status='RETRYING'")) {
-          ps.setString(1, errorCode);
-          ps.setString(2, errorMessage);
-          ps.setTimestamp(3, Timestamp.from(now));
-          ps.setLong(4, taskId);
-          ps.setLong(5, tenantId);
-          if (ps.executeUpdate() != 1) {
-            throw conflictOrDenied(conn, tenantId, taskId);
-          }
+        if (mapper.markManualRequiredCas(taskId, tenantId, errorCode, errorMessage, now) != 1) {
+          throw conflictOrDenied(mapper, tenantId, taskId);
         }
-        appendAudit(conn, tenantId, operatorId, "INTEGRATION_TASK", taskId, "MANUAL_REQUIRED", errorCode, traceId, now);
-        conn.commit();
-      } catch (SQLException | RuntimeException ex) {
-        conn.rollback();
+        mapper.insertAuditLog(idGenerator.getAsLong(), tenantId, operatorId,
+            "INTEGRATION_TASK", taskId, "MANUAL_REQUIRED", errorCode, traceId, now);
+        session.commit();
+      } catch (RuntimeException ex) {
+        session.rollback();
         throw ex;
       }
     }
@@ -112,25 +104,18 @@ public class IntegrationTaskService {
   /** Transitions RETRYING|WAITING_MANUAL -> RESOLVED via conditional CAS + writes immutable audit_log. */
   public IntegrationTaskRecord resolveTask(long tenantId, long operatorId, long taskId, String reason, String traceId)
       throws SQLException {
-    Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      conn.setAutoCommit(false);
+    LocalDateTime now = toUtc(clock.instant());
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      IntegrationTaskMapper mapper = session.getMapper(IntegrationTaskMapper.class);
       try {
-        try (PreparedStatement ps = conn.prepareStatement(
-            "UPDATE integration_task SET status='RESOLVED', manual_required=0, owner_user_id=?, updated_at=? "
-                + "WHERE id=? AND tenant_id=? AND status IN ('RETRYING','WAITING_MANUAL')")) {
-          ps.setLong(1, operatorId);
-          ps.setTimestamp(2, Timestamp.from(now));
-          ps.setLong(3, taskId);
-          ps.setLong(4, tenantId);
-          if (ps.executeUpdate() != 1) {
-            throw conflictOrDenied(conn, tenantId, taskId);
-          }
+        if (mapper.resolveTaskCas(taskId, tenantId, operatorId, now) != 1) {
+          throw conflictOrDenied(mapper, tenantId, taskId);
         }
-        appendAudit(conn, tenantId, operatorId, "INTEGRATION_TASK", taskId, "RESOLVE", reason, traceId, now);
-        conn.commit();
-      } catch (SQLException | RuntimeException ex) {
-        conn.rollback();
+        mapper.insertAuditLog(idGenerator.getAsLong(), tenantId, operatorId,
+            "INTEGRATION_TASK", taskId, "RESOLVE", reason, traceId, now);
+        session.commit();
+      } catch (RuntimeException ex) {
+        session.rollback();
         throw ex;
       }
     }
@@ -140,25 +125,18 @@ public class IntegrationTaskService {
   /** Transitions OPEN|WAITING_MANUAL -> CANCELLED via conditional CAS + writes immutable audit_log. */
   public IntegrationTaskRecord cancelTask(long tenantId, long operatorId, long taskId, String reason, String traceId)
       throws SQLException {
-    Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      conn.setAutoCommit(false);
+    LocalDateTime now = toUtc(clock.instant());
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      IntegrationTaskMapper mapper = session.getMapper(IntegrationTaskMapper.class);
       try {
-        try (PreparedStatement ps = conn.prepareStatement(
-            "UPDATE integration_task SET status='CANCELLED', manual_required=0, owner_user_id=?, updated_at=? "
-                + "WHERE id=? AND tenant_id=? AND status IN ('OPEN','WAITING_MANUAL')")) {
-          ps.setLong(1, operatorId);
-          ps.setTimestamp(2, Timestamp.from(now));
-          ps.setLong(3, taskId);
-          ps.setLong(4, tenantId);
-          if (ps.executeUpdate() != 1) {
-            throw conflictOrDenied(conn, tenantId, taskId);
-          }
+        if (mapper.cancelTaskCas(taskId, tenantId, operatorId, now) != 1) {
+          throw conflictOrDenied(mapper, tenantId, taskId);
         }
-        appendAudit(conn, tenantId, operatorId, "INTEGRATION_TASK", taskId, "CANCEL", reason, traceId, now);
-        conn.commit();
-      } catch (SQLException | RuntimeException ex) {
-        conn.rollback();
+        mapper.insertAuditLog(idGenerator.getAsLong(), tenantId, operatorId,
+            "INTEGRATION_TASK", taskId, "CANCEL", reason, traceId, now);
+        session.commit();
+      } catch (RuntimeException ex) {
+        session.rollback();
         throw ex;
       }
     }
@@ -172,26 +150,17 @@ public class IntegrationTaskService {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
     long id = idGenerator.getAsLong();
-    Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      conn.setAutoCommit(false);
+    LocalDateTime now = toUtc(clock.instant());
+    String reqJson = (requestJson != null && !requestJson.isBlank()) ? requestJson : "{}";
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      IntegrationTaskMapper mapper = session.getMapper(IntegrationTaskMapper.class);
       try {
-        try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO export_task (id, tenant_id, task_no, export_type, request_json, status, created_by, created_at) "
-                + "VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?)")) {
-          ps.setLong(1, id);
-          ps.setLong(2, tenantId);
-          ps.setString(3, taskNo.trim());
-          ps.setString(4, exportType.trim());
-          ps.setString(5, requestJson != null && !requestJson.isBlank() ? requestJson : "{}");
-          ps.setLong(6, userId);
-          ps.setTimestamp(7, Timestamp.from(now));
-          ps.executeUpdate();
-        }
-        appendAudit(conn, tenantId, userId, "EXPORT_TASK", id, "CREATE_EXPORT", exportType.trim(), traceId, now);
-        conn.commit();
-      } catch (SQLException | RuntimeException ex) {
-        conn.rollback();
+        mapper.insertExportTask(id, tenantId, taskNo.trim(), exportType.trim(), reqJson, userId, now);
+        mapper.insertAuditLog(idGenerator.getAsLong(), tenantId, userId,
+            "EXPORT_TASK", id, "CREATE_EXPORT", exportType.trim(), traceId, now);
+        session.commit();
+      } catch (RuntimeException ex) {
+        session.rollback();
         throw ex;
       }
     }
@@ -205,26 +174,16 @@ public class IntegrationTaskService {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
     long id = idGenerator.getAsLong();
-    Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection()) {
-      conn.setAutoCommit(false);
+    LocalDateTime now = toUtc(clock.instant());
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      IntegrationTaskMapper mapper = session.getMapper(IntegrationTaskMapper.class);
       try {
-        try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO import_task (id, tenant_id, task_no, import_type, source_file_id, status, created_by, created_at) "
-                + "VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?)")) {
-          ps.setLong(1, id);
-          ps.setLong(2, tenantId);
-          ps.setString(3, taskNo.trim());
-          ps.setString(4, importType.trim());
-          ps.setLong(5, sourceFileId);
-          ps.setLong(6, userId);
-          ps.setTimestamp(7, Timestamp.from(now));
-          ps.executeUpdate();
-        }
-        appendAudit(conn, tenantId, userId, "IMPORT_TASK", id, "CREATE_IMPORT", importType.trim(), traceId, now);
-        conn.commit();
-      } catch (SQLException | RuntimeException ex) {
-        conn.rollback();
+        mapper.insertImportTask(id, tenantId, taskNo.trim(), importType.trim(), sourceFileId, userId, now);
+        mapper.insertAuditLog(idGenerator.getAsLong(), tenantId, userId,
+            "IMPORT_TASK", id, "CREATE_IMPORT", importType.trim(), traceId, now);
+        session.commit();
+      } catch (RuntimeException ex) {
+        session.rollback();
         throw ex;
       }
     }
@@ -232,123 +191,91 @@ public class IntegrationTaskService {
   }
 
   public List<IntegrationTaskRecord> listTasks(long tenantId, String status) throws SQLException {
-    List<IntegrationTaskRecord> list = new ArrayList<>();
-    boolean filterStatus = status != null && !status.isBlank();
-    StringBuilder sql = new StringBuilder(
-        "SELECT id, tenant_id, task_type, business_type, business_id, event_id, status, retry_count, "
-            + "last_error_code, last_error_message, manual_required FROM integration_task WHERE tenant_id=?");
-    List<Object> params = new ArrayList<>();
-    params.add(tenantId);
-    if (filterStatus) {
-      sql.append(" AND status=?");
-      params.add(status.trim());
+    String cleanStatus = (status != null && !status.isBlank()) ? status.trim() : null;
+    ScopeFilter scope = resolveScope(tenantId);
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(IntegrationTaskMapper.class)
+          .listTasks(tenantId, cleanStatus, scope.mode(), scope.ownerId()).stream()
+          .map(IntegrationTaskService::mapTask)
+          .toList();
     }
-    appendDataScope(sql, params, tenantId, "owner_user_id");
-    sql.append(" ORDER BY id DESC");
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
-      for (int i = 0; i < params.size(); i++) {
-        ps.setObject(i + 1, params.get(i));
-      }
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          list.add(mapTask(rs));
-        }
-      }
-    }
-    return List.copyOf(list);
   }
 
   public List<AuditLogRecord> listAuditTrail(long tenantId, String businessType, long businessId) throws SQLException {
-    List<AuditLogRecord> list = new ArrayList<>();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, tenant_id, operator_id, business_type, business_id, action, reason, trace_id "
-                 + "FROM audit_log WHERE tenant_id=? AND business_type=? AND business_id=? ORDER BY id ASC")) {
-      ps.setLong(1, tenantId);
-      ps.setString(2, businessType);
-      ps.setLong(3, businessId);
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          list.add(new AuditLogRecord(
-              rs.getLong("id"), rs.getLong("tenant_id"), rs.getObject("operator_id", Long.class),
-              rs.getString("business_type"), rs.getLong("business_id"),
-              rs.getString("action"), rs.getString("reason"), rs.getString("trace_id")));
-        }
-      }
-    }
-    return List.copyOf(list);
-  }
-
-  private void appendAudit(
-      Connection conn, long tenantId, long operatorId, String businessType,
-      long businessId, String action, String reason, String traceId, Instant now) throws SQLException {
-    try (PreparedStatement ps = conn.prepareStatement(
-        "INSERT INTO audit_log (id, tenant_id, operator_id, business_type, business_id, action, reason, trace_id, created_at) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
-      ps.setLong(1, idGenerator.getAsLong());
-      ps.setLong(2, tenantId);
-      ps.setLong(3, operatorId);
-      ps.setString(4, businessType);
-      ps.setLong(5, businessId);
-      ps.setString(6, action);
-      ps.setString(7, reason);
-      ps.setString(8, traceId);
-      ps.setTimestamp(9, Timestamp.from(now));
-      ps.executeUpdate();
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(IntegrationTaskMapper.class)
+          .listAuditTrail(tenantId, businessType, businessId).stream()
+          .map(r -> {
+            Object op = col(r, "operator_id");
+            return new AuditLogRecord(
+                ((Number) col(r, "id")).longValue(),
+                ((Number) col(r, "tenant_id")).longValue(),
+                op == null ? null : ((Number) op).longValue(),
+                (String) col(r, "business_type"),
+                ((Number) col(r, "business_id")).longValue(),
+                (String) col(r, "action"),
+                (String) col(r, "reason"),
+                (String) col(r, "trace_id"));
+          })
+          .toList();
     }
   }
 
   private IntegrationTaskRecord findTask(long tenantId, long taskId) throws SQLException {
-    StringBuilder sql = new StringBuilder(
-        "SELECT id, tenant_id, task_type, business_type, business_id, event_id, status, retry_count, "
-            + "last_error_code, last_error_message, manual_required FROM integration_task WHERE id=? AND tenant_id=?");
-    List<Object> params = new ArrayList<>();
-    params.add(taskId);
-    params.add(tenantId);
-    appendDataScope(sql, params, tenantId, "owner_user_id");
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
-      for (int i = 0; i < params.size(); i++) {
-        ps.setObject(i + 1, params.get(i));
+    ScopeFilter scope = resolveScope(tenantId);
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      Map<String, Object> row = session.getMapper(IntegrationTaskMapper.class)
+          .findTask(taskId, tenantId, scope.mode(), scope.ownerId());
+      if (row == null) {
+        throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
       }
-      try (ResultSet rs = ps.executeQuery()) {
-        if (!rs.next()) {
-          throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
-        }
-        return mapTask(rs);
-      }
+      return mapTask(row);
     }
   }
 
-  private static void appendDataScope(StringBuilder sql, List<Object> params, long tenantId, String ownerColumn) {
+  private record ScopeFilter(String mode, Long ownerId) {}
+
+  private static ScopeFilter resolveScope(long tenantId) {
     DataScopeContext ds = DataScopeContextHolder.get().orElse(null);
-    if (ds != null && ds.tenantId() == tenantId) {
-      DataScopeSqlBuilder.SqlPredicate pred =
-          DataScopeSqlBuilder.buildScopedPredicate(ds, null, null, ownerColumn, List.of(), List.of());
-      sql.append(" AND ").append(pred.sql());
-      params.addAll(pred.params());
+    if (ds == null || ds.tenantId() != tenantId) {
+      return new ScopeFilter("ALL", null);
     }
+    return switch (ds.scopeType()) {
+      case ALL -> new ScopeFilter("ALL", null);
+      case SELF -> new ScopeFilter("SELF", ds.userId());
+      case ORG_ONLY, ORG_AND_SUB, TEAM -> new ScopeFilter("DENY", null);
+    };
   }
 
-  private static BusinessException conflictOrDenied(Connection conn, long tenantId, long taskId) throws SQLException {
-    try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM integration_task WHERE id=? AND tenant_id=?")) {
-      ps.setLong(1, taskId);
-      ps.setLong(2, tenantId);
-      try (ResultSet rs = ps.executeQuery()) {
-        return rs.next()
-            ? new BusinessException(CommonErrors.TENANT_INVALID_STATE)
-            : new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
-      }
-    }
+  private static BusinessException conflictOrDenied(IntegrationTaskMapper mapper, long tenantId, long taskId) {
+    return mapper.existsTask(taskId, tenantId) != null
+        ? new BusinessException(CommonErrors.TENANT_INVALID_STATE)
+        : new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
   }
 
-  private static IntegrationTaskRecord mapTask(ResultSet rs) throws SQLException {
+  private static IntegrationTaskRecord mapTask(Map<String, Object> r) {
+    Object bizId = col(r, "business_id");
+    Object manual = col(r, "manual_required");
+    boolean manualFlag = manual instanceof Boolean b ? b : (manual != null && ((Number) manual).intValue() == 1);
     return new IntegrationTaskRecord(
-        rs.getLong("id"), rs.getLong("tenant_id"), rs.getString("task_type"),
-        rs.getString("business_type"), rs.getObject("business_id", Long.class),
-        rs.getString("event_id"), rs.getString("status"), rs.getInt("retry_count"),
-        rs.getString("last_error_code"), rs.getString("last_error_message"),
-        rs.getInt("manual_required") == 1);
+        ((Number) col(r, "id")).longValue(),
+        ((Number) col(r, "tenant_id")).longValue(),
+        (String) col(r, "task_type"),
+        (String) col(r, "business_type"),
+        bizId == null ? null : ((Number) bizId).longValue(),
+        (String) col(r, "event_id"),
+        (String) col(r, "status"),
+        ((Number) col(r, "retry_count")).intValue(),
+        (String) col(r, "last_error_code"),
+        (String) col(r, "last_error_message"),
+        manualFlag);
+  }
+
+  private static LocalDateTime toUtc(Instant instant) {
+    return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
+  }
+
+  private static Object col(Map<String, Object> row, String key) {
+    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }

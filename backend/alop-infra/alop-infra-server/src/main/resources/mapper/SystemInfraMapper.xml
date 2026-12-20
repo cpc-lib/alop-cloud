@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.infra.infrastructure.persistence.mapper.SystemInfraMapper">
+
+  <insert id="insertConfig">
+    INSERT INTO system_config (id, tenant_id, config_key, config_value, value_type, status, version, updated_at)
+    VALUES (#{id}, #{tenantId}, #{configKey}, #{configValue}, #{valueType}, 'ACTIVE', 0, #{updatedAt})
+  </insert>
+
+  <update id="updateConfigCas">
+    UPDATE system_config
+    SET config_value = #{configValue},
+        value_type = #{valueType},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND config_key = #{configKey}
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findConfig" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, config_key, config_value, value_type, status, version
+    FROM system_config
+    WHERE tenant_id = #{tenantId} AND config_key = #{configKey}
+  </select>
+
+  <select id="listConfigs" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, config_key, config_value, value_type, status, version
+    FROM system_config
+    WHERE tenant_id = #{tenantId}
+    ORDER BY config_key ASC
+  </select>
+
+  <insert id="insertDictItem">
+    INSERT INTO system_dict (id, tenant_id, dict_type, item_code, item_label, sort_order, status)
+    VALUES (#{id}, #{tenantId}, #{dictType}, #{itemCode}, #{itemLabel}, #{sortOrder}, 'ACTIVE')
+  </insert>
+
+  <select id="listDictItems" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, dict_type, item_code, item_label, sort_order, status
+    FROM system_dict
+    WHERE tenant_id = #{tenantId} AND dict_type = #{dictType} AND status = 'ACTIVE'
+    ORDER BY sort_order ASC, id ASC
+  </select>
+
+  <insert id="insertSecretRef">
+    INSERT INTO secret_ref (
+      id, tenant_id, secret_key, provider, vault_path, key_version, masked_preview, status, version, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{secretKey}, #{provider}, #{vaultPath}, 1, #{maskedPreview}, 'ACTIVE', 0, #{updatedAt}
+    )
+  </insert>
+
+  <update id="rotateSecretRefCas">
+    UPDATE secret_ref
+    SET vault_path = #{vaultPath},
+        key_version = key_version + 1,
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND secret_key = #{secretKey}
+      AND status = 'ACTIVE'
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findSecretRef" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, secret_key, provider, vault_path, key_version, masked_preview, status, version
+    FROM secret_ref
+    WHERE tenant_id = #{tenantId} AND secret_key = #{secretKey}
+  </select>
+
+  <select id="ping" resultType="java.lang.Integer">
+    SELECT 1
+  </select>
+
+</mapper>

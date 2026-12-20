@@ -3,12 +3,14 @@ package com.company.alop.organization.infrastructure.config;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.organization.application.service.OrganizationDataScopeService;
 import com.company.alop.organization.infrastructure.persistence.repository.JdbcOrganizationRepository;
-import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
+@MapperScan("com.company.alop.organization.infrastructure.persistence.mapper")
 public class OrganizationServiceConfiguration {
 
   @Bean
@@ -18,8 +20,8 @@ public class OrganizationServiceConfiguration {
   }
 
   @Bean
-  JdbcOrganizationRepository jdbcOrganizationRepository(DataSource dataSource) {
-    return new JdbcOrganizationRepository(dataSource);
+  JdbcOrganizationRepository jdbcOrganizationRepository(SqlSessionFactory sqlSessionFactory) {
+    return new JdbcOrganizationRepository(sqlSessionFactory);
   }
 
   @Bean

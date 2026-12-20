@@ -4,12 +4,14 @@ import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.reservation.application.service.ReservationService;
 import com.company.alop.reservation.infrastructure.client.AssetVerificationClient;
 import java.time.Clock;
-import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
+@MapperScan("com.company.alop.reservation.infrastructure.persistence.mapper")
 public class ReservationServiceConfiguration {
 
   @Bean
@@ -19,8 +21,8 @@ public class ReservationServiceConfiguration {
   }
 
   @Bean
-  ReservationService reservationService(DataSource dataSource, SnowflakeIdGenerator ids) {
-    return new ReservationService(dataSource, ids::nextId, Clock.systemUTC());
+  ReservationService reservationService(SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
+    return new ReservationService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
   }
 
   @Bean

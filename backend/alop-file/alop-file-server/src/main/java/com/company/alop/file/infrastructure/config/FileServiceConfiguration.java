@@ -3,12 +3,14 @@ package com.company.alop.file.infrastructure.config;
 import com.company.alop.file.application.service.FileStorageService;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.time.Clock;
-import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
+@MapperScan("com.company.alop.file.infrastructure.persistence.mapper")
 public class FileServiceConfiguration {
 
   @Bean
@@ -17,7 +19,7 @@ public class FileServiceConfiguration {
   }
 
   @Bean
-  FileStorageService fileStorageService(DataSource dataSource, SnowflakeIdGenerator ids) {
-    return new FileStorageService(dataSource, ids::nextId, Clock.systemUTC());
+  FileStorageService fileStorageService(SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
+    return new FileStorageService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
   }
 }

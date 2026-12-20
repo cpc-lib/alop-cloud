@@ -1,28 +1,31 @@
 package com.company.alop.file.application.service;
 
+import com.company.alop.file.infrastructure.persistence.mapper.FileStorageMapper;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
+import com.company.alop.framework.common.id.SnowflakeIdGenerator;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
-import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * Lock-free (optimistic CAS) service for tenant-scoped file uploads, virus scan state transitions,
- * storage quota reservation, and business entity file bindings.
+ * Lock-free (optimistic CAS) MyBatis-Plus + XML service for tenant-scoped file uploads,
+ * virus scan state transitions, storage quota reservation, and business entity file bindings.
  */
 public class FileStorageService {
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
 
@@ -40,7 +43,14 @@ public class FileStorageService {
   }
 
   public FileStorageService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(MybatisSqlSessionFactoryHelper.build(
+        Objects.requireNonNull(dataSource, "dataSource must not be null"),
+        List.of(FileStorageMapper.class),
+        List.of("mapper/FileStorageMapper.xml")), idGenerator, clock);
+  }
+
+  public FileStorageService(SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator, Clock clock) {
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
   }
@@ -55,32 +65,31 @@ public class FileStorageService {
     String safeName = originalName.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
     long id = idGenerator.getAsLong();
     String objectKey = "t-" + tenantId + "/uploads/" + id + "/" + safeName;
-    Instant now = clock.instant();
+    String safeContentType = contentType != null ? contentType.trim() : "application/octet-stream";
+    String safeSha = sha256 != null ? sha256.trim() : "";
+    LocalDateTime now = toUtc(clock.instant());
 
-    try (Connection conn = dataSource.getConnection()) {
-      conn.setAutoCommit(false);
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      FileStorageMapper mapper = session.getMapper(FileStorageMapper.class);
       try {
-        reserveStorageQuotaIfPresent(conn, tenantId, sizeBytes);
-        String sql = "INSERT INTO file_object (id, tenant_id, object_key, bucket, original_name, content_type, "
-            + "size_bytes, sha256, virus_scan_status, status, uploaded_by, version, created_at, updated_at) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 'PENDING', ?, 0, ?, ?)";
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-          ps.setLong(1, id);
-          ps.setLong(2, tenantId);
-          ps.setString(3, objectKey);
-          ps.setString(4, safeBucket);
-          ps.setString(5, originalName.trim());
-          ps.setString(6, contentType != null ? contentType.trim() : "application/octet-stream");
-          ps.setLong(7, sizeBytes);
-          ps.setString(8, sha256 != null ? sha256.trim() : "");
-          ps.setLong(9, userId);
-          ps.setTimestamp(10, Timestamp.from(now));
-          ps.setTimestamp(11, Timestamp.from(now));
-          ps.executeUpdate();
+        Map<String, Object> quota = mapper.findQuota(tenantId);
+        if (quota != null) {
+          long maxBytes = ((Number) col(quota, "max_storage_bytes")).longValue();
+          long usedBytes = ((Number) col(quota, "used_storage_bytes")).longValue();
+          int version = ((Number) col(quota, "version")).intValue();
+          if (usedBytes + sizeBytes > maxBytes) {
+            throw new BusinessException(CommonErrors.TENANT_QUOTA_EXCEEDED);
+          }
+          if (mapper.consumeQuotaCas(tenantId, sizeBytes, version) != 1) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
         }
-        conn.commit();
-      } catch (SQLException | RuntimeException ex) {
-        conn.rollback();
+        mapper.insertFileObject(
+            id, tenantId, objectKey, safeBucket, originalName.trim(),
+            safeContentType, sizeBytes, safeSha, userId, now);
+        session.commit();
+      } catch (RuntimeException ex) {
+        session.rollback();
         throw ex;
       }
     }
@@ -92,22 +101,14 @@ public class FileStorageService {
       throws SQLException {
     String normalizedScan = "INFECTED".equalsIgnoreCase(scanResult) ? "INFECTED" : "CLEAN";
     String targetStatus = "INFECTED".equals(normalizedScan) ? "QUARANTINED" : "AVAILABLE";
-    Instant now = clock.instant();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "UPDATE file_object SET virus_scan_status=?, status=?, version=version+1, updated_at=? "
-                 + "WHERE id=? AND tenant_id=? AND status='PENDING' AND version=?")) {
-      ps.setString(1, normalizedScan);
-      ps.setString(2, targetStatus);
-      ps.setTimestamp(3, Timestamp.from(now));
-      ps.setLong(4, fileId);
-      ps.setLong(5, tenantId);
-      ps.setInt(6, expectedVersion);
-      if (ps.executeUpdate() != 1) {
+    LocalDateTime now = toUtc(clock.instant());
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      FileStorageMapper mapper = session.getMapper(FileStorageMapper.class);
+      if (mapper.completeFileCas(fileId, tenantId, normalizedScan, targetStatus, expectedVersion, now) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      return mapFile(mapper.findFile(tenantId, fileId));
     }
-    return findFile(tenantId, fileId);
   }
 
   public FileBindingRecord bindFile(
@@ -115,103 +116,63 @@ public class FileStorageService {
     if (businessType == null || businessType.isBlank() || businessId <= 0) {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
-    FileObjectRecord file = findFile(tenantId, fileId);
+    FileObjectRecord file = findFileForTenant(tenantId, fileId);
     if (!"AVAILABLE".equals(file.status())) {
       throw new BusinessException(CommonErrors.TENANT_INVALID_STATE);
     }
     long id = idGenerator.getAsLong();
     String cleanTag = (tag != null && !tag.isBlank()) ? tag.trim() : "ATTACHMENT";
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO file_binding (id, tenant_id, file_id, business_type, business_id, tag, bound_by, created_at) "
-                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
-      ps.setLong(1, id);
-      ps.setLong(2, tenantId);
-      ps.setLong(3, fileId);
-      ps.setString(4, businessType.trim());
-      ps.setLong(5, businessId);
-      ps.setString(6, cleanTag);
-      ps.setLong(7, userId);
-      ps.setTimestamp(8, Timestamp.from(clock.instant()));
-      ps.executeUpdate();
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      session.getMapper(FileStorageMapper.class).insertBinding(
+          id, tenantId, fileId, businessType.trim(), businessId, cleanTag, userId, toUtc(clock.instant()));
     }
     return new FileBindingRecord(id, tenantId, fileId, businessType.trim(), businessId, cleanTag, userId);
   }
 
   public List<FileBindingRecord> listBindings(long tenantId, String businessType, long businessId) throws SQLException {
-    List<FileBindingRecord> list = new ArrayList<>();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, tenant_id, file_id, business_type, business_id, tag, bound_by "
-                 + "FROM file_binding WHERE tenant_id=? AND business_type=? AND business_id=? ORDER BY id ASC")) {
-      ps.setLong(1, tenantId);
-      ps.setString(2, businessType);
-      ps.setLong(3, businessId);
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          list.add(new FileBindingRecord(
-              rs.getLong("id"), rs.getLong("tenant_id"), rs.getLong("file_id"),
-              rs.getString("business_type"), rs.getLong("business_id"),
-              rs.getString("tag"), rs.getLong("bound_by")));
-        }
-      }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(FileStorageMapper.class).listBindings(tenantId, businessType, businessId).stream()
+          .map(r -> new FileBindingRecord(
+              ((Number) col(r, "id")).longValue(),
+              ((Number) col(r, "tenant_id")).longValue(),
+              ((Number) col(r, "file_id")).longValue(),
+              (String) col(r, "business_type"),
+              ((Number) col(r, "business_id")).longValue(),
+              (String) col(r, "tag"),
+              ((Number) col(r, "bound_by")).longValue()))
+          .toList();
     }
-    return List.copyOf(list);
   }
 
   public FileObjectRecord findFileForTenant(long tenantId, long fileId) throws SQLException {
-    return findFile(tenantId, fileId);
-  }
-
-  private FileObjectRecord findFile(long tenantId, long fileId) throws SQLException {
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, tenant_id, object_key, bucket, original_name, content_type, size_bytes, "
-                 + "sha256, virus_scan_status, status, version FROM file_object WHERE id=? AND tenant_id=?")) {
-      ps.setLong(1, fileId);
-      ps.setLong(2, tenantId);
-      try (ResultSet rs = ps.executeQuery()) {
-        if (!rs.next()) {
-          throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
-        }
-        return new FileObjectRecord(
-            rs.getLong("id"), rs.getLong("tenant_id"), rs.getString("object_key"),
-            rs.getString("bucket"), rs.getString("original_name"), rs.getString("content_type"),
-            rs.getLong("size_bytes"), rs.getString("sha256"), rs.getString("virus_scan_status"),
-            rs.getString("status"), rs.getInt("version"));
-      }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return mapFile(session.getMapper(FileStorageMapper.class).findFile(tenantId, fileId));
     }
   }
 
-  private static void reserveStorageQuotaIfPresent(Connection conn, long tenantId, long sizeBytes) throws SQLException {
-    long maxBytes;
-    long usedBytes;
-    int version;
-    try (PreparedStatement ps = conn.prepareStatement(
-        "SELECT max_storage_bytes, used_storage_bytes, version FROM tenant_storage_quota WHERE tenant_id=?")) {
-      ps.setLong(1, tenantId);
-      try (ResultSet rs = ps.executeQuery()) {
-        if (!rs.next()) {
-          return;
-        }
-        maxBytes = rs.getLong("max_storage_bytes");
-        usedBytes = rs.getLong("used_storage_bytes");
-        version = rs.getInt("version");
-      }
+  private static FileObjectRecord mapFile(Map<String, Object> r) {
+    if (r == null) {
+      throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
     }
-    if (usedBytes + sizeBytes > maxBytes) {
-      throw new BusinessException(CommonErrors.TENANT_QUOTA_EXCEEDED);
-    }
-    try (PreparedStatement upd = conn.prepareStatement(
-        "UPDATE tenant_storage_quota SET used_storage_bytes=used_storage_bytes+?, version=version+1 "
-            + "WHERE tenant_id=? AND used_storage_bytes+?<=max_storage_bytes AND version=?")) {
-      upd.setLong(1, sizeBytes);
-      upd.setLong(2, tenantId);
-      upd.setLong(3, sizeBytes);
-      upd.setInt(4, version);
-      if (upd.executeUpdate() != 1) {
-        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-      }
-    }
+    return new FileObjectRecord(
+        ((Number) col(r, "id")).longValue(),
+        ((Number) col(r, "tenant_id")).longValue(),
+        (String) col(r, "object_key"),
+        (String) col(r, "bucket"),
+        (String) col(r, "original_name"),
+        (String) col(r, "content_type"),
+        ((Number) col(r, "size_bytes")).longValue(),
+        (String) col(r, "sha256"),
+        (String) col(r, "virus_scan_status"),
+        (String) col(r, "status"),
+        ((Number) col(r, "version")).intValue());
+  }
+
+  private static LocalDateTime toUtc(Instant instant) {
+    return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
+  }
+
+  private static Object col(Map<String, Object> row, String key) {
+    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }

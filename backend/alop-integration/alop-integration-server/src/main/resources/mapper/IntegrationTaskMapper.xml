@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.integration.infrastructure.persistence.mapper.IntegrationTaskMapper">
+
+  <update id="retryTaskCas">
+    UPDATE integration_task
+    SET status = 'RETRYING',
+        retry_count = retry_count + 1,
+        owner_user_id = #{operatorId},
+        manual_required = 0,
+        updated_at = #{now}
+    WHERE id = #{taskId}
+      AND tenant_id = #{tenantId}
+      AND status IN ('OPEN', 'WAITING_MANUAL')
+  </update>
+
+  <update id="markManualRequiredCas">
+    UPDATE integration_task
+    SET status = 'WAITING_MANUAL',
+        manual_required = 1,
+        last_error_code = #{errorCode},
+        last_error_message = #{errorMessage},
+        updated_at = #{now}
+    WHERE id = #{taskId}
+      AND tenant_id = #{tenantId}
+      AND status = 'RETRYING'
+  </update>
+
+  <update id="resolveTaskCas">
+    UPDATE integration_task
+    SET status = 'RESOLVED',
+        manual_required = 0,
+        owner_user_id = #{operatorId},
+        updated_at = #{now}
+    WHERE id = #{taskId}
+      AND tenant_id = #{tenantId}
+      AND status IN ('RETRYING', 'WAITING_MANUAL')
+  </update>
+
+  <update id="cancelTaskCas">
+    UPDATE integration_task
+    SET status = 'CANCELLED',
+        manual_required = 0,
+        owner_user_id = #{operatorId},
+        updated_at = #{now}
+    WHERE id = #{taskId}
+      AND tenant_id = #{tenantId}
+      AND status IN ('OPEN', 'WAITING_MANUAL')
+  </update>
+
+  <select id="existsTask" resultType="java.lang.Integer">
+    SELECT 1 FROM integration_task WHERE id = #{taskId} AND tenant_id = #{tenantId} LIMIT 1
+  </select>
+
+  <insert id="insertExportTask">
+    INSERT INTO export_task (id, tenant_id, task_no, export_type, request_json, status, created_by, created_at)
+    VALUES (#{id}, #{tenantId}, #{taskNo}, #{exportType}, #{requestJson}, 'PENDING', #{createdBy}, #{createdAt})
+  </insert>
+
+  <insert id="insertImportTask">
+    INSERT INTO import_task (id, tenant_id, task_no, import_type, source_file_id, status, created_by, created_at)
+    VALUES (#{id}, #{tenantId}, #{taskNo}, #{importType}, #{sourceFileId}, 'PENDING', #{createdBy}, #{createdAt})
+  </insert>
+
+  <insert id="insertAuditLog">
+    INSERT INTO audit_log (id, tenant_id, operator_id, business_type, business_id, action, reason, trace_id, created_at)
+    VALUES (#{id}, #{tenantId}, #{operatorId}, #{businessType}, #{businessId}, #{action}, #{reason}, #{traceId}, #{createdAt})
+  </insert>
+
+  <select id="listTasks" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, task_type, business_type, business_id, event_id, status, retry_count,
+           last_error_code, last_error_message, manual_required
+    FROM integration_task
+    WHERE tenant_id = #{tenantId}
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    <choose>
+      <when test="scopeMode == 'SELF'">
+        AND owner_user_id = #{scopeOwnerId}
+      </when>
+      <when test="scopeMode == 'DENY'">
+        AND 1 = 0
+      </when>
+    </choose>
+    ORDER BY id DESC
+  </select>
+
+  <select id="findTask" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, task_type, business_type, business_id, event_id, status, retry_count,
+           last_error_code, last_error_message, manual_required
+    FROM integration_task
+    WHERE id = #{taskId} AND tenant_id = #{tenantId}
+    <choose>
+      <when test="scopeMode == 'SELF'">
+        AND owner_user_id = #{scopeOwnerId}
+      </when>
+      <when test="scopeMode == 'DENY'">
+        AND 1 = 0
+      </when>
+    </choose>
+  </select>
+
+  <select id="listAuditTrail" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, operator_id, business_type, business_id, action, reason, trace_id
+    FROM audit_log
+    WHERE tenant_id = #{tenantId} AND business_type = #{businessType} AND business_id = #{businessId}
+    ORDER BY id ASC
+  </select>
+
+</mapper>

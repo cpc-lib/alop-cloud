@@ -3,12 +3,14 @@ package com.company.alop.infra.infrastructure.config;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.infra.application.service.SystemInfraService;
 import java.time.Clock;
-import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
+@MapperScan("com.company.alop.infra.infrastructure.persistence.mapper")
 public class InfraServiceConfiguration {
 
   @Bean
@@ -18,10 +20,10 @@ public class InfraServiceConfiguration {
 
   @Bean
   SystemInfraService systemInfraService(
-      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       SnowflakeIdGenerator ids,
       @Value("${spring.application.name:alop-infra}") String serviceName,
       @Value("${spring.profiles.active:default}") String activeProfile) {
-    return new SystemInfraService(dataSource, ids::nextId, Clock.systemUTC(), serviceName, activeProfile);
+    return new SystemInfraService(sqlSessionFactory, ids::nextId, Clock.systemUTC(), serviceName, activeProfile);
   }
 }

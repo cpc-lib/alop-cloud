@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.organization.infrastructure.persistence.mapper.OrganizationMapper">
+
+  <insert id="insertOrgUnit">
+    INSERT INTO organization_unit
+      (id, tenant_id, parent_id, org_code, org_name, org_type, path, level_no, status)
+    VALUES
+      (#{id}, #{tenantId}, #{parentId}, #{orgCode}, #{orgName}, #{orgType}, #{path}, #{levelNo}, #{status})
+  </insert>
+
+  <select id="findOrgUnit" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, parent_id, org_code, org_name, org_type, path, level_no, status
+    FROM organization_unit
+    WHERE tenant_id = #{tenantId} AND id = #{orgId}
+  </select>
+
+  <select id="listOrgUnits" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, parent_id, org_code, org_name, org_type, path, level_no, status
+    FROM organization_unit
+    WHERE tenant_id = #{tenantId}
+    ORDER BY level_no ASC, id ASC
+  </select>
+
+  <insert id="insertManagementTeam">
+    INSERT INTO management_team (id, tenant_id, team_code, team_name, status)
+    VALUES (#{id}, #{tenantId}, #{teamCode}, #{teamName}, 'ACTIVE')
+  </insert>
+
+  <insert id="insertTeamMember">
+    INSERT INTO management_team_member
+      (id, tenant_id, team_id, membership_id, role_code, effective_from, effective_to, status)
+    VALUES
+      (#{id}, #{tenantId}, #{teamId}, #{membershipId}, #{roleCode}, #{effectiveFrom}, #{effectiveTo}, 'ACTIVE')
+  </insert>
+
+  <insert id="insertTeamResourceRelation">
+    INSERT INTO team_resource_relation
+      (id, tenant_id, team_id, resource_type, resource_id, relation_type, effective_from, effective_to)
+    VALUES
+      (#{id}, #{tenantId}, #{teamId}, #{resourceType}, #{resourceId}, #{relationType}, #{effectiveFrom}, #{effectiveTo})
+  </insert>
+
+  <insert id="insertResourceAcl">
+    INSERT INTO resource_acl
+      (id, tenant_id, principal_type, principal_id, resource_type, resource_id, permission_code, effective_from, effective_to)
+    VALUES
+      (#{id}, #{tenantId}, #{principalType}, #{principalId}, #{resourceType}, #{resourceId}, #{permissionCode}, #{effectiveFrom}, #{effectiveTo})
+  </insert>
+
+  <insert id="insertOwnershipHistory">
+    INSERT INTO ownership_history
+      (id, tenant_id, business_type, business_id, old_owner_id, new_owner_id, reason, changed_by, changed_at)
+    VALUES
+      (#{id}, #{tenantId}, #{businessType}, #{businessId}, #{oldOwnerId}, #{newOwnerId}, #{reason}, #{changedBy}, #{changedAt})
+  </insert>
+
+  <select id="findSubtreeOrgIds" resultType="java.lang.Long">
+    SELECT id
+    FROM organization_unit
+    WHERE tenant_id = #{tenantId}
+      AND status = 'ACTIVE'
+      AND (id = #{orgId} OR path LIKE #{pathPattern})
+    ORDER BY id ASC
+  </select>
+
+  <select id="findActiveTeamIdsForMembership" resultType="java.lang.Long">
+    SELECT DISTINCT m.team_id
+    FROM management_team_member m
+    INNER JOIN management_team t
+      ON t.id = m.team_id AND t.tenant_id = m.tenant_id AND t.status = 'ACTIVE'
+    WHERE m.tenant_id = #{tenantId}
+      AND m.membership_id = #{membershipId}
+      AND m.status = 'ACTIVE'
+      AND m.effective_from &lt;= #{now}
+      AND (m.effective_to IS NULL OR m.effective_to &gt; #{now})
+    ORDER BY m.team_id ASC
+  </select>
+
+  <select id="hasTeamResourceAccess" resultType="java.lang.Integer">
+    SELECT 1
+    FROM management_team_member m
+    INNER JOIN management_team t
+      ON t.id = m.team_id AND t.tenant_id = m.tenant_id AND t.status = 'ACTIVE'
+    INNER JOIN team_resource_relation r
+      ON r.team_id = m.team_id AND r.tenant_id = m.tenant_id
+    WHERE m.tenant_id = #{tenantId}
+      AND m.membership_id = #{membershipId}
+      AND m.status = 'ACTIVE'
+      AND m.effective_from &lt;= #{now}
+      AND (m.effective_to IS NULL OR m.effective_to &gt; #{now})
+      AND r.resource_type = #{resourceType}
+      AND r.resource_id = #{resourceId}
+      AND r.effective_from &lt;= #{now}
+      AND (r.effective_to IS NULL OR r.effective_to &gt; #{now})
+    LIMIT 1
+  </select>
+
+  <select id="hasResourceAclGrant" resultType="java.lang.Integer">
+    SELECT 1
+    FROM resource_acl a
+    WHERE a.tenant_id = #{tenantId}
+      AND a.resource_type = #{resourceType}
+      AND a.resource_id = #{resourceId}
+      AND a.permission_code = #{permissionCode}
+      AND a.effective_from &lt;= #{now}
+      AND (a.effective_to IS NULL OR a.effective_to &gt; #{now})
+      AND (
+        (a.principal_type = 'MEMBERSHIP' AND a.principal_id = #{membershipId})
+        OR (a.principal_type = 'TEAM' AND a.principal_id IN (
+          SELECT m.team_id
+          FROM management_team_member m
+          WHERE m.tenant_id = #{tenantId}
+            AND m.membership_id = #{membershipId}
+            AND m.status = 'ACTIVE'
+            AND m.effective_from &lt;= #{now}
+            AND (m.effective_to IS NULL OR m.effective_to &gt; #{now})
+        ))
+      )
+    LIMIT 1
+  </select>
+
+</mapper>
