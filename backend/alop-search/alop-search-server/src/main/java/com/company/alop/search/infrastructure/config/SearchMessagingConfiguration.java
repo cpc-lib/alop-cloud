@@ -3,7 +3,7 @@ package com.company.alop.search.infrastructure.config;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
-import com.company.alop.search.infrastructure.persistence.repository.JdbcSearchDocumentRepository;
+import com.company.alop.search.infrastructure.persistence.repository.MyBatisSearchDocumentRepository;
 import com.company.alop.search.interfaces.mq.SearchProjectionConsumer;
 import javax.sql.DataSource;
 import org.springframework.amqp.core.Binding;
@@ -76,7 +76,7 @@ public class SearchMessagingConfiguration {
   SearchProjectionConsumer searchProjectionConsumer(
       DataSource dataSource,
       SnowflakeIdGenerator ids,
-      JdbcSearchDocumentRepository repository,
+      MyBatisSearchDocumentRepository repository,
       InternalEventContext.Provider internalContextProvider) {
     return new SearchProjectionConsumer(
         dataSource,

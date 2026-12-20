@@ -3,6 +3,10 @@ spring:
     name: alop-search
 server:
   port: 48118
+mybatis-plus:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
 alop:
   messaging:
     internal:

@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
-import com.company.alop.search.infrastructure.persistence.repository.JdbcSearchDocumentRepository;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import com.company.alop.search.infrastructure.persistence.mapper.SearchDocumentMapper;
+import com.company.alop.search.infrastructure.persistence.repository.MyBatisSearchDocumentRepository;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -18,9 +20,11 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 
@@ -41,8 +45,10 @@ class SearchProjectionConsumerTest {
     factory.setAccessible(true);
     InternalEventContext.Provider provider = (InternalEventContext.Provider) factory.invoke(null, "alop-search");
     SnowflakeIdGenerator ids = new SnowflakeIdGenerator(36);
-    JdbcSearchDocumentRepository repo = new JdbcSearchDocumentRepository(
-        mysqlCompatDs, new AtomicLong(9000L)::incrementAndGet, Clock.systemUTC());
+    SqlSessionFactory sessionFactory = MybatisSqlSessionFactoryHelper.build(
+        mysqlCompatDs, List.of(SearchDocumentMapper.class), List.of("mapper/SearchDocumentMapper.xml"));
+    MyBatisSearchDocumentRepository repo = new MyBatisSearchDocumentRepository(
+        sessionFactory, new AtomicLong(9000L)::incrementAndGet, Clock.systemUTC());
     SearchProjectionConsumer consumer = new SearchProjectionConsumer(
         mysqlCompatDs, new JdbcInboxDeduplicator(ids), repo, provider);
 

@@ -3,7 +3,7 @@ package com.company.alop.search.interfaces.mq;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
 import com.company.alop.search.domain.repository.SearchDocumentRepository.SearchIndexDocument;
-import com.company.alop.search.infrastructure.persistence.repository.JdbcSearchDocumentRepository;
+import com.company.alop.search.infrastructure.persistence.repository.MyBatisSearchDocumentRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
@@ -40,13 +40,13 @@ public class SearchProjectionConsumer {
 
   private final DataSource dataSource;
   private final JdbcInboxDeduplicator inbox;
-  private final JdbcSearchDocumentRepository repository;
+  private final MyBatisSearchDocumentRepository repository;
   private final InternalEventContext.Provider internalContextProvider;
 
   public SearchProjectionConsumer(
       DataSource dataSource,
       JdbcInboxDeduplicator inbox,
-      JdbcSearchDocumentRepository repository,
+      MyBatisSearchDocumentRepository repository,
       InternalEventContext.Provider internalContextProvider) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.inbox = Objects.requireNonNull(inbox, "inbox must not be null");
