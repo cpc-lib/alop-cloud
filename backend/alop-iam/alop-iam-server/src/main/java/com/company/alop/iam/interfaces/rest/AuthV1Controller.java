@@ -4,6 +4,7 @@ import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.iam.application.service.AuthService;
 import com.company.alop.iam.application.service.AuthSessionUnavailableException;
+import com.company.alop.iam.application.service.PasswordCredentialService;
 import java.security.SecureRandom;
 import java.sql.SQLException;
 import java.util.Base64;
@@ -39,19 +40,37 @@ public class AuthV1Controller {
   private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
   private final AuthService authService;
+  private final PasswordCredentialService credentialService;
   private final boolean cookieEnabled;
   private final boolean cookieSecure;
 
   public AuthV1Controller(AuthService authService) {
-    this(authService, false, true);
+    this(authService, (PasswordCredentialService) null, false, true);
+  }
+
+  public AuthV1Controller(AuthService authService, boolean cookieEnabled, boolean cookieSecure) {
+    this(authService, (PasswordCredentialService) null, cookieEnabled, cookieSecure);
   }
 
   @Autowired
   public AuthV1Controller(
       AuthService authService,
+      org.springframework.beans.factory.ObjectProvider<PasswordCredentialService> credentialServiceProvider,
       @Value("${alop.security.auth.cookie.enabled:false}") boolean cookieEnabled,
       @Value("${alop.security.auth.cookie.secure:true}") boolean cookieSecure) {
+    this(authService,
+        credentialServiceProvider == null ? null : credentialServiceProvider.getIfAvailable(),
+        cookieEnabled,
+        cookieSecure);
+  }
+
+  AuthV1Controller(
+      AuthService authService,
+      PasswordCredentialService credentialService,
+      boolean cookieEnabled,
+      boolean cookieSecure) {
     this.authService = Objects.requireNonNull(authService, "authService must not be null");
+    this.credentialService = credentialService;
     this.cookieEnabled = cookieEnabled;
     this.cookieSecure = cookieSecure;
   }
@@ -66,6 +85,9 @@ public class AuthV1Controller {
   }
 
   public record LogoutRequest(String refreshToken) {
+  }
+
+  public record ChangePasswordRequest(String account, String currentPassword, String newPassword) {
   }
 
   @PostMapping("/login")
@@ -101,6 +123,34 @@ public class AuthV1Controller {
     try {
       AuthService.LoginResult result = authService.refresh(request.refreshToken());
       return withSessionCookies(ResponseEntity.ok(), result).body(envelope("0", "success", tid, result));
+    } catch (BusinessException ex) {
+      return mapBusinessException(ex, tid);
+    } catch (SQLException | RuntimeException ex) {
+      return error(HttpStatus.SERVICE_UNAVAILABLE, "IAM_UNAVAILABLE", "IAM dependency unavailable", tid);
+    }
+  }
+
+  @PostMapping("/password/change")
+  public ResponseEntity<Map<String, Object>> changePassword(
+      @RequestBody(required = false) ChangePasswordRequest request,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    if (credentialService == null) {
+      return error(HttpStatus.NOT_IMPLEMENTED, "PASSWORD_CHANGE_NOT_CONFIGURED",
+          "Password change service is not configured", tid);
+    }
+    if (request == null
+        || request.account() == null || request.account().isBlank() || request.account().length() > 128
+        || request.currentPassword() == null || request.currentPassword().isEmpty()
+        || request.currentPassword().length() > 256
+        || request.newPassword() == null || request.newPassword().isEmpty()
+        || request.newPassword().length() > 256) {
+      return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
+          "account, currentPassword, and newPassword are required", tid);
+    }
+    try {
+      credentialService.changePassword(request.account(), request.currentPassword(), request.newPassword());
+      return withClearedCookies(ResponseEntity.ok()).body(envelope("0", "success", tid, null));
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {

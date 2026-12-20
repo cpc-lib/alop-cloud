@@ -12,6 +12,8 @@ import com.company.alop.iam.application.service.IamSigningKeyService;
 import com.company.alop.iam.application.service.JwtTokenIssuer;
 import com.company.alop.iam.application.service.KeyEncryptionPort;
 import com.company.alop.iam.application.service.LoginAttemptGuard;
+import com.company.alop.iam.application.service.PasswordCredentialRepository;
+import com.company.alop.iam.application.service.PasswordCredentialService;
 import com.company.alop.iam.application.service.SupportSessionStore;
 import com.company.alop.iam.application.service.TenantDirectoryClient;
 import com.company.alop.iam.application.service.TenantRbacRepository;
@@ -24,6 +26,7 @@ import com.company.alop.iam.infrastructure.integration.RedisAuthSessionStore;
 import com.company.alop.iam.infrastructure.integration.RedisLoginAttemptGuard;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcAuthRepository;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcIamSigningKeyRepository;
+import com.company.alop.iam.infrastructure.persistence.repository.JdbcPasswordCredentialRepository;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcTenantRbacRepository;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -189,6 +192,36 @@ public class IamAuthConfiguration {
   }
 
   @Bean
+  PasswordCredentialRepository passwordCredentialRepository(
+      DataSource dataSource,
+      JdbcAuditLogWriter iamAuditLogWriter,
+      @Value("${alop.iam.worker-id:23}") long workerId) {
+    return new JdbcPasswordCredentialRepository(
+        dataSource, new SnowflakeIdGenerator(workerId)::nextId, iamAuditLogWriter);
+  }
+
+  @Bean
+  PasswordCredentialService passwordCredentialService(
+      AuthRepository authRepository,
+      PasswordCredentialRepository credentialRepository,
+      ObjectProvider<LoginAttemptGuard> loginAttemptGuardProvider,
+      ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+      @Value("${alop.security.auth.lockout.max-attempts:5}") int maxAttempts,
+      @Value("${alop.security.auth.lockout.window:15m}") Duration failureWindow,
+      @Value("${alop.security.auth.lockout.duration:15m}") Duration lockoutDuration,
+      @Value("${alop.security.auth.password.history-depth:5}") int historyDepth,
+      @Value("${alop.security.auth.password.max-age:90d}") Duration maxAge) {
+    LoginAttemptGuard attemptGuard = loginAttemptGuardProvider.getIfAvailable();
+    StringRedisTemplate redisTemplate = redisTemplateProvider.getIfAvailable();
+    if (attemptGuard == null && redisTemplate != null) {
+      attemptGuard = new RedisLoginAttemptGuard(redisTemplate, maxAttempts, failureWindow, lockoutDuration);
+    }
+    return new PasswordCredentialService(
+        authRepository, credentialRepository, new BCryptPasswordEncoder(),
+        attemptGuard, Clock.systemUTC(), historyDepth, maxAge);
+  }
+
+  @Bean
   @Conditional(AnyKeyEncryptionConfiguredCondition.class)
   AuthService authService(
       AuthRepository authRepository,
@@ -198,6 +231,7 @@ public class IamAuthConfiguration {
       AuthSessionStore sessionStore,
       ObjectProvider<AuthRefreshTokenStore> refreshTokenStoreProvider,
       ObjectProvider<LoginAttemptGuard> loginAttemptGuardProvider,
+      ObjectProvider<PasswordCredentialService> credentialServiceProvider,
       ObjectProvider<StringRedisTemplate> redisTemplateProvider,
       @Value("${alop.security.jwt.issuer}") String issuer,
       @Value("${alop.security.jwt.audience}") String audience,
@@ -221,7 +255,8 @@ public class IamAuthConfiguration {
         new BCryptPasswordEncoder(), issuer, audience, accessTokenTtl, Clock.systemUTC(),
         refreshStore,
         attemptGuard,
-        refreshTokenTtl);
+        refreshTokenTtl,
+        credentialServiceProvider.getIfAvailable());
   }
 
   static URI validateHttpsBaseUrl(String rawUrl) {

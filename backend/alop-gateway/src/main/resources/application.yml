@@ -126,6 +126,7 @@ alop:
       public-paths:
         - /api/admin/v1/auth/login
         - /api/admin/v1/auth/refresh
+        - /api/admin/v1/auth/password/change
         - /api/app/v1/auth/login
         - /.well-known/jwks.json
         - /api/callback/v1/payments/wechat

@@ -35,6 +35,7 @@ class IamApplicationYamlPolicyTest {
     }
     assertTrue(publicPaths.contains("/api/admin/v1/auth/login"));
     assertTrue(publicPaths.contains("/api/admin/v1/auth/refresh"));
+    assertTrue(publicPaths.contains("/api/admin/v1/auth/password/change"));
     assertTrue(publicPaths.contains("/api/admin/v1/auth/me/profile"));
     assertTrue(publicPaths.contains("/api/app/v1/auth/login"));
     assertTrue(publicPaths.contains("/api/platform/v1/support-sessions"));

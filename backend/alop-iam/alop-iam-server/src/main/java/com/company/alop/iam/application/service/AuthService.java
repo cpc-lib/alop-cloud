@@ -53,6 +53,7 @@ public class AuthService {
   private final AuthRefreshTokenStore refreshTokenStore;
   private final LoginAttemptGuard loginAttemptGuard;
   private final Duration refreshTokenTtl;
+  private final PasswordCredentialService credentialService;
 
   public AuthService(
       AuthRepository authRepository,
@@ -99,6 +100,26 @@ public class AuthService {
       AuthRefreshTokenStore refreshTokenStore,
       LoginAttemptGuard loginAttemptGuard,
       Duration refreshTokenTtl) {
+    this(authRepository, tenantDirectoryClient, tokenIssuer, jwtDecoder, sessionStore,
+        passwordEncoder, expectedIssuer, expectedAudience, accessTokenTtl, clock,
+        refreshTokenStore, loginAttemptGuard, refreshTokenTtl, null);
+  }
+
+  public AuthService(
+      AuthRepository authRepository,
+      TenantDirectoryClient tenantDirectoryClient,
+      JwtTokenIssuer tokenIssuer,
+      JwtDecoder jwtDecoder,
+      AuthSessionStore sessionStore,
+      PasswordEncoder passwordEncoder,
+      String expectedIssuer,
+      String expectedAudience,
+      Duration accessTokenTtl,
+      Clock clock,
+      AuthRefreshTokenStore refreshTokenStore,
+      LoginAttemptGuard loginAttemptGuard,
+      Duration refreshTokenTtl,
+      PasswordCredentialService credentialService) {
     this.authRepository = Objects.requireNonNull(authRepository, "authRepository must not be null");
     this.tenantDirectoryClient = Objects.requireNonNull(tenantDirectoryClient, "tenantDirectoryClient must not be null");
     this.tokenIssuer = Objects.requireNonNull(tokenIssuer, "tokenIssuer must not be null");
@@ -117,6 +138,7 @@ public class AuthService {
     this.refreshTokenStore = refreshTokenStore;
     this.loginAttemptGuard = loginAttemptGuard;
     this.refreshTokenTtl = refreshTokenTtl == null ? DEFAULT_REFRESH_TTL : refreshTokenTtl;
+    this.credentialService = credentialService;
   }
 
   public record RoleView(long roleId, String roleCode, String roleName, String status) {
@@ -182,6 +204,9 @@ public class AuthService {
     }
     if (loginAttemptGuard != null) {
       loginAttemptGuard.clearFailures(normalizedAccount);
+    }
+    if (credentialService != null && credentialService.isExpired(user.userId())) {
+      throw new BusinessException(PasswordCredentialService.PASSWORD_EXPIRED);
     }
 
     List<AuthRepository.MembershipRecord> memberships = authRepository.findActiveMembershipsByUserId(user.userId());
@@ -308,6 +333,9 @@ public class AuthService {
     AuthRepository.UserRecord user = authRepository.findUserById(stored.userId())
         .filter(u -> "ACTIVE".equals(u.status()))
         .orElseThrow(() -> new BusinessException(INVALID_REFRESH_TOKEN));
+    if (credentialService != null && credentialService.isExpired(user.userId())) {
+      throw new BusinessException(PasswordCredentialService.PASSWORD_EXPIRED);
+    }
     List<AuthRepository.MembershipRecord> memberships = authRepository.findActiveMembershipsByUserId(user.userId());
     AuthRepository.MembershipRecord target = memberships.stream()
         .filter(m -> m.membershipId() == stored.membershipId() && m.tenantId() == stored.tenantId())

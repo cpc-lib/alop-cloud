@@ -22,6 +22,7 @@ alop:
       public-paths:
         - /api/admin/v1/auth/login
         - /api/admin/v1/auth/refresh
+        - /api/admin/v1/auth/password/change
         - /api/admin/v1/auth/logout
         - /api/admin/v1/auth/me
         - /api/admin/v1/auth/me/profile
@@ -40,6 +41,9 @@ alop:
         timeout: ${ALOP_IAM_KMS_TIMEOUT:2s}
       access-token-ttl: ${ALOP_IAM_ACCESS_TOKEN_TTL:30m}
       require-session-jti: ${ALOP_IAM_REQUIRE_SESSION_JTI:true}
+      password:
+        history-depth: ${ALOP_IAM_PASSWORD_HISTORY_DEPTH:5}
+        max-age: ${ALOP_IAM_PASSWORD_MAX_AGE:90d}
     oauth:
       provider: ${ALOP_OAUTH_PROVIDER:none}
       wechat:

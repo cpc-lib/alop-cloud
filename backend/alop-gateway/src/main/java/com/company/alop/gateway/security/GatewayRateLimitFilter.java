@@ -25,6 +25,7 @@ public final class GatewayRateLimitFilter implements GlobalFilter, Ordered {
 
   private static final Set<String> AUTH_LOGIN_PATHS = Set.of(
       "/api/admin/v1/auth/login",
+      "/api/admin/v1/auth/password/change",
       "/api/app/v1/auth/login");
 
   private final boolean enabled;
