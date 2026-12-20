@@ -67,9 +67,12 @@ public class IamAuthConfiguration {
   TenantRbacService tenantRbacService(
       TenantRbacRepository rbacRepository,
       AuthRepository authRepository,
+      DataSource dataSource,
+      JdbcAuditLogWriter iamAuditLogWriter,
       @Value("${alop.iam.worker-id:23}") long workerId) {
     return new TenantRbacService(
-        rbacRepository, authRepository, new BCryptPasswordEncoder(), new SnowflakeIdGenerator(workerId)::nextId);
+        rbacRepository, authRepository, new BCryptPasswordEncoder(),
+        new SnowflakeIdGenerator(workerId)::nextId, dataSource, iamAuditLogWriter);
   }
 
   @Bean

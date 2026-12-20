@@ -3,6 +3,7 @@ package com.company.alop.finance.application.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Statement;
@@ -24,12 +25,14 @@ class FinanceEnterpriseServiceTest {
       st.execute("CREATE TABLE security_deposit_transaction (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, deposit_account_id BIGINT NOT NULL, transaction_type VARCHAR(32) NOT NULL, source_type VARCHAR(32) NOT NULL, source_id BIGINT NULL, amount DECIMAL(18,2) NOT NULL, currency CHAR(3) NOT NULL, occurred_at TIMESTAMP NOT NULL, reason VARCHAR(512) NULL, created_by BIGINT NULL, created_at TIMESTAMP NOT NULL)");
       st.execute("CREATE TABLE unidentified_collection (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, source_type VARCHAR(32) NOT NULL, source_id BIGINT NOT NULL, payer_name_raw VARCHAR(256) NULL, currency CHAR(3) NOT NULL, amount DECIMAL(18,2) NOT NULL, received_at TIMESTAMP NOT NULL, status VARCHAR(32) NOT NULL, claimed_customer_id BIGINT NULL, claimed_agreement_id BIGINT NULL, resulting_collection_id BIGINT NULL, claimed_by BIGINT NULL, claimed_at TIMESTAMP NULL, claim_reason VARCHAR(512) NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
       st.execute("CREATE TABLE collection_record (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, collection_no VARCHAR(64) NOT NULL, customer_id BIGINT NOT NULL, collection_type VARCHAR(32) NOT NULL, source_type VARCHAR(32) NOT NULL, source_id BIGINT NOT NULL, currency CHAR(3) NOT NULL, amount DECIMAL(18,2) NOT NULL, allocated_amount DECIMAL(18,2) NOT NULL DEFAULT 0, unallocated_amount DECIMAL(18,2) NOT NULL, collection_date TIMESTAMP NOT NULL, status VARCHAR(32) NOT NULL, version INT NOT NULL DEFAULT 0)");
+      st.execute("CREATE TABLE audit_log (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, operator_id BIGINT NULL, support_session_id BIGINT NULL, business_type VARCHAR(32) NOT NULL, business_id BIGINT NOT NULL, action VARCHAR(128) NOT NULL, before_snapshot JSON NULL, after_snapshot JSON NULL, reason VARCHAR(1024) NULL, ip VARCHAR(64) NULL, device VARCHAR(256) NULL, trace_id VARCHAR(128) NULL, created_at TIMESTAMP NOT NULL)");
       st.execute("INSERT INTO security_deposit_account VALUES (1, 10, 200, 300, 'CNY', 10000.00, 10000.00, 0.00, 0.00, 0.00, 10000.00, 'ACTIVE', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
       st.execute("INSERT INTO unidentified_collection VALUES (2, 10, 'BANK', 901, 'Acme', 'CNY', 3000.00, CURRENT_TIMESTAMP, 'PENDING', NULL, NULL, NULL, NULL, NULL, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
     }
 
+    AtomicLong ids = new AtomicLong(100L);
     FinanceEnterpriseService service = new FinanceEnterpriseService(
-        ds, new AtomicLong(100L)::incrementAndGet, Clock.systemUTC());
+        ds, ids::incrementAndGet, Clock.systemUTC(), null, null, new JdbcAuditLogWriter(ids::incrementAndGet));
     FinanceEnterpriseService.SecurityDepositAccountView afterDeduct =
         service.deductSecurityDeposit(10L, 1L, 801L, new BigDecimal("2000.00"), "damage", 0, 1L);
     assertEquals(new BigDecimal("8000.00"), afterDeduct.availableBalance());
@@ -48,5 +51,12 @@ class FinanceEnterpriseServiceTest {
     assertNotNull(claimed.resultingCollectionId());
     assertEquals("PENDING", service.reopenUnidentifiedCollection(10L, 2L, "wrong customer", 1).status());
     assertEquals("REFUNDED", service.refundUnidentifiedCollection(10L, 2L, new BigDecimal("3000.00"), "return to sender", 2).status());
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         java.sql.ResultSet rs = st.executeQuery(
+             "SELECT COUNT(1) FROM audit_log WHERE tenant_id = 10 AND business_type = 'SECURITY_DEPOSIT' AND action = 'DEPOSIT_DEDUCTED'")) {
+      rs.next();
+      assertEquals(1, rs.getInt(1));
+    }
   }
 }

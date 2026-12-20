@@ -3,6 +3,7 @@ package com.company.alop.payment.application.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -31,10 +32,12 @@ class PaymentLifecycleServiceTest {
       st.execute("CREATE TABLE refund_order (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, refund_no VARCHAR(64) NOT NULL, payment_order_id BIGINT NOT NULL, original_transaction_id BIGINT NOT NULL, refund_amount DECIMAL(18,2) NOT NULL, reason VARCHAR(512), status VARCHAR(32) NOT NULL, provider_refund_no VARCHAR(128), version INT NOT NULL DEFAULT 0)");
       st.execute("CREATE TABLE refund_transaction (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, refund_order_id BIGINT NOT NULL, provider_refund_no VARCHAR(128) NOT NULL, amount DECIMAL(18,2) NOT NULL, status VARCHAR(32) NOT NULL, occurred_at TIMESTAMP NOT NULL)");
       st.execute("CREATE TABLE tenant_payment_merchant (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, channel VARCHAR(32) NOT NULL, merchant_mode VARCHAR(32) NOT NULL, merchant_id VARCHAR(128) NOT NULL, app_id VARCHAR(128), credential_ref VARCHAR(512) NOT NULL, certificate_ref VARCHAR(512), status VARCHAR(32) NOT NULL, priority INT NOT NULL DEFAULT 100, effective_from TIMESTAMP NOT NULL, effective_to TIMESTAMP NULL, created_by BIGINT, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL, version INT NOT NULL DEFAULT 0)");
+      st.execute("CREATE TABLE audit_log (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, operator_id BIGINT NULL, support_session_id BIGINT NULL, business_type VARCHAR(32) NOT NULL, business_id BIGINT NOT NULL, action VARCHAR(128) NOT NULL, before_snapshot JSON NULL, after_snapshot JSON NULL, reason VARCHAR(1024) NULL, ip VARCHAR(64) NULL, device VARCHAR(256) NULL, trace_id VARCHAR(128) NULL, created_at TIMESTAMP NOT NULL)");
     }
 
+    AtomicLong ids = new AtomicLong(1000L);
     PaymentLifecycleService service = new PaymentLifecycleService(
-        ds, new AtomicLong(1000L)::incrementAndGet, Clock.systemUTC());
+        ds, ids::incrementAndGet, Clock.systemUTC(), null, null, new JdbcAuditLogWriter(ids::incrementAndGet));
 
     // 1. Merchant config masking
     PaymentLifecycleService.PaymentMerchantView m = service.createMerchant(
@@ -86,6 +89,14 @@ class PaymentLifecycleServiceTest {
                  + "AND task_type = 'PAYMENT_CALLBACK_MISMATCH' AND manual_required = 1 AND status = 'OPEN'")) {
       rs.next();
       assertEquals(3, rs.getInt(1));
+    }
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         java.sql.ResultSet rs = st.executeQuery(
+             "SELECT COUNT(*) FROM audit_log WHERE tenant_id = 10 "
+                 + "AND business_type = 'REFUND_ORDER' AND action IN ('REFUND_CREATED', 'REFUND_SUCCEEDED')")) {
+      rs.next();
+      assertEquals(2, rs.getInt(1));
     }
 
     // Verify full payment.payment.succeeded.v1 schema payload emitted via Outbox

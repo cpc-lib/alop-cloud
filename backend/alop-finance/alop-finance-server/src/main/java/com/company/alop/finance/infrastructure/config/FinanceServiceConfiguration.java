@@ -49,9 +49,11 @@ public class FinanceServiceConfiguration {
       DataSource dataSource,
       SnowflakeIdGenerator ids,
       JdbcOutboxStore outboxStore,
-      ObjectProvider<InternalEventContext.Provider> contextProvider) {
+      ObjectProvider<InternalEventContext.Provider> contextProvider,
+      JdbcAuditLogWriter financeAuditLogWriter) {
     return new FinanceEnterpriseService(
-        dataSource, ids::nextId, Clock.systemUTC(), outboxStore, contextProvider.getIfAvailable());
+        dataSource, ids::nextId, Clock.systemUTC(), outboxStore, contextProvider.getIfAvailable(),
+        financeAuditLogWriter);
   }
 
   @Bean

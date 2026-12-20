@@ -1,5 +1,7 @@
 package com.company.alop.invoice.application.service;
 
+import com.company.alop.framework.audit.AuditLogEntry;
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
@@ -36,6 +38,7 @@ public class InvoiceService {
   private final DataSource dataSource;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcAuditLogWriter auditLogWriter;
 
   public static final ErrorDefinition INVOICE_NOT_FOUND =
       new ErrorDefinition("INVOICE_RESOURCE_NOT_FOUND", 404, false, "Invoice resource not found");
@@ -52,9 +55,15 @@ public class InvoiceService {
       List<EmailRecipientCmd> recipients) {}
 
   public InvoiceService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
+    this(dataSource, idGenerator, clock, null);
+  }
+
+  public InvoiceService(
+      DataSource dataSource, LongSupplier idGenerator, Clock clock, JdbcAuditLogWriter auditLogWriter) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.auditLogWriter = auditLogWriter;
   }
 
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(26);
@@ -124,6 +133,14 @@ public class InvoiceService {
           ps.setTimestamp(11, Timestamp.from(now));
           ps.executeUpdate();
         }
+        if (auditLogWriter != null) {
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, 0L, "INVOICE", invoiceId, "INVOICE_ISSUED",
+              null,
+              "{\"invoiceNo\":\"" + safeJson(invoiceNo) + "\",\"applicationId\":" + applicationId
+                  + ",\"amount\":\"" + amount.toPlainString() + "\",\"taxAmount\":\"" + taxAmount.toPlainString() + "\"}",
+              null, null, now));
+        }
         conn.commit();
         committed = true;
         return invoiceId;
@@ -167,6 +184,14 @@ public class InvoiceService {
           ps.setLong(3, originalInvoiceId);
           ps.setLong(4, redId);
           ps.executeUpdate();
+        }
+        if (auditLogWriter != null) {
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, 0L, "INVOICE", originalInvoiceId, "INVOICE_RED_FLUSHED",
+              "{\"status\":\"ISSUED\",\"version\":" + expectedVersion + "}",
+              "{\"status\":\"RED_FLUSHED\",\"redInvoiceId\":" + redId
+                  + ",\"redInvoiceNo\":\"" + safeJson(redInvoiceNo) + "\"}",
+              null, null, now));
         }
         conn.commit();
         committed = true;
@@ -410,6 +435,224 @@ public class InvoiceService {
       }
       return new DeliveryInstructionDetail(view, invoiceNo, pdfFileId, ofdFileId, recipients);
     }
+  }
+
+  /** Reconciles {@code UNKNOWN} invoice issue applications outside DB TX; never fabricates {@code ISSUED}. */
+  public int reconcileUnknownInvoices(InvoiceProviderQueryPort port, int batchSize) throws SQLException {
+    Objects.requireNonNull(port, "port must not be null");
+    int limit = Math.max(1, Math.min(batchSize, 200));
+    List<Object[]> rows = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT tenant_id, id, invoice_type, requested_amount, provider_request_no, version "
+                 + "FROM invoice_application WHERE status = 'UNKNOWN' ORDER BY id ASC LIMIT ?")) {
+      ps.setInt(1, limit);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          rows.add(new Object[]{
+              rs.getLong(1), rs.getLong(2), rs.getString(3),
+              rs.getBigDecimal(4), rs.getString(5), rs.getInt(6)
+          });
+        }
+      }
+    }
+    int resolved = 0;
+    Instant now = clock.instant();
+    for (Object[] r : rows) {
+      long tenantId = (long) r[0];
+      long appId = (long) r[1];
+      String invoiceType = (String) r[2];
+      BigDecimal requestedAmount = (BigDecimal) r[3];
+      String reqNo = (String) r[4];
+      int version = (int) r[5];
+      InvoiceProviderQueryPort.InvoiceQueryOutcome outcome = port.queryInvoiceIssue(tenantId, reqNo);
+      if (outcome == null || outcome.status() == null) {
+        continue;
+      }
+      String norm = outcome.status().trim().toUpperCase();
+      if (!"ISSUED".equals(norm) && !"FAILED".equals(norm) && !"REJECTED".equals(norm)) {
+        continue;
+      }
+      if ("ISSUED".equals(norm) && (outcome.invoiceNo() == null || outcome.invoiceNo().isBlank())) {
+        continue;
+      }
+      try (Connection conn = dataSource.getConnection()) {
+        boolean prev = conn.getAutoCommit();
+        conn.setAutoCommit(false);
+        boolean committed = false;
+        boolean rolledBack = false;
+        try {
+          int updated;
+          try (PreparedStatement upd = conn.prepareStatement(
+              "UPDATE invoice_application SET status = ?, version = version + 1 "
+                  + "WHERE tenant_id = ? AND id = ? AND status = 'UNKNOWN' AND version = ?")) {
+            upd.setString(1, norm);
+            upd.setLong(2, tenantId);
+            upd.setLong(3, appId);
+            upd.setInt(4, version);
+            updated = upd.executeUpdate();
+          }
+          if (updated == 1) {
+            if ("ISSUED".equals(norm)) {
+              long invoiceId = idGenerator.getAsLong();
+              BigDecimal amt = outcome.amount() != null ? outcome.amount() : requestedAmount;
+              BigDecimal taxAmt = outcome.taxAmount() != null ? outcome.taxAmount() : BigDecimal.ZERO;
+              String provider = (outcome.provider() == null || outcome.provider().isBlank()) ? "UNKNOWN" : outcome.provider().trim();
+              try (PreparedStatement ins = conn.prepareStatement(
+                  "INSERT INTO invoice (id, tenant_id, invoice_no, application_id, provider, invoice_type, "
+                      + "blue_or_red, amount, tax_amount, status, issued_at, version, created_at, updated_at) "
+                      + "VALUES (?, ?, ?, ?, ?, ?, 'BLUE', ?, ?, 'ISSUED', ?, 0, ?, ?)")) {
+                ins.setLong(1, invoiceId);
+                ins.setLong(2, tenantId);
+                ins.setString(3, outcome.invoiceNo().trim());
+                ins.setLong(4, appId);
+                ins.setString(5, provider);
+                ins.setString(6, invoiceType);
+                ins.setBigDecimal(7, amt);
+                ins.setBigDecimal(8, taxAmt);
+                ins.setTimestamp(9, Timestamp.from(now));
+                ins.setTimestamp(10, Timestamp.from(now));
+                ins.setTimestamp(11, Timestamp.from(now));
+                ins.executeUpdate();
+              }
+              if (auditLogWriter != null) {
+                auditLogWriter.append(conn, AuditLogEntry.simple(
+                    tenantId, 0L, "INVOICE", invoiceId, "INVOICE_ISSUED_RECONCILED",
+                    "{\"appStatus\":\"UNKNOWN\"}",
+                    "{\"invoiceNo\":\"" + safeJson(outcome.invoiceNo().trim()) + "\",\"applicationId\":" + appId + "}",
+                    null, null, now));
+              }
+            } else if (auditLogWriter != null) {
+              auditLogWriter.append(conn, AuditLogEntry.simple(
+                  tenantId, 0L, "INVOICE_APP", appId, "INVOICE_APP_" + norm,
+                  "{\"status\":\"UNKNOWN\"}", "{\"status\":\"" + norm + "\"}", null, null, now));
+            }
+            conn.commit();
+            committed = true;
+            resolved++;
+          } else {
+            conn.rollback();
+            rolledBack = true;
+          }
+        } catch (SQLException | RuntimeException | Error ex) {
+          if (!rolledBack) {
+            try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+          }
+          throw ex;
+        } finally {
+          if (committed || rolledBack) {
+            try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+          }
+        }
+      }
+    }
+    return resolved;
+  }
+
+  /** Reconciles {@code UNKNOWN} red-flush applications outside DB TX via conditional CAS. */
+  public int reconcileUnknownRedFlushes(InvoiceProviderQueryPort port, int batchSize) throws SQLException {
+    Objects.requireNonNull(port, "port must not be null");
+    int limit = Math.max(1, Math.min(batchSize, 200));
+    List<Object[]> rows = new ArrayList<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(
+             "SELECT tenant_id, id, original_invoice_id, provider_request_no "
+                 + "FROM invoice_red_flush_application WHERE status = 'UNKNOWN' ORDER BY id ASC LIMIT ?")) {
+      ps.setInt(1, limit);
+      try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+          rows.add(new Object[]{rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getString(4)});
+        }
+      }
+    }
+    int resolved = 0;
+    Instant now = clock.instant();
+    for (Object[] r : rows) {
+      long tenantId = (long) r[0];
+      long redAppId = (long) r[1];
+      long originalInvoiceId = (long) r[2];
+      String reqNo = (String) r[3];
+      InvoiceProviderQueryPort.InvoiceQueryOutcome outcome = port.queryRedFlush(tenantId, reqNo);
+      if (outcome == null || outcome.status() == null) {
+        continue;
+      }
+      String norm = outcome.status().trim().toUpperCase();
+      boolean succeeded = "SUCCEEDED".equals(norm) || "ISSUED".equals(norm) || "RED_FLUSHED".equals(norm);
+      if (!succeeded && !"FAILED".equals(norm) && !"REJECTED".equals(norm)) {
+        continue;
+      }
+      String targetStatus = succeeded ? "SUCCEEDED" : norm;
+      try (Connection conn = dataSource.getConnection()) {
+        boolean prev = conn.getAutoCommit();
+        conn.setAutoCommit(false);
+        boolean committed = false;
+        boolean rolledBack = false;
+        try {
+          int updated;
+          try (PreparedStatement upd = conn.prepareStatement(
+              "UPDATE invoice_red_flush_application SET status = ? "
+                  + "WHERE tenant_id = ? AND id = ? AND status = 'UNKNOWN'")) {
+            upd.setString(1, targetStatus);
+            upd.setLong(2, tenantId);
+            upd.setLong(3, redAppId);
+            updated = upd.executeUpdate();
+          }
+          if (updated == 1) {
+            if (succeeded) {
+              long redId = idGenerator.getAsLong();
+              try (PreparedStatement invUpd = conn.prepareStatement(
+                  "UPDATE invoice SET status = 'RED_FLUSHED', version = version + 1, updated_at = ? "
+                      + "WHERE tenant_id = ? AND id = ? AND status = 'ISSUED' AND blue_or_red = 'BLUE'")) {
+                invUpd.setTimestamp(1, Timestamp.from(now));
+                invUpd.setLong(2, tenantId);
+                invUpd.setLong(3, originalInvoiceId);
+                invUpd.executeUpdate();
+              }
+              try (PreparedStatement rel = conn.prepareStatement(
+                  "INSERT INTO invoice_relation (id, tenant_id, source_invoice_id, target_invoice_id, relation_type) "
+                      + "VALUES (?, ?, ?, ?, 'RED_FLUSH')")) {
+                rel.setLong(1, idGenerator.getAsLong());
+                rel.setLong(2, tenantId);
+                rel.setLong(3, originalInvoiceId);
+                rel.setLong(4, redId);
+                rel.executeUpdate();
+              }
+              if (auditLogWriter != null) {
+                auditLogWriter.append(conn, AuditLogEntry.simple(
+                    tenantId, 0L, "INVOICE", originalInvoiceId, "INVOICE_RED_FLUSH_RECONCILED",
+                    "{\"redAppStatus\":\"UNKNOWN\"}",
+                    "{\"redAppId\":" + redAppId + ",\"redInvoiceId\":" + redId + ",\"status\":\"RED_FLUSHED\"}",
+                    null, null, now));
+              }
+            } else if (auditLogWriter != null) {
+              auditLogWriter.append(conn, AuditLogEntry.simple(
+                  tenantId, 0L, "INVOICE_RED_APP", redAppId, "INVOICE_RED_APP_" + norm,
+                  "{\"status\":\"UNKNOWN\"}", "{\"status\":\"" + norm + "\"}", null, null, now));
+            }
+            conn.commit();
+            committed = true;
+            resolved++;
+          } else {
+            conn.rollback();
+            rolledBack = true;
+          }
+        } catch (SQLException | RuntimeException | Error ex) {
+          if (!rolledBack) {
+            try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+          }
+          throw ex;
+        } finally {
+          if (committed || rolledBack) {
+            try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+          }
+        }
+      }
+    }
+    return resolved;
+  }
+
+  private static String safeJson(String raw) {
+    return raw == null ? "" : raw.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
   private static void appendDataScope(StringBuilder sql, List<Object> params, long tenantId, String ownerColumn) {

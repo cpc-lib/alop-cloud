@@ -1,5 +1,7 @@
 package com.company.alop.finance.application.service;
 
+import com.company.alop.framework.audit.AuditLogEntry;
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.messaging.InternalEventContext;
@@ -30,15 +32,16 @@ public class FinanceEnterpriseService {
   private final Clock clock;
   private final JdbcOutboxStore outboxStore;
   private final InternalEventContext.Provider internalContextProvider;
+  private final JdbcAuditLogWriter auditLogWriter;
 
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(22);
 
   public FinanceEnterpriseService(DataSource dataSource) {
-    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC(), null, null);
+    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC(), null, null, null);
   }
 
   public FinanceEnterpriseService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
-    this(dataSource, idGenerator, clock, null, null);
+    this(dataSource, idGenerator, clock, null, null, null);
   }
 
   public FinanceEnterpriseService(
@@ -47,11 +50,22 @@ public class FinanceEnterpriseService {
       Clock clock,
       JdbcOutboxStore outboxStore,
       InternalEventContext.Provider internalContextProvider) {
+    this(dataSource, idGenerator, clock, outboxStore, internalContextProvider, null);
+  }
+
+  public FinanceEnterpriseService(
+      DataSource dataSource,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider,
+      JdbcAuditLogWriter auditLogWriter) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
     this.outboxStore = outboxStore;
     this.internalContextProvider = internalContextProvider;
+    this.auditLogWriter = auditLogWriter;
   }
 
   public record SecurityDepositAccountView(
@@ -197,6 +211,16 @@ public class FinanceEnterpriseService {
         }
         insertDepositTx(conn, tenantId, depositAccountId, txType, sourceType, sourceId,
             amount, account.currency(), reason, actorUserId, now);
+        if (auditLogWriter != null) {
+          BigDecimal afterBalance = account.availableBalance().subtract(amount);
+          String action = "DEDUCT".equals(txType) ? "DEPOSIT_DEDUCTED" : "DEPOSIT_REFUNDED";
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, actorUserId, "SECURITY_DEPOSIT", depositAccountId, action,
+              "{\"availableBalance\":\"" + account.availableBalance().toPlainString() + "\",\"version\":" + expectedVersion + "}",
+              "{\"amount\":\"" + amount.toPlainString() + "\",\"availableBalance\":\"" + afterBalance.toPlainString()
+                  + "\",\"sourceType\":\"" + sourceType + "\"}",
+              reason, null, now));
+        }
         conn.commit();
         committed = true;
         return queryDepositById(conn, tenantId, depositAccountId);

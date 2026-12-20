@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcAuthRepository;
@@ -29,6 +30,7 @@ class TenantRbacServiceTest {
       st.execute("CREATE TABLE permission (id BIGINT PRIMARY KEY, permission_code VARCHAR(128) NOT NULL, permission_name VARCHAR(128) NOT NULL, module_code VARCHAR(64) NOT NULL)");
       st.execute("CREATE TABLE role_permission (role_id BIGINT NOT NULL, permission_id BIGINT NOT NULL)");
       st.execute("CREATE TABLE user_role (tenant_id BIGINT NOT NULL, membership_id BIGINT NOT NULL, role_id BIGINT NOT NULL)");
+      st.execute("CREATE TABLE audit_log (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, operator_id BIGINT NULL, support_session_id BIGINT NULL, business_type VARCHAR(32) NOT NULL, business_id BIGINT NOT NULL, action VARCHAR(128) NOT NULL, before_snapshot JSON NULL, after_snapshot JSON NULL, reason VARCHAR(1024) NULL, ip VARCHAR(64) NULL, device VARCHAR(256) NULL, trace_id VARCHAR(128) NULL, created_at TIMESTAMP NOT NULL)");
 
       st.execute("INSERT INTO platform_user VALUES (1, 'admin', '$2a$10$dummy', 'ACTIVE')");
       st.execute("INSERT INTO tenant_user_membership VALUES (10, 100, 1, 'Admin', NULL, 'ACTIVE', 0)");
@@ -43,7 +45,9 @@ class TenantRbacServiceTest {
         new JdbcTenantRbacRepository(ds),
         new JdbcAuthRepository(ds),
         new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4),
-        ids::incrementAndGet);
+        ids::incrementAndGet,
+        ds,
+        new JdbcAuditLogWriter(ids::incrementAndGet));
 
     TenantContext adminA = new TenantContext(100L, 10L, 1L);
     TenantContext unauthorized = new TenantContext(200L, 99L, 2L);
@@ -65,5 +69,19 @@ class TenantRbacServiceTest {
     // Permission tree grouped by module
     assertEquals(1, service.getPermissionTree(adminA).size());
     assertTrue(service.listRoles(adminA).stream().anyMatch(r -> "OPS".equals(r.roleCode())));
+
+    // Audit trail captures RBAC mutations without leaking passwords
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         java.sql.ResultSet rs = st.executeQuery(
+             "SELECT action, CAST(after_snapshot AS VARCHAR) FROM audit_log WHERE tenant_id = 100")) {
+      int count = 0;
+      while (rs.next()) {
+        count++;
+        String after = rs.getString(2);
+        assertTrue(after == null || (!after.contains("StrongPass#1") && !after.contains("$2a$")));
+      }
+      assertEquals(3, count);
+    }
   }
 }

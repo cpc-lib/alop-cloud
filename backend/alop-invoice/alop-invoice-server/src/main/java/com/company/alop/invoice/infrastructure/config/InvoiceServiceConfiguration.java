@@ -1,5 +1,6 @@
 package com.company.alop.invoice.infrastructure.config;
 
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.invoice.application.service.InvoiceService;
 import java.time.Clock;
@@ -17,7 +18,13 @@ public class InvoiceServiceConfiguration {
   }
 
   @Bean
-  InvoiceService invoiceService(DataSource dataSource, SnowflakeIdGenerator ids) {
-    return new InvoiceService(dataSource, ids::nextId, Clock.systemUTC());
+  JdbcAuditLogWriter invoiceAuditLogWriter(SnowflakeIdGenerator ids) {
+    return new JdbcAuditLogWriter(ids::nextId);
+  }
+
+  @Bean
+  InvoiceService invoiceService(
+      DataSource dataSource, SnowflakeIdGenerator ids, JdbcAuditLogWriter invoiceAuditLogWriter) {
+    return new InvoiceService(dataSource, ids::nextId, Clock.systemUTC(), invoiceAuditLogWriter);
   }
 }

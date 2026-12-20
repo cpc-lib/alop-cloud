@@ -10,8 +10,8 @@
 | 级别 | 数量 | 核心主题 |
 |---|---:|---|
 | **P0（阻断上线 / 资损与越权）** | 6（3 已闭环、3 部分闭环） | 伪造支付回调（已闭环）、回调漏校金额币种+人工稽核单（已闭环）、C 端预约权威校验（已闭环）、行级 DataScope 接线（部分闭环：已覆盖 `alop-organization` 与 `Asset`/`CRM`/`Agreement`/`Invoice`/`Integration` 具备归属列的查询）、K8s 清单可启动性（部分闭环：已补齐 HTTP 探针、RMQ/Redis 凭据与 TLS 开关及全 21/21 业务服务 `StatefulSet`）、跨服务业务事件驱动（部分闭环：核心业财三跳 + `alop-notification` + `* -> alop-search` 全链路生产者/消费者已接线，仅待 Docker 容器端到端复验） |
-| **P1（严重架构与业务缺陷）** | 9（2 已闭环、6 部分闭环、1 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-009`（方式 1 售卖/一手预售核心模型、状态机、计费里程碑、税费引擎、Outbox 投递与消费链、C 端进度 API、`UNKNOWN` 核销调度、K8s 消费开关与前后端页已落盘，仅待真实政务/银行 SDK 与 Docker IT）、`ISSUE-010`、`ISSUE-011`、`ISSUE-012`、`ISSUE-013`（6 大核心域探针 + 退租售卖拦截）、`ISSUE-014`；仅剩 **`ISSUE-015`**（外部 SDK/OAuth 凭据待接入） |
-| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 部分闭环、0 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；`ISSUE-016`（22/22 服务 Actuator/Prometheus + 自定义业务指标，待实机抓取）、`ISSUE-017`（`alop-spring-boot-starter-audit` + 租户生命周期/核销冲正/合同签署关闭/支持会话/密钥轮换不可变 `audit_log`，待扩展其余域与留存归档）、`ISSUE-018`（Gateway 安全头 + 限流 + 非通配符 CORS，待前端 Cookie/MFA/分布式限流）、`ISSUE-019`（密码复杂度 + Redis 失败锁定 + 单次轮换 Refresh Token + 受审计密钥轮换/退役 API，待 KMS/HSM 托管）、`ISSUE-022`（根目录 `README.md` 已同步，待基线脏文件归档与冻结矩阵缺口） |
+| **P1（严重架构与业务缺陷）** | 9（2 已闭环、6 部分闭环、1 待处理） | **`ISSUE-007` 已闭环**（21/21 `StatefulSet` `WORKER_ID`）、**`ISSUE-008` 已闭环**（支持会话与 `alop-search` 持久化）；`ISSUE-009`（方式 1 售卖/一手预售全链路已落盘，仅待真实政务/银行 SDK 与 Docker IT）、`ISSUE-010`（已落盘预约过期、支付/退款/发票/红冲/网签/按揭 `UNKNOWN` 核销、租户到期与应收逾期 Job）、`ISSUE-011`、`ISSUE-012`、`ISSUE-013`（6 大核心域探针 + 退租售卖拦截）、`ISSUE-014`；仅剩 **`ISSUE-015`**（外部 SDK/OAuth 凭据待接入） |
+| **P2（可观测性、合规与工程治理）** | 7（2 已闭环、5 部分闭环、0 待处理） | 连接池 `autoCommit` 恢复（`ISSUE-020` 已闭环）、Gateway 弃用配置键迁移（`ISSUE-021` 已闭环）；`ISSUE-016`（22/22 服务 Actuator/Prometheus + 自定义指标 + Outbox 积压/`UNKNOWN` 存量 Gauge，待实机抓取）、`ISSUE-017`（`alop-spring-boot-starter-audit` 已覆盖租户/IAM/核销/押金/合同/售卖/退款/发票 8 大高敏感域，待留存归档）、`ISSUE-018`（Gateway 安全头 + 限流 + 非通配符 CORS，待前端 Cookie/MFA/分布式限流）、`ISSUE-019`（密码复杂度 + Redis 失败锁定 + 单次轮换 Refresh Token + 受审计密钥轮换/退役 API，待 KMS/HSM 托管）、`ISSUE-022`（根目录 `README.md` 已同步，待基线脏文件归档与冻结矩阵缺口） |
 
 ---
 
@@ -148,14 +148,15 @@
   - 产权交接/过户状态追踪、退房违约金/退定规则、销售渠道/经纪人佣金结算。
 - **修复建议**：明确产品边界——若 V1 仅交付“租赁”，应在系统定位与文档中收敛范围；若必须支持“租售并举”，需补充售卖域模型、状态机、计费计划、契约与税费差异规则（如印花税/契税/增值税计税方式差异）。
 
-### ISSUE-010 `[架构][资金][业务]` 全仓零定时任务，缺失 `UNKNOWN` 资金核查、超期释放与账务日终调度 — **⚠️ 部分修复（已落盘 `ReservationExpireJob`、`Payment/RefundUnknownQueryJob`、`TenantExpiryJob`）**
+### ISSUE-010 `[架构][资金][业务]` 全仓零定时任务，缺失 `UNKNOWN` 资金核查、超期释放与账务日终调度 — **⚠️ 部分修复（已落盘预约过期、支付/退款/发票/红冲/网签/按揭 `UNKNOWN` 查单、租户到期与应收逾期 Job）**
 - **修复记录（2026-12-19）**：
   1. `ReservationService` 新增无锁批量过期 `expireOverdueReservations(int batchSize)` 与 [ReservationExpireJobConfiguration.java](backend/alop-reservation/alop-reservation-server/src/main/java/com/company/alop/reservation/infrastructure/config/ReservationExpireJobConfiguration.java)（K8s 已启用 `ALOP_RESERVATION_EXPIRE_JOB_ENABLED=true`）。
   2. `alop-payment` 新增 `PaymentProviderQueryPort`（默认 `unknownOnly()`，严禁伪造 `SUCCEEDED`）、`PaymentLifecycleService.reconcileUnknownPayments` / `reconcileUnknownRefunds`（事务外查单、`SUCCEEDED` 经回调校验入账并写入 Outbox、`FAILED`/`CLOSED` 条件 CAS 推进、`UNKNOWN`/`PENDING` 原状保留）与可选启用 [PaymentUnknownQueryJobConfiguration.java](backend/alop-payment/alop-payment-server/src/main/java/com/company/alop/payment/infrastructure/config/PaymentUnknownQueryJobConfiguration.java)。
   3. `alop-tenant` 新增 `TenantExpiryService.expireOverdueTenants`（无锁 `ACTIVE -> EXPIRED` 条件 CAS）与 [TenantExpiryJobConfiguration.java](backend/alop-tenant/alop-tenant-server/src/main/java/com/company/alop/tenant/infrastructure/config/TenantExpiryJobConfiguration.java)（K8s 已启用 `ALOP_TENANT_EXPIRY_JOB_ENABLED=true`）。
   4. `alop-finance` 新增 `FinanceAllocationService.markOverdueReceivables`（无锁 `OPEN`/`PARTIAL` -> `OVERDUE` 条件 CAS）与 [ReceivableOverdueJobConfiguration.java](backend/alop-finance/alop-finance-server/src/main/java/com/company/alop/finance/infrastructure/config/ReceivableOverdueJobConfiguration.java)（K8s 已启用 `ALOP_FINANCE_OVERDUE_JOB_ENABLED=true`）。
-  5. 已由 `ReservationServiceTest`、`PaymentLifecycleServiceTest`、`TenantExpiryServiceTest`、`FinanceAllocationServiceTest` 覆盖验证。
-- **剩余缺口**：真实支付渠道查单适配器待接入；开票/红冲/出款 `UNKNOWN` 查单与周期账单生成 Job 待补；调度尚未接入分布式任务中心/租约锁（当前靠乐观 CAS 幂等保障）。
+  5. `alop-invoice` 新增 `InvoiceProviderQueryPort`（默认 `unknownOnly()`）、`InvoiceService.reconcileUnknownInvoices` / `reconcileUnknownRedFlushes`（事务外查单、条件 CAS + `audit_log`）与可选启用 [InvoiceUnknownQueryJobConfiguration.java](backend/alop-invoice/alop-invoice-server/src/main/java/com/company/alop/invoice/infrastructure/config/InvoiceUnknownQueryJobConfiguration.java)；`alop-agreement` 已落盘 `SaleUnknownQueryJobConfiguration`。
+  6. 已由 `ReservationServiceTest`、`PaymentLifecycleServiceTest`、`TenantExpiryServiceTest`、`FinanceAllocationServiceTest`、`InvoiceServiceTest`、`SalePresaleServiceTest` 覆盖验证。
+- **剩余缺口**：真实支付/税控/网签/银行查单适配器待接入；出款 `UNKNOWN` 查单与周期账单生成 Job 待补；调度尚未接入分布式任务中心/租约锁（当前靠乐观 CAS 幂等保障）。
 - **证据**：全仓 `backend/**/src/main` 扫描 `@Scheduled` 与 `XxlJob` 命中 **0 处**。
 - **问题**：缺失关键后台自动化任务：
   - 资金 `UNKNOWN` 主动查单（`PaymentUnknownQueryJob`、`RefundUnknownQueryJob`、`InvoiceUnknownQueryJob`、`RedFlushUnknownQueryJob`、`PayoutUnknownQueryJob`）；
@@ -221,23 +222,24 @@
 
 ## P2 — 可观测性、合规、前端安全与工程治理
 
-### ISSUE-016 `[运维/部署][可观测性]` Prometheus 告警规则引用的指标在后端零接入 — **⚠️ 部分修复（全 22/22 服务已接入 Actuator/Prometheus，且已补核心自定义业务指标）**
+### ISSUE-016 `[运维/部署][可观测性]` Prometheus 告警规则引用的指标在后端零接入 — **⚠️ 部分修复（全 22/22 服务已接入 Actuator/Prometheus，已补自定义业务指标与积压/`UNKNOWN` 存量 Gauge）**
 - **修复记录（2026-12-19）**：
   1. `alop-gateway` 及全部 21 个业务 `*-server` 均已引入 `spring-boot-starter-actuator` 与 `micrometer-registry-prometheus`，隔离管理端口 `48090`（`ssl.enabled: false`，仅暴露 `health,prometheus`，开启 `probes`、`show-details: never`，注入 `metrics.tags.application`），K8s 清单切换为 HTTP 探针并补充 `prometheus.io/*` 注解。
-  2. 自定义业务指标已落盘：`GatewayJwtTenantFilter` 记录 `alop.gateway.auth.requests`（`outcome`/`reason`）与 `alop.gateway.auth.duration`；`OutboxRelay`（纯 JDK 回调，无 POM 变更）在 5 个中继服务（`agreement`/`asset`/`billing`/`finance`/`payment`）记录 `alop.outbox.relay.events`（`service`/`outcome`）；`PaymentCallbackV1Controller` 记录 `alop.payment.callback.requests`（`kind`/`outcome`）。已由 `GatewayEdgeSecurityTest` 与 `PaymentCallbackV1ControllerTest` 覆盖验证。
-- **剩余缺口**：Outbox 积压深度与资金 `UNKNOWN` 存量 Gauge 待补；待 Docker/K8s 启动后实测 `/actuator/prometheus` 抓取。
+  2. 自定义业务指标已落盘：`GatewayJwtTenantFilter` 记录 `alop.gateway.auth.requests`（`outcome`/`reason`）与 `alop.gateway.auth.duration`；`OutboxRelay`（纯 JDK 回调，无 POM 变更）在 5 个中继服务（`agreement`/`asset`/`billing`/`finance`/`payment`）记录 `alop.outbox.relay.events`（`service`/`outcome`）；`PaymentCallbackV1Controller` 记录 `alop.payment.callback.requests`（`kind`/`outcome`）。
+  3. 后台定时刷新存量 Gauge（避免 `/actuator/prometheus` 抓取时同步查库）：`PaymentBacklogGaugePoller` 暴露 `alop.outbox.backlog{service="alop-payment",status}` 与 `alop.payment.unknown.count{kind="payment|refund"}`；`AgreementBacklogGaugePoller` 暴露 `alop.outbox.backlog{service="alop-agreement",status}` 与 `alop.sales.unknown.count{kind="filing|mortgage"}`。已由 `GatewayEdgeSecurityTest`、`PaymentCallbackV1ControllerTest`、`PaymentBacklogGaugePollerTest`、`AgreementBacklogGaugePollerTest` 覆盖验证。
+- **剩余缺口**：其余中继服务（`asset`/`billing`/`finance`）积压 Gauge 待扩展；待 Docker/K8s 启动后实测 `/actuator/prometheus` 抓取。
 - **证据**：
   - [prometheus-alerts.yaml](deployment/k8s/prometheus-alerts.yaml#L15-L48)（引用 `http_server_requests_seconds_*`、`jvm_memory_*`）
   - 全仓 `backend/` 扫描 `spring-boot-starter-actuator` / `micrometer` / `MeterRegistry` 命中 **0 处**。
 - **问题**：告警规则在集群部署后将长期处于 `NoData`/失效状态，网关 5xx、超时、JVM OOM、IAM 拒绝率与 Outbox 积压均无实时监控；`TASK-001` §6 要求的认证延迟/并发拒绝指标也尚未埋点。
 - **修复建议**：引入 `spring-boot-starter-actuator` + `micrometer-registry-prometheus`（仅内网管理端口暴露 `/actuator/prometheus` 与健康探针，禁止经 Gateway 公网暴露），补充认证/租户准入/Outbox 积压/资金 `UNKNOWN` 业务指标。
 
-### ISSUE-017 `[安全/审计][合规]` 不可篡改 `audit_log` 覆盖面极窄 — **⚠️ 部分修复（已落地统一 `starter-audit` 并接入 5 大高敏感域）**
+### ISSUE-017 `[安全/审计][合规]` 不可篡改 `audit_log` 覆盖面极窄 — **⚠️ 部分修复（已落地统一 `starter-audit` 并接入 8 大高敏感域）**
 - **修复记录（2026-12-19）**：
   1. `alop-spring-boot-starter-audit` 新增纯 JDK `AuditLogEntry` 与只追加 `JdbcAuditLogWriter`（对齐冻结 `audit_log` 14 列，严禁 `UPDATE`/`DELETE`，支持调用方事务连接同事务原子落库或独立 `DataSource` 写入）。
-  2. 已接入 `TenantLifecycleService`（`suspend`/`resume`/`requestTermination`/`finalizeTermination`）、`FinanceAllocationService.reverseAllocation`、`AgreementLifecycleService`（`sign`/`close`）、`PlatformSupportSessionController`（`create`/`revoke`）与 `PlatformSigningKeyController`（`rotate`/`retire`）；在 `TenantLifecycleConfiguration`/`FinanceServiceConfiguration`/`AgreementServiceConfiguration`/`IamAuthConfiguration` 自动装配。
-  3. 已由 `JdbcAuditLogWriterTest`、`PlatformSigningKeyControllerTest` 覆盖验证。
-- **剩余缺口**：退款、红冲开票、押金扣款、RBAC 角色变更等其余高敏感域审计及财务/合同 7–10 年合规防篡改归档策略待续补。
+  2. 已接入：`TenantLifecycleService`（`suspend`/`resume`/`requestTermination`/`finalizeTermination`）、`FinanceAllocationService.reverseAllocation`、`FinanceEnterpriseService`（`deductSecurityDeposit`/`refundSecurityDeposit`）、`AgreementLifecycleService`（`sign`/`close`）、`SalePresaleService`（预售备案/过户/退房/佣金）、`PaymentLifecycleService`（`createRefund`/`handleRefundCallback`）、`InvoiceService`（`issueBlueInvoice`/`redFlushInvoice`/核销对账）、`PlatformSupportSessionController`（`create`/`revoke`）、`PlatformSigningKeyController`（`rotate`/`retire`）与 `TenantRbacService`（用户/角色/成员变更，不记录密码哈希）。
+  3. 已由 `JdbcAuditLogWriterTest`、`PlatformSigningKeyControllerTest`、`FinanceEnterpriseServiceTest`、`PaymentLifecycleServiceTest`、`InvoiceServiceTest`、`SalePresaleServiceTest`、`TenantRbacServiceTest` 覆盖验证。
+- **剩余缺口**：财务/合同类 7–10 年合规防篡改归档/保留策略与剩余域操作审计待续补。
 - **证据**：全仓 `backend/**/src/main` 扫描 `audit_log` / `AuditLog` 仅命中 `alop-integration` 的 [IntegrationTaskService.java](backend/alop-integration/alop-integration-server/src/main/java/com/company/alop/integration/application/service/IntegrationTaskService.java#L248-L273)（共 10 处）。
 - **问题**：资金核销/冲正、退费、红冲开票、合同条款变更/终止、押金扣款、租户挂起/恢复/注销、RBAC 角色赋权、秘钥轮换与平台支持会话进入租户等高敏感操作缺乏统一可追溯审计日志（谁、何时、来源 IP、traceId、变更前后快照、原因）。
 - **修复建议**：基于 `alop-spring-boot-starter-audit` 落地统一审计表/异步只追加写入与保留策略（如财务/合同类 7–10 年防篡改归档）。

@@ -1,9 +1,12 @@
 package com.company.alop.iam.application.service;
 
+import com.company.alop.framework.audit.AuditLogEntry;
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.tenant.TenantContext;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
+import javax.sql.DataSource;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -23,11 +27,13 @@ public class TenantRbacService {
   private final AuthRepository authRepository;
   private final PasswordEncoder passwordEncoder;
   private final LongSupplier idGenerator;
+  private final DataSource auditDataSource;
+  private final JdbcAuditLogWriter auditLogWriter;
 
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(23);
 
   public TenantRbacService(TenantRbacRepository rbacRepository, AuthRepository authRepository) {
-    this(rbacRepository, authRepository, new BCryptPasswordEncoder(), DEFAULT_IDS::nextId);
+    this(rbacRepository, authRepository, new BCryptPasswordEncoder(), DEFAULT_IDS::nextId, null, null);
   }
 
   public TenantRbacService(
@@ -35,10 +41,22 @@ public class TenantRbacService {
       AuthRepository authRepository,
       PasswordEncoder passwordEncoder,
       LongSupplier idGenerator) {
+    this(rbacRepository, authRepository, passwordEncoder, idGenerator, null, null);
+  }
+
+  public TenantRbacService(
+      TenantRbacRepository rbacRepository,
+      AuthRepository authRepository,
+      PasswordEncoder passwordEncoder,
+      LongSupplier idGenerator,
+      DataSource auditDataSource,
+      JdbcAuditLogWriter auditLogWriter) {
     this.rbacRepository = Objects.requireNonNull(rbacRepository, "rbacRepository must not be null");
     this.authRepository = Objects.requireNonNull(authRepository, "authRepository must not be null");
     this.passwordEncoder = Objects.requireNonNull(passwordEncoder, "passwordEncoder must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
+    this.auditDataSource = auditDataSource;
+    this.auditLogWriter = auditLogWriter;
   }
 
   public record PermissionNode(
@@ -67,10 +85,14 @@ public class TenantRbacService {
     }
     PasswordPolicy.validate(username, initialPassword);
     String hash = passwordEncoder.encode(initialPassword);
-    return rbacRepository.createUserWithMembership(
+    long userId = rbacRepository.createUserWithMembership(
         idGenerator.getAsLong(), idGenerator.getAsLong(), actor.tenantId(),
         username.trim(), hash, displayName != null ? displayName.trim() : username.trim(),
         organizationUnitId, roleIds);
+    appendAudit(actor, "IAM_USER", userId, "USER_CREATED", null,
+        "{\"username\":\"" + safeJson(username.trim()) + "\",\"roleCount\":" + (roleIds == null ? 0 : roleIds.size()) + "}",
+        null);
+    return userId;
   }
 
   public TenantRbacRepository.TenantUserView getUser(TenantContext actor, long userId) throws SQLException {
@@ -100,6 +122,7 @@ public class TenantRbacService {
     if (!ok) {
       throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
     }
+    appendAudit(actor, "IAM_USER", userId, "USER_DISABLED", null, "{\"status\":\"DISABLED\"}", reason.trim());
   }
 
   public List<TenantRbacRepository.RoleRecord> listRoles(TenantContext actor) throws SQLException {
@@ -113,8 +136,12 @@ public class TenantRbacService {
     if (roleCode == null || roleCode.isBlank() || roleName == null || roleName.isBlank()) {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
-    return rbacRepository.createRole(
+    long roleId = rbacRepository.createRole(
         idGenerator.getAsLong(), actor.tenantId(), roleCode.trim(), roleName.trim(), permissionIds);
+    appendAudit(actor, "IAM_ROLE", roleId, "ROLE_CREATED", null,
+        "{\"roleCode\":\"" + safeJson(roleCode.trim()) + "\",\"permissionCount\":"
+            + (permissionIds == null ? 0 : permissionIds.size()) + "}", null);
+    return roleId;
   }
 
   public void updateRole(
@@ -125,6 +152,9 @@ public class TenantRbacService {
     if (!ok) {
       throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
     }
+    appendAudit(actor, "IAM_ROLE", roleId, "ROLE_UPDATED", null,
+        "{\"roleName\":\"" + safeJson(roleName) + "\",\"status\":\"" + safeJson(status)
+            + "\",\"permissionCount\":" + (permissionIds == null ? 0 : permissionIds.size()) + "}", null);
   }
 
   public List<PermissionNode> getPermissionTree(TenantContext actor) throws SQLException {
@@ -151,8 +181,11 @@ public class TenantRbacService {
     if (actor.tenantId() != pathTenantId) {
       throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
     }
-    return rbacRepository.addTenantMembership(
+    long membershipId = rbacRepository.addTenantMembership(
         idGenerator.getAsLong(), pathTenantId, userId, organizationUnitId, roleIds);
+    appendAudit(actor, "IAM_MEMBERSHIP", membershipId, "MEMBERSHIP_ADDED", null,
+        "{\"userId\":" + userId + ",\"roleCount\":" + (roleIds == null ? 0 : roleIds.size()) + "}", null);
+    return membershipId;
   }
 
   public void removeTenantMembership(
@@ -169,6 +202,22 @@ public class TenantRbacService {
     if (!ok) {
       throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
     }
+    appendAudit(actor, "IAM_MEMBERSHIP", membershipId, "MEMBERSHIP_REMOVED", null,
+        "{\"status\":\"REMOVED\"}", reason.trim());
+  }
+
+  private void appendAudit(
+      TenantContext actor, String businessType, long businessId, String action,
+      String beforeJson, String afterJson, String reason) throws SQLException {
+    if (auditDataSource != null && auditLogWriter != null) {
+      auditLogWriter.append(auditDataSource, AuditLogEntry.simple(
+          actor.tenantId(), actor.userId(), businessType, businessId, action,
+          beforeJson, afterJson, reason, null, Instant.now()));
+    }
+  }
+
+  private static String safeJson(String raw) {
+    return raw == null ? "" : raw.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
   private void requirePermission(TenantContext actor, String permissionCode) throws SQLException {

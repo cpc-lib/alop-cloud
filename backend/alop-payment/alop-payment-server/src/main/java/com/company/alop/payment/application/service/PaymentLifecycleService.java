@@ -1,5 +1,7 @@
 package com.company.alop.payment.application.service;
 
+import com.company.alop.framework.audit.AuditLogEntry;
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
@@ -46,15 +48,16 @@ public class PaymentLifecycleService {
   private final Clock clock;
   private final JdbcOutboxStore outboxStore;
   private final InternalEventContext.Provider internalContextProvider;
+  private final JdbcAuditLogWriter auditLogWriter;
 
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(11);
 
   public PaymentLifecycleService(DataSource dataSource) {
-    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC(), null, null);
+    this(dataSource, DEFAULT_IDS::nextId, Clock.systemUTC(), null, null, null);
   }
 
   public PaymentLifecycleService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
-    this(dataSource, idGenerator, clock, null, null);
+    this(dataSource, idGenerator, clock, null, null, null);
   }
 
   public PaymentLifecycleService(
@@ -63,11 +66,22 @@ public class PaymentLifecycleService {
       Clock clock,
       JdbcOutboxStore outboxStore,
       InternalEventContext.Provider internalContextProvider) {
+    this(dataSource, idGenerator, clock, outboxStore, internalContextProvider, null);
+  }
+
+  public PaymentLifecycleService(
+      DataSource dataSource,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider,
+      JdbcAuditLogWriter auditLogWriter) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
     this.outboxStore = outboxStore;
     this.internalContextProvider = internalContextProvider;
+    this.auditLogWriter = auditLogWriter;
   }
 
   public record BusinessTargetCmd(String businessType, long businessId, BigDecimal expectedAmount) {}
@@ -530,19 +544,45 @@ public class PaymentLifecycleService {
 
       long refundId = idGenerator.getAsLong();
       String refundNo = "REF-" + refundId;
-      try (PreparedStatement ins = conn.prepareStatement(
-          "INSERT INTO refund_order (id, tenant_id, refund_no, payment_order_id, original_transaction_id, "
-              + "refund_amount, reason, status, version) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING_APPROVAL', 0)")) {
-        ins.setLong(1, refundId);
-        ins.setLong(2, tenantId);
-        ins.setString(3, refundNo);
-        ins.setLong(4, orderId);
-        ins.setLong(5, origTxId);
-        ins.setBigDecimal(6, amount);
-        ins.setString(7, reason.trim());
-        ins.executeUpdate();
+      Instant now = clock.instant();
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      boolean rolledBack = false;
+      try {
+        try (PreparedStatement ins = conn.prepareStatement(
+            "INSERT INTO refund_order (id, tenant_id, refund_no, payment_order_id, original_transaction_id, "
+                + "refund_amount, reason, status, version) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING_APPROVAL', 0)")) {
+          ins.setLong(1, refundId);
+          ins.setLong(2, tenantId);
+          ins.setString(3, refundNo);
+          ins.setLong(4, orderId);
+          ins.setLong(5, origTxId);
+          ins.setBigDecimal(6, amount);
+          ins.setString(7, reason.trim());
+          ins.executeUpdate();
+        }
+        if (auditLogWriter != null) {
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, 0L, "REFUND_ORDER", refundId, "REFUND_CREATED",
+              null,
+              "{\"refundNo\":\"" + refundNo + "\",\"paymentNo\":\"" + safeJson(paymentNo)
+                  + "\",\"amount\":\"" + amount.toPlainString() + "\",\"currency\":\"" + safeJson(currency) + "\"}",
+              reason.trim(), null, now));
+        }
+        conn.commit();
+        committed = true;
+        return new RefundOrderView(refundNo, paymentNo, amount, currency, "PENDING_APPROVAL", null);
+      } catch (SQLException | RuntimeException | Error ex) {
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
+        throw ex;
+      } finally {
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
       }
-      return new RefundOrderView(refundNo, paymentNo, amount, currency, "PENDING_APPROVAL", null);
     }
   }
 
@@ -736,6 +776,15 @@ public class PaymentLifecycleService {
             throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
           }
         }
+        if (auditLogWriter != null) {
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, 0L, "REFUND_ORDER", refundId, "REFUND_SUCCEEDED",
+              "{\"status\":\"" + safeJson(status) + "\",\"version\":" + version + "}",
+              "{\"status\":\"SUCCESS\",\"refundNo\":\"" + safeJson(refundNo)
+                  + "\",\"providerRefundNo\":\"" + safeJson(providerRefundNo)
+                  + "\",\"amount\":\"" + expectedRefundAmount.toPlainString() + "\"}",
+              null, null, now));
+        }
         conn.commit();
         committed = true;
         return Map.of("ack", "SUCCESS", "result", "SUCCESS", "refundNo", refundNo);
@@ -750,6 +799,10 @@ public class PaymentLifecycleService {
         }
       }
     }
+  }
+
+  private static String safeJson(String raw) {
+    return raw == null ? "" : raw.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
   private void enqueuePaymentSucceeded(
