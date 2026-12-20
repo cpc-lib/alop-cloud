@@ -41,6 +41,12 @@ public class AuthV1Controller {
   public record SwitchTenantRequest(long tenantId) {
   }
 
+  public record RefreshRequest(String refreshToken) {
+  }
+
+  public record LogoutRequest(String refreshToken) {
+  }
+
   @PostMapping("/login")
   public ResponseEntity<Map<String, Object>> login(
       @RequestBody(required = false) LoginRequest request,
@@ -62,9 +68,29 @@ public class AuthV1Controller {
     }
   }
 
+  @PostMapping("/refresh")
+  public ResponseEntity<Map<String, Object>> refresh(
+      @RequestBody(required = false) RefreshRequest request,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    if (request == null || request.refreshToken() == null || request.refreshToken().isBlank()
+        || request.refreshToken().length() > 256) {
+      return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "refreshToken is required", tid);
+    }
+    try {
+      AuthService.LoginResult result = authService.refresh(request.refreshToken());
+      return ResponseEntity.ok(envelope("0", "success", tid, result));
+    } catch (BusinessException ex) {
+      return mapBusinessException(ex, tid);
+    } catch (SQLException | RuntimeException ex) {
+      return error(HttpStatus.SERVICE_UNAVAILABLE, "IAM_UNAVAILABLE", "IAM dependency unavailable", tid);
+    }
+  }
+
   @PostMapping("/logout")
   public ResponseEntity<Map<String, Object>> logout(
       @RequestHeader HttpHeaders headers,
+      @RequestBody(required = false) LogoutRequest request,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     String token = extractSingleBearerToken(headers);
@@ -72,7 +98,7 @@ public class AuthV1Controller {
       return error(HttpStatus.UNAUTHORIZED, CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "Unauthorized", tid);
     }
     try {
-      authService.logout(token);
+      authService.logout(token, request == null ? null : request.refreshToken());
       return ResponseEntity.ok(envelope("0", "success", tid, null));
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);

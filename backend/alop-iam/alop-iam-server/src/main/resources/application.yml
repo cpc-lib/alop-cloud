@@ -21,12 +21,15 @@ alop:
       ssl-bundle: ${ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE:}
       public-paths:
         - /api/admin/v1/auth/login
+        - /api/admin/v1/auth/refresh
         - /api/admin/v1/auth/logout
         - /api/admin/v1/auth/me
         - /api/admin/v1/auth/me/profile
         - /api/admin/v1/auth/switch-tenant
         - /api/app/v1/auth/login
         - /api/platform/v1/support-sessions
+        - /api/platform/v1/signing-keys/rotate
+        - /api/platform/v1/signing-keys/retire
     auth:
       key-encryption-key: ${ALOP_IAM_KEY_ENCRYPTION_KEY:}
       access-token-ttl: ${ALOP_IAM_ACCESS_TOKEN_TTL:30m}

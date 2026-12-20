@@ -1,5 +1,7 @@
 package com.company.alop.tenant.application.service;
 
+import com.company.alop.framework.audit.AuditLogEntry;
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.tenant.application.error.TenantCreateErrors;
@@ -12,6 +14,7 @@ import com.company.alop.tenant.domain.tenant.TenantStatus;
 import com.company.alop.tenant.domain.tenant.TenantTerminationReadiness;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.Objects;
 import javax.sql.DataSource;
 
@@ -28,15 +31,25 @@ public final class TenantLifecycleService {
     private final TenantLifecycleRepository repository;
     private final TenantLifecycleEventPublisher eventPublisher;
     private final TenantTerminationReadinessPort readinessPort;
+    private final JdbcAuditLogWriter auditLogWriter;
 
     public TenantLifecycleService(DataSource dataSource,
             TenantLifecycleRepository repository,
             TenantLifecycleEventPublisher eventPublisher,
             TenantTerminationReadinessPort readinessPort) {
+        this(dataSource, repository, eventPublisher, readinessPort, null);
+    }
+
+    public TenantLifecycleService(DataSource dataSource,
+            TenantLifecycleRepository repository,
+            TenantLifecycleEventPublisher eventPublisher,
+            TenantTerminationReadinessPort readinessPort,
+            JdbcAuditLogWriter auditLogWriter) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
         this.repository = Objects.requireNonNull(repository, "repository");
         this.eventPublisher = Objects.requireNonNull(eventPublisher, "eventPublisher");
         this.readinessPort = Objects.requireNonNull(readinessPort, "readinessPort");
+        this.auditLogWriter = auditLogWriter;
     }
 
     public TenantLifecycleResult suspend(long tenantId, long actorUserId, String reason, String traceId)
@@ -103,6 +116,14 @@ public final class TenantLifecycleService {
                         connection, updatedTenant, expectedStatus, expectedVersion, actorUserId);
                 eventPublisher.publish(
                         connection, updatedTenant, expectedStatus, actorUserId, normalizedReason, traceId);
+                if (auditLogWriter != null) {
+                    String action = "TENANT_" + updatedTenant.status().name();
+                    String beforeJson = "{\"status\":\"" + expectedStatus.name() + "\",\"version\":" + expectedVersion + "}";
+                    String afterJson = "{\"status\":\"" + updatedTenant.status().name() + "\",\"version\":" + updatedTenant.version() + "}";
+                    auditLogWriter.append(connection, AuditLogEntry.simple(
+                            updatedTenant.id(), actorUserId, "TENANT", updatedTenant.id(),
+                            action, beforeJson, afterJson, normalizedReason, traceId, Instant.now()));
+                }
                 connection.commit();
                 committed = true;
             } catch (SQLException | RuntimeException | Error failure) {

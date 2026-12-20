@@ -36,6 +36,7 @@ class GatewayApplicationYamlPolicyTest {
     new GatewayAuthRoutePolicy(bypassPaths);
 
     assertTrue(publicPolicy.isPublic("/api/admin/v1/auth/login"));
+    assertTrue(publicPolicy.isPublic("/api/admin/v1/auth/refresh"));
     assertTrue(publicPolicy.isPublic("/api/app/v1/auth/login"));
     assertTrue(publicPolicy.isPublic("/.well-known/jwks.json"));
     assertFalse(publicPolicy.isPublic("/api/admin/v1/assets"));

@@ -34,9 +34,12 @@ class IamApplicationYamlPolicyTest {
       DownstreamJwtSecurityProperties.validateExactPath(path);
     }
     assertTrue(publicPaths.contains("/api/admin/v1/auth/login"));
+    assertTrue(publicPaths.contains("/api/admin/v1/auth/refresh"));
     assertTrue(publicPaths.contains("/api/admin/v1/auth/me/profile"));
     assertTrue(publicPaths.contains("/api/app/v1/auth/login"));
     assertTrue(publicPaths.contains("/api/platform/v1/support-sessions"));
+    assertTrue(publicPaths.contains("/api/platform/v1/signing-keys/rotate"));
+    assertTrue(publicPaths.contains("/api/platform/v1/signing-keys/retire"));
     assertFalse(publicPaths.contains("/api/app/v1/me"));
     assertFalse(publicPaths.contains("/api/app/v1/me/profile"));
     assertFalse(publicPaths.contains("/api/admin/v1/users"));

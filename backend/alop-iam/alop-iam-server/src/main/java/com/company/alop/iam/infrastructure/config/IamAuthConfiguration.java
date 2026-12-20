@@ -1,20 +1,25 @@
 package com.company.alop.iam.infrastructure.config;
 
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.iam.application.service.AesGcmPrivateKeyCipher;
+import com.company.alop.iam.application.service.AuthRefreshTokenStore;
 import com.company.alop.iam.application.service.AuthRepository;
 import com.company.alop.iam.application.service.AuthService;
 import com.company.alop.iam.application.service.AuthSessionStore;
 import com.company.alop.iam.application.service.IamSigningKeyRepository;
 import com.company.alop.iam.application.service.IamSigningKeyService;
 import com.company.alop.iam.application.service.JwtTokenIssuer;
+import com.company.alop.iam.application.service.LoginAttemptGuard;
 import com.company.alop.iam.application.service.SupportSessionStore;
 import com.company.alop.iam.application.service.TenantDirectoryClient;
 import com.company.alop.iam.application.service.TenantRbacRepository;
 import com.company.alop.iam.application.service.TenantRbacService;
 import com.company.alop.iam.infrastructure.client.HttpTenantDirectoryClient;
 import com.company.alop.iam.infrastructure.client.HttpTenantSupportSessionStore;
+import com.company.alop.iam.infrastructure.integration.RedisAuthRefreshTokenStore;
 import com.company.alop.iam.infrastructure.integration.RedisAuthSessionStore;
+import com.company.alop.iam.infrastructure.integration.RedisLoginAttemptGuard;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcAuthRepository;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcIamSigningKeyRepository;
 import com.company.alop.iam.infrastructure.persistence.repository.JdbcTenantRbacRepository;
@@ -24,6 +29,7 @@ import java.time.Clock;
 import java.time.Duration;
 import javax.net.ssl.SSLParameters;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -92,6 +98,11 @@ public class IamAuthConfiguration {
   }
 
   @Bean
+  JdbcAuditLogWriter iamAuditLogWriter(@Value("${alop.iam.worker-id:23}") long workerId) {
+    return new JdbcAuditLogWriter(new SnowflakeIdGenerator(workerId)::nextId);
+  }
+
+  @Bean
   @ConditionalOnMissingBean(AuthSessionStore.class)
   @ConditionalOnClass(StringRedisTemplate.class)
   @ConditionalOnProperty(prefix = "alop.security.auth", name = "key-encryption-key")
@@ -157,13 +168,32 @@ public class IamAuthConfiguration {
       IamSigningKeyService signingKeyService,
       JwtDecoder jwtDecoder,
       AuthSessionStore sessionStore,
+      ObjectProvider<AuthRefreshTokenStore> refreshTokenStoreProvider,
+      ObjectProvider<LoginAttemptGuard> loginAttemptGuardProvider,
+      ObjectProvider<StringRedisTemplate> redisTemplateProvider,
       @Value("${alop.security.jwt.issuer}") String issuer,
       @Value("${alop.security.jwt.audience}") String audience,
-      @Value("${alop.security.auth.access-token-ttl:30m}") Duration accessTokenTtl) {
+      @Value("${alop.security.auth.access-token-ttl:30m}") Duration accessTokenTtl,
+      @Value("${alop.security.auth.refresh-token-ttl:7d}") Duration refreshTokenTtl,
+      @Value("${alop.security.auth.lockout.max-attempts:5}") int maxAttempts,
+      @Value("${alop.security.auth.lockout.window:15m}") Duration failureWindow,
+      @Value("${alop.security.auth.lockout.duration:15m}") Duration lockoutDuration) {
     JwtTokenIssuer tokenIssuer = new JwtTokenIssuer(signingKeyService, issuer, audience, Clock.systemUTC());
+    StringRedisTemplate redisTemplate = redisTemplateProvider.getIfAvailable();
+    AuthRefreshTokenStore refreshStore = refreshTokenStoreProvider.getIfAvailable();
+    if (refreshStore == null && redisTemplate != null) {
+      refreshStore = new RedisAuthRefreshTokenStore(redisTemplate);
+    }
+    LoginAttemptGuard attemptGuard = loginAttemptGuardProvider.getIfAvailable();
+    if (attemptGuard == null && redisTemplate != null) {
+      attemptGuard = new RedisLoginAttemptGuard(redisTemplate, maxAttempts, failureWindow, lockoutDuration);
+    }
     return new AuthService(
         authRepository, tenantDirectoryClient, tokenIssuer, jwtDecoder, sessionStore,
-        issuer, audience, accessTokenTtl, Clock.systemUTC());
+        new BCryptPasswordEncoder(), issuer, audience, accessTokenTtl, Clock.systemUTC(),
+        refreshStore,
+        attemptGuard,
+        refreshTokenTtl);
   }
 
   static URI validateHttpsBaseUrl(String rawUrl) {

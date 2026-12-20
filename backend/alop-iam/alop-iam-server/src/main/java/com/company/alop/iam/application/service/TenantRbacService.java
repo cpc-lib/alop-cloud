@@ -62,10 +62,10 @@ public class TenantRbacService {
       TenantContext actor, String username, String displayName, String initialPassword,
       List<Long> roleIds, Long organizationUnitId) throws SQLException {
     requirePermission(actor, "iam:user:create");
-    if (username == null || username.isBlank() || username.length() < 3 || username.length() > 64
-        || initialPassword == null || initialPassword.length() < 8 || initialPassword.length() > 256) {
+    if (username == null || username.isBlank() || username.length() < 3 || username.length() > 64) {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
+    PasswordPolicy.validate(username, initialPassword);
     String hash = passwordEncoder.encode(initialPassword);
     return rbacRepository.createUserWithMembership(
         idGenerator.getAsLong(), idGenerator.getAsLong(), actor.tenantId(),

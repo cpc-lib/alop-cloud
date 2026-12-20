@@ -1,5 +1,6 @@
 package com.company.alop.tenant.infrastructure.config;
 
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import com.company.alop.tenant.application.port.TenantAdmissionRepository;
@@ -61,11 +62,17 @@ public class TenantLifecycleConfiguration {
     }
 
     @Bean
+    JdbcAuditLogWriter tenantAuditLogWriter(@Qualifier("tenantEventIdGenerator") LongSupplier idGenerator) {
+        return new JdbcAuditLogWriter(idGenerator);
+    }
+
+    @Bean
     TenantLifecycleService tenantLifecycleService(DataSource dataSource,
             TenantLifecycleRepository repository,
             TenantLifecycleEventPublisher eventPublisher,
-            TenantTerminationReadinessPort readinessPort) {
-        return new TenantLifecycleService(dataSource, repository, eventPublisher, readinessPort);
+            TenantTerminationReadinessPort readinessPort,
+            JdbcAuditLogWriter tenantAuditLogWriter) {
+        return new TenantLifecycleService(dataSource, repository, eventPublisher, readinessPort, tenantAuditLogWriter);
     }
 
     @Bean

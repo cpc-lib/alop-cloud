@@ -13,7 +13,7 @@ spring:
             - id: alop-iam-rbac
               uri: lb://alop-iam
               predicates:
-                - Path=/api/admin/v1/users/**,/api/admin/v1/roles/**,/api/admin/v1/permissions/**,/api/admin/v1/tenants/*/memberships/**,/api/platform/v1/support-sessions/**,/api/app/v1/auth/**,/api/app/v1/me/**,/api/app/v1/me
+                - Path=/api/admin/v1/users/**,/api/admin/v1/roles/**,/api/admin/v1/permissions/**,/api/admin/v1/tenants/*/memberships/**,/api/platform/v1/support-sessions/**,/api/platform/v1/signing-keys/**,/api/app/v1/auth/**,/api/app/v1/me/**,/api/app/v1/me
             - id: alop-tenant-platform
               uri: lb://alop-tenant
               predicates:
@@ -125,6 +125,7 @@ alop:
       max-in-flight: ${ALOP_IAM_VERIFY_MAX_IN_FLIGHT:128}
       public-paths:
         - /api/admin/v1/auth/login
+        - /api/admin/v1/auth/refresh
         - /api/app/v1/auth/login
         - /.well-known/jwks.json
         - /api/callback/v1/payments/wechat

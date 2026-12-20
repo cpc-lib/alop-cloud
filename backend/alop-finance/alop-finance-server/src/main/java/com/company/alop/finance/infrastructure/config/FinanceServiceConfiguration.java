@@ -2,6 +2,7 @@ package com.company.alop.finance.infrastructure.config;
 
 import com.company.alop.finance.application.service.FinanceAllocationService;
 import com.company.alop.finance.application.service.FinanceEnterpriseService;
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
@@ -26,13 +27,20 @@ public class FinanceServiceConfiguration {
   }
 
   @Bean
+  JdbcAuditLogWriter financeAuditLogWriter(SnowflakeIdGenerator ids) {
+    return new JdbcAuditLogWriter(ids::nextId);
+  }
+
+  @Bean
   FinanceAllocationService financeAllocationService(
       DataSource dataSource,
       SnowflakeIdGenerator ids,
       JdbcOutboxStore outboxStore,
-      ObjectProvider<InternalEventContext.Provider> contextProvider) {
+      ObjectProvider<InternalEventContext.Provider> contextProvider,
+      JdbcAuditLogWriter financeAuditLogWriter) {
     return new FinanceAllocationService(
-        dataSource, ids::nextId, Clock.systemUTC(), outboxStore, contextProvider.getIfAvailable());
+        dataSource, ids::nextId, Clock.systemUTC(), outboxStore, contextProvider.getIfAvailable(),
+        financeAuditLogWriter);
   }
 
   @Bean

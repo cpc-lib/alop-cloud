@@ -2,13 +2,16 @@ package com.company.alop.iam.application.service;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.common.error.ErrorDefinition;
 import com.company.alop.tenant.api.dto.TenantDirectoryItem;
 import java.net.URL;
+import java.security.SecureRandom;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,6 +31,13 @@ import org.springframework.security.oauth2.jwt.JwtException;
 public class AuthService {
 
   private static final String REQUIRED_ALG = "RS256";
+  private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+  private static final Duration DEFAULT_REFRESH_TTL = Duration.ofDays(7);
+
+  public static final ErrorDefinition ACCOUNT_LOCKED =
+      new ErrorDefinition("ACCOUNT_LOCKED", 429, true, "尝试次数过多，账号已临时锁定");
+  public static final ErrorDefinition INVALID_REFRESH_TOKEN =
+      new ErrorDefinition("INVALID_REFRESH_TOKEN", 401, false, "刷新令牌无效或已过期");
 
   private final AuthRepository authRepository;
   private final TenantDirectoryClient tenantDirectoryClient;
@@ -40,6 +50,9 @@ public class AuthService {
   private final String expectedAudience;
   private final Duration accessTokenTtl;
   private final Clock clock;
+  private final AuthRefreshTokenStore refreshTokenStore;
+  private final LoginAttemptGuard loginAttemptGuard;
+  private final Duration refreshTokenTtl;
 
   public AuthService(
       AuthRepository authRepository,
@@ -52,7 +65,8 @@ public class AuthService {
       Duration accessTokenTtl,
       Clock clock) {
     this(authRepository, tenantDirectoryClient, tokenIssuer, jwtDecoder, sessionStore,
-        new BCryptPasswordEncoder(), expectedIssuer, expectedAudience, accessTokenTtl, clock);
+        new BCryptPasswordEncoder(), expectedIssuer, expectedAudience, accessTokenTtl, clock,
+        null, null, DEFAULT_REFRESH_TTL);
   }
 
   public AuthService(
@@ -66,6 +80,25 @@ public class AuthService {
       String expectedAudience,
       Duration accessTokenTtl,
       Clock clock) {
+    this(authRepository, tenantDirectoryClient, tokenIssuer, jwtDecoder, sessionStore,
+        passwordEncoder, expectedIssuer, expectedAudience, accessTokenTtl, clock,
+        null, null, DEFAULT_REFRESH_TTL);
+  }
+
+  public AuthService(
+      AuthRepository authRepository,
+      TenantDirectoryClient tenantDirectoryClient,
+      JwtTokenIssuer tokenIssuer,
+      JwtDecoder jwtDecoder,
+      AuthSessionStore sessionStore,
+      PasswordEncoder passwordEncoder,
+      String expectedIssuer,
+      String expectedAudience,
+      Duration accessTokenTtl,
+      Clock clock,
+      AuthRefreshTokenStore refreshTokenStore,
+      LoginAttemptGuard loginAttemptGuard,
+      Duration refreshTokenTtl) {
     this.authRepository = Objects.requireNonNull(authRepository, "authRepository must not be null");
     this.tenantDirectoryClient = Objects.requireNonNull(tenantDirectoryClient, "tenantDirectoryClient must not be null");
     this.tokenIssuer = Objects.requireNonNull(tokenIssuer, "tokenIssuer must not be null");
@@ -81,6 +114,9 @@ public class AuthService {
       throw new IllegalArgumentException("accessTokenTtl must be between 60s and 24h");
     }
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.refreshTokenStore = refreshTokenStore;
+    this.loginAttemptGuard = loginAttemptGuard;
+    this.refreshTokenTtl = refreshTokenTtl == null ? DEFAULT_REFRESH_TTL : refreshTokenTtl;
   }
 
   public record RoleView(long roleId, String roleCode, String roleName, String status) {
@@ -122,9 +158,16 @@ public class AuthService {
         || password == null || password.isEmpty() || password.length() > 256) {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
-    Optional<AuthRepository.UserRecord> userOpt = authRepository.findUserByUsername(account.trim());
+    String normalizedAccount = account.trim();
+    if (loginAttemptGuard != null && loginAttemptGuard.isLocked(normalizedAccount)) {
+      throw new BusinessException(ACCOUNT_LOCKED);
+    }
+    Optional<AuthRepository.UserRecord> userOpt = authRepository.findUserByUsername(normalizedAccount);
     if (userOpt.isEmpty()) {
       passwordEncoder.matches(password, dummyPasswordHash);
+      if (loginAttemptGuard != null) {
+        loginAttemptGuard.recordFailure(normalizedAccount);
+      }
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
     AuthRepository.UserRecord user = userOpt.get();
@@ -132,7 +175,13 @@ public class AuthService {
         && user.passwordHash().startsWith("$2")
         && passwordEncoder.matches(password, user.passwordHash());
     if (!validPassword || !"ACTIVE".equals(user.status())) {
+      if (loginAttemptGuard != null) {
+        loginAttemptGuard.recordFailure(normalizedAccount);
+      }
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+    }
+    if (loginAttemptGuard != null) {
+      loginAttemptGuard.clearFailures(normalizedAccount);
     }
 
     List<AuthRepository.MembershipRecord> memberships = authRepository.findActiveMembershipsByUserId(user.userId());
@@ -204,12 +253,66 @@ public class AuthService {
             issued.issuedAt(), issued.expiresAt()),
         accessTokenTtl);
 
-    return new LoginResult(issued.token(), "Bearer", issued.expiresInSeconds(), null, views);
+    String refreshToken = null;
+    if (refreshTokenStore != null) {
+      refreshToken = generateOpaqueToken();
+      Instant refreshExpiresAt = issued.issuedAt().plus(refreshTokenTtl);
+      refreshTokenStore.save(
+          AuthRefreshTokenStore.hashToken(refreshToken),
+          new AuthRefreshTokenStore.RefreshSession(
+              user.userId(), selected.tenantId(), selected.membershipId(),
+              issued.issuedAt(), refreshExpiresAt),
+          refreshTokenTtl);
+    }
+
+    return new LoginResult(issued.token(), "Bearer", issued.expiresInSeconds(), refreshToken, views);
+  }
+
+  public LoginResult refresh(String rawRefreshToken) throws SQLException {
+    if (refreshTokenStore == null || rawRefreshToken == null || rawRefreshToken.isBlank()
+        || rawRefreshToken.length() > 256) {
+      throw new BusinessException(INVALID_REFRESH_TOKEN);
+    }
+    AuthRefreshTokenStore.RefreshSession stored =
+        refreshTokenStore.consume(AuthRefreshTokenStore.hashToken(rawRefreshToken))
+            .orElseThrow(() -> new BusinessException(INVALID_REFRESH_TOKEN));
+    Instant now = clock.instant();
+    if (stored.expiresAt() == null || !stored.expiresAt().isAfter(now)) {
+      throw new BusinessException(INVALID_REFRESH_TOKEN);
+    }
+    AuthRepository.UserRecord user = authRepository.findUserById(stored.userId())
+        .filter(u -> "ACTIVE".equals(u.status()))
+        .orElseThrow(() -> new BusinessException(INVALID_REFRESH_TOKEN));
+    List<AuthRepository.MembershipRecord> memberships = authRepository.findActiveMembershipsByUserId(user.userId());
+    AuthRepository.MembershipRecord target = memberships.stream()
+        .filter(m -> m.membershipId() == stored.membershipId() && m.tenantId() == stored.tenantId())
+        .findFirst()
+        .orElseThrow(() -> new BusinessException(INVALID_REFRESH_TOKEN));
+    List<Long> tenantIds = memberships.stream().map(AuthRepository.MembershipRecord::tenantId).distinct().toList();
+    Map<Long, TenantDirectoryItem> directory = tenantDirectoryClient.batchQuery(tenantIds);
+    TenantDirectoryItem targetDir = directory.get(target.tenantId());
+    if (targetDir == null || !"ACTIVE".equals(targetDir.status())) {
+      throw new BusinessException(CommonErrors.TENANT_DISABLED);
+    }
+    return issueSessionForMembership(user, target, memberships, directory);
   }
 
   public void logout(String accessToken) {
+    logout(accessToken, null);
+  }
+
+  public void logout(String accessToken, String optionalRefreshToken) {
     ParsedToken parsed = decodeAndValidateToken(accessToken);
     sessionStore.revoke(parsed.jti());
+    if (refreshTokenStore != null && optionalRefreshToken != null && !optionalRefreshToken.isBlank()) {
+      refreshTokenStore.revoke(AuthRefreshTokenStore.hashToken(optionalRefreshToken));
+    }
+  }
+
+  private static String generateOpaqueToken() {
+    byte[] raw = new byte[32];
+    SECURE_RANDOM.nextBytes(raw);
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
   }
 
   public CurrentUserResult currentUser(String accessToken) throws SQLException {

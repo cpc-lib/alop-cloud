@@ -1,5 +1,7 @@
 package com.company.alop.agreement.application.service;
 
+import com.company.alop.framework.audit.AuditLogEntry;
+import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.messaging.InternalEventContext;
@@ -33,6 +35,7 @@ public class AgreementLifecycleService {
   private final Clock clock;
   private final JdbcOutboxStore outboxStore;
   private final InternalEventContext.Provider internalContextProvider;
+  private final JdbcAuditLogWriter auditLogWriter;
 
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(14);
 
@@ -50,11 +53,22 @@ public class AgreementLifecycleService {
       Clock clock,
       JdbcOutboxStore outboxStore,
       InternalEventContext.Provider internalContextProvider) {
+    this(dataSource, idGenerator, clock, outboxStore, internalContextProvider, null);
+  }
+
+  public AgreementLifecycleService(
+      DataSource dataSource,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider,
+      JdbcAuditLogWriter auditLogWriter) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
     this.outboxStore = outboxStore;
     this.internalContextProvider = internalContextProvider;
+    this.auditLogWriter = auditLogWriter;
   }
 
   public record AgreementRecord(
@@ -155,6 +169,13 @@ public class AgreementLifecycleService {
         }
         if (outboxStore != null && internalContextProvider != null) {
           enqueueAgreementSigned(conn, tenantId, agreementId, expectedVersion + 1, now);
+        }
+        if (auditLogWriter != null) {
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, null, "AGREEMENT", agreementId, "AGREEMENT_SIGNED",
+              "{\"status\":\"SUBMITTED\",\"version\":" + expectedVersion + "}",
+              "{\"status\":\"SIGNED\",\"version\":" + (expectedVersion + 1) + "}",
+              null, requestId, now));
         }
         conn.commit();
         committed = true;
@@ -275,6 +296,13 @@ public class AgreementLifecycleService {
         }
         if (outboxStore != null && internalContextProvider != null) {
           enqueueAgreementClosed(conn, tenantId, agreementId, expectedVersion + 1, reason, now);
+        }
+        if (auditLogWriter != null) {
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, null, "AGREEMENT", agreementId, "AGREEMENT_CLOSED",
+              "{\"status\":\"TERMINATING\",\"version\":" + expectedVersion + "}",
+              "{\"status\":\"CLOSED\",\"version\":" + (expectedVersion + 1) + "}",
+              reason, null, now));
         }
         conn.commit();
         committed = true;
