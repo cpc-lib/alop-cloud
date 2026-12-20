@@ -172,6 +172,36 @@ spec:
             secretKeyRef:
               name: alop-runtime-secrets
               key: ALOP_IAM_KEY_ENCRYPTION_KEY
+        - name: ALOP_WECHAT_APP_ID
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_WECHAT_APP_ID
+              optional: true
+        - name: ALOP_WECHAT_APP_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_WECHAT_APP_SECRET
+              optional: true
+        - name: ALOP_ALIPAY_APP_ID
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_ALIPAY_APP_ID
+              optional: true
+        - name: ALOP_ALIPAY_PRIVATE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_ALIPAY_PRIVATE_KEY
+              optional: true
+        - name: ALOP_ALIPAY_PUBLIC_KEY
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_ALIPAY_PUBLIC_KEY
+              optional: true
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_iam?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
         - name: ALOP_MTLS_STORE_PASSWORD
@@ -1308,6 +1338,12 @@ spec:
               key: SPRING_DATA_REDIS_PASSWORD
         - name: ALOP_PAYMENT_CALLBACK_REPLAY_STORE
           value: redis
+        - name: ALOP_PAYMENT_PROVIDER_QUERY_HMAC_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_PAYMENT_PROVIDER_QUERY_HMAC_SECRET
+              optional: true
         readinessProbe:
           httpGet:
             path: /actuator/health/readiness
@@ -1525,6 +1561,12 @@ spec:
               key: ALOP_INTERNAL_AUTH_TOKEN
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_invoice?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_INVOICE_PROVIDER_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INVOICE_PROVIDER_API_KEY
+              optional: true
         - name: ALOP_MTLS_STORE_PASSWORD
           valueFrom:
             secretKeyRef:
@@ -1875,6 +1917,18 @@ spec:
               key: SPRING_DATA_REDIS_PASSWORD
         - name: ALOP_NOTIFICATION_CALLBACK_REPLAY_STORE
           value: redis
+        - name: ALOP_SMS_PROVIDER_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_SMS_PROVIDER_SECRET
+              optional: true
+        - name: ALOP_EMAIL_PROVIDER_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_EMAIL_PROVIDER_SECRET
+              optional: true
         readinessProbe:
           httpGet:
             path: /actuator/health/readiness
@@ -2178,6 +2232,18 @@ spec:
               key: SPRING_DATASOURCE_PASSWORD
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_file?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_MINIO_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MINIO_ACCESS_KEY
+              optional: true
+        - name: ALOP_MINIO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_MINIO_SECRET_KEY
+              optional: true
         - name: ALOP_MTLS_STORE_PASSWORD
           valueFrom:
             secretKeyRef:

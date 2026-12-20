@@ -1,17 +1,22 @@
 package com.company.alop.notification.interfaces.rest;
 
 import com.company.alop.framework.common.error.BusinessException;
+import com.company.alop.framework.common.error.ErrorDefinition;
 import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.framework.datascope.DataScope;
 import com.company.alop.framework.datascope.RequirePermission;
+import com.company.alop.notification.application.service.EmailDeliveryPort;
 import com.company.alop.notification.application.service.NotificationDispatchService;
 import com.company.alop.notification.application.service.NotificationManagementService;
+import com.company.alop.notification.application.service.SmsDeliveryPort;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,15 +36,33 @@ import org.springframework.web.bind.annotation.RestController;
 public class NotificationV1Controller {
 
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
+  private static final ErrorDefinition PROVIDER_NOT_CONFIGURED = new ErrorDefinition(
+      "NOTIFICATION_PROVIDER_NOT_CONFIGURED", 501, false, "External notification provider is not configured");
 
   private final NotificationDispatchService service;
   private final NotificationManagementService managementService;
+  private final ObjectProvider<SmsDeliveryPort> smsDeliveryPortProvider;
+  private final ObjectProvider<EmailDeliveryPort> emailDeliveryPortProvider;
 
   public NotificationV1Controller(
       NotificationDispatchService service, NotificationManagementService managementService) {
+    this(service, managementService, null, null);
+  }
+
+  @Autowired
+  public NotificationV1Controller(
+      NotificationDispatchService service,
+      NotificationManagementService managementService,
+      ObjectProvider<SmsDeliveryPort> smsDeliveryPortProvider,
+      ObjectProvider<EmailDeliveryPort> emailDeliveryPortProvider) {
     this.service = Objects.requireNonNull(service, "service must not be null");
     this.managementService = Objects.requireNonNull(managementService, "managementService must not be null");
+    this.smsDeliveryPortProvider = smsDeliveryPortProvider;
+    this.emailDeliveryPortProvider = emailDeliveryPortProvider;
   }
+
+  public record DispatchSmsReq(String messageNo, String phone, String templateCode, Map<String, String> params) {}
+  public record DispatchEmailReq(String messageNo, String toEmail, String subject, String htmlBody) {}
 
   public record EnqueueNotificationReq(
       String messageNo, String category, String businessType, long businessId,
@@ -72,6 +95,44 @@ public class NotificationV1Controller {
     return execute(traceId, () -> Map.of("messageId", service.enqueueIdempotent(
         actor.tenantId(), req.messageNo(), req.category(), req.businessType(), req.businessId(),
         req.ruleCode(), req.triggerKey(), req.recipientRefType(), req.dedupKey())));
+  }
+
+  @RequirePermission("notification:delivery:retry")
+  @PostMapping("/notifications/dispatch-sms")
+  public ResponseEntity<Map<String, Object>> dispatchSms(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody DispatchSmsReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> {
+      SmsDeliveryPort port = smsDeliveryPortProvider == null
+          ? SmsDeliveryPort.unconfigured()
+          : smsDeliveryPortProvider.getIfAvailable(SmsDeliveryPort::unconfigured);
+      SmsDeliveryPort.DeliveryOutcome out = port.send(new SmsDeliveryPort.SmsSendRequest(
+          req.messageNo(), req.phone(), req.templateCode(), req.params()));
+      if ("UNCONFIGURED".equals(out.status())) {
+        throw new BusinessException(PROVIDER_NOT_CONFIGURED);
+      }
+      return out;
+    });
+  }
+
+  @RequirePermission("notification:delivery:retry")
+  @PostMapping("/notifications/dispatch-email")
+  public ResponseEntity<Map<String, Object>> dispatchEmail(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody DispatchEmailReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> {
+      EmailDeliveryPort port = emailDeliveryPortProvider == null
+          ? EmailDeliveryPort.unconfigured()
+          : emailDeliveryPortProvider.getIfAvailable(EmailDeliveryPort::unconfigured);
+      SmsDeliveryPort.DeliveryOutcome out = port.send(new EmailDeliveryPort.EmailSendRequest(
+          req.messageNo(), req.toEmail(), req.subject(), req.htmlBody()));
+      if ("UNCONFIGURED".equals(out.status())) {
+        throw new BusinessException(PROVIDER_NOT_CONFIGURED);
+      }
+      return out;
+    });
   }
 
   @RequirePermission("notification:rule:view")

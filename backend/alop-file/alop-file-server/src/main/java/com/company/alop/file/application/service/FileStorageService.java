@@ -159,6 +159,10 @@ public class FileStorageService {
     return List.copyOf(list);
   }
 
+  public FileObjectRecord findFileForTenant(long tenantId, long fileId) throws SQLException {
+    return findFile(tenantId, fileId);
+  }
+
   private FileObjectRecord findFile(long tenantId, long fileId) throws SQLException {
     try (Connection conn = dataSource.getConnection();
          PreparedStatement ps = conn.prepareStatement(

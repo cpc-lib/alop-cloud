@@ -1,7 +1,10 @@
 package com.company.alop.file.interfaces.rest;
 
 import com.company.alop.file.application.service.FileStorageService;
+import com.company.alop.file.application.service.ObjectStoragePresignPort;
+import com.company.alop.file.application.service.VirusScanPort;
 import com.company.alop.framework.common.error.BusinessException;
+import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.framework.datascope.DataScope;
 import com.company.alop.framework.datascope.RequirePermission;
@@ -10,6 +13,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,9 +35,21 @@ public class FileV1Controller {
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
   private final FileStorageService service;
+  private final ObjectProvider<ObjectStoragePresignPort> presignPortProvider;
+  private final ObjectProvider<VirusScanPort> virusScanPortProvider;
 
   public FileV1Controller(FileStorageService service) {
+    this(service, null, null);
+  }
+
+  @Autowired
+  public FileV1Controller(
+      FileStorageService service,
+      ObjectProvider<ObjectStoragePresignPort> presignPortProvider,
+      ObjectProvider<VirusScanPort> virusScanPortProvider) {
     this.service = Objects.requireNonNull(service, "service must not be null");
+    this.presignPortProvider = presignPortProvider;
+    this.virusScanPortProvider = virusScanPortProvider;
   }
 
   public record InitiateUploadReq(String bucket, String originalName, String contentType, long sizeBytes, String sha256) {}
@@ -80,6 +97,61 @@ public class FileV1Controller {
       @RequestParam("businessId") long businessId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.listBindings(actor.tenantId(), businessType, businessId));
+  }
+
+  @RequirePermission("asset:edit")
+  @PostMapping("/{fileId}/presign-upload")
+  public ResponseEntity<Map<String, Object>> presignUpload(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("fileId") long fileId,
+      @RequestParam(value = "expiresSeconds", defaultValue = "900") int expiresSeconds,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> {
+      FileStorageService.FileObjectRecord file = service.findFileForTenant(actor.tenantId(), fileId);
+      ObjectStoragePresignPort port = presignPortProvider == null
+          ? ObjectStoragePresignPort.unconfigured()
+          : presignPortProvider.getIfAvailable(ObjectStoragePresignPort::unconfigured);
+      return port.presignPut(file.bucket(), file.objectKey(), file.contentType(), expiresSeconds);
+    });
+  }
+
+  @RequirePermission("asset:view")
+  @GetMapping("/{fileId}/presign-download")
+  public ResponseEntity<Map<String, Object>> presignDownload(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("fileId") long fileId,
+      @RequestParam(value = "expiresSeconds", defaultValue = "300") int expiresSeconds,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> {
+      FileStorageService.FileObjectRecord file = service.findFileForTenant(actor.tenantId(), fileId);
+      if (!"AVAILABLE".equals(file.status())) {
+        throw new BusinessException(CommonErrors.TENANT_INVALID_STATE);
+      }
+      ObjectStoragePresignPort port = presignPortProvider == null
+          ? ObjectStoragePresignPort.unconfigured()
+          : presignPortProvider.getIfAvailable(ObjectStoragePresignPort::unconfigured);
+      return port.presignGet(file.bucket(), file.objectKey(), expiresSeconds);
+    });
+  }
+
+  @RequirePermission("asset:edit")
+  @PostMapping("/{fileId}/scan")
+  public ResponseEntity<Map<String, Object>> triggerScan(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("fileId") long fileId,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> {
+      FileStorageService.FileObjectRecord file = service.findFileForTenant(actor.tenantId(), fileId);
+      VirusScanPort scanner = virusScanPortProvider == null
+          ? VirusScanPort.pendingOnly()
+          : virusScanPortProvider.getIfAvailable(VirusScanPort::pendingOnly);
+      VirusScanPort.ScanOutcome outcome = scanner.scanObject(file.bucket(), file.objectKey(), file.sha256());
+      if ("CLEAN".equalsIgnoreCase(outcome.status()) || "INFECTED".equalsIgnoreCase(outcome.status())) {
+        return service.completeUpload(actor.tenantId(), fileId, outcome.status(), file.version());
+      }
+      return Map.of("fileId", fileId, "status", file.status(), "virusScanStatus", "PENDING",
+          "detail", outcome.detail() == null ? "" : outcome.detail());
+    });
   }
 
   @FunctionalInterface
