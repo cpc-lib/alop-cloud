@@ -145,4 +145,67 @@ class GatewayEdgeSecurityTest {
     assertTrue(degraded.checkAndConsume("login|10.0.0.2", 1, 60, NOW.getEpochSecond()).block().allowed());
     assertEquals(false, degraded.checkAndConsume("login|10.0.0.2", 1, 60, NOW.getEpochSecond()).block().allowed());
   }
+
+  @Test
+  void acceptsSessionCookieAndEnforcesDoubleSubmitCsrfOnStateChangingRequests() {
+    Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    Jwt jwt = Jwt.withTokenValue("tok-cookie")
+        .header("alg", "RS256")
+        .claim("iss", "https://iam.alop.internal")
+        .claim("aud", List.of("alop-api"))
+        .claim("sub", "42")
+        .claim("tenantId", 100L)
+        .claim("membershipId", 1001L)
+        .claim("exp", NOW.plusSeconds(300))
+        .build();
+    GatewayJwtTenantFilter filter = new GatewayJwtTenantFilter(
+        token -> Mono.just(jwt),
+        (j, tenantId) -> Mono.just(new TenantContext(tenantId, 1001L, 42L)),
+        tenantId -> Mono.empty(),
+        "https://iam.alop.internal",
+        "alop-api",
+        clock,
+        new GatewayAuthRoutePolicy(List.of("/api/admin/v1/auth/login")),
+        new GatewayAuthRoutePolicy(List.of()),
+        null);
+
+    java.util.concurrent.atomic.AtomicReference<String> forwardedAuth = new java.util.concurrent.atomic.AtomicReference<>();
+    GatewayFilterChain chain = ex -> {
+      forwardedAuth.set(ex.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+      ex.getResponse().setStatusCode(HttpStatus.OK);
+      return Mono.empty();
+    };
+
+    // GET with session cookie succeeds and injects Bearer token for downstream
+    MockServerWebExchange getEx = MockServerWebExchange.from(
+        MockServerHttpRequest.get("/api/admin/v1/assets")
+            .header("X-Tenant-Id", "100")
+            .cookie(new org.springframework.http.HttpCookie("alop_session", "tok-cookie"))
+            .build());
+    filter.filter(getEx, chain).block();
+    assertEquals(HttpStatus.OK, getEx.getResponse().getStatusCode());
+    assertEquals("Bearer tok-cookie", forwardedAuth.get());
+
+    // POST with session cookie and missing/mismatched CSRF token rejected 403
+    MockServerWebExchange badCsrf = MockServerWebExchange.from(
+        MockServerHttpRequest.post("/api/admin/v1/assets")
+            .header("X-Tenant-Id", "100")
+            .cookie(new org.springframework.http.HttpCookie("alop_session", "tok-cookie"),
+                new org.springframework.http.HttpCookie("alop_csrf", "csrf-123"))
+            .header("X-CSRF-Token", "wrong")
+            .build());
+    filter.filter(badCsrf, chain).block();
+    assertEquals(HttpStatus.FORBIDDEN, badCsrf.getResponse().getStatusCode());
+
+    // POST with matching CSRF token admitted
+    MockServerWebExchange okCsrf = MockServerWebExchange.from(
+        MockServerHttpRequest.post("/api/admin/v1/assets")
+            .header("X-Tenant-Id", "100")
+            .cookie(new org.springframework.http.HttpCookie("alop_session", "tok-cookie"),
+                new org.springframework.http.HttpCookie("alop_csrf", "csrf-123"))
+            .header("X-CSRF-Token", "csrf-123")
+            .build());
+    filter.filter(okCsrf, chain).block();
+    assertEquals(HttpStatus.OK, okCsrf.getResponse().getStatusCode());
+  }
 }

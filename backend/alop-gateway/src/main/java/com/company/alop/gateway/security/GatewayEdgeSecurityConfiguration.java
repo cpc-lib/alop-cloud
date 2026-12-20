@@ -63,7 +63,7 @@ public class GatewayEdgeSecurityConfiguration {
       config.setAllowedOrigins(origins);
       config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
       config.setAllowedHeaders(List.of(
-          "Authorization", "Content-Type", "X-Tenant-Id", "X-Trace-Id", "X-Request-Id", "Idempotency-Key"));
+          "Authorization", "Content-Type", "X-Tenant-Id", "X-Trace-Id", "X-Request-Id", "Idempotency-Key", "X-CSRF-Token"));
       config.setExposedHeaders(List.of("X-Trace-Id", "Retry-After"));
       config.setAllowCredentials(true);
       config.setMaxAge(600L);

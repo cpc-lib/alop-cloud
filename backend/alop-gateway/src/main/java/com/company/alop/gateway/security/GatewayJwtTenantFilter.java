@@ -7,6 +7,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -14,11 +15,14 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.http.HttpCookie;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -42,6 +46,11 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
 
     private static final String REQUIRED_ALG = "RS256";
     private static final String BEARER_PREFIX = "Bearer ";
+    private static final String SESSION_COOKIE = "alop_session";
+    private static final String CSRF_COOKIE = "alop_csrf";
+    private static final String CSRF_HEADER = "X-CSRF-Token";
+    private static final Set<HttpMethod> STATE_CHANGING_METHODS = Set.of(
+            HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH, HttpMethod.DELETE);
     private static final String TENANT_HEADER = "X-Tenant-Id";
     private static final String ALOP_HEADER_PREFIX = "X-Alop-";
     private static final int MAX_TOKEN_LENGTH = 8192;
@@ -111,11 +120,27 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
         }
 
         String token = extractBearerToken(sanitizedExchange.getRequest().getHeaders());
+        boolean fromCookie = false;
+        if (token == null) {
+            token = extractSingleCookie(sanitizedExchange.getRequest(), SESSION_COOKIE);
+            fromCookie = token != null;
+        }
         long selectedTenantId = extractSelectedTenantId(sanitizedExchange.getRequest().getHeaders());
         if (token == null || selectedTenantId <= 0) {
             recordAuthRequest("rejected", "missing_context");
             return writeJsonError(sanitizedExchange, HttpStatus.UNAUTHORIZED, CommonErrors.TENANT_CONTEXT_REQUIRED.code());
         }
+        if (fromCookie && isStateChanging(sanitizedExchange.getRequest().getMethod())
+                && !csrfMatches(sanitizedExchange.getRequest())) {
+            recordAuthRequest("rejected", "csrf_invalid");
+            return writeJsonError(sanitizedExchange, HttpStatus.FORBIDDEN, "CSRF_TOKEN_INVALID");
+        }
+        final ServerWebExchange downstreamExchange = fromCookie
+                ? sanitizedExchange.mutate()
+                        .request(sanitizedExchange.getRequest().mutate()
+                                .header(HttpHeaders.AUTHORIZATION, BEARER_PREFIX + token).build())
+                        .build()
+                : sanitizedExchange;
 
         boolean bypassTenantAdmission = normalizedMatch && tenantBypassPolicy.isPublic(rawPath);
         Timer.Sample sample = meterRegistry == null ? null : Timer.start(meterRegistry);
@@ -123,11 +148,11 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
                 .flatMap(outcome -> {
                     if (outcome.tenantContext() != null) {
                         recordAuthOutcome(sample, "admitted", "none");
-                        sanitizedExchange.getAttributes().put(TENANT_CONTEXT_ATTRIBUTE, outcome.tenantContext());
-                        return chain.filter(sanitizedExchange);
+                        downstreamExchange.getAttributes().put(TENANT_CONTEXT_ATTRIBUTE, outcome.tenantContext());
+                        return chain.filter(downstreamExchange);
                     }
                     recordAuthOutcome(sample, "rejected", classifyReason(outcome.error()));
-                    return writeMappedError(sanitizedExchange, outcome.error());
+                    return writeMappedError(downstreamExchange, outcome.error());
                 });
     }
 
@@ -252,6 +277,39 @@ public final class GatewayJwtTenantFilter implements GlobalFilter, Ordered {
         return name.equalsIgnoreCase("X-User-Id")
                 || name.equalsIgnoreCase("X-Membership-Id")
                 || name.regionMatches(true, 0, ALOP_HEADER_PREFIX, 0, ALOP_HEADER_PREFIX.length());
+    }
+
+    private static String extractSingleCookie(ServerHttpRequest request, String name) {
+        List<HttpCookie> cookies = request.getCookies().get(name);
+        if (cookies == null || cookies.size() != 1) {
+            return null;
+        }
+        String value = cookies.get(0).getValue();
+        if (value == null || value.isEmpty() || value.length() > MAX_TOKEN_LENGTH) {
+            return null;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch < 0x21 || ch > 0x7E) {
+                return null;
+            }
+        }
+        return value;
+    }
+
+    private static boolean isStateChanging(HttpMethod method) {
+        return method != null && STATE_CHANGING_METHODS.contains(method);
+    }
+
+    private static boolean csrfMatches(ServerHttpRequest request) {
+        String cookieVal = extractSingleCookie(request, CSRF_COOKIE);
+        List<String> headerVals = request.getHeaders().get(CSRF_HEADER);
+        if (cookieVal == null || headerVals == null || headerVals.size() != 1 || headerVals.get(0) == null) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                cookieVal.getBytes(StandardCharsets.UTF_8),
+                headerVals.get(0).trim().getBytes(StandardCharsets.UTF_8));
     }
 
     private static String extractBearerToken(HttpHeaders headers) {

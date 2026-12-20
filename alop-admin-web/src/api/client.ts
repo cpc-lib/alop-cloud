@@ -7,8 +7,23 @@ export interface ApiEnvelope<T> {
 
 const TOKEN_KEY = 'alop_access_token';
 const TENANT_ID_KEY = 'alop_selected_tenant_id';
+const CSRF_COOKIE_NAME = 'alop_csrf';
+const USE_COOKIE_MODE =
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_AUTH_MODE === 'cookie';
+
+function readCookie(name: string): string | null {
+  if (typeof document === 'undefined' || !document.cookie) return null;
+  for (const part of document.cookie.split(';')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(`${name}=`)) {
+      return decodeURIComponent(trimmed.slice(name.length + 1));
+    }
+  }
+  return null;
+}
 
 export function getAuthToken(): string | null {
+  if (USE_COOKIE_MODE) return null;
   return typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null;
 }
 
@@ -20,7 +35,11 @@ export function getSelectedTenantId(): number | null {
 
 export function setSession(token: string, tenantId: number): void {
   if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(TOKEN_KEY, token);
+    if (!USE_COOKIE_MODE) {
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
     localStorage.setItem(TENANT_ID_KEY, String(tenantId));
   }
 }
@@ -45,12 +64,23 @@ export async function apiRequest<T>(
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
   }
+  const method = (init.method || 'GET').toUpperCase();
+  if (USE_COOKIE_MODE && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    const csrf = readCookie(CSRF_COOKIE_NAME);
+    if (csrf) {
+      headers['X-CSRF-Token'] = csrf;
+    }
+  }
   const tenantId = getSelectedTenantId();
   if (!skipTenantHeader && tenantId) {
     headers['X-Tenant-Id'] = String(tenantId);
   }
 
-  const res = await fetch(`${baseUrl}${path}`, { ...init, headers });
+  const res = await fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers,
+    ...(USE_COOKIE_MODE ? { credentials: 'include' as RequestCredentials } : {}),
+  });
   if (res.status === 401) {
     clearSession();
     throw new Error('UNAUTHORIZED');

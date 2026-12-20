@@ -30,6 +30,14 @@ spec:
           envFrom:
             - configMapRef:
                 name: alop-common-config
+          env:
+            - name: ALOP_GATEWAY_SECURITY_RATE_LIMIT_STORE
+              value: "redis"
+            - name: SPRING_DATA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SPRING_DATA_REDIS_PASSWORD
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness

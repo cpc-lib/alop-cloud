@@ -4,14 +4,19 @@ import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.iam.application.service.AuthService;
 import com.company.alop.iam.application.service.AuthSessionUnavailableException;
+import java.security.SecureRandom;
 import java.sql.SQLException;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -29,10 +34,26 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/admin/v1/auth")
 public class AuthV1Controller {
 
+  public static final String SESSION_COOKIE = "alop_session";
+  public static final String CSRF_COOKIE = "alop_csrf";
+  private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
   private final AuthService authService;
+  private final boolean cookieEnabled;
+  private final boolean cookieSecure;
 
   public AuthV1Controller(AuthService authService) {
+    this(authService, false, true);
+  }
+
+  @Autowired
+  public AuthV1Controller(
+      AuthService authService,
+      @Value("${alop.security.auth.cookie.enabled:false}") boolean cookieEnabled,
+      @Value("${alop.security.auth.cookie.secure:true}") boolean cookieSecure) {
     this.authService = Objects.requireNonNull(authService, "authService must not be null");
+    this.cookieEnabled = cookieEnabled;
+    this.cookieSecure = cookieSecure;
   }
 
   public record LoginRequest(String account, String password, String captchaToken, String tenantCode) {
@@ -60,7 +81,7 @@ public class AuthV1Controller {
     }
     try {
       AuthService.LoginResult result = authService.login(request.account(), request.password(), request.tenantCode());
-      return ResponseEntity.ok(envelope("0", "success", tid, result));
+      return withSessionCookies(ResponseEntity.ok(), result).body(envelope("0", "success", tid, result));
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
@@ -79,7 +100,7 @@ public class AuthV1Controller {
     }
     try {
       AuthService.LoginResult result = authService.refresh(request.refreshToken());
-      return ResponseEntity.ok(envelope("0", "success", tid, result));
+      return withSessionCookies(ResponseEntity.ok(), result).body(envelope("0", "success", tid, result));
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
@@ -93,13 +114,13 @@ public class AuthV1Controller {
       @RequestBody(required = false) LogoutRequest request,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    String token = extractSingleBearerToken(headers);
+    String token = extractSingleAuthToken(headers);
     if (token == null) {
       return error(HttpStatus.UNAUTHORIZED, CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "Unauthorized", tid);
     }
     try {
       authService.logout(token, request == null ? null : request.refreshToken());
-      return ResponseEntity.ok(envelope("0", "success", tid, null));
+      return withClearedCookies(ResponseEntity.ok()).body(envelope("0", "success", tid, null));
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (RuntimeException ex) {
@@ -113,7 +134,7 @@ public class AuthV1Controller {
       @RequestBody(required = false) SwitchTenantRequest request,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    String token = extractSingleBearerToken(headers);
+    String token = extractSingleAuthToken(headers);
     if (token == null) {
       return error(HttpStatus.UNAUTHORIZED, CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "Unauthorized", tid);
     }
@@ -122,7 +143,7 @@ public class AuthV1Controller {
     }
     try {
       AuthService.LoginResult result = authService.switchTenant(token, request.tenantId());
-      return ResponseEntity.ok(envelope("0", "success", tid, result));
+      return withSessionCookies(ResponseEntity.ok(), result).body(envelope("0", "success", tid, result));
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
@@ -135,7 +156,7 @@ public class AuthV1Controller {
       @RequestHeader HttpHeaders headers,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
-    String token = extractSingleBearerToken(headers);
+    String token = extractSingleAuthToken(headers);
     if (token == null) {
       return error(HttpStatus.UNAUTHORIZED, CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "Unauthorized", tid);
     }
@@ -173,6 +194,63 @@ public class AuthV1Controller {
       body.put("data", data);
     }
     return body;
+  }
+
+  private ResponseEntity.BodyBuilder withSessionCookies(
+      ResponseEntity.BodyBuilder builder, AuthService.LoginResult result) {
+    if (!cookieEnabled || result == null || result.token() == null || result.token().isBlank()) {
+      return builder;
+    }
+    long maxAge = Math.max(60L, result.expiresIn());
+    ResponseCookie session = ResponseCookie.from(SESSION_COOKIE, result.token())
+        .httpOnly(true).secure(cookieSecure).sameSite("Strict").path("/").maxAge(maxAge).build();
+    byte[] csrfBytes = new byte[24];
+    SECURE_RANDOM.nextBytes(csrfBytes);
+    String csrfValue = Base64.getUrlEncoder().withoutPadding().encodeToString(csrfBytes);
+    ResponseCookie csrf = ResponseCookie.from(CSRF_COOKIE, csrfValue)
+        .httpOnly(false).secure(cookieSecure).sameSite("Strict").path("/").maxAge(maxAge).build();
+    return builder
+        .header(HttpHeaders.SET_COOKIE, session.toString())
+        .header(HttpHeaders.SET_COOKIE, csrf.toString());
+  }
+
+  private ResponseEntity.BodyBuilder withClearedCookies(ResponseEntity.BodyBuilder builder) {
+    if (!cookieEnabled) {
+      return builder;
+    }
+    ResponseCookie session = ResponseCookie.from(SESSION_COOKIE, "")
+        .httpOnly(true).secure(cookieSecure).sameSite("Strict").path("/").maxAge(0).build();
+    ResponseCookie csrf = ResponseCookie.from(CSRF_COOKIE, "")
+        .httpOnly(false).secure(cookieSecure).sameSite("Strict").path("/").maxAge(0).build();
+    return builder
+        .header(HttpHeaders.SET_COOKIE, session.toString())
+        .header(HttpHeaders.SET_COOKIE, csrf.toString());
+  }
+
+  private String extractSingleAuthToken(HttpHeaders headers) {
+    String bearer = extractSingleBearerToken(headers);
+    if (bearer != null || !cookieEnabled || headers == null) {
+      return bearer;
+    }
+    List<String> cookieHeaders = headers.get(HttpHeaders.COOKIE);
+    if (cookieHeaders == null || cookieHeaders.isEmpty()) {
+      return null;
+    }
+    String found = null;
+    for (String header : cookieHeaders) {
+      if (header == null) continue;
+      for (String part : header.split(";")) {
+        String trimmed = part.trim();
+        if (trimmed.startsWith(SESSION_COOKIE + "=")) {
+          String val = trimmed.substring((SESSION_COOKIE + "=").length()).trim();
+          if (val.isEmpty() || found != null) {
+            return null;
+          }
+          found = val;
+        }
+      }
+    }
+    return found;
   }
 
   private static String extractSingleBearerToken(HttpHeaders headers) {
