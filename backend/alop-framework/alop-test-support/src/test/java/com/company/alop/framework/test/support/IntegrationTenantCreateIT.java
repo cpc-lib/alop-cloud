@@ -61,8 +61,8 @@ class IntegrationTenantCreateIT {
         mysql.setUser("root");
         mysql.setPassword(password);
         dataSource = mysql;
-        packageRepository = new JdbcTenantPackageRepository();
-        tenantRepository = new JdbcTenantRepository();
+        packageRepository = new JdbcTenantPackageRepository(dataSource);
+        tenantRepository = new JdbcTenantRepository(dataSource);
         AtomicLong tenantIds = new AtomicLong(400L);
         AtomicLong idempotencyIds = new AtomicLong(800L);
         AtomicLong eventIds = new AtomicLong(1200L);
@@ -292,7 +292,7 @@ class IntegrationTenantCreateIT {
     void idempotencyAdapterOnlyConvertsUkIdemCollisionToReplay() throws Exception {
         service.create(command("idem-314", "request-314", "tenant-314"));
         long existingId = idempotencyId("idem-314");
-        JdbcTenantCreateIdempotencyRepository repository = new JdbcTenantCreateIdempotencyRepository();
+        JdbcTenantCreateIdempotencyRepository repository = new JdbcTenantCreateIdempotencyRepository(dataSource);
 
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
@@ -321,7 +321,7 @@ class IntegrationTenantCreateIT {
     private static CreateTenantService createService(TenantProvisioningRequestedPublisher requestedPublisher,
             AtomicLong tenantIds, AtomicLong idempotencyIds) {
         return new CreateTenantService(dataSource, tenantRepository, packageRepository,
-                new JdbcTenantCreateIdempotencyRepository(), tenantIds::incrementAndGet,
+                new JdbcTenantCreateIdempotencyRepository(dataSource), tenantIds::incrementAndGet,
                 idempotencyIds::incrementAndGet, requestedPublisher);
     }
 

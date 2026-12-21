@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.billing.infrastructure.persistence.mapper.BillingMapper">
+
+  <insert id="insertBill">
+    INSERT INTO bill (
+      id, tenant_id, bill_no, agreement_id, customer_id, period_start, period_end,
+      original_amount, adjustment_amount, payable_amount, due_date, status, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{billNo}, #{agreementId}, #{customerId}, #{periodStart}, #{periodEnd},
+      #{originalAmount}, 0, #{payableAmount}, #{dueDate}, 'DRAFT', 0
+    )
+  </insert>
+
+  <insert id="insertSaleBill">
+    INSERT INTO bill (
+      id, tenant_id, bill_no, agreement_id, customer_id, period_start, period_end,
+      original_amount, adjustment_amount, payable_amount, due_date, status, version,
+      source_type, milestone_id, escrow_account_id
+    ) VALUES (
+      #{id}, #{tenantId}, #{billNo}, #{agreementId}, #{customerId}, #{periodStart}, #{periodEnd},
+      #{originalAmount}, 0, #{payableAmount}, #{dueDate}, 'DRAFT', 0,
+      'SALE', #{milestoneId}, #{escrowAccountId}
+    )
+  </insert>
+
+  <insert id="insertBillItem">
+    INSERT INTO bill_item (
+      id, tenant_id, bill_id, charge_type, description, quantity, unit_price,
+      original_amount, discount_amount, final_amount, source_rule_id, calculation_trace
+    ) VALUES (
+      #{id}, #{tenantId}, #{billId}, #{chargeType}, #{description}, #{quantity}, #{unitPrice},
+      #{originalAmount}, #{discountAmount}, #{finalAmount}, #{sourceRuleId}, #{calculationTrace}
+    )
+  </insert>
+
+  <update id="issueBill">
+    UPDATE bill
+    SET status = 'ISSUED', issued_at = #{issuedAt}, version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{billId}
+      AND status = 'DRAFT' AND version = #{expectedVersion}
+  </update>
+
+  <select id="findBillForOutbox" resultType="java.util.LinkedHashMap">
+    SELECT bill_no, agreement_id, customer_id, due_date, payable_amount
+    FROM bill
+    WHERE tenant_id = #{tenantId} AND id = #{billId}
+  </select>
+
+  <select id="findFirstBillItemChargeType" resultType="java.lang.String">
+    SELECT charge_type
+    FROM bill_item
+    WHERE tenant_id = #{tenantId} AND bill_id = #{billId}
+    ORDER BY id ASC
+    LIMIT 1
+  </select>
+
+  <select id="listDuePlanItems" resultType="java.util.LinkedHashMap">
+    SELECT p.tenant_id, p.agreement_id, i.id, i.source_rule_id, i.charge_type,
+           i.period_start, i.period_end, i.due_date, i.planned_amount, i.calculation_trace
+    FROM billing_plan_item i
+    JOIN billing_plan p ON p.tenant_id = i.tenant_id AND p.id = i.billing_plan_id
+    WHERE i.due_date &lt;= #{cutoffDate} AND p.status = 'ACTIVE'
+    ORDER BY i.due_date ASC, i.id ASC
+    LIMIT #{limit}
+  </select>
+
+  <select id="existsBillByNo" resultType="java.lang.Integer">
+    SELECT 1 FROM bill
+    WHERE tenant_id = #{tenantId} AND bill_no = #{billNo}
+    LIMIT 1
+  </select>
+
+  <select id="findLastAgreementCustomerId" resultType="java.lang.Long">
+    SELECT customer_id FROM bill
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <select id="findBill" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, bill_no, agreement_id, customer_id, payable_amount, due_date, status, version
+    FROM bill
+    WHERE tenant_id = #{tenantId} AND id = #{billId}
+  </select>
+
+  <select id="listMyBills" resultType="java.util.LinkedHashMap">
+    SELECT id, bill_no, agreement_id, customer_id, payable_amount, due_date, status, version
+    FROM bill
+    WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+    LIMIT 50
+  </select>
+
+  <select id="findBillingPlan" resultType="java.util.LinkedHashMap">
+    SELECT id, status
+    FROM billing_plan
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId} AND plan_version = #{planVersion}
+  </select>
+
+  <select id="countBillingPlanItems" resultType="int">
+    SELECT COUNT(*) FROM billing_plan_item
+    WHERE tenant_id = #{tenantId} AND billing_plan_id = #{billingPlanId}
+  </select>
+
+  <insert id="insertBillingPlan">
+    INSERT INTO billing_plan (id, tenant_id, agreement_id, plan_version, status, generated_at)
+    VALUES (#{id}, #{tenantId}, #{agreementId}, #{planVersion}, 'ACTIVE', #{generatedAt})
+  </insert>
+
+  <delete id="deleteBillingPlanItems">
+    DELETE FROM billing_plan_item
+    WHERE tenant_id = #{tenantId} AND billing_plan_id = #{billingPlanId}
+  </delete>
+
+  <select id="listActiveBillingRules" resultType="java.util.LinkedHashMap">
+    SELECT id, charge_type, start_date, end_date, unit_price, quantity
+    FROM billing_rule
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId} AND status = 'ACTIVE'
+    ORDER BY priority ASC, id ASC
+  </select>
+
+  <insert id="insertBillingPlanItem">
+    INSERT INTO billing_plan_item (
+      id, tenant_id, billing_plan_id, source_rule_id, charge_type,
+      period_start, period_end, due_date, planned_amount, calculation_trace
+    ) VALUES (
+      #{id}, #{tenantId}, #{billingPlanId}, #{sourceRuleId}, #{chargeType},
+      #{periodStart}, #{periodEnd}, #{dueDate}, #{plannedAmount}, #{calculationTrace}
+    )
+  </insert>
+
+  <select id="findUtilityUsagePeriod" resultType="java.util.LinkedHashMap">
+    SELECT meter_id, utility_type, billable_usage, tariff_plan_id, status
+    FROM utility_usage_period
+    WHERE tenant_id = #{tenantId} AND id = #{usagePeriodId}
+  </select>
+
+  <select id="findFirstUtilityTariffTierPrice" resultType="java.math.BigDecimal">
+    SELECT unit_price
+    FROM utility_tariff_tier
+    WHERE tenant_id = #{tenantId} AND tariff_plan_id = #{tariffPlanId}
+    ORDER BY tier_no ASC
+    LIMIT 1
+  </select>
+
+  <select id="findBillingRule" resultType="java.util.LinkedHashMap">
+    SELECT unit_price, quantity
+    FROM billing_rule
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId} AND id = #{ruleId}
+  </select>
+
+  <select id="nextUtilityTariffPlanVersion" resultType="int">
+    SELECT COALESCE(MAX(version_no), 0) + 1
+    FROM utility_tariff_plan
+    WHERE tenant_id = #{tenantId} AND tariff_code = #{tariffCode}
+  </select>
+
+  <insert id="insertUtilityTariffPlan">
+    INSERT INTO utility_tariff_plan (
+      id, tenant_id, tariff_code, tariff_name, utility_type,
+      pricing_mode, currency, unit_code, version_no, effective_from, effective_to,
+      status, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{tariffCode}, #{tariffCode}, #{utilityType},
+      #{pricingMode}, #{currency}, #{unitCode}, #{versionNo}, #{effectiveFrom}, #{effectiveTo},
+      'ACTIVE', #{now}, #{now}
+    )
+  </insert>
+
+  <insert id="insertUtilityTariffTier">
+    INSERT INTO utility_tariff_tier (
+      id, tenant_id, tariff_plan_id, tier_no, threshold_from, threshold_to, time_bucket, unit_price
+    ) VALUES (
+      #{id}, #{tenantId}, #{tariffPlanId}, #{tierNo}, #{thresholdFrom}, #{thresholdTo}, #{timeBucket}, #{unitPrice}
+    )
+  </insert>
+
+  <select id="countOutboxByStatus" resultType="long">
+    SELECT COUNT(1) FROM mq_outbox WHERE status = #{status}
+  </select>
+
+  <select id="countOpenBills" resultType="long">
+    SELECT COUNT(1) FROM bill
+    WHERE tenant_id = #{tenantId} AND status NOT IN ('PAID', 'CLOSED', 'CANCELLED', 'VOID')
+  </select>
+
+</mapper>

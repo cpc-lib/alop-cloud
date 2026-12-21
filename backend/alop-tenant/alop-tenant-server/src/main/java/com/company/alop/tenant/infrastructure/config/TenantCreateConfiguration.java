@@ -63,18 +63,18 @@ public class TenantCreateConfiguration {
     }
 
     @Bean
-    JdbcTenantRepository tenantRepository() {
-        return new JdbcTenantRepository();
+    JdbcTenantRepository tenantRepository(DataSource dataSource) {
+        return new JdbcTenantRepository(dataSource);
     }
 
     @Bean
-    JdbcTenantPackageRepository tenantPackageRepository() {
-        return new JdbcTenantPackageRepository();
+    JdbcTenantPackageRepository tenantPackageRepository(DataSource dataSource) {
+        return new JdbcTenantPackageRepository(dataSource);
     }
 
     @Bean
-    JdbcTenantCreateIdempotencyRepository tenantCreateIdempotencyRepository() {
-        return new JdbcTenantCreateIdempotencyRepository();
+    JdbcTenantCreateIdempotencyRepository tenantCreateIdempotencyRepository(DataSource dataSource) {
+        return new JdbcTenantCreateIdempotencyRepository(dataSource);
     }
 
     @Bean

@@ -3,17 +3,21 @@ package com.company.alop.agreement.interfaces.rest;
 import com.company.alop.agreement.application.service.AgreementLifecycleService;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.tenant.TenantContext;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
+import java.math.BigDecimal;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,11 +37,15 @@ public class AppAgreementV1Controller {
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
   private final AgreementLifecycleService lifecycleService;
-  private final DataSource dataSource;
+
+  @Autowired
+  public AppAgreementV1Controller(AgreementLifecycleService lifecycleService) {
+    this.lifecycleService = Objects.requireNonNull(lifecycleService, "lifecycleService must not be null");
+  }
 
   public AppAgreementV1Controller(AgreementLifecycleService lifecycleService, DataSource dataSource) {
-    this.lifecycleService = Objects.requireNonNull(lifecycleService, "lifecycleService must not be null");
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(lifecycleService);
+    Objects.requireNonNull(dataSource, "dataSource must not be null");
   }
 
   public record AppSignReq(Integer version, String requestId) {}
@@ -48,33 +56,26 @@ public class AppAgreementV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, agreement_no, agreement_type, customer_id, start_time, end_time, currency, "
-                 + "total_amount, deposit_amount, status, version FROM agreement "
-                 + "WHERE tenant_id = ? AND customer_id = ? ORDER BY id DESC LIMIT 50")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, actor.userId());
-      List<Map<String, Object>> items = new ArrayList<>();
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          Map<String, Object> row = new LinkedHashMap<>();
-          row.put("agreementId", rs.getLong("id"));
-          row.put("agreementNo", rs.getString("agreement_no"));
-          row.put("agreementType", rs.getString("agreement_type"));
-          row.put("customerId", rs.getLong("customer_id"));
-          row.put("startTime", rs.getTimestamp("start_time").toInstant());
-          row.put("endTime", rs.getTimestamp("end_time").toInstant());
-          row.put("currency", rs.getString("currency"));
-          row.put("totalAmount", rs.getBigDecimal("total_amount"));
-          row.put("depositAmount", rs.getBigDecimal("deposit_amount"));
-          row.put("status", rs.getString("status"));
-          row.put("version", rs.getInt("version"));
-          items.add(row);
-        }
+    try {
+      List<Map<String, Object>> rows = lifecycleService.listCustomerAgreements(tenantId, actor.userId());
+      List<Map<String, Object>> items = new ArrayList<>(rows.size());
+      for (Map<String, Object> r : rows) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("agreementId", toLong(col(r, "id")));
+        row.put("agreementNo", toStr(col(r, "agreement_no")));
+        row.put("agreementType", toStr(col(r, "agreement_type")));
+        row.put("customerId", toLong(col(r, "customer_id")));
+        row.put("startTime", toInstant(col(r, "start_time")));
+        row.put("endTime", toInstant(col(r, "end_time")));
+        row.put("currency", toStr(col(r, "currency")));
+        row.put("totalAmount", toDecimal(col(r, "total_amount")));
+        row.put("depositAmount", toDecimal(col(r, "deposit_amount")));
+        row.put("status", toStr(col(r, "status")));
+        row.put("version", toInt(col(r, "version")));
+        items.add(row);
       }
       return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
-    } catch (SQLException | RuntimeException ex) {
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "AGREEMENT_UNAVAILABLE", "message", "App agreement list unavailable", "traceId", tid));
     }
@@ -138,30 +139,21 @@ public class AppAgreementV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT h.id, h.handover_no, h.agreement_id, h.handover_type, h.planned_at, h.completed_at, "
-                 + "h.status, h.signed_file_id "
-                 + "FROM handover_order h JOIN agreement a ON a.id = h.agreement_id AND a.tenant_id = h.tenant_id "
-                 + "WHERE h.tenant_id = ? AND h.id = ? AND a.customer_id = ?")) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, handoverId);
-      ps.setLong(3, actor.userId());
-      try (ResultSet rs = ps.executeQuery()) {
-        if (!rs.next()) {
-          return ResponseEntity.status(HttpStatus.NOT_FOUND)
-              .body(Map.of("code", "HANDOVER_NOT_FOUND", "message", "Handover not found", "traceId", tid));
-        }
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("handoverId", rs.getLong("id"));
-        data.put("handoverNo", rs.getString("handover_no"));
-        data.put("agreementId", rs.getLong("agreement_id"));
-        data.put("handoverType", rs.getString("handover_type"));
-        data.put("status", rs.getString("status"));
-        data.put("signedFileId", rs.getObject("signed_file_id"));
-        return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", data));
+    try {
+      Map<String, Object> r = lifecycleService.findCustomerHandover(tenantId, handoverId, actor.userId());
+      if (r == null) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(Map.of("code", "HANDOVER_NOT_FOUND", "message", "Handover not found", "traceId", tid));
       }
-    } catch (SQLException | RuntimeException ex) {
+      Map<String, Object> data = new LinkedHashMap<>();
+      data.put("handoverId", toLong(col(r, "id")));
+      data.put("handoverNo", toStr(col(r, "handover_no")));
+      data.put("agreementId", toLong(col(r, "agreement_id")));
+      data.put("handoverType", toStr(col(r, "handover_type")));
+      data.put("status", toStr(col(r, "status")));
+      data.put("signedFileId", col(r, "signed_file_id"));
+      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", data));
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "AGREEMENT_UNAVAILABLE", "message", "App handover query unavailable", "traceId", tid));
     }
@@ -169,5 +161,38 @@ public class AppAgreementV1Controller {
 
   private static String normalizeTraceId(String traceId) {
     return (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+  }
+
+  private static Object col(Map<String, Object> row, String name) {
+    if (row.containsKey(name)) return row.get(name);
+    String upper = name.toUpperCase(Locale.ROOT);
+    if (row.containsKey(upper)) return row.get(upper);
+    return row.get(name.toLowerCase(Locale.ROOT));
+  }
+
+  private static long toLong(Object val) {
+    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
+  }
+
+  private static int toInt(Object val) {
+    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
+  }
+
+  private static String toStr(Object val) {
+    return val == null ? null : String.valueOf(val);
+  }
+
+  private static BigDecimal toDecimal(Object val) {
+    if (val == null) return null;
+    if (val instanceof BigDecimal bd) return bd;
+    return new BigDecimal(String.valueOf(val));
+  }
+
+  private static Instant toInstant(Object val) {
+    if (val == null) return null;
+    if (val instanceof Instant i) return i;
+    if (val instanceof Timestamp ts) return ts.toInstant();
+    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
+    return Instant.parse(String.valueOf(val));
   }
 }

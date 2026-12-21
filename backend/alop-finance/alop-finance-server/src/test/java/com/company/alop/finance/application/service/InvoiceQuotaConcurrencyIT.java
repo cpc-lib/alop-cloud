@@ -3,7 +3,6 @@ package com.company.alop.finance.application.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.mysql.cj.jdbc.MysqlDataSource;
-import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;

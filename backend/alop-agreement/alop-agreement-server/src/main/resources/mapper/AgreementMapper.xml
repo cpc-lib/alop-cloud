@@ -1,0 +1,252 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.agreement.infrastructure.persistence.mapper.AgreementMapper">
+
+  <insert id="insertAgreement">
+    INSERT INTO agreement (
+      id, tenant_id, agreement_no, agreement_type, customer_id,
+      source_quotation_version_id, source_reservation_id, start_time, end_time, currency,
+      total_amount, deposit_amount, status, expiry_stage, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementNo}, #{agreementType}, #{customerId},
+      #{sourceQuotationVersionId}, #{sourceReservationId}, #{startTime}, #{endTime}, #{currency},
+      #{totalAmount}, #{depositAmount}, 'DRAFT', 'NONE', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <select id="findAgreement" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, agreement_no, agreement_type, customer_id, source_reservation_id, status, version
+    FROM agreement
+    WHERE tenant_id = #{tenantId} AND id = #{agreementId}
+  </select>
+
+  <select id="findAgreementForSignedOutbox" resultType="java.util.LinkedHashMap">
+    SELECT agreement_no, agreement_type, customer_id, start_time, end_time, currency, total_amount
+    FROM agreement
+    WHERE tenant_id = #{tenantId} AND id = #{agreementId}
+  </select>
+
+  <select id="listAgreementItemsForOutbox" resultType="java.util.LinkedHashMap">
+    SELECT resource_unit_id, offering_id, start_time, end_time
+    FROM agreement_item
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+    ORDER BY id ASC
+  </select>
+
+  <select id="findAgreementForClosedOutbox" resultType="java.util.LinkedHashMap">
+    SELECT agreement_no, customer_id
+    FROM agreement
+    WHERE tenant_id = #{tenantId} AND id = #{agreementId}
+  </select>
+
+  <select id="findAgreementCustomerId" resultType="java.lang.Long">
+    SELECT customer_id FROM agreement
+    WHERE tenant_id = #{tenantId} AND id = #{agreementId}
+  </select>
+
+  <update id="signAgreement">
+    UPDATE agreement
+    SET status = 'SIGNED', sign_time = #{now}, version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{agreementId}
+      AND status = 'SUBMITTED' AND version = #{expectedVersion}
+  </update>
+
+  <insert id="insertSignProcess">
+    INSERT INTO agreement_sign_process (
+      id, tenant_id, agreement_id, reservation_id, process_status,
+      asset_commit_status, agreement_commit_status, retry_count, request_id, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{reservationId}, 'COMPLETED',
+      'PENDING', 'COMMITTED', 0, #{requestId}, #{now}
+    )
+  </insert>
+
+  <update id="transitionAgreement">
+    UPDATE agreement
+    SET status = #{targetStatus}, version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{agreementId}
+      AND status = #{expectedStatus} AND version = #{expectedVersion}
+  </update>
+
+  <select id="listMyAgreements" resultType="java.util.LinkedHashMap">
+    SELECT id, agreement_no, agreement_type, customer_id, start_time, end_time, currency,
+           total_amount, deposit_amount, status, version
+    FROM agreement
+    WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
+    ORDER BY id DESC
+    LIMIT 50
+  </select>
+
+  <select id="findMyHandover" resultType="java.util.LinkedHashMap">
+    SELECT h.id, h.handover_no, h.agreement_id, h.handover_type, h.planned_at, h.completed_at,
+           h.status, h.signed_file_id
+    FROM handover_order h
+    JOIN agreement a ON a.id = h.agreement_id AND a.tenant_id = h.tenant_id
+    WHERE h.tenant_id = #{tenantId} AND h.id = #{handoverId} AND a.customer_id = #{customerId}
+  </select>
+
+  <select id="listParties" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, agreement_id, party_role, party_type, customer_id, organization_id,
+           legal_name_snapshot, tax_no_snapshot, contact_name_snapshot, email_masked_snapshot,
+           effective_from, effective_to, status, version
+    FROM agreement_party
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+    <if test="!includeAllHistory">
+      AND status = 'ACTIVE'
+    </if>
+    <if test="scopeType != null and scopeType != '' and scopeType != 'ALL'">
+      <choose>
+        <when test="scopeType == 'SELF'">
+          AND created_by = #{actorUserId}
+        </when>
+        <otherwise>
+          AND 1 = 0
+        </otherwise>
+      </choose>
+    </if>
+    ORDER BY id DESC
+  </select>
+
+  <select id="findParty" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, agreement_id, party_role, party_type, customer_id, organization_id,
+           legal_name_snapshot, tax_no_snapshot, contact_name_snapshot, email_masked_snapshot,
+           effective_from, effective_to, status, version
+    FROM agreement_party
+    WHERE tenant_id = #{tenantId} AND id = #{partyId}
+  </select>
+
+  <insert id="insertParty">
+    INSERT INTO agreement_party (
+      id, tenant_id, agreement_id, party_role, party_type, customer_id,
+      organization_id, legal_name_snapshot, tax_no_snapshot, contact_name_snapshot,
+      email_masked_snapshot, effective_from, status, source_type, version, created_by, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{partyRole}, #{partyType}, #{customerId},
+      #{organizationId}, #{legalNameSnapshot}, #{taxNoSnapshot}, #{contactNameSnapshot},
+      #{emailMaskedSnapshot}, #{effectiveFrom}, 'ACTIVE', 'MANUAL', 0, #{operatorId}, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="removeParty">
+    UPDATE agreement_party
+    SET status = 'REMOVED', effective_to = #{now}, updated_by = #{operatorId}, updated_at = #{now},
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+      AND id = #{partyId} AND status = 'ACTIVE' AND version = #{expectedVersion}
+  </update>
+
+  <select id="listResourceTransfers" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, transfer_no, agreement_id, customer_id, from_resource_unit_id,
+           to_resource_unit_id, requested_effective_at, reason_type, reason, status, version
+    FROM resource_transfer
+    WHERE tenant_id = #{tenantId}
+    <if test="agreementId != null">
+      AND agreement_id = #{agreementId}
+    </if>
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    <if test="scopeType != null and scopeType != '' and scopeType != 'ALL'">
+      <choose>
+        <when test="scopeType == 'SELF'">
+          AND created_by = #{actorUserId}
+        </when>
+        <otherwise>
+          AND 1 = 0
+        </otherwise>
+      </choose>
+    </if>
+    ORDER BY id DESC
+  </select>
+
+  <select id="findResourceTransfer" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, transfer_no, agreement_id, customer_id, from_resource_unit_id,
+           to_resource_unit_id, requested_effective_at, reason_type, reason, status, version
+    FROM resource_transfer
+    WHERE tenant_id = #{tenantId} AND id = #{transferId}
+  </select>
+
+  <insert id="insertResourceTransfer">
+    INSERT INTO resource_transfer (
+      id, tenant_id, transfer_no, agreement_id, customer_id,
+      from_resource_unit_id, to_resource_unit_id, requested_effective_at, reason_type, reason,
+      status, version, created_by, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{transferNo}, #{agreementId}, #{customerId},
+      #{fromResourceUnitId}, #{toResourceUnitId}, #{requestedEffectiveAt}, #{reasonType}, #{reason},
+      'DRAFT', 0, #{operatorId}, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="submitResourceTransfer">
+    UPDATE resource_transfer
+    SET status = 'SUBMITTED',
+        reason = COALESCE(#{reason}, reason),
+        version = version + 1,
+        updated_by = #{operatorId},
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{transferId}
+      AND status = 'DRAFT' AND version = #{expectedVersion}
+  </update>
+
+  <insert id="insertParkingVehicleBinding">
+    INSERT INTO parking_vehicle_binding (
+      id, tenant_id, agreement_id, agreement_item_id,
+      parking_resource_id, vehicle_id, effective_from, effective_to, status,
+      created_by, created_at, updated_at, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{agreementItemId},
+      #{parkingResourceId}, #{vehicleId}, #{effectiveFrom}, #{effectiveTo}, 'ACTIVE',
+      #{operatorId}, #{now}, #{now}, 0
+    )
+  </insert>
+
+  <select id="countOutboxByStatus" resultType="long">
+    SELECT COUNT(1) FROM mq_outbox WHERE status = #{status}
+  </select>
+
+  <select id="countUnknownFilings" resultType="long">
+    SELECT COUNT(1) FROM sale_online_filing WHERE status = 'UNKNOWN'
+  </select>
+
+  <select id="countUnknownMortgages" resultType="long">
+    SELECT COUNT(1) FROM sale_mortgage_application WHERE status = 'UNKNOWN'
+  </select>
+
+  <select id="countActiveAgreements" resultType="long">
+    SELECT COUNT(1) FROM agreement
+    WHERE tenant_id = #{tenantId} AND status NOT IN ('CLOSED', 'TERMINATED', 'CANCELLED', 'VOID', 'EXPIRED')
+  </select>
+
+  <select id="countOpenAgreementChanges" resultType="long">
+    SELECT COUNT(1) FROM agreement_change
+    WHERE tenant_id = #{tenantId} AND status IN ('DRAFT', 'SUBMITTED', 'PENDING_APPROVAL')
+  </select>
+
+  <select id="countOpenHandovers" resultType="long">
+    SELECT COUNT(1) FROM handover_order
+    WHERE tenant_id = #{tenantId} AND status NOT IN ('COMPLETED', 'CANCELLED', 'CLOSED')
+  </select>
+
+  <select id="countOpenSaleSubscriptions" resultType="long">
+    SELECT COUNT(1) FROM sale_subscription
+    WHERE tenant_id = #{tenantId} AND status IN ('DRAFT', 'DEPOSIT_PENDING', 'ACTIVE')
+  </select>
+
+  <select id="countOpenSaleContracts" resultType="long">
+    SELECT COUNT(1) FROM sale_contract
+    WHERE tenant_id = #{tenantId} AND status NOT IN ('TITLE_TRANSFERRED', 'CANCELLED')
+  </select>
+
+  <select id="countUnknownSaleFilings" resultType="long">
+    SELECT COUNT(1) FROM sale_online_filing
+    WHERE tenant_id = #{tenantId} AND status IN ('SUBMITTING', 'UNKNOWN')
+  </select>
+
+  <select id="countOpenSaleCancellations" resultType="long">
+    SELECT COUNT(1) FROM sale_cancellation
+    WHERE tenant_id = #{tenantId} AND status IN ('DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'EXECUTING')
+  </select>
+
+</mapper>

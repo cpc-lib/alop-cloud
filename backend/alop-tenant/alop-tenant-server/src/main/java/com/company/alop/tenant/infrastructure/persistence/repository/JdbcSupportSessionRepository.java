@@ -1,8 +1,6 @@
 package com.company.alop.tenant.infrastructure.persistence.repository;
 
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
+import com.company.alop.tenant.infrastructure.persistence.entity.SupportSessionEntity;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -10,9 +8,10 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * Lock-free JDBC repository for the frozen {@code alop_tenant.support_session} table.
+ * Lock-free MyBatis-Plus + XML repository for the frozen {@code alop_tenant.support_session} table.
  * Never uses SELECT ... FOR UPDATE; revocation uses conditional CAS on status='ACTIVE'.
  */
 public class JdbcSupportSessionRepository {
@@ -21,11 +20,16 @@ public class JdbcSupportSessionRepository {
       long id, long platformUserId, long tenantId, String reason,
       String permissionsJson, Instant startTime, Instant expireTime, String status, Instant createdAt) {}
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
 
   public JdbcSupportSessionRepository(DataSource dataSource, LongSupplier idGenerator) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(TenantMapperSupport.factoryFrom(dataSource), idGenerator);
+  }
+
+  public JdbcSupportSessionRepository(SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator) {
+    this.sqlSessionFactory =
+        Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
   }
 
@@ -34,50 +38,31 @@ public class JdbcSupportSessionRepository {
       Instant startTime, Instant expireTime) throws SQLException {
     long id = idGenerator.getAsLong();
     String perms = (permissionsJson == null || permissionsJson.isBlank()) ? "[]" : permissionsJson;
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "INSERT INTO support_session (id, platform_user_id, tenant_id, reason, permissions_json, "
-                 + "start_time, expire_time, status, created_at) "
-                 + "VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)")) {
-      ps.setLong(1, id);
-      ps.setLong(2, platformUserId);
-      ps.setLong(3, tenantId);
-      ps.setString(4, reason);
-      ps.setString(5, perms);
-      ps.setTimestamp(6, Timestamp.from(startTime));
-      ps.setTimestamp(7, Timestamp.from(expireTime));
-      ps.setTimestamp(8, Timestamp.from(startTime));
-      ps.executeUpdate();
-    }
+    TenantMapperSupport.inAutoCommitSession(sqlSessionFactory, mapper -> {
+      mapper.insertSupportSession(id, platformUserId, tenantId, reason, perms,
+          Timestamp.from(startTime), Timestamp.from(expireTime), Timestamp.from(startTime));
+      return null;
+    });
     return new SupportSessionRecord(
         id, platformUserId, tenantId, reason, perms, startTime, expireTime, "ACTIVE", startTime);
   }
 
   public Optional<SupportSessionRecord> findById(long id) throws SQLException {
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "SELECT id, platform_user_id, tenant_id, reason, permissions_json, start_time, "
-                 + "expire_time, status, created_at FROM support_session WHERE id = ?")) {
-      ps.setLong(1, id);
-      try (ResultSet rs = ps.executeQuery()) {
-        if (!rs.next()) {
-          return Optional.empty();
-        }
-        return Optional.of(new SupportSessionRecord(
-            rs.getLong("id"), rs.getLong("platform_user_id"), rs.getLong("tenant_id"),
-            rs.getString("reason"), rs.getString("permissions_json"),
-            rs.getTimestamp("start_time").toInstant(), rs.getTimestamp("expire_time").toInstant(),
-            rs.getString("status"), rs.getTimestamp("created_at").toInstant()));
-      }
+    SupportSessionEntity row = TenantMapperSupport.inAutoCommitSession(
+        sqlSessionFactory, mapper -> mapper.findSupportSessionById(id));
+    if (row == null) {
+      return Optional.empty();
     }
+    return Optional.of(new SupportSessionRecord(
+        row.getId(), row.getPlatformUserId(), row.getTenantId(),
+        row.getReason(), row.getPermissionsJson(),
+        row.getStartTime().toInstant(), row.getExpireTime().toInstant(),
+        row.getStatus(), row.getCreatedAt().toInstant()));
   }
 
   public boolean revoke(long id) throws SQLException {
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(
-             "UPDATE support_session SET status = 'REVOKED' WHERE id = ? AND status = 'ACTIVE'")) {
-      ps.setLong(1, id);
-      return ps.executeUpdate() == 1;
-    }
+    int updated = TenantMapperSupport.inAutoCommitSession(
+        sqlSessionFactory, mapper -> mapper.revokeSupportSession(id));
+    return updated == 1;
   }
 }

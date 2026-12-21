@@ -596,8 +596,12 @@ class RabbitInboxDeliveryHandlerTest {
         PreparedStatement statement = (PreparedStatement) Proxy.newProxyInstance(
                 RabbitInboxDeliveryHandlerTest.class.getClassLoader(), new Class<?>[]{PreparedStatement.class},
                 (proxy, method, args) -> {
-                    if (method.getName().equals("executeUpdate")) {
+                    if (method.getName().equals("executeUpdate")
+                            || method.getName().equals("execute")) {
                         calls.add(calls.contains("insert") ? "update" : "insert");
+                        return method.getReturnType() == boolean.class ? false : 1;
+                    }
+                    if (method.getName().equals("getUpdateCount")) {
                         return 1;
                     }
                     return defaultValue(method.getReturnType());

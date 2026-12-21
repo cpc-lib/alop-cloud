@@ -2,9 +2,7 @@ package com.company.alop.iam.infrastructure.persistence.repository;
 
 import com.company.alop.iam.application.service.IamSigningKeyRecord;
 import com.company.alop.iam.application.service.IamSigningKeyRepository;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
+import com.company.alop.iam.infrastructure.persistence.entity.IamSigningKeyEntity;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -13,77 +11,63 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * Lock-free JDBC repository for DB-encrypted IAM RSA signing keys.
+ * Lock-free MyBatis-Plus + XML repository for DB-encrypted IAM RSA signing keys.
  * Uses optimistic CAS (WHERE kid = ? AND status = ? AND version = ?) for status transitions.
  */
 public class JdbcIamSigningKeyRepository implements IamSigningKeyRepository {
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
 
   public JdbcIamSigningKeyRepository(DataSource dataSource) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(IamMapperSupport.factoryFrom(dataSource));
+  }
+
+  public JdbcIamSigningKeyRepository(SqlSessionFactory sqlSessionFactory) {
+    this.sqlSessionFactory =
+        Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
   }
 
   @Override
   public void insert(IamSigningKeyRecord record) throws SQLException {
-    String sql = "INSERT INTO iam_signing_key "
-        + "(kid, algorithm, public_key_pem, private_key_ciphertext, status, created_at, activated_at, retired_at, version) "
-        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql)) {
-      ps.setString(1, record.kid());
-      ps.setString(2, record.algorithm());
-      ps.setString(3, record.publicKeyPem());
-      ps.setString(4, record.privateKeyCiphertext());
-      ps.setString(5, record.status());
-      ps.setTimestamp(6, toTimestamp(record.createdAt() != null ? record.createdAt() : Instant.now()));
-      ps.setTimestamp(7, toTimestamp(record.activatedAt()));
-      ps.setTimestamp(8, toTimestamp(record.retiredAt()));
-      ps.setInt(9, record.version());
-      ps.executeUpdate();
-    }
+    IamMapperSupport.inAutoCommitSession(sqlSessionFactory, mapper -> {
+      mapper.insertSigningKey(
+          record.kid(),
+          record.algorithm(),
+          record.publicKeyPem(),
+          record.privateKeyCiphertext(),
+          record.status(),
+          toTimestamp(record.createdAt() != null ? record.createdAt() : Instant.now()),
+          toTimestamp(record.activatedAt()),
+          toTimestamp(record.retiredAt()),
+          record.version());
+      return null;
+    });
   }
 
   @Override
   public Optional<IamSigningKeyRecord> findLatestActive() throws SQLException {
-    String sql = "SELECT kid, algorithm, public_key_pem, private_key_ciphertext, status, "
-        + "created_at, activated_at, retired_at, version "
-        + "FROM iam_signing_key WHERE status = 'ACTIVE' ORDER BY created_at DESC, kid DESC LIMIT 1";
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql);
-         ResultSet rs = ps.executeQuery()) {
-      return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
-    }
+    IamSigningKeyEntity entity = IamMapperSupport.inAutoCommitSession(
+        sqlSessionFactory, mapper -> mapper.findLatestActiveSigningKey());
+    return entity == null ? Optional.empty() : Optional.of(mapRow(entity));
   }
 
   @Override
   public Optional<IamSigningKeyRecord> findByKid(String kid) throws SQLException {
-    String sql = "SELECT kid, algorithm, public_key_pem, private_key_ciphertext, status, "
-        + "created_at, activated_at, retired_at, version "
-        + "FROM iam_signing_key WHERE kid = ?";
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql)) {
-      ps.setString(1, kid);
-      try (ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
-      }
-    }
+    IamSigningKeyEntity entity = IamMapperSupport.inAutoCommitSession(
+        sqlSessionFactory, mapper -> mapper.findSigningKeyByKid(kid));
+    return entity == null ? Optional.empty() : Optional.of(mapRow(entity));
   }
 
   @Override
   public List<IamSigningKeyRecord> findPublishableKeys() throws SQLException {
-    String sql = "SELECT kid, algorithm, public_key_pem, private_key_ciphertext, status, "
-        + "created_at, activated_at, retired_at, version "
-        + "FROM iam_signing_key WHERE status IN ('ACTIVE', 'VERIFY_ONLY') ORDER BY created_at DESC, kid DESC";
-    List<IamSigningKeyRecord> list = new ArrayList<>();
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql);
-         ResultSet rs = ps.executeQuery()) {
-      while (rs.next()) {
-        list.add(mapRow(rs));
-      }
+    List<IamSigningKeyEntity> entities = IamMapperSupport.inAutoCommitSession(
+        sqlSessionFactory, mapper -> mapper.findPublishableSigningKeys());
+    List<IamSigningKeyRecord> list = new ArrayList<>(entities.size());
+    for (IamSigningKeyEntity entity : entities) {
+      list.add(mapRow(entity));
     }
     return List.copyOf(list);
   }
@@ -91,42 +75,29 @@ public class JdbcIamSigningKeyRepository implements IamSigningKeyRepository {
   @Override
   public boolean compareAndUpdateStatus(String kid, String expectedStatus, int expectedVersion, String newStatus)
       throws SQLException {
-    boolean retiring = IamSigningKeyRecord.STATUS_RETIRED.equals(newStatus);
-    String sql = retiring
-        ? "UPDATE iam_signing_key SET status = ?, retired_at = ?, version = version + 1 "
-            + "WHERE kid = ? AND status = ? AND version = ?"
-        : "UPDATE iam_signing_key SET status = ?, version = version + 1 "
-            + "WHERE kid = ? AND status = ? AND version = ?";
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql)) {
-      if (retiring) {
-        ps.setString(1, newStatus);
-        ps.setTimestamp(2, Timestamp.from(Instant.now()));
-        ps.setString(3, kid);
-        ps.setString(4, expectedStatus);
-        ps.setInt(5, expectedVersion);
-      } else {
-        ps.setString(1, newStatus);
-        ps.setString(2, kid);
-        ps.setString(3, expectedStatus);
-        ps.setInt(4, expectedVersion);
-      }
-      return ps.executeUpdate() == 1;
+    int updated;
+    if (IamSigningKeyRecord.STATUS_RETIRED.equals(newStatus)) {
+      updated = IamMapperSupport.inAutoCommitSession(sqlSessionFactory, mapper ->
+          mapper.compareAndUpdateSigningKeyStatusRetiring(
+              kid, expectedStatus, expectedVersion, newStatus, Timestamp.from(Instant.now())));
+    } else {
+      updated = IamMapperSupport.inAutoCommitSession(sqlSessionFactory, mapper ->
+          mapper.compareAndUpdateSigningKeyStatus(kid, expectedStatus, expectedVersion, newStatus));
     }
+    return updated == 1;
   }
 
-  private static IamSigningKeyRecord mapRow(ResultSet rs) throws SQLException {
+  private static IamSigningKeyRecord mapRow(IamSigningKeyEntity entity) {
     return new IamSigningKeyRecord(
-        rs.getString("kid"),
-        rs.getString("algorithm"),
-        rs.getString("public_key_pem"),
-        rs.getString("private_key_ciphertext"),
-        rs.getString("status"),
-        toInstant(rs.getTimestamp("created_at")),
-        toInstant(rs.getTimestamp("activated_at")),
-        toInstant(rs.getTimestamp("retired_at")),
-        rs.getInt("version")
-    );
+        entity.getKid(),
+        entity.getAlgorithm(),
+        entity.getPublicKeyPem(),
+        entity.getPrivateKeyCiphertext(),
+        entity.getStatus(),
+        toInstant(entity.getCreatedAt()),
+        toInstant(entity.getActivatedAt()),
+        toInstant(entity.getRetiredAt()),
+        entity.getVersion() == null ? 0 : entity.getVersion());
   }
 
   private static Timestamp toTimestamp(Instant instant) {

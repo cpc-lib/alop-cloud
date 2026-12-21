@@ -7,9 +7,12 @@ import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.Savepoint;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
@@ -65,20 +68,37 @@ class OutboxRelayTest {
         new Class<?>[] {Savepoint.class},
         (p, m, a) -> defaultValue(m.getReturnType()));
 
+    String[] columns = {"id", "tenant_id", "event_id", "event_type", "event_version",
+        "payload_json", "retry_count"};
+    ResultSetMetaData metaData = (ResultSetMetaData) Proxy.newProxyInstance(
+        OutboxRelayTest.class.getClassLoader(),
+        new Class<?>[] {ResultSetMetaData.class},
+        (p, m, a) -> switch (m.getName()) {
+          case "getColumnCount" -> columns.length;
+          case "getColumnLabel", "getColumnName" -> columns[(int) a[0] - 1];
+          case "getColumnType" -> ((int) a[0] <= 2 || (int) a[0] == 7)
+              ? Types.BIGINT : Types.VARCHAR;
+          case "getColumnClassName" -> ((int) a[0] <= 2 || (int) a[0] == 7)
+              ? "java.lang.Long" : "java.lang.String";
+          default -> defaultValue(m.getReturnType());
+        });
+
     ResultSet rs = (ResultSet) Proxy.newProxyInstance(
         OutboxRelayTest.class.getClassLoader(),
         new Class<?>[] {ResultSet.class},
         (p, m, a) -> {
           return switch (m.getName()) {
+            case "getMetaData" -> metaData;
             case "next" -> sqls.stream().filter(s -> s.startsWith("SELECT")).count() == 1 && !hasConsumedRow(sqls);
-            case "getLong" -> ((int) a[0] == 1) ? 101L : 10L;
-            case "getString" -> switch ((int) a[0]) {
+            case "getLong" -> columnIndex(a[0]) == 1 ? 101L : 10L;
+            case "getString" -> switch (columnIndex(a[0])) {
               case 3 -> "evt-1";
               case 4 -> "payment.payment.succeeded.v1";
               case 5 -> "1.0";
               default -> "{}";
             };
             case "getInt" -> retryCount;
+            case "wasNull" -> false;
             default -> defaultValue(m.getReturnType());
           };
         });
@@ -107,7 +127,9 @@ class OutboxRelayTest {
                   OutboxRelayTest.class.getClassLoader(),
                   new Class<?>[] {PreparedStatement.class},
                   (pp, pm, pa) -> switch (pm.getName()) {
-                    case "executeQuery" -> rs;
+                    case "execute", "executeQuery" -> true;
+                    case "getResultSet" -> rs;
+                    case "getUpdateCount" -> 1;
                     case "executeUpdate" -> 1;
                     default -> defaultValue(pm.getReturnType());
                   });
@@ -129,6 +151,20 @@ class OutboxRelayTest {
     }
     sqls.add("__ROW_READ__");
     return false;
+  }
+
+  private static int columnIndex(Object arg) {
+    if (arg instanceof Integer i) return i;
+    return switch (String.valueOf(arg).toLowerCase(Locale.ROOT)) {
+      case "id" -> 1;
+      case "tenant_id" -> 2;
+      case "event_id" -> 3;
+      case "event_type" -> 4;
+      case "event_version" -> 5;
+      case "payload_json", "payload" -> 6;
+      case "retry_count" -> 7;
+      default -> 0;
+    };
   }
 
   private static Object defaultValue(Class<?> type) {

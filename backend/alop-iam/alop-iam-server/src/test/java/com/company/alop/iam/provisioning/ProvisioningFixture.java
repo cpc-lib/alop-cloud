@@ -55,7 +55,7 @@ public class ProvisioningFixture implements AutoCloseable {
         sql("INSERT INTO platform_user(id,username,password_hash,status) VALUES(7,'admin','unused','ACTIVE')");
         sql("INSERT INTO permission VALUES(1,'tenant:user:manage','Users','tenant'),"
                 + "(2,'tenant:role:manage','Roles','tenant'),(3,'organization:team:manage','Teams','organization')");
-        service = new TenantProvisioningService(new JdbcTenantProvisioningRepository(ids::incrementAndGet),
+        service = new TenantProvisioningService(new JdbcTenantProvisioningRepository(dataSource, ids::incrementAndGet),
                 new JdbcOutboxStore(), ids::incrementAndGet, provider);
         consumer = new TenantProvisioningConsumer(dataSource,
                 new JdbcInboxDeduplicator(new SnowflakeIdGenerator(31)), provider, service, "iam-provisioning");

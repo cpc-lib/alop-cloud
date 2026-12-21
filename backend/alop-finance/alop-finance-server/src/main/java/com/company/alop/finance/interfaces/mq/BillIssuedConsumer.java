@@ -1,7 +1,9 @@
 package com.company.alop.finance.interfaces.mq;
 
+import com.company.alop.finance.infrastructure.persistence.mapper.FinanceMapper;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
@@ -10,16 +12,17 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
-import java.sql.Date;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
@@ -37,6 +40,7 @@ public class BillIssuedConsumer {
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final JdbcInboxDeduplicator inbox;
   private final InternalEventContext.Provider internalContextProvider;
   private final LongSupplier idGenerator;
@@ -48,7 +52,27 @@ public class BillIssuedConsumer {
       InternalEventContext.Provider internalContextProvider,
       LongSupplier idGenerator,
       Clock clock) {
+    this(
+        dataSource,
+        MybatisSqlSessionFactoryHelper.build(
+            Objects.requireNonNull(dataSource, "dataSource must not be null"),
+            List.of(FinanceMapper.class),
+            List.of("mapper/FinanceMapper.xml")),
+        inbox,
+        internalContextProvider,
+        idGenerator,
+        clock);
+  }
+
+  public BillIssuedConsumer(
+      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
+      JdbcInboxDeduplicator inbox,
+      InternalEventContext.Provider internalContextProvider,
+      LongSupplier idGenerator,
+      Clock clock) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.inbox = Objects.requireNonNull(inbox, "inbox must not be null");
     this.internalContextProvider = Objects.requireNonNull(internalContextProvider, "internalContextProvider must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
@@ -100,7 +124,7 @@ public class BillIssuedConsumer {
       throw new IllegalArgumentException("Bill payableAmount must be positive");
     }
     LocalDate dueDate = LocalDate.parse(dueDateRaw);
-    Instant now = clock.instant();
+    LocalDateTime nowDt = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
 
     try (Connection conn = dataSource.getConnection()) {
       boolean prev = conn.getAutoCommit();
@@ -117,7 +141,7 @@ public class BillIssuedConsumer {
             eventId,
             aggregateVersion,
             txConn -> insertReceivable(
-                txConn, tenantId, billId, agreementId, customerId, chargeType, dueDate, payableAmount, now));
+                txConn, tenantId, billId, agreementId, customerId, chargeType, dueDate, payableAmount, nowDt));
         conn.commit();
         committed = true;
         return applied;
@@ -135,31 +159,20 @@ public class BillIssuedConsumer {
   }
 
   private void insertReceivable(
-      Connection conn, long tenantId, long billId, long agreementId, long customerId,
-      String chargeType, LocalDate dueDate, BigDecimal payableAmount, Instant now) throws SQLException {
+      Connection txConn, long tenantId, long billId, long agreementId, long customerId,
+      String chargeType, LocalDate dueDate, BigDecimal payableAmount, LocalDateTime nowDt) {
     String receivableNo = "RECV-B-" + billId + "-" + chargeType;
     if (receivableNo.length() > 64) {
       receivableNo = receivableNo.substring(0, 64);
     }
-    try (PreparedStatement ps = conn.prepareStatement(
-        "INSERT INTO receivable (id, tenant_id, receivable_no, customer_id, agreement_id, bill_id, "
-            + "charge_type, due_date, original_amount, adjustment_amount, receivable_amount, "
-            + "allocated_amount, outstanding_amount, status, version, created_at, updated_at) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, 'OPEN', 0, ?, ?)")) {
-      ps.setLong(1, idGenerator.getAsLong());
-      ps.setLong(2, tenantId);
-      ps.setString(3, receivableNo);
-      ps.setLong(4, customerId);
-      ps.setLong(5, agreementId);
-      ps.setLong(6, billId);
-      ps.setString(7, chargeType);
-      ps.setDate(8, Date.valueOf(dueDate));
-      ps.setBigDecimal(9, payableAmount);
-      ps.setBigDecimal(10, payableAmount);
-      ps.setBigDecimal(11, payableAmount);
-      ps.setTimestamp(12, Timestamp.from(now));
-      ps.setTimestamp(13, Timestamp.from(now));
-      ps.executeUpdate();
+    // Do NOT close SqlSession because DefaultSqlSession.close() closes the caller-owned txConn.
+    SqlSession session = sqlSessionFactory.openSession(txConn);
+    try {
+      session.getMapper(FinanceMapper.class).insertReceivable(
+          idGenerator.getAsLong(), tenantId, receivableNo, customerId, agreementId,
+          billId, chargeType, dueDate, payableAmount, nowDt);
+    } finally {
+      session.clearCache();
     }
   }
 

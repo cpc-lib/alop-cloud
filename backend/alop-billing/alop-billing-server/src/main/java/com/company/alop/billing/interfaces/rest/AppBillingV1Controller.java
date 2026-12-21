@@ -2,17 +2,20 @@ package com.company.alop.billing.interfaces.rest;
 
 import com.company.alop.billing.application.service.BillingService;
 import com.company.alop.framework.common.tenant.TenantContext;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
+import java.math.BigDecimal;
+import java.sql.Date;
 import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,11 +34,15 @@ public class AppBillingV1Controller {
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
   private final BillingService billingService;
-  private final DataSource dataSource;
+
+  @Autowired
+  public AppBillingV1Controller(BillingService billingService) {
+    this.billingService = Objects.requireNonNull(billingService, "billingService must not be null");
+  }
 
   public AppBillingV1Controller(BillingService billingService, DataSource dataSource) {
-    this.billingService = Objects.requireNonNull(billingService, "billingService must not be null");
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(billingService);
+    Objects.requireNonNull(dataSource, "dataSource must not be null");
   }
 
   @GetMapping("/me")
@@ -45,37 +52,23 @@ public class AppBillingV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
-    StringBuilder sql = new StringBuilder(
-        "SELECT id, bill_no, agreement_id, customer_id, payable_amount, due_date, status, version "
-            + "FROM bill WHERE tenant_id = ? AND customer_id = ?");
-    if (status != null && !status.isBlank()) {
-      sql.append(" AND status = ?");
-    }
-    sql.append(" ORDER BY id DESC LIMIT 50");
-    try (Connection conn = dataSource.getConnection();
-         PreparedStatement ps = conn.prepareStatement(sql.toString())) {
-      ps.setLong(1, tenantId);
-      ps.setLong(2, actor.userId());
-      if (status != null && !status.isBlank()) {
-        ps.setString(3, status.trim());
-      }
-      List<Map<String, Object>> items = new ArrayList<>();
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          Map<String, Object> row = new LinkedHashMap<>();
-          row.put("billId", rs.getLong("id"));
-          row.put("billNo", rs.getString("bill_no"));
-          row.put("agreementId", rs.getLong("agreement_id"));
-          row.put("customerId", rs.getLong("customer_id"));
-          row.put("payableAmount", rs.getBigDecimal("payable_amount"));
-          row.put("dueDate", rs.getDate("due_date").toLocalDate());
-          row.put("status", rs.getString("status"));
-          row.put("version", rs.getInt("version"));
-          items.add(row);
-        }
+    try {
+      List<Map<String, Object>> rows = billingService.listCustomerBills(tenantId, actor.userId(), status);
+      List<Map<String, Object>> items = new ArrayList<>(rows.size());
+      for (Map<String, Object> r : rows) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("billId", toLong(col(r, "id")));
+        row.put("billNo", toStr(col(r, "bill_no")));
+        row.put("agreementId", toLong(col(r, "agreement_id")));
+        row.put("customerId", toLong(col(r, "customer_id")));
+        row.put("payableAmount", toDecimal(col(r, "payable_amount")));
+        row.put("dueDate", toLocalDate(col(r, "due_date")));
+        row.put("status", toStr(col(r, "status")));
+        row.put("version", toInt(col(r, "version")));
+        items.add(row);
       }
       return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
-    } catch (SQLException | RuntimeException ex) {
+    } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "BILLING_UNAVAILABLE", "message", "App bill list unavailable", "traceId", tid));
     }
@@ -103,5 +96,38 @@ public class AppBillingV1Controller {
 
   private static String normalizeTraceId(String traceId) {
     return (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+  }
+
+  private static Object col(Map<String, Object> row, String name) {
+    if (row.containsKey(name)) return row.get(name);
+    String upper = name.toUpperCase(Locale.ROOT);
+    if (row.containsKey(upper)) return row.get(upper);
+    return row.get(name.toLowerCase(Locale.ROOT));
+  }
+
+  private static long toLong(Object val) {
+    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
+  }
+
+  private static int toInt(Object val) {
+    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
+  }
+
+  private static String toStr(Object val) {
+    return val == null ? null : String.valueOf(val);
+  }
+
+  private static BigDecimal toDecimal(Object val) {
+    if (val == null) return null;
+    if (val instanceof BigDecimal bd) return bd;
+    return new BigDecimal(String.valueOf(val));
+  }
+
+  private static LocalDate toLocalDate(Object val) {
+    if (val == null) return null;
+    if (val instanceof LocalDate ld) return ld;
+    if (val instanceof Date d) return d.toLocalDate();
+    if (val instanceof java.util.Date d) return d.toInstant().atZone(ZoneOffset.UTC).toLocalDate();
+    return LocalDate.parse(String.valueOf(val));
   }
 }

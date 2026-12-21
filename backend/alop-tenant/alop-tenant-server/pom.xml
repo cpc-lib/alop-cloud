@@ -58,6 +58,11 @@
       <version>${revision}</version>
     </dependency>
     <dependency>
+      <groupId>com.company.alop</groupId>
+      <artifactId>alop-spring-boot-starter-mybatis</artifactId>
+      <version>${revision}</version>
+    </dependency>
+    <dependency>
       <groupId>com.mysql</groupId>
       <artifactId>mysql-connector-j</artifactId>
       <scope>runtime</scope>

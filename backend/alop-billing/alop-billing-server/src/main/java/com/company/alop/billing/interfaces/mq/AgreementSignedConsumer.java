@@ -1,7 +1,9 @@
 package com.company.alop.billing.interfaces.mq;
 
+import com.company.alop.billing.infrastructure.persistence.mapper.BillingMapper;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
@@ -10,16 +12,17 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
-import java.sql.Date;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
@@ -37,6 +40,7 @@ public class AgreementSignedConsumer {
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final JdbcInboxDeduplicator inbox;
   private final InternalEventContext.Provider internalContextProvider;
   private final LongSupplier idGenerator;
@@ -46,7 +50,25 @@ public class AgreementSignedConsumer {
       JdbcInboxDeduplicator inbox,
       InternalEventContext.Provider internalContextProvider,
       LongSupplier idGenerator) {
+    this(
+        dataSource,
+        MybatisSqlSessionFactoryHelper.build(
+            Objects.requireNonNull(dataSource, "dataSource must not be null"),
+            List.of(BillingMapper.class),
+            List.of("mapper/BillingMapper.xml")),
+        inbox,
+        internalContextProvider,
+        idGenerator);
+  }
+
+  public AgreementSignedConsumer(
+      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
+      JdbcInboxDeduplicator inbox,
+      InternalEventContext.Provider internalContextProvider,
+      LongSupplier idGenerator) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.inbox = Objects.requireNonNull(inbox, "inbox must not be null");
     this.internalContextProvider = Objects.requireNonNull(internalContextProvider, "internalContextProvider must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
@@ -135,45 +157,30 @@ public class AgreementSignedConsumer {
   }
 
   private void insertDraftBill(
-      Connection conn, long tenantId, long agreementId, String agreementNo, long customerId,
+      Connection txConn, long tenantId, long agreementId, String agreementNo, long customerId,
       String agreementType, Instant periodStart, Instant periodEnd, LocalDate dueDate,
-      BigDecimal totalAmount, String eventId) throws SQLException {
-    long billId = idGenerator.getAsLong();
-    String billNo = "BILL-AG-" + agreementId;
-    try (PreparedStatement ps = conn.prepareStatement(
-        "INSERT INTO bill (id, tenant_id, bill_no, agreement_id, customer_id, period_start, period_end, "
-            + "original_amount, adjustment_amount, payable_amount, due_date, status, version) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'DRAFT', 0)")) {
-      ps.setLong(1, billId);
-      ps.setLong(2, tenantId);
-      ps.setString(3, billNo);
-      ps.setLong(4, agreementId);
-      ps.setLong(5, customerId);
-      ps.setTimestamp(6, Timestamp.from(periodStart));
-      ps.setTimestamp(7, Timestamp.from(periodEnd));
-      ps.setBigDecimal(8, totalAmount);
-      ps.setBigDecimal(9, totalAmount);
-      ps.setDate(10, Date.valueOf(dueDate));
-      ps.executeUpdate();
-    }
-    String chargeType = "LEASE".equals(agreementType) ? "RENT" : "CONTRACT_TOTAL";
-    String traceJson = "{\"sourceEvent\":\"agreement.agreement.signed.v1\",\"eventId\":\""
-        + escapeJson(eventId) + "\",\"agreementId\":" + agreementId
-        + ",\"agreementNo\":\"" + escapeJson(agreementNo) + "\"}";
-    try (PreparedStatement ps = conn.prepareStatement(
-        "INSERT INTO bill_item (id, tenant_id, bill_id, charge_type, description, quantity, unit_price, "
-            + "original_amount, discount_amount, final_amount, source_rule_id, calculation_trace) "
-            + "VALUES (?, ?, ?, ?, ?, 1, ?, ?, 0, ?, 0, ?)")) {
-      ps.setLong(1, idGenerator.getAsLong());
-      ps.setLong(2, tenantId);
-      ps.setLong(3, billId);
-      ps.setString(4, chargeType);
-      ps.setString(5, "Initial draft bill for agreement " + agreementNo);
-      ps.setBigDecimal(6, totalAmount);
-      ps.setBigDecimal(7, totalAmount);
-      ps.setBigDecimal(8, totalAmount);
-      ps.setString(9, traceJson);
-      ps.executeUpdate();
+      BigDecimal totalAmount, String eventId) {
+    // Do NOT close SqlSession because DefaultSqlSession.close() closes the caller-owned txConn.
+    SqlSession session = sqlSessionFactory.openSession(txConn);
+    try {
+      BillingMapper mapper = session.getMapper(BillingMapper.class);
+      long billId = idGenerator.getAsLong();
+      String billNo = "BILL-AG-" + agreementId;
+      mapper.insertBill(
+          billId, tenantId, billNo, agreementId, customerId,
+          LocalDateTime.ofInstant(periodStart, ZoneOffset.UTC),
+          LocalDateTime.ofInstant(periodEnd, ZoneOffset.UTC),
+          totalAmount, totalAmount, dueDate);
+      String chargeType = "LEASE".equals(agreementType) ? "RENT" : "CONTRACT_TOTAL";
+      String traceJson = "{\"sourceEvent\":\"agreement.agreement.signed.v1\",\"eventId\":\""
+          + escapeJson(eventId) + "\",\"agreementId\":" + agreementId
+          + ",\"agreementNo\":\"" + escapeJson(agreementNo) + "\"}";
+      mapper.insertBillItem(
+          idGenerator.getAsLong(), tenantId, billId, chargeType,
+          "Initial draft bill for agreement " + agreementNo,
+          BigDecimal.ONE, totalAmount, totalAmount, BigDecimal.ZERO, totalAmount, 0L, traceJson);
+    } finally {
+      session.clearCache();
     }
   }
 

@@ -36,8 +36,9 @@ public class TenantProvisioningConfiguration {
 
     @Bean
     JdbcTenantProvisioningRepository tenantProvisioningRepository(
+            DataSource dataSource,
             @Qualifier("tenantIdGenerator") LongSupplier ids) {
-        return new JdbcTenantProvisioningRepository(ids);
+        return new JdbcTenantProvisioningRepository(dataSource, ids);
     }
 
     @Bean

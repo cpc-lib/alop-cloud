@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.framework.audit.AuditMapper">
+
+  <insert id="insertAuditLog">
+    INSERT INTO audit_log
+      (id, tenant_id, operator_id, support_session_id, business_type, business_id, action,
+       before_snapshot, after_snapshot, reason, ip, device, trace_id, created_at)
+    VALUES
+      (#{id}, #{tenantId}, #{operatorId,jdbcType=BIGINT},
+       #{supportSessionId,jdbcType=BIGINT}, #{businessType}, #{businessId}, #{action},
+       #{beforeSnapshot,jdbcType=VARCHAR}, #{afterSnapshot,jdbcType=VARCHAR},
+       #{reason,jdbcType=VARCHAR}, #{ip,jdbcType=VARCHAR}, #{device,jdbcType=VARCHAR},
+       #{traceId,jdbcType=VARCHAR}, #{createdAt})
+  </insert>
+
+  <select id="selectArchiveBatch"
+          resultType="com.company.alop.framework.audit.AuditLogArchiveRow">
+    SELECT id, tenant_id, operator_id, support_session_id, business_type, business_id, action,
+           before_snapshot, after_snapshot, reason, ip, device, trace_id, created_at
+      FROM audit_log
+     WHERE created_at &lt;= #{archiveCutoff}
+    <if test="tenantId != null">
+       AND tenant_id = #{tenantId}
+    </if>
+     ORDER BY id ASC
+     LIMIT #{limit}
+  </select>
+</mapper>

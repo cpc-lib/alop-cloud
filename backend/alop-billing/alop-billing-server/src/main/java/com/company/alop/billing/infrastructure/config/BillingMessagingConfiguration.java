@@ -6,6 +6,7 @@ import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
@@ -41,9 +42,11 @@ public class BillingMessagingConfiguration {
   @Bean
   AgreementSignedConsumer agreementSignedConsumer(
       DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       InternalEventContext.Provider internalContextProvider,
       SnowflakeIdGenerator ids) {
-    return new AgreementSignedConsumer(dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, ids::nextId);
+    return new AgreementSignedConsumer(
+        dataSource, sqlSessionFactory, new JdbcInboxDeduplicator(ids), internalContextProvider, ids::nextId);
   }
 
   @Bean
@@ -62,8 +65,10 @@ public class BillingMessagingConfiguration {
   @Bean
   SaleBillingRequestedConsumer saleBillingRequestedConsumer(
       DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       InternalEventContext.Provider internalContextProvider,
       SnowflakeIdGenerator ids) {
-    return new SaleBillingRequestedConsumer(dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, ids::nextId);
+    return new SaleBillingRequestedConsumer(
+        dataSource, sqlSessionFactory, new JdbcInboxDeduplicator(ids), internalContextProvider, ids::nextId);
   }
 }

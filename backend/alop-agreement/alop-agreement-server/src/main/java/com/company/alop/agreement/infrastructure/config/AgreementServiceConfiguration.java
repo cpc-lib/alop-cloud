@@ -8,13 +8,15 @@ import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import java.time.Clock;
-import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
+@MapperScan("com.company.alop.agreement.infrastructure.persistence.mapper")
 public class AgreementServiceConfiguration {
 
   @Bean
@@ -34,30 +36,31 @@ public class AgreementServiceConfiguration {
 
   @Bean
   AgreementLifecycleService agreementLifecycleService(
-      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       SnowflakeIdGenerator ids,
       JdbcOutboxStore outboxStore,
       ObjectProvider<InternalEventContext.Provider> internalContextProvider,
       JdbcAuditLogWriter agreementAuditLogWriter) {
     return new AgreementLifecycleService(
-        dataSource, ids::nextId, Clock.systemUTC(), outboxStore, internalContextProvider.getIfAvailable(),
-        agreementAuditLogWriter);
+        sqlSessionFactory, ids::nextId, Clock.systemUTC(), outboxStore,
+        internalContextProvider.getIfAvailable(), agreementAuditLogWriter);
   }
 
   @Bean
-  AgreementExtensionsService agreementExtensionsService(DataSource dataSource, SnowflakeIdGenerator ids) {
-    return new AgreementExtensionsService(dataSource, ids::nextId, Clock.systemUTC());
+  AgreementExtensionsService agreementExtensionsService(
+      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
+    return new AgreementExtensionsService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
   }
 
   @Bean
   SalePresaleService salePresaleService(
-      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       SnowflakeIdGenerator ids,
       JdbcAuditLogWriter agreementAuditLogWriter,
       JdbcOutboxStore outboxStore,
       ObjectProvider<InternalEventContext.Provider> internalContextProvider) {
     return new SalePresaleService(
-        dataSource, ids::nextId, Clock.systemUTC(), agreementAuditLogWriter,
+        sqlSessionFactory, ids::nextId, Clock.systemUTC(), agreementAuditLogWriter,
         outboxStore, internalContextProvider.getIfAvailable());
   }
 }

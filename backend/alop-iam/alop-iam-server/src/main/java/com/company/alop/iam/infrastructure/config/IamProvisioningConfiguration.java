@@ -29,7 +29,7 @@ public class IamProvisioningConfiguration {
             @Value("${alop.iam.provisioning.group:alop-iam.tenant-provisioning}") String group) {
         SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
         TenantProvisioningService service = new TenantProvisioningService(
-                new JdbcTenantProvisioningRepository(ids::nextId), new JdbcOutboxStore(), ids::nextId, provider);
+                new JdbcTenantProvisioningRepository(dataSource, ids::nextId), new JdbcOutboxStore(), ids::nextId, provider);
         return new TenantProvisioningConsumer(dataSource, new JdbcInboxDeduplicator(ids), provider, service, group);
     }
 

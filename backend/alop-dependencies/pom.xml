@@ -33,7 +33,7 @@
         <type>pom</type>
         <scope>import</scope>
       </dependency>
-      <dependency>进行修复
+      <dependency>
         <groupId>com.alibaba.cloud</groupId>
         <artifactId>spring-cloud-alibaba-dependencies</artifactId>
         <version>${spring-cloud-alibaba.version}</version>
@@ -43,6 +43,11 @@
       <dependency>
         <groupId>com.baomidou</groupId>
         <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
+        <version>${mybatis-plus.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.baomidou</groupId>
+        <artifactId>mybatis-plus-core</artifactId>
         <version>${mybatis-plus.version}</version>
       </dependency>
     </dependencies>

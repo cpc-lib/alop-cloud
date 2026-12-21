@@ -4,14 +4,12 @@ import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.common.tenant.TenantContext;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Savepoint;
 import java.util.Objects;
 
 /**
- * Inbox guard for at-least-once consumers.
+ * Inbox guard for at-least-once consumers backed by MyBatis-Plus + XML mappers.
  * Persist the inbox row AND all business effects using the exact SAME Connection.
  * The caller must COMMIT before acknowledging the broker delivery.
  */
@@ -63,35 +61,20 @@ public final class JdbcInboxDeduplicator {
 
         Savepoint savepoint = connection.setSavepoint();
         try {
-            String insert = """
-                    INSERT INTO mq_inbox
-                      (id,tenant_id,consumer_group,event_id,aggregate_version,status)
-                    VALUES (?,?,?,?,?,'PROCESSING')
-                    """;
-            try (PreparedStatement statement = connection.prepareStatement(insert)) {
-                statement.setLong(1, ids.nextId());
-                statement.setLong(2, eventTenantId);
-                statement.setString(3, consumerGroup);
-                statement.setString(4, eventId);
-                if (aggregateVersion == null) statement.setNull(5, java.sql.Types.BIGINT);
-                else statement.setLong(5, aggregateVersion);
-                statement.executeUpdate();
+            try {
+                InboxMapperSupport.onConnection(connection, mapper -> {
+                    mapper.insertInbox(ids.nextId(), eventTenantId, consumerGroup, eventId, aggregateVersion);
+                    return null;
+                });
             } catch (SQLException failure) {
                 // MySQL duplicate-key 1062 may be from either the PK or the Inbox unique key.
                 // Never treat an unrelated Snowflake ID collision as successful deduplication.
                 if (failure.getErrorCode() != 1062 || failure.getSuppressed().length > 0) throw failure;
-                String sql = """
-                        SELECT status FROM mq_inbox
-                        WHERE tenant_id=? AND consumer_group=? AND event_id=?
-                        """;
                 boolean processed;
-                try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                    statement.setLong(1, eventTenantId);
-                    statement.setString(2, consumerGroup);
-                    statement.setString(3, eventId);
-                    try (ResultSet result = statement.executeQuery()) {
-                        processed = result.next() && "PROCESSED".equals(result.getString(1));
-                    }
+                try {
+                    String status = InboxMapperSupport.onConnection(connection,
+                            mapper -> mapper.selectInboxStatus(eventTenantId, consumerGroup, eventId));
+                    processed = "PROCESSED".equals(status);
                 } catch (SQLException | RuntimeException lookupFailure) {
                     failure.addSuppressed(lookupFailure);
                     throw failure;
@@ -104,17 +87,10 @@ public final class JdbcInboxDeduplicator {
             }
 
             effect.apply(connection);
-            String update = """
-                    UPDATE mq_inbox SET status='PROCESSED',processed_at=UTC_TIMESTAMP(3)
-                    WHERE tenant_id=? AND consumer_group=? AND event_id=? AND status='PROCESSING'
-                    """;
-            try (PreparedStatement statement = connection.prepareStatement(update)) {
-                statement.setLong(1, eventTenantId);
-                statement.setString(2, consumerGroup);
-                statement.setString(3, eventId);
-                if (statement.executeUpdate() != 1) {
-                    throw new SQLException("Inbox completion state was lost");
-                }
+            int updated = InboxMapperSupport.onConnection(connection,
+                    mapper -> mapper.markProcessed(eventTenantId, consumerGroup, eventId));
+            if (updated != 1) {
+                throw new SQLException("Inbox completion state was lost");
             }
             connection.releaseSavepoint(savepoint);
             return true;

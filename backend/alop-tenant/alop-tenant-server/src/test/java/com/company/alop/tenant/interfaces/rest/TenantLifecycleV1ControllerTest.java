@@ -40,7 +40,7 @@ class TenantLifecycleV1ControllerTest {
         f.sql("UPDATE tenant SET status='ACTIVE', version=1 WHERE id=42");
         lifecycleService = new TenantLifecycleService(
                 f.mysqlCompatibleDataSource(),
-                new JdbcTenantLifecycleRepository(),
+                new JdbcTenantLifecycleRepository(f.mysqlCompatibleDataSource()),
                 new JdbcTenantLifecycleEventPublisher(f.outboxStore, new AtomicLong(8000L)::incrementAndGet, f.provider),
                 new FailClosedTenantTerminationReadinessChecker());
     }
@@ -217,7 +217,7 @@ class TenantLifecycleV1ControllerTest {
         };
         TenantLifecycleService sqlFailingService = new TenantLifecycleService(
                 brokenDataSource,
-                new JdbcTenantLifecycleRepository(),
+                new JdbcTenantLifecycleRepository(f.mysqlCompatibleDataSource()),
                 new JdbcTenantLifecycleEventPublisher(f.outboxStore, new AtomicLong(8500L)::incrementAndGet, f.provider),
                 new FailClosedTenantTerminationReadinessChecker());
         TenantLifecycleV1Controller sqlCtrl = new TenantLifecycleV1Controller(

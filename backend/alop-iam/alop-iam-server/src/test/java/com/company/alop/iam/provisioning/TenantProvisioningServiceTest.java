@@ -124,7 +124,7 @@ class TenantProvisioningServiceTest {
         for (String table : new String[] {"tenant_user_membership", "role", "role_permission", "user_role", "mq_outbox", "integration_task"}) assertEquals(0, f.count(table), table);
     }
 
-    @Test void sqlCleanupFailureDuringUserRejectionRemainsRetryable() throws Exception {
+    @Test void sqlFailureDuringAdminUserValidationRemainsRetryable() throws Exception {
         f.sql("UPDATE platform_user SET status='DISABLED'");
         try (Connection db = f.dataSource.getConnection()) {
             db.setAutoCommit(false);
@@ -135,9 +135,9 @@ class TenantProvisioningServiceTest {
                             if (method.getName().equals("prepareStatement") && ((String) args[0]).contains("FROM platform_user")) {
                                 return Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {PreparedStatement.class},
                                         (statement, operation, parameters) -> {
-                                            if (operation.getName().equals("close")) {
-                                                ((PreparedStatement) result).close();
-                                                throw new SQLException("resource cleanup failed");
+                                            if (operation.getName().equals("execute")
+                                                    || operation.getName().equals("executeQuery")) {
+                                                throw new SQLException("platform user validation failed");
                                             }
                                             try { return operation.invoke(result, parameters); }
                                             catch (InvocationTargetException failure) { throw failure.getCause(); }

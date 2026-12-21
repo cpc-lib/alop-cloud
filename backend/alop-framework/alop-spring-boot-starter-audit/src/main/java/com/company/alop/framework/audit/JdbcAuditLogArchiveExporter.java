@@ -8,13 +8,12 @@ import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
 import javax.sql.DataSource;
 
@@ -53,13 +52,12 @@ public final class JdbcAuditLogArchiveExporter {
     }
     int limit = Math.max(1, Math.min(batchSize, 10_000));
 
-    String sql = tenantId != null
-        ? "SELECT id, tenant_id, operator_id, support_session_id, business_type, business_id, action, "
-            + "before_snapshot, after_snapshot, reason, ip, device, trace_id, created_at "
-            + "FROM audit_log WHERE tenant_id = ? AND created_at <= ? ORDER BY id ASC LIMIT ?"
-        : "SELECT id, tenant_id, operator_id, support_session_id, business_type, business_id, action, "
-            + "before_snapshot, after_snapshot, reason, ip, device, trace_id, created_at "
-            + "FROM audit_log WHERE created_at <= ? ORDER BY id ASC LIMIT ?";
+    List<AuditLogArchiveRow> rows;
+    try (Connection conn = dataSource.getConnection()) {
+      Timestamp cutoff = Timestamp.from(archiveCutoff);
+      rows = AuditMapperSupport.onConnection(
+          conn, mapper -> mapper.selectArchiveBatch(tenantId, cutoff, limit));
+    }
 
     MessageDigest md;
     try {
@@ -72,28 +70,18 @@ public final class JdbcAuditLogArchiveExporter {
     Long minId = null;
     Long maxId = null;
 
-    try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-      int idx = 1;
-      if (tenantId != null) {
-        ps.setLong(idx++, tenantId);
+    for (AuditLogArchiveRow row : rows) {
+      String bizType = row.getBusinessType();
+      Instant createdAt = row.getCreatedAt().toInstant();
+      if (!AuditRetentionPolicy.isEligibleForArchive(bizType, createdAt, asOf)) {
+        continue;
       }
-      ps.setTimestamp(idx++, Timestamp.from(archiveCutoff));
-      ps.setInt(idx, limit);
-      try (ResultSet rs = ps.executeQuery()) {
-        while (rs.next()) {
-          String bizType = rs.getString("business_type");
-          Instant createdAt = rs.getTimestamp("created_at").toInstant();
-          if (!AuditRetentionPolicy.isEligibleForArchive(bizType, createdAt, asOf)) {
-            continue;
-          }
-          long id = rs.getLong("id");
-          if (minId == null) minId = id;
-          maxId = id;
-          String line = toJsonLine(rs, id, bizType, createdAt) + "\n";
-          digestOut.write(line.getBytes(StandardCharsets.UTF_8));
-          count++;
-        }
-      }
+      long id = row.getId();
+      if (minId == null) minId = id;
+      maxId = id;
+      String line = toJsonLine(row, id, bizType, createdAt) + "\n";
+      digestOut.write(line.getBytes(StandardCharsets.UTF_8));
+      count++;
     }
     digestOut.flush();
     return new ArchiveManifest(
@@ -118,32 +106,32 @@ public final class JdbcAuditLogArchiveExporter {
     return java.util.Optional.of(sink.store(keyPrefix, buffer.toByteArray(), manifest));
   }
 
-  private static String toJsonLine(ResultSet rs, long id, String bizType, Instant createdAt) throws SQLException {
+  private static String toJsonLine(
+      AuditLogArchiveRow row, long id, String bizType, Instant createdAt) {
     StringBuilder sb = new StringBuilder(256);
     sb.append("{\"id\":").append(id);
-    sb.append(",\"tenantId\":").append(rs.getLong("tenant_id"));
-    appendNullableLong(sb, "operatorId", rs, "operator_id");
-    appendNullableLong(sb, "supportSessionId", rs, "support_session_id");
+    sb.append(",\"tenantId\":").append(row.getTenantId());
+    appendNullableLong(sb, "operatorId", row.getOperatorId());
+    appendNullableLong(sb, "supportSessionId", row.getSupportSessionId());
     sb.append(",\"businessType\":\"").append(esc(bizType)).append('"');
-    sb.append(",\"businessId\":").append(rs.getLong("business_id"));
-    sb.append(",\"action\":\"").append(esc(rs.getString("action"))).append('"');
-    appendNullableString(sb, "beforeSnapshot", rs.getString("before_snapshot"));
-    appendNullableString(sb, "afterSnapshot", rs.getString("after_snapshot"));
-    appendNullableString(sb, "reason", rs.getString("reason"));
-    appendNullableString(sb, "ip", rs.getString("ip"));
-    appendNullableString(sb, "device", rs.getString("device"));
-    appendNullableString(sb, "traceId", rs.getString("trace_id"));
+    sb.append(",\"businessId\":").append(row.getBusinessId());
+    sb.append(",\"action\":\"").append(esc(row.getAction())).append('"');
+    appendNullableString(sb, "beforeSnapshot", row.getBeforeSnapshot());
+    appendNullableString(sb, "afterSnapshot", row.getAfterSnapshot());
+    appendNullableString(sb, "reason", row.getReason());
+    appendNullableString(sb, "ip", row.getIp());
+    appendNullableString(sb, "device", row.getDevice());
+    appendNullableString(sb, "traceId", row.getTraceId());
     sb.append(",\"createdAt\":\"").append(createdAt).append("\"}");
     return sb.toString();
   }
 
-  private static void appendNullableLong(StringBuilder sb, String key, ResultSet rs, String col) throws SQLException {
-    long val = rs.getLong(col);
+  private static void appendNullableLong(StringBuilder sb, String key, Long value) {
     sb.append(",\"").append(key).append("\":");
-    if (rs.wasNull()) {
+    if (value == null) {
       sb.append("null");
     } else {
-      sb.append(val);
+      sb.append(value);
     }
   }
 

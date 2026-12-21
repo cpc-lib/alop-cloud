@@ -1,19 +1,27 @@
 package com.company.alop.tenant.infrastructure.persistence.repository;
 
 import com.company.alop.tenant.domain.repository.TenantCreateIdempotencyRepository;
+import com.company.alop.tenant.infrastructure.persistence.entity.IdempotencyRecordEntity;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Objects;
 import java.util.Optional;
+import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
 
-/** JDBC idempotency adapter for the platform-scoped CreateTenant V2 command. */
+/** MyBatis-Plus + XML idempotency adapter for the platform-scoped CreateTenant V2 command. */
 public final class JdbcTenantCreateIdempotencyRepository
         implements TenantCreateIdempotencyRepository {
-    private static final long PLATFORM_TENANT_ID = 0L;
-    private static final long PLATFORM_USER_ID = 0L;
-    private static final String API_CODE = "TENANT_CREATE_V2";
+    private final SqlSessionFactory sqlSessionFactory;
+
+    public JdbcTenantCreateIdempotencyRepository(DataSource dataSource) {
+        this(TenantMapperSupport.factoryFrom(dataSource));
+    }
+
+    public JdbcTenantCreateIdempotencyRepository(SqlSessionFactory sqlSessionFactory) {
+        this.sqlSessionFactory =
+                Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
+    }
 
     @Override
     public boolean insertPending(Connection connection, long id, String idempotencyKey,
@@ -21,18 +29,11 @@ public final class JdbcTenantCreateIdempotencyRepository
         requireTransaction(connection);
         requireText(idempotencyKey, "Idempotency key");
         requireText(requestHash, "Request hash");
-        String sql = """
-                INSERT INTO idempotency_record
-                  (id, tenant_id, user_id, api_code, idempotency_key, request_hash,
-                   status, expire_at, created_at)
-                VALUES (?, 0, 0, 'TENANT_CREATE_V2', ?, ?, 'PENDING',
-                        DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 3650 DAY), UTC_TIMESTAMP(3))
-                """;
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setLong(1, id);
-            statement.setString(2, idempotencyKey);
-            statement.setString(3, requestHash);
-            statement.executeUpdate();
+        try {
+            TenantMapperSupport.onConnection(connection, sqlSessionFactory, mapper -> {
+                mapper.insertIdempotencyPending(id, idempotencyKey, requestHash);
+                return null;
+            });
             return true;
         } catch (SQLException failure) {
             if (isDuplicateKey(failure)) {
@@ -47,25 +48,14 @@ public final class JdbcTenantCreateIdempotencyRepository
             throws SQLException {
         requireTransaction(connection);
         requireText(idempotencyKey, "Idempotency key");
-        String sql = """
-                SELECT request_hash, status, response_code, response_body
-                  FROM idempotency_record
-                 WHERE tenant_id=? AND user_id=? AND api_code=? AND idempotency_key=?
-                """;
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setLong(1, PLATFORM_TENANT_ID);
-            statement.setLong(2, PLATFORM_USER_ID);
-            statement.setString(3, API_CODE);
-            statement.setString(4, idempotencyKey);
-            try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) {
-                    return Optional.empty();
-                }
-                return Optional.of(new Entry(result.getString("request_hash"),
-                        result.getString("status"), result.getString("response_code"),
-                        result.getString("response_body")));
-            }
+        IdempotencyRecordEntity row = TenantMapperSupport.onConnection(
+                connection, sqlSessionFactory,
+                mapper -> mapper.findIdempotencyByKey(idempotencyKey));
+        if (row == null) {
+            return Optional.empty();
         }
+        return Optional.of(new Entry(
+                row.getRequestHash(), row.getStatus(), row.getResponseCode(), row.getResponseBody()));
     }
 
     @Override
@@ -76,22 +66,10 @@ public final class JdbcTenantCreateIdempotencyRepository
         requireText(requestHash, "Request hash");
         requireText(responseCode, "Response code");
         requireText(responseBody, "Response body");
-        String sql = """
-                UPDATE idempotency_record
-                   SET request_hash=?, response_code=?, response_body=?, status='COMPLETED'
-                 WHERE tenant_id=? AND user_id=? AND api_code=? AND idempotency_key=? AND status='PENDING'
-                """;
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setString(1, requestHash);
-            statement.setString(2, responseCode);
-            statement.setString(3, responseBody);
-            statement.setLong(4, PLATFORM_TENANT_ID);
-            statement.setLong(5, PLATFORM_USER_ID);
-            statement.setString(6, API_CODE);
-            statement.setString(7, idempotencyKey);
-            if (statement.executeUpdate() != 1) {
-                throw new SQLException("CreateTenant idempotency record is not pending");
-            }
+        int updated = TenantMapperSupport.onConnection(connection, sqlSessionFactory, mapper ->
+                mapper.completeIdempotency(idempotencyKey, requestHash, responseCode, responseBody));
+        if (updated != 1) {
+            throw new SQLException("CreateTenant idempotency record is not pending");
         }
     }
 

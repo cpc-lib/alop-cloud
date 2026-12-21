@@ -129,9 +129,9 @@ class IntegrationTenantProvisioningIT {
 
         CreateTenantService createTenantService = new CreateTenantService(
                 tenantSource,
-                new JdbcTenantRepository(),
-                new JdbcTenantPackageRepository(),
-                new JdbcTenantCreateIdempotencyRepository(),
+                new JdbcTenantRepository(tenantSource),
+                new JdbcTenantPackageRepository(tenantSource),
+                new JdbcTenantCreateIdempotencyRepository(tenantSource),
                 tenantIds::incrementAndGet,
                 tenantIds::incrementAndGet,
                 new JdbcTenantProvisioningRequestedPublisher(outboxStore, tenantIds::incrementAndGet, tenantProvider));
@@ -145,7 +145,7 @@ class IntegrationTenantProvisioningIT {
 
         TenantProvisioningService iamService = new TenantProvisioningService(
                 new com.company.alop.iam.infrastructure.persistence.repository.JdbcTenantProvisioningRepository(
-                        iamIds::incrementAndGet),
+                        iamSource, iamIds::incrementAndGet),
                 outboxStore, iamIds::incrementAndGet, iamProvider);
         iamConsumer = new com.company.alop.iam.interfaces.mq.TenantProvisioningConsumer(
                 iamSource, new JdbcInboxDeduplicator(new SnowflakeIdGenerator(11)),
@@ -447,8 +447,8 @@ class IntegrationTenantProvisioningIT {
     private static com.company.alop.tenant.interfaces.mq.TenantProvisioningConsumer buildTenantConsumer(
             TenantProvisioningPolicy policy) {
         TenantProvisioningCompletionService completionService = new TenantProvisioningCompletionService(
-                new JdbcTenantRepository(),
-                new JdbcTenantProvisioningRepository(tenantIds::incrementAndGet),
+                new JdbcTenantRepository(tenantSource),
+                new JdbcTenantProvisioningRepository(tenantSource, tenantIds::incrementAndGet),
                 policy, outboxStore, tenantIds::incrementAndGet, tenantProvider);
         return new com.company.alop.tenant.interfaces.mq.TenantProvisioningConsumer(
                 tenantSource, new JdbcInboxDeduplicator(new SnowflakeIdGenerator(12)),

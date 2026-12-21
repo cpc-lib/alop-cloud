@@ -142,9 +142,9 @@ class IntegrationIamPlatformAuthorizationIT {
         AtomicLong ids = new AtomicLong(90000L);
         CreateTenantService createService = new CreateTenantService(
                 source,
-                new JdbcTenantRepository(),
-                new JdbcTenantPackageRepository(),
-                new JdbcTenantCreateIdempotencyRepository(),
+                new JdbcTenantRepository(source),
+                new JdbcTenantPackageRepository(source),
+                new JdbcTenantCreateIdempotencyRepository(source),
                 ids::incrementAndGet,
                 ids::incrementAndGet,
                 new JdbcTenantProvisioningRequestedPublisher(new JdbcOutboxStore(), ids::incrementAndGet, tenantProvider));

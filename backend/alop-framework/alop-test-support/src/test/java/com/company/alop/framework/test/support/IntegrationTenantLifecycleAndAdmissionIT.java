@@ -190,7 +190,7 @@ class IntegrationTenantLifecycleAndAdmissionIT {
         AtomicLong eventIds = new AtomicLong(70000L);
         lifecycleService = new TenantLifecycleService(
                 source,
-                new JdbcTenantLifecycleRepository(),
+                new JdbcTenantLifecycleRepository(source),
                 new JdbcTenantLifecycleEventPublisher(new JdbcOutboxStore(), eventIds::incrementAndGet, eventContextProvider),
                 new FailClosedTenantTerminationReadinessChecker());
         iamRestClient = RestClient.builder()
@@ -299,7 +299,7 @@ class IntegrationTenantLifecycleAndAdmissionIT {
     @Test
     void concurrentOptimisticCasTransitionsCommitExactlyOnceAndProveMysqlOptimisticLockConflict() throws Exception {
         String opJwt = signJwt("42");
-        JdbcTenantLifecycleRepository realRepo = new JdbcTenantLifecycleRepository();
+        JdbcTenantLifecycleRepository realRepo = new JdbcTenantLifecycleRepository(source);
         CyclicBarrier afterSnapshotRead = new CyclicBarrier(2);
         TenantLifecycleRepository barrierRepo = new TenantLifecycleRepository() {
             @Override
@@ -362,7 +362,7 @@ class IntegrationTenantLifecycleAndAdmissionIT {
     void outboxFailureRollsBackTenantUpdateAtomicallyInRealMySql() throws Exception {
         TenantLifecycleService failingOutboxService = new TenantLifecycleService(
                 source,
-                new JdbcTenantLifecycleRepository(),
+                new JdbcTenantLifecycleRepository(source),
                 (conn, tenant, prev, actor, reason, traceId) -> {
                     throw new SQLException("simulated mysql outbox failure");
                 },

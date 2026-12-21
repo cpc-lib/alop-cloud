@@ -31,8 +31,8 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 public class TenantLifecycleConfiguration {
     @Bean
-    TenantLifecycleRepository tenantLifecycleRepository() {
-        return new JdbcTenantLifecycleRepository();
+    TenantLifecycleRepository tenantLifecycleRepository(DataSource dataSource) {
+        return new JdbcTenantLifecycleRepository(dataSource);
     }
 
     @Bean

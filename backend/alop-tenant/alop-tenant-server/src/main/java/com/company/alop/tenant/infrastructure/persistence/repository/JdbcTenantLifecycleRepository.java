@@ -6,29 +6,28 @@ import com.company.alop.tenant.application.port.TenantLifecycleRepository;
 import com.company.alop.tenant.domain.tenant.Tenant;
 import com.company.alop.tenant.domain.tenant.TenantStatus;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * JDBC adapter for Tenant lifecycle persistence using lock-free snapshot reads and
+ * MyBatis-Plus + XML adapter for Tenant lifecycle persistence using lock-free snapshot reads and
  * conditional optimistic CAS writes (id + expected status + expected version).
  */
 public final class JdbcTenantLifecycleRepository implements TenantLifecycleRepository {
-    private static final String SELECT_SNAPSHOT = """
-            SELECT id, tenant_create_request_id, tenant_code, tenant_name, tenant_type, status,
-                   package_id, timezone, currency, version
-              FROM tenant
-             WHERE id = ?
-            """;
+    private final SqlSessionFactory sqlSessionFactory;
 
-    private static final String CAS_UPDATE_LIFECYCLE = """
-            UPDATE tenant
-               SET status = ?, version = version + 1, updated_by = ?, updated_at = UTC_TIMESTAMP(3)
-             WHERE id = ? AND status = ? AND version = ?
-            """;
+    public JdbcTenantLifecycleRepository(DataSource dataSource) {
+        this(TenantMapperSupport.factoryFrom(dataSource));
+    }
+
+    public JdbcTenantLifecycleRepository(SqlSessionFactory sqlSessionFactory) {
+        this.sqlSessionFactory =
+                Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
+    }
 
     @Override
     public Optional<Tenant> findById(Connection connection, long tenantId) throws SQLException {
@@ -36,12 +35,9 @@ public final class JdbcTenantLifecycleRepository implements TenantLifecycleRepos
         if (tenantId <= 0) {
             throw new IllegalArgumentException("tenantId must be positive");
         }
-        try (PreparedStatement statement = connection.prepareStatement(SELECT_SNAPSHOT)) {
-            statement.setLong(1, tenantId);
-            try (ResultSet rs = statement.executeQuery()) {
-                return rs.next() ? Optional.of(read(rs)) : Optional.empty();
-            }
-        }
+        Map<String, Object> row = TenantMapperSupport.onConnection(
+                connection, sqlSessionFactory, mapper -> mapper.findTenantById(tenantId));
+        return row == null ? Optional.empty() : Optional.of(read(row));
     }
 
     @Override
@@ -56,36 +52,33 @@ public final class JdbcTenantLifecycleRepository implements TenantLifecycleRepos
         if (expectedVersion < 0 || tenant.version() != expectedVersion + 1 || updatedBy <= 0) {
             throw new IllegalArgumentException("Invalid lifecycle version or actor metadata");
         }
-        try (PreparedStatement statement = connection.prepareStatement(CAS_UPDATE_LIFECYCLE)) {
-            statement.setString(1, tenant.status().name());
-            statement.setLong(2, updatedBy);
-            statement.setLong(3, tenant.id());
-            statement.setString(4, expectedStatus.name());
-            statement.setLong(5, expectedVersion);
-            if (statement.executeUpdate() != 1) {
-                throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-            }
+        int updated = TenantMapperSupport.onConnection(connection, sqlSessionFactory,
+                mapper -> mapper.compareAndUpdateTenantLifecycle(
+                        tenant.id(), tenant.status().name(), expectedStatus.name(), expectedVersion, updatedBy));
+        if (updated != 1) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
     }
 
-    private static Tenant read(ResultSet rs) throws SQLException {
-        Long packageId = rs.getObject("package_id", Long.class);
+    private static Tenant read(Map<String, Object> row) throws SQLException {
+        Object packageValue = TenantMapperSupport.col(row, "package_id");
+        Long packageId = packageValue == null ? null : ((Number) packageValue).longValue();
         TenantStatus status;
         try {
-            status = TenantStatus.valueOf(rs.getString("status"));
+            status = TenantStatus.valueOf((String) TenantMapperSupport.col(row, "status"));
         } catch (IllegalArgumentException invalid) {
             throw new SQLException("Unknown Tenant status", invalid);
         }
         return Tenant.rehydrate(
-                rs.getLong("id"),
-                rs.getString("tenant_create_request_id"),
-                rs.getString("tenant_code"),
-                rs.getString("tenant_name"),
-                rs.getString("tenant_type"),
+                ((Number) TenantMapperSupport.col(row, "id")).longValue(),
+                (String) TenantMapperSupport.col(row, "tenant_create_request_id"),
+                (String) TenantMapperSupport.col(row, "tenant_code"),
+                (String) TenantMapperSupport.col(row, "tenant_name"),
+                (String) TenantMapperSupport.col(row, "tenant_type"),
                 packageId,
-                rs.getString("timezone"),
-                rs.getString("currency"),
+                (String) TenantMapperSupport.col(row, "timezone"),
+                (String) TenantMapperSupport.col(row, "currency"),
                 status,
-                rs.getLong("version"));
+                ((Number) TenantMapperSupport.col(row, "version")).longValue());
     }
 }

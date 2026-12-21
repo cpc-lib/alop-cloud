@@ -3,8 +3,7 @@ package com.company.alop.iam.interfaces.rest;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.iam.application.service.AuthService;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
+import com.company.alop.iam.infrastructure.persistence.repository.JdbcMembershipProfileRepository;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -64,15 +63,8 @@ public class AuthProfileV1Controller {
           .orElse(current.memberships().get(0).tenantId());
       String nextDisplayName = (req != null && req.displayName() != null && !req.displayName().isBlank())
           ? req.displayName().trim() : current.displayName();
-      try (Connection conn = dataSource.getConnection();
-           PreparedStatement ps = conn.prepareStatement(
-               "UPDATE tenant_user_membership SET display_name = ?, version = version + 1 "
-                   + "WHERE tenant_id = ? AND user_id = ? AND status = 'ACTIVE'")) {
-        ps.setString(1, nextDisplayName);
-        ps.setLong(2, activeTenantId);
-        ps.setLong(3, current.userId());
-        ps.executeUpdate();
-      }
+      new JdbcMembershipProfileRepository(dataSource)
+          .updateDisplayName(activeTenantId, current.userId(), nextDisplayName);
       Map<String, Object> body = new LinkedHashMap<>();
       body.put("code", "0");
       body.put("message", "success");

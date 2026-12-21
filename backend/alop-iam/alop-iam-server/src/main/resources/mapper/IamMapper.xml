@@ -1,0 +1,346 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.iam.infrastructure.persistence.mapper.IamMapper">
+
+  <select id="findPlatformUserByUsername" resultType="java.util.LinkedHashMap">
+    SELECT id, username, password_hash, status FROM platform_user WHERE username = #{username}
+  </select>
+
+  <select id="findPlatformUserById" resultType="java.util.LinkedHashMap">
+    SELECT id, username, password_hash, status FROM platform_user WHERE id = #{userId}
+  </select>
+
+  <select id="findActiveMembershipsByUserId" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, user_id, display_name, status
+      FROM tenant_user_membership
+     WHERE user_id = #{userId} AND status = 'ACTIVE'
+     ORDER BY id ASC
+  </select>
+
+  <select id="findActiveRolesByMembership" resultType="java.util.LinkedHashMap">
+    SELECT r.id, r.role_code, r.role_name, r.status
+      FROM user_role ur
+      INNER JOIN role r ON r.id = ur.role_id AND r.tenant_id = ur.tenant_id
+     WHERE ur.tenant_id = #{tenantId} AND ur.membership_id = #{membershipId} AND r.status = 'ACTIVE'
+     ORDER BY r.id ASC
+  </select>
+
+  <select id="findEffectivePermissions" resultType="java.lang.String">
+    SELECT DISTINCT p.permission_code
+      FROM user_role ur
+      INNER JOIN role r ON r.id = ur.role_id AND r.tenant_id = ur.tenant_id AND r.status = 'ACTIVE'
+      INNER JOIN role_permission rp ON rp.role_id = r.id
+      INNER JOIN permission p ON p.id = rp.permission_id
+     WHERE ur.tenant_id = #{tenantId} AND ur.membership_id = #{membershipId}
+     ORDER BY p.permission_code ASC
+  </select>
+
+  <select id="listTenantUsers" resultType="java.util.LinkedHashMap">
+    SELECT u.id AS user_id, m.id AS membership_id, u.username, m.display_name, m.status,
+           m.primary_org_id, m.version
+      FROM tenant_user_membership m
+      INNER JOIN platform_user u ON u.id = m.user_id
+     WHERE m.tenant_id = #{tenantId}
+    <if test="status != null">
+       AND m.status = #{status}
+    </if>
+    <if test="keyword != null">
+       AND (u.username LIKE #{keyword} OR m.display_name LIKE #{keyword})
+    </if>
+     ORDER BY m.id ASC LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <select id="findTenantUser" resultType="java.util.LinkedHashMap">
+    SELECT u.id AS user_id, m.id AS membership_id, u.username, m.display_name, m.status,
+           m.primary_org_id, m.version
+      FROM tenant_user_membership m
+      INNER JOIN platform_user u ON u.id = m.user_id
+     WHERE m.tenant_id = #{tenantId} AND m.user_id = #{userId}
+  </select>
+
+  <insert id="insertPlatformUser">
+    INSERT INTO platform_user (id, username, password_hash, status)
+    VALUES (#{id}, #{username}, #{passwordHash}, 'ACTIVE')
+  </insert>
+
+  <insert id="insertMembershipWithDisplayName">
+    INSERT INTO tenant_user_membership
+      (id, tenant_id, user_id, display_name, primary_org_id, status, version)
+    VALUES
+      (#{id}, #{tenantId}, #{userId}, #{displayName}, #{primaryOrgId,jdbcType=BIGINT}, 'ACTIVE', 0)
+  </insert>
+
+  <insert id="insertMembershipForProvisioning">
+    INSERT INTO tenant_user_membership
+      (id, tenant_id, user_id, employee_no, display_name, status, version)
+    VALUES
+      (#{id}, #{tenantId}, #{userId}, NULL, 'Tenant Administrator', 'ACTIVE', 0)
+  </insert>
+
+  <insert id="insertMembershipWithoutDisplayName">
+    INSERT INTO tenant_user_membership
+      (id, tenant_id, user_id, primary_org_id, status, version)
+    VALUES
+      (#{id}, #{tenantId}, #{userId}, #{primaryOrgId,jdbcType=BIGINT}, 'ACTIVE', 0)
+  </insert>
+
+  <select id="findMembershipId" resultType="java.lang.Long">
+    SELECT id FROM tenant_user_membership WHERE tenant_id = #{tenantId} AND user_id = #{userId}
+  </select>
+
+  <select id="findMembershipByTenantAndUser" resultType="java.util.LinkedHashMap">
+    SELECT id, status FROM tenant_user_membership
+     WHERE tenant_id = #{tenantId} AND user_id = #{userId}
+  </select>
+
+  <update id="updateMembership">
+    UPDATE tenant_user_membership
+       SET display_name = COALESCE(#{displayName,jdbcType=VARCHAR}, display_name),
+           status = COALESCE(#{status,jdbcType=VARCHAR}, status),
+           version = version + 1
+     WHERE id = #{membershipId} AND tenant_id = #{tenantId}
+    <if test="expectedVersion != null">
+       AND version = #{expectedVersion}
+    </if>
+  </update>
+
+  <update id="disableMembershipByUser">
+    UPDATE tenant_user_membership
+       SET status = 'DISABLED', version = version + 1
+     WHERE tenant_id = #{tenantId} AND user_id = #{userId} AND status = 'ACTIVE'
+    <if test="expectedVersion != null">
+       AND version = #{expectedVersion}
+    </if>
+  </update>
+
+  <update id="disableMembershipById">
+    UPDATE tenant_user_membership
+       SET status = 'DISABLED', version = version + 1
+     WHERE tenant_id = #{tenantId} AND id = #{membershipId} AND status = 'ACTIVE'
+    <if test="expectedVersion != null">
+       AND version = #{expectedVersion}
+    </if>
+  </update>
+
+  <delete id="deleteUserRoles">
+    DELETE FROM user_role WHERE tenant_id = #{tenantId} AND membership_id = #{membershipId}
+  </delete>
+
+  <insert id="insertUserRole">
+    INSERT INTO user_role (tenant_id, membership_id, role_id)
+    VALUES (#{tenantId}, #{membershipId}, #{roleId})
+  </insert>
+
+  <insert id="upsertUserRole">
+    INSERT INTO user_role (tenant_id, membership_id, role_id)
+    VALUES (#{tenantId}, #{membershipId}, #{roleId})
+    ON DUPLICATE KEY UPDATE membership_id = membership_id
+  </insert>
+
+  <select id="listRoles" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, role_code, role_name, status, risk_level
+      FROM role
+     WHERE tenant_id = #{tenantId}
+     ORDER BY id ASC
+  </select>
+
+  <insert id="insertRole">
+    INSERT INTO role (id, tenant_id, role_code, role_name, status, risk_level)
+    VALUES (#{id}, #{tenantId}, #{roleCode}, #{roleName}, 'ACTIVE', 1)
+  </insert>
+
+  <select id="findTenantAdminRole" resultType="java.util.LinkedHashMap">
+    SELECT id, status FROM role WHERE tenant_id = #{tenantId} AND role_code = 'TENANT_ADMIN'
+  </select>
+
+  <update id="updateRole">
+    UPDATE role
+       SET role_name = COALESCE(#{roleName,jdbcType=VARCHAR}, role_name),
+           status = COALESCE(#{status,jdbcType=VARCHAR}, status)
+     WHERE id = #{roleId} AND tenant_id = #{tenantId}
+  </update>
+
+  <delete id="deleteRolePermissions">
+    DELETE FROM role_permission WHERE role_id = #{roleId}
+  </delete>
+
+  <insert id="insertRolePermission">
+    INSERT INTO role_permission (role_id, permission_id) VALUES (#{roleId}, #{permissionId})
+  </insert>
+
+  <select id="listAllPermissions" resultType="java.util.LinkedHashMap">
+    SELECT id, permission_code, permission_name, module_code
+      FROM permission
+     ORDER BY module_code ASC, id ASC
+  </select>
+
+  <select id="findPermissionsByCodes" resultType="java.util.LinkedHashMap">
+    SELECT permission_code, id FROM permission
+     WHERE permission_code IN
+     <foreach collection="codes" item="code" open="(" separator="," close=")">
+       #{code}
+     </foreach>
+  </select>
+
+  <select id="listGrantedPermissionCodes" resultType="java.lang.String">
+    SELECT p.permission_code
+      FROM role_permission rp
+      LEFT JOIN permission p ON p.id = rp.permission_id
+     WHERE rp.role_id = #{roleId}
+  </select>
+
+  <select id="findPlatformUserStatus" resultType="java.lang.String">
+    SELECT status FROM platform_user WHERE id = #{userId}
+  </select>
+
+  <update id="updateMembershipDisplayName">
+    UPDATE tenant_user_membership
+       SET display_name = #{displayName}, version = version + 1
+     WHERE tenant_id = #{tenantId} AND user_id = #{userId} AND status = 'ACTIVE'
+  </update>
+
+  <select id="findCredentialState"
+          resultType="com.company.alop.iam.infrastructure.persistence.entity.CredentialStateEntity">
+    SELECT password_changed_at, must_change
+      FROM user_credential_state
+     WHERE user_id = #{userId}
+  </select>
+
+  <select id="findPlatformUserCreatedAt" resultType="java.sql.Timestamp">
+    SELECT created_at FROM platform_user WHERE id = #{userId}
+  </select>
+
+  <select id="findRecentPasswordHistoryHashes" resultType="java.lang.String">
+    SELECT password_hash
+      FROM user_password_history
+     WHERE user_id = #{userId}
+     ORDER BY created_at DESC, id DESC
+     LIMIT #{limit}
+  </select>
+
+  <update id="updatePlatformUserPasswordHash">
+    UPDATE platform_user
+       SET password_hash = #{newHash}
+     WHERE id = #{userId} AND password_hash = #{expectedOldHash} AND status = 'ACTIVE'
+  </update>
+
+  <insert id="insertPasswordHistory">
+    INSERT INTO user_password_history (id, user_id, password_hash, created_at)
+    VALUES (#{id}, #{userId}, #{passwordHash}, #{createdAt})
+  </insert>
+
+  <update id="updateCredentialStatePasswordChanged">
+    UPDATE user_credential_state
+       SET password_changed_at = #{now}, must_change = 0, version = version + 1, updated_at = #{now}
+     WHERE user_id = #{userId}
+  </update>
+
+  <insert id="insertCredentialState">
+    INSERT INTO user_credential_state (user_id, password_changed_at, must_change, version, updated_at)
+    VALUES (#{userId}, #{now}, 0, 0, #{now})
+  </insert>
+
+  <insert id="insertSigningKey">
+    INSERT INTO iam_signing_key
+      (kid, algorithm, public_key_pem, private_key_ciphertext, status, created_at, activated_at,
+       retired_at, version)
+    VALUES
+      (#{kid}, #{algorithm}, #{publicKeyPem}, #{privateKeyCiphertext}, #{status}, #{createdAt},
+       #{activatedAt,jdbcType=TIMESTAMP}, #{retiredAt,jdbcType=TIMESTAMP}, #{version})
+  </insert>
+
+  <select id="findLatestActiveSigningKey"
+          resultType="com.company.alop.iam.infrastructure.persistence.entity.IamSigningKeyEntity">
+    SELECT kid, algorithm, public_key_pem, private_key_ciphertext, status, created_at,
+           activated_at, retired_at, version
+      FROM iam_signing_key
+     WHERE status = 'ACTIVE'
+     ORDER BY created_at DESC, kid DESC
+     LIMIT 1
+  </select>
+
+  <select id="findSigningKeyByKid"
+          resultType="com.company.alop.iam.infrastructure.persistence.entity.IamSigningKeyEntity">
+    SELECT kid, algorithm, public_key_pem, private_key_ciphertext, status, created_at,
+           activated_at, retired_at, version
+      FROM iam_signing_key
+     WHERE kid = #{kid}
+  </select>
+
+  <select id="findPublishableSigningKeys"
+          resultType="com.company.alop.iam.infrastructure.persistence.entity.IamSigningKeyEntity">
+    SELECT kid, algorithm, public_key_pem, private_key_ciphertext, status, created_at,
+           activated_at, retired_at, version
+      FROM iam_signing_key
+     WHERE status IN ('ACTIVE', 'VERIFY_ONLY')
+     ORDER BY created_at DESC, kid DESC
+  </select>
+
+  <update id="compareAndUpdateSigningKeyStatus">
+    UPDATE iam_signing_key
+       SET status = #{newStatus}, version = version + 1
+     WHERE kid = #{kid} AND status = #{expectedStatus} AND version = #{expectedVersion}
+  </update>
+
+  <update id="compareAndUpdateSigningKeyStatusRetiring">
+    UPDATE iam_signing_key
+       SET status = #{newStatus}, retired_at = #{retiredAt}, version = version + 1
+     WHERE kid = #{kid} AND status = #{expectedStatus} AND version = #{expectedVersion}
+  </update>
+
+  <select id="findBoundExternalIdentityUserId" resultType="java.lang.Long">
+    SELECT user_id
+      FROM user_external_identity
+     WHERE provider = #{provider} AND app_id = #{appId} AND open_id = #{openId}
+       AND status = 'ACTIVE'
+     LIMIT 1
+  </select>
+
+  <insert id="insertExternalIdentity">
+    INSERT INTO user_external_identity
+      (id, provider, app_id, open_id, union_id, user_id, status, version, created_at, updated_at)
+    VALUES
+      (#{id}, #{provider}, #{appId}, #{openId}, #{unionId,jdbcType=VARCHAR}, #{userId}, 'ACTIVE', 0,
+       #{now}, #{now})
+  </insert>
+
+  <update id="revokeExternalIdentity">
+    UPDATE user_external_identity
+       SET status = 'REVOKED', version = version + 1, updated_at = #{updatedAt}
+     WHERE provider = #{provider} AND app_id = #{appId} AND open_id = #{openId}
+       AND user_id = #{userId} AND status = 'ACTIVE' AND version = #{expectedVersion}
+  </update>
+
+  <select id="findActiveMembershipAuthority" resultType="java.util.LinkedHashMap">
+    SELECT m.id, m.tenant_id, m.user_id
+      FROM tenant_user_membership AS m
+      JOIN platform_user AS u ON u.id = m.user_id AND u.status = 'ACTIVE'
+     WHERE m.id = #{membershipId} AND m.tenant_id = #{tenantId} AND m.user_id = #{userId}
+       AND m.status = 'ACTIVE'
+     LIMIT 1
+  </select>
+
+  <select id="findPlatformPermission" resultType="java.lang.Integer">
+    SELECT 1
+      FROM platform_user AS u
+      JOIN platform_user_role AS ur ON ur.user_id = u.id AND ur.status = 'ACTIVE'
+      JOIN platform_role AS r ON r.id = ur.role_id AND r.status = 'ACTIVE'
+      JOIN platform_role_permission AS rp ON rp.role_id = r.id
+      JOIN platform_permission AS p ON p.id = rp.permission_id AND p.status = 'ACTIVE'
+     WHERE u.id = #{userId} AND u.status = 'ACTIVE' AND p.permission_code = #{permissionCode}
+     LIMIT 1
+  </select>
+
+  <insert id="insertProvisioningFailureTask">
+    INSERT INTO integration_task
+      (id, tenant_id, task_type, business_type, business_id, event_id, trace_id, status,
+       retry_count, last_error_code, last_error_message, manual_required, created_at, updated_at)
+    VALUES
+      (#{id}, #{tenantId}, 'TENANT_PROVISIONING', 'TENANT', #{tenantId}, #{eventId},
+       #{traceId,jdbcType=VARCHAR}, 'OPEN', 0, #{errorCode},
+       'Tenant administrator provisioning requires manual review', 1, UTC_TIMESTAMP(3),
+       UTC_TIMESTAMP(3))
+  </insert>
+</mapper>

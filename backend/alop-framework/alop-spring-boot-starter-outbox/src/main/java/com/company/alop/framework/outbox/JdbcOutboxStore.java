@@ -3,21 +3,24 @@ package com.company.alop.framework.outbox;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.common.tenant.TenantContext;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * Durable Outbox persistence using frozen V7.0 mq_outbox/integration_task tables.
+ * Durable Outbox persistence using frozen V7.0 mq_outbox/integration_task tables via
+ * MyBatis-Plus + XML mappers.
  * All methods require a caller-owned JDBC transaction. This class never commits.
  * Only trusted internal publisher workers may call claim/complete/retry/dead methods.
  */
 public final class JdbcOutboxStore {
     public record Claim(long id, long tenantId, String eventId, String eventType,
             String eventVersion, String payloadJson, int retryCount, String claimToken) {}
+
+    @FunctionalInterface
+    private interface ClaimTransition {
+        int apply(OutboxMapper mapper, Claim claim) throws SQLException;
+    }
 
     public void enqueue(Connection connection, TenantContext context, OutboxEvent event) throws SQLException {
         transaction(connection);
@@ -44,23 +47,12 @@ public final class JdbcOutboxStore {
         if (event.tenantId() <= 0) {
             throw new IllegalArgumentException("Outbox event tenant ID must be positive");
         }
-        String sql = """
-                INSERT INTO mq_outbox (id,tenant_id,event_id,aggregate_type,aggregate_id,
-                aggregate_version,event_type,event_version,payload,status,retry_count,created_at)
-                VALUES (?,?,?,?,?,?,?,?,?,'PENDING',0,UTC_TIMESTAMP(3))
-                """;
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setLong(1, event.id());
-            statement.setLong(2, event.tenantId());
-            statement.setString(3, event.eventId());
-            statement.setString(4, event.aggregateType());
-            statement.setString(5, event.aggregateId());
-            statement.setLong(6, event.aggregateVersion());
-            statement.setString(7, event.eventType());
-            statement.setString(8, event.eventVersion());
-            statement.setString(9, event.payloadJson());
-            statement.executeUpdate();
-        }
+        OutboxMapperSupport.onConnection(connection, mapper -> {
+            mapper.insertOutbox(event.id(), event.tenantId(), event.eventId(),
+                    event.aggregateType(), event.aggregateId(), event.aggregateVersion(),
+                    event.eventType(), event.eventVersion(), event.payloadJson());
+            return null;
+        });
     }
 
     /**
@@ -79,54 +71,33 @@ public final class JdbcOutboxStore {
         if (limit < 1 || limit > 500 || leaseSeconds < 1 || leaseSeconds > 3600) {
             throw new IllegalArgumentException("Invalid claim batch or lease");
         }
-        String select = """
-                SELECT id,tenant_id,event_id,event_type,event_version,payload,retry_count
-                FROM mq_outbox
-                WHERE ((status IN ('PENDING','RETRY') AND
-                        (next_retry_at IS NULL OR next_retry_at <= UTC_TIMESTAMP(3)))
-                       OR (status='CLAIMED' AND next_retry_at <= UTC_TIMESTAMP(3)))
-                ORDER BY id ASC LIMIT ?
-                """;
-        List<Claim> candidates = new ArrayList<>();
-        try (PreparedStatement statement = connection.prepareStatement(select)) {
-            statement.setInt(1, limit);
-            try (ResultSet result = statement.executeQuery()) {
-                while (result.next()) {
-                    candidates.add(new Claim(result.getLong(1), result.getLong(2),
-                            result.getString(3), result.getString(4), result.getString(5),
-                            result.getString(6), result.getInt(7), claimToken));
+        return OutboxMapperSupport.onConnection(connection, mapper -> {
+            List<OutboxClaimRow> candidates = mapper.selectClaimCandidates(limit);
+            if (candidates == null || candidates.isEmpty()) {
+                return List.of();
+            }
+            List<Claim> won = new java.util.ArrayList<>(candidates.size());
+            for (OutboxClaimRow candidate : candidates) {
+                if (mapper.claimOutbox(candidate.getId(), claimToken, leaseSeconds) == 1) {
+                    won.add(new Claim(
+                            candidate.getId(),
+                            candidate.getTenantId(),
+                            candidate.getEventId(),
+                            candidate.getEventType(),
+                            candidate.getEventVersion(),
+                            candidate.getPayloadJson(),
+                            candidate.getRetryCount() == null ? 0 : candidate.getRetryCount(),
+                            claimToken));
                 }
             }
-        }
-        String update = """
-                UPDATE mq_outbox SET status='CLAIMED',claim_token=?,
-                  next_retry_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL ? SECOND)
-                WHERE id=?
-                  AND ((status IN ('PENDING','RETRY') AND
-                        (next_retry_at IS NULL OR next_retry_at <= UTC_TIMESTAMP(3)))
-                       OR (status='CLAIMED' AND next_retry_at <= UTC_TIMESTAMP(3)))
-                """;
-        List<Claim> won = new ArrayList<>(candidates.size());
-        try (PreparedStatement statement = connection.prepareStatement(update)) {
-            for (Claim candidate : candidates) {
-                statement.setString(1, claimToken);
-                statement.setInt(2, leaseSeconds);
-                statement.setLong(3, candidate.id());
-                if (statement.executeUpdate() == 1) {
-                    won.add(candidate);
-                }
-            }
-        }
-        return List.copyOf(won);
+            return List.copyOf(won);
+        });
     }
 
     public void markPublished(Connection connection, Claim claim) throws SQLException {
         transaction(connection);
-        transition(connection, claim, """
-                UPDATE mq_outbox SET status='PUBLISHED',published_at=UTC_TIMESTAMP(3),
-                claim_token=NULL,next_retry_at=NULL
-                WHERE id=? AND tenant_id=? AND claim_token=? AND status='CLAIMED'
-                """, 0);
+        transition(connection, claim,
+                (mapper, c) -> mapper.markPublished(c.id(), c.tenantId(), c.claimToken()));
     }
 
     /** Schedule a bounded retry. The caller must explicitly transition to DEAD after exhaustion. */
@@ -135,11 +106,8 @@ public final class JdbcOutboxStore {
         if (delaySeconds < 1 || delaySeconds > 86400) {
             throw new IllegalArgumentException("Retry delay must be between 1 and 86400 seconds");
         }
-        transition(connection, claim, """
-                UPDATE mq_outbox SET status='RETRY', retry_count=retry_count+1,
-                claim_token=NULL, next_retry_at=DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? SECOND)
-                WHERE id=? AND tenant_id=? AND claim_token=? AND status='CLAIMED'
-                """, delaySeconds);
+        transition(connection, claim, (mapper, c) ->
+                mapper.scheduleRetry(c.id(), c.tenantId(), c.claimToken(), delaySeconds));
     }
 
     /**
@@ -155,27 +123,14 @@ public final class JdbcOutboxStore {
         }
         java.sql.Savepoint savepoint = connection.setSavepoint();
         try {
-        transition(connection, claim, """
-                UPDATE mq_outbox SET status='DEAD',retry_count=retry_count+1,
-                  claim_token=NULL,next_retry_at=NULL
-                WHERE id=? AND tenant_id=? AND claim_token=? AND status='CLAIMED'
-                """, 0);
-        String insert = """
-                INSERT INTO integration_task
-                (id,tenant_id,task_type,business_type,event_id,status,retry_count,
-                 last_error_code,last_error_message,manual_required,created_at,updated_at)
-                VALUES (?,?,'OUTBOX_DELIVERY','OUTBOX',?,'OPEN',?, ?, ?,1,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
-                """;
-        try (PreparedStatement statement = connection.prepareStatement(insert)) {
-            statement.setLong(1, taskId);
-            statement.setLong(2, claim.tenantId());
-            statement.setString(3, claim.eventId());
-            statement.setInt(4, claim.retryCount() + 1);
-            statement.setString(5, errorCode);
-            statement.setString(6, message);
-            statement.executeUpdate();
-        }
-        connection.releaseSavepoint(savepoint);
+            transition(connection, claim,
+                    (mapper, c) -> mapper.markDead(c.id(), c.tenantId(), c.claimToken()));
+            OutboxMapperSupport.onConnection(connection, mapper -> {
+                mapper.insertFailureTask(taskId, claim.tenantId(), claim.eventId(),
+                        claim.retryCount() + 1, errorCode, message);
+                return null;
+            });
+            connection.releaseSavepoint(savepoint);
         } catch (SQLException | RuntimeException failure) {
             // Do not leave a DEAD event without a durable IntegrationTask.
             try {
@@ -187,19 +142,14 @@ public final class JdbcOutboxStore {
         }
     }
 
-    private static void transition(Connection connection, Claim claim, String sql, int delay)
+    private static void transition(Connection connection, Claim claim, ClaimTransition transition)
             throws SQLException {
         Objects.requireNonNull(claim, "claim");
         requireToken(claim.claimToken());
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            int index = 1;
-            if (delay > 0) statement.setInt(index++, delay);
-            statement.setLong(index++, claim.id());
-            statement.setLong(index++, claim.tenantId());
-            statement.setString(index, claim.claimToken());
-            if (statement.executeUpdate() != 1) {
-                throw new SQLException("Outbox claim expired or already finalized: " + claim.id());
-            }
+        int updated = OutboxMapperSupport.onConnection(
+                connection, mapper -> transition.apply(mapper, claim));
+        if (updated != 1) {
+            throw new SQLException("Outbox claim expired or already finalized: " + claim.id());
         }
     }
 

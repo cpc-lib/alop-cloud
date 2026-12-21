@@ -1,0 +1,419 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.agreement.infrastructure.persistence.mapper.SalePresaleMapper">
+
+  <insert id="insertPermit">
+    INSERT INTO sale_project_permit (
+      id, tenant_id, asset_id, permit_no, issuing_authority,
+      approved_area, approved_units, valid_from, valid_to, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{assetId}, #{permitNo}, #{authority},
+      #{approvedArea}, #{approvedUnits}, #{validFrom}, #{validTo}, 'ACTIVE', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <select id="findPermitStatus" resultType="java.lang.String">
+    SELECT status FROM sale_project_permit WHERE tenant_id = #{tenantId} AND id = #{permitId}
+  </select>
+
+  <insert id="insertEscrowAccount">
+    INSERT INTO sale_escrow_account (
+      id, tenant_id, asset_id, permit_id, bank_code, bank_name,
+      account_no_ciphertext, account_masked, account_type, supervision_cap_amount, status, version,
+      created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{assetId}, #{permitId}, #{bankCode}, #{bankName},
+      #{accountCiphertext}, #{accountMasked}, #{accountType}, #{capAmount}, 'ACTIVE', 0,
+      #{now}, #{now}
+    )
+  </insert>
+
+  <select id="findEscrowAccountStatus" resultType="java.lang.String">
+    SELECT status FROM sale_escrow_account WHERE tenant_id = #{tenantId} AND id = #{escrowAccountId}
+  </select>
+
+  <select id="hasFutureActiveLease" resultType="java.lang.Integer">
+    SELECT 1
+    FROM agreement a
+    JOIN agreement_item i ON i.tenant_id = a.tenant_id AND i.agreement_id = a.id
+    WHERE a.tenant_id = #{tenantId}
+      AND i.resource_unit_id = #{resourceUnitId}
+      AND a.agreement_type = 'LEASE'
+      AND a.status NOT IN ('CLOSED', 'TERMINATED', 'CANCELLED', 'VOID', 'EXPIRED')
+      AND i.end_time &gt; #{after}
+    LIMIT 1
+  </select>
+
+  <insert id="insertSubscription">
+    INSERT INTO sale_subscription (
+      id, tenant_id, subscription_no, permit_id, asset_id, customer_id,
+      delivery_mode, agreed_total_price, deposit_amount, deposit_paid_amount, deposit_rule,
+      expire_at, org_id, team_id, owner_user_id, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{subscriptionNo}, #{permitId}, #{assetId}, #{customerId},
+      #{deliveryMode}, #{agreedTotalPrice}, #{depositAmount}, 0, #{depositRule},
+      #{expireAt}, #{orgId}, #{teamId}, #{ownerUserId}, 'DEPOSIT_PENDING', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <insert id="insertSubscriptionItem">
+    INSERT INTO sale_subscription_item (
+      id, tenant_id, subscription_id, resource_unit_id, estimated_area, list_unit_price, agreed_amount
+    ) VALUES (
+      #{id}, #{tenantId}, #{subscriptionId}, #{resourceUnitId}, #{estimatedArea}, #{listUnitPrice}, #{agreedAmount}
+    )
+  </insert>
+
+  <update id="confirmSubscriptionDepositPaid">
+    UPDATE sale_subscription
+    SET deposit_paid_amount = deposit_paid_amount + #{paidAmount},
+        status = CASE WHEN deposit_paid_amount + #{paidAmount} &gt;= deposit_amount THEN 'ACTIVE' ELSE 'DEPOSIT_PENDING' END,
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{subscriptionId}
+      AND status = 'DEPOSIT_PENDING' AND version = #{expectedVersion}
+  </update>
+
+  <select id="listExpiredPendingSubscriptions" resultType="java.util.LinkedHashMap">
+    SELECT tenant_id, id, version
+    FROM sale_subscription
+    WHERE status = 'DEPOSIT_PENDING' AND expire_at &lt; #{now}
+    ORDER BY expire_at ASC, id ASC
+    LIMIT #{limit}
+  </select>
+
+  <update id="expireSubscription">
+    UPDATE sale_subscription
+    SET status = 'EXPIRED', version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{subscriptionId}
+      AND status = 'DEPOSIT_PENDING' AND version = #{expectedVersion}
+  </update>
+
+  <select id="findSubscriptionForContract" resultType="java.util.LinkedHashMap">
+    SELECT permit_id, asset_id, customer_id, delivery_mode, agreed_total_price, deposit_amount,
+           deposit_rule, org_id, team_id, status, version
+    FROM sale_subscription
+    WHERE tenant_id = #{tenantId} AND id = #{subscriptionId}
+  </select>
+
+  <select id="listSubscriptionItems" resultType="java.util.LinkedHashMap">
+    SELECT resource_unit_id, estimated_area, agreed_amount
+    FROM sale_subscription_item
+    WHERE tenant_id = #{tenantId} AND subscription_id = #{subscriptionId}
+  </select>
+
+  <update id="markSubscriptionConverted">
+    UPDATE sale_subscription
+    SET status = 'CONVERTED', converted_contract_id = #{contractId}, version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{subscriptionId}
+      AND status = 'ACTIVE' AND version = #{expectedVersion}
+  </update>
+
+  <select id="findInventoryGuard" resultType="java.util.LinkedHashMap">
+    SELECT sale_status, version
+    FROM sale_inventory_guard
+    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+  </select>
+
+  <insert id="insertInventoryGuardReserved">
+    INSERT INTO sale_inventory_guard (
+      tenant_id, resource_unit_id, sale_status, active_subscription_id, version, updated_at
+    ) VALUES (
+      #{tenantId}, #{resourceUnitId}, 'SALE_RESERVED', #{subscriptionId}, 0, #{now}
+    )
+  </insert>
+
+  <update id="reserveInventoryGuard">
+    UPDATE sale_inventory_guard
+    SET sale_status = 'SALE_RESERVED', active_subscription_id = #{subscriptionId},
+        version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+      AND sale_status = 'FOR_SALE' AND version = #{expectedVersion}
+  </update>
+
+  <update id="assignContractToInventoryGuard">
+    UPDATE sale_inventory_guard
+    SET active_contract_id = #{contractId}, version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+      AND active_subscription_id = #{subscriptionId}
+  </update>
+
+  <update id="releaseInventoryForSubscription">
+    UPDATE sale_inventory_guard
+    SET sale_status = 'FOR_SALE', active_subscription_id = NULL,
+        version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND active_subscription_id = #{subscriptionId}
+      AND sale_status = 'SALE_RESERVED'
+  </update>
+
+  <update id="markInventorySoldByContract">
+    UPDATE sale_inventory_guard
+    SET sale_status = 'SOLD', version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND active_contract_id = #{contractId}
+  </update>
+
+  <insert id="insertContract">
+    INSERT INTO sale_contract (
+      id, tenant_id, contract_no, subscription_id, permit_id, asset_id,
+      customer_id, delivery_mode, payment_method, estimated_area, unit_price, contract_total_amount,
+      land_cost_deduction, escrow_account_id, currency, planned_delivery_date, org_id, team_id,
+      owner_user_id, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{contractNo}, #{subscriptionId}, #{permitId}, #{assetId},
+      #{customerId}, #{deliveryMode}, #{paymentMethod}, #{estimatedArea}, #{unitPrice}, #{contractTotalAmount},
+      #{landCostDeduction}, #{escrowAccountId}, 'CNY', #{plannedDeliveryDate}, #{orgId}, #{teamId},
+      #{ownerUserId}, 'SIGNED', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <insert id="insertContractItem">
+    INSERT INTO sale_contract_item (
+      id, tenant_id, contract_id, resource_unit_id, estimated_area, unit_price, amount
+    ) VALUES (
+      #{id}, #{tenantId}, #{contractId}, #{resourceUnitId}, #{estimatedArea}, #{unitPrice}, #{amount}
+    )
+  </insert>
+
+  <select id="listContractResourceUnitIds" resultType="java.lang.Long">
+    SELECT resource_unit_id
+    FROM sale_contract_item
+    WHERE tenant_id = #{tenantId} AND contract_id = #{contractId}
+  </select>
+
+  <select id="findContractForAreaSettlement" resultType="java.util.LinkedHashMap">
+    SELECT estimated_area, unit_price, escrow_account_id, customer_id
+    FROM sale_contract
+    WHERE tenant_id = #{tenantId} AND id = #{contractId}
+  </select>
+
+  <select id="findContractForTitleTransfer" resultType="java.util.LinkedHashMap">
+    SELECT payment_method, contract_no, customer_id, version
+    FROM sale_contract
+    WHERE tenant_id = #{tenantId} AND id = #{contractId}
+  </select>
+
+  <update id="markContractTitleTransferred">
+    UPDATE sale_contract
+    SET status = 'TITLE_TRANSFERRED', version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{contractId} AND version = #{expectedVersion}
+  </update>
+
+  <select id="listCustomerContracts" resultType="java.util.LinkedHashMap">
+    SELECT id, contract_no, status, escrow_account_id, planned_delivery_date
+    FROM sale_contract
+    WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
+    ORDER BY id DESC
+    LIMIT 50
+  </select>
+
+  <insert id="insertPaymentMilestone">
+    INSERT INTO sale_payment_milestone (
+      id, tenant_id, contract_id, milestone_seq, milestone_type,
+      due_date, planned_amount, paid_amount, escrow_required, escrow_account_id, status, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{contractId}, #{milestoneSeq}, #{milestoneType},
+      #{dueDate}, #{plannedAmount}, #{paidAmount}, #{escrowRequired}, #{escrowAccountId}, #{status}, 0
+    )
+  </insert>
+
+  <select id="nextMilestoneSeq" resultType="int">
+    SELECT COALESCE(MAX(milestone_seq), 0) + 1
+    FROM sale_payment_milestone
+    WHERE tenant_id = #{tenantId} AND contract_id = #{contractId}
+  </select>
+
+  <select id="countUnsettledMilestones" resultType="long">
+    SELECT COUNT(1) FROM sale_payment_milestone
+    WHERE tenant_id = #{tenantId} AND contract_id = #{contractId}
+      AND status NOT IN ('SETTLED', 'WAIVED', 'CANCELLED', 'REFUNDED')
+  </select>
+
+  <update id="markMilestoneSettled">
+    UPDATE sale_payment_milestone
+    SET paid_amount = paid_amount + #{paidAmount},
+        status = CASE WHEN paid_amount + #{paidAmount} &gt;= planned_amount THEN 'SETTLED' ELSE 'PARTIAL' END,
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{milestoneId} AND version = #{expectedVersion}
+  </update>
+
+  <insert id="insertOnlineFiling">
+    INSERT INTO sale_online_filing (
+      id, tenant_id, contract_id, filing_request_no, provider, submitted_at, status, version, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{contractId}, #{filingRequestNo}, #{provider}, #{now}, #{status}, 0, #{now}
+    )
+  </insert>
+
+  <select id="findOnlineFiling" resultType="java.util.LinkedHashMap">
+    SELECT contract_id, filing_request_no
+    FROM sale_online_filing
+    WHERE tenant_id = #{tenantId} AND id = #{filingId}
+  </select>
+
+  <select id="findLatestFilingStatus" resultType="java.lang.String">
+    SELECT status FROM sale_online_filing
+    WHERE tenant_id = #{tenantId} AND contract_id = #{contractId}
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <update id="updateOnlineFilingResult">
+    UPDATE sale_online_filing
+    SET status = #{targetStatus},
+        gov_filing_no = COALESCE(#{govFilingNo}, gov_filing_no),
+        filed_at = CASE WHEN #{targetStatus} = 'FILED' THEN #{now} ELSE filed_at END,
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{filingId} AND version = #{expectedVersion}
+  </update>
+
+  <select id="listUnknownFilings" resultType="java.util.LinkedHashMap">
+    SELECT tenant_id, id, filing_request_no, version
+    FROM sale_online_filing
+    WHERE status = 'UNKNOWN'
+    ORDER BY updated_at ASC, id ASC
+    LIMIT #{limit}
+  </select>
+
+  <insert id="insertAreaSettlement">
+    INSERT INTO sale_area_settlement (
+      id, tenant_id, settlement_no, contract_id, estimated_area,
+      measured_area, diff_area, diff_ratio, unit_price, settlement_rule, buyer_payable_diff,
+      developer_absorbed_amount, buyer_can_cancel, status, version, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{settlementNo}, #{contractId}, #{estimatedArea},
+      #{measuredArea}, #{diffArea}, #{diffRatio}, #{unitPrice}, #{settlementRule}, #{buyerPayableDiff},
+      #{developerAbsorbedAmount}, #{buyerCanCancel}, 'SETTLED', 0, #{now}
+    )
+  </insert>
+
+  <select id="countSettledAreaSettlements" resultType="long">
+    SELECT COUNT(1) FROM sale_area_settlement
+    WHERE tenant_id = #{tenantId} AND contract_id = #{contractId} AND status = 'SETTLED'
+  </select>
+
+  <select id="findLatestAreaSettlementStatus" resultType="java.lang.String">
+    SELECT status FROM sale_area_settlement
+    WHERE tenant_id = #{tenantId} AND contract_id = #{contractId}
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <insert id="insertMortgageApplication">
+    INSERT INTO sale_mortgage_application (
+      id, tenant_id, mortgage_no, contract_id, bank_code, bank_name,
+      loan_amount, loan_term_months, escrow_account_id, disbursed_amount, status, version, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{mortgageNo}, #{contractId}, #{bankCode}, #{bankName},
+      #{loanAmount}, #{loanTermMonths}, #{escrowAccountId}, #{disbursedAmount}, #{status}, 0, #{now}
+    )
+  </insert>
+
+  <select id="countDisbursedMortgages" resultType="long">
+    SELECT COUNT(1) FROM sale_mortgage_application
+    WHERE tenant_id = #{tenantId} AND contract_id = #{contractId} AND status = 'DISBURSED'
+  </select>
+
+  <select id="listUnknownMortgages" resultType="java.util.LinkedHashMap">
+    SELECT tenant_id, id, mortgage_no, provider_ref, version
+    FROM sale_mortgage_application
+    WHERE status = 'UNKNOWN'
+    ORDER BY updated_at ASC, id ASC
+    LIMIT #{limit}
+  </select>
+
+  <update id="resolveUnknownMortgage">
+    UPDATE sale_mortgage_application
+    SET status = #{status},
+        disbursed_amount = #{disbursedAmount},
+        provider_ref = COALESCE(#{providerRef}, provider_ref),
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{mortgageId}
+      AND status = 'UNKNOWN' AND version = #{expectedVersion}
+  </update>
+
+  <insert id="insertTitleTransfer">
+    INSERT INTO sale_title_transfer (
+      id, tenant_id, transfer_no, contract_id, handover_date,
+      deed_tax_cleared, maintenance_fund_cleared, area_diff_cleared, mortgage_registered,
+      cert_no, completed_at, status, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{transferNo}, #{contractId}, #{handoverDate},
+      #{deedTaxCleared}, #{maintenanceFundCleared}, 1, #{mortgageRegistered},
+      #{certNo}, #{completedAt}, 'COMPLETED', 0
+    )
+  </insert>
+
+  <insert id="insertCancellation">
+    INSERT INTO sale_cancellation (
+      id, tenant_id, cancel_no, source_type, source_id, reason_code,
+      applicant_id, refundable_amount, forfeited_deposit_amount, penalty_amount, filing_revoked,
+      status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{cancelNo}, #{sourceType}, #{sourceId}, #{reasonCode},
+      #{applicantId}, #{refundableAmount}, #{forfeitedDeposit}, #{penaltyAmount}, 0,
+      'PENDING_APPROVAL', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <select id="findCancellation" resultType="java.util.LinkedHashMap">
+    SELECT applicant_id, source_type, source_id
+    FROM sale_cancellation
+    WHERE tenant_id = #{tenantId} AND id = #{cancelId}
+  </select>
+
+  <update id="approveCancellation">
+    UPDATE sale_cancellation
+    SET status = 'APPROVED', approver_id = #{approverId}, version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{cancelId}
+      AND status = 'PENDING_APPROVAL' AND version = #{expectedVersion}
+  </update>
+
+  <update id="markCommissionsClawbackPending">
+    UPDATE sale_commission_record
+    SET status = 'CLAWBACK_PENDING', clawback_amount = gross_commission, version = version + 1
+    WHERE tenant_id = #{tenantId} AND contract_id = #{contractId} AND status = 'PAID'
+  </update>
+
+  <insert id="insertCommission">
+    INSERT INTO sale_commission_record (
+      id, tenant_id, commission_no, contract_id, channel_type,
+      beneficiary_supplier_id, commission_base_amount, commission_rate, gross_commission,
+      clawback_amount, trigger_stage, status, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{commissionNo}, #{contractId}, #{channelType},
+      #{beneficiarySupplierId}, #{commissionBaseAmount}, #{commissionRate}, #{grossCommission},
+      0, #{triggerStage}, #{status}, 0
+    )
+  </insert>
+
+  <select id="findAccruedCommission" resultType="java.util.LinkedHashMap">
+    SELECT beneficiary_supplier_id, gross_commission
+    FROM sale_commission_record
+    WHERE tenant_id = #{tenantId} AND id = #{commissionId} AND status = 'ACCRUED'
+  </select>
+
+  <update id="markCommissionEligible">
+    UPDATE sale_commission_record
+    SET status = 'ELIGIBLE', version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{commissionId}
+      AND status = 'ACCRUED' AND version = #{expectedVersion}
+  </update>
+
+  <insert id="insertContractSnapshot">
+    INSERT INTO sale_contract_snapshot (
+      id, tenant_id, contract_id, snapshot_version, snapshot_type, payload, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{contractId}, #{snapshotVersion}, #{snapshotType}, #{payload}, #{createdAt}
+    )
+  </insert>
+
+  <select id="nextSnapshotVersion" resultType="int">
+    SELECT COALESCE(MAX(snapshot_version), 0) + 1
+    FROM sale_contract_snapshot
+    WHERE tenant_id = #{tenantId} AND contract_id = #{contractId} AND snapshot_type = #{snapshotType}
+  </select>
+
+</mapper>

@@ -1,23 +1,29 @@
 package com.company.alop.finance.interfaces.mq;
 
 import com.company.alop.finance.application.service.CollectionCreatedEventPublisher;
+import com.company.alop.finance.infrastructure.persistence.mapper.FinanceMapper;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 
@@ -32,6 +38,7 @@ public class PaymentSucceededConsumer {
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final JdbcInboxDeduplicator inbox;
   private final InternalEventContext.Provider internalContextProvider;
   private final LongSupplier idGenerator;
@@ -54,7 +61,29 @@ public class PaymentSucceededConsumer {
       LongSupplier idGenerator,
       Clock clock,
       JdbcOutboxStore outboxStore) {
+    this(
+        dataSource,
+        MybatisSqlSessionFactoryHelper.build(
+            Objects.requireNonNull(dataSource, "dataSource must not be null"),
+            List.of(FinanceMapper.class),
+            List.of("mapper/FinanceMapper.xml")),
+        inbox,
+        internalContextProvider,
+        idGenerator,
+        clock,
+        outboxStore);
+  }
+
+  public PaymentSucceededConsumer(
+      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
+      JdbcInboxDeduplicator inbox,
+      InternalEventContext.Provider internalContextProvider,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.inbox = Objects.requireNonNull(inbox, "inbox must not be null");
     this.internalContextProvider = Objects.requireNonNull(internalContextProvider, "internalContextProvider must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
@@ -66,14 +95,12 @@ public class PaymentSucceededConsumer {
   public void onMessage(Message message, Channel channel) throws IOException {
     long tag = message.getMessageProperties().getDeliveryTag();
     try {
-      String payload = new String(message.getBody(), java.nio.charset.StandardCharsets.UTF_8);
+      String payload = new String(message.getBody(), StandardCharsets.UTF_8);
       processPayload(payload);
       channel.basicAck(tag, false);
     } catch (IllegalArgumentException ex) {
-      // Poison payload: reject without requeue.
       channel.basicNack(tag, false, false);
     } catch (SQLException | RuntimeException ex) {
-      // Transient failure: requeue for at-least-once retry.
       channel.basicNack(tag, false, true);
     }
   }
@@ -141,7 +168,7 @@ public class PaymentSucceededConsumer {
   }
 
   private void insertCollection(
-      Connection conn,
+      Connection txConn,
       long tenantId,
       long txId,
       long customerId,
@@ -151,26 +178,20 @@ public class PaymentSucceededConsumer {
       Instant paidAt) throws SQLException {
     long collectionId = idGenerator.getAsLong();
     String collectionNo = "COL-PAY-" + txId;
-    try (PreparedStatement ps = conn.prepareStatement(
-        "INSERT INTO collection_record (id, tenant_id, collection_no, customer_id, collection_type, "
-            + "source_type, source_id, currency, amount, allocated_amount, unallocated_amount, "
-            + "collection_date, status, version) "
-            + "VALUES (?, ?, ?, ?, 'ONLINE_PAYMENT', 'PAYMENT_TRANSACTION', ?, ?, ?, 0, ?, ?, 'UNALLOCATED', 0)")) {
-      ps.setLong(1, collectionId);
-      ps.setLong(2, tenantId);
-      ps.setString(3, collectionNo);
-      ps.setLong(4, customerId);
-      ps.setLong(5, txId);
-      ps.setString(6, currency);
-      ps.setBigDecimal(7, amount);
-      ps.setBigDecimal(8, amount);
-      ps.setTimestamp(9, Timestamp.from(paidAt));
-      ps.executeUpdate();
+    LocalDateTime paidAtDt = LocalDateTime.ofInstant(paidAt, ZoneOffset.UTC);
+    // Do NOT close SqlSession because DefaultSqlSession.close() closes the caller-owned txConn.
+    SqlSession session = sqlSessionFactory.openSession(txConn);
+    try {
+      session.getMapper(FinanceMapper.class).insertCollectionRecord(
+          collectionId, tenantId, collectionNo, customerId, "ONLINE_PAYMENT",
+          "PAYMENT_TRANSACTION", txId, currency, amount, paidAtDt, "UNALLOCATED");
+      CollectionCreatedEventPublisher.enqueueIfConfigured(
+          txConn, outboxStore, internalContextProvider, idGenerator,
+          tenantId, collectionId, "PAYMENT_TRANSACTION", Long.toString(txId),
+          customerId, amount, currency, paidAt);
+    } finally {
+      session.clearCache();
     }
-    CollectionCreatedEventPublisher.enqueueIfConfigured(
-        conn, outboxStore, internalContextProvider, idGenerator,
-        tenantId, collectionId, "PAYMENT_TRANSACTION", Long.toString(txId),
-        customerId, amount, currency, paidAt);
   }
 
   private static long parsePositiveLong(String raw, String label) {

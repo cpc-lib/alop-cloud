@@ -13,8 +13,10 @@ import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Savepoint;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -194,8 +196,12 @@ class JdbcInboxDeduplicatorTest {
         PreparedStatement statement = (PreparedStatement) Proxy.newProxyInstance(
                 JdbcInboxDeduplicatorTest.class.getClassLoader(), new Class<?>[]{PreparedStatement.class},
                 (proxy, method, args) -> {
-                    if (method.getName().equals("executeUpdate")) {
+                    if (method.getName().equals("executeUpdate")
+                            || method.getName().equals("execute")) {
                         calls.add(calls.contains("insert") ? "update" : "insert");
+                        return method.getReturnType() == boolean.class ? false : 1;
+                    }
+                    if (method.getName().equals("getUpdateCount")) {
                         return 1;
                     }
                     return defaultValue(method.getReturnType());
@@ -228,23 +234,40 @@ class JdbcInboxDeduplicatorTest {
         Savepoint savepoint = (Savepoint) Proxy.newProxyInstance(
                 JdbcInboxDeduplicatorTest.class.getClassLoader(), new Class<?>[]{Savepoint.class},
                 (proxy, method, args) -> defaultValue(method.getReturnType()));
+        ResultSetMetaData metaData = (ResultSetMetaData) Proxy.newProxyInstance(
+                JdbcInboxDeduplicatorTest.class.getClassLoader(), new Class<?>[]{ResultSetMetaData.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getColumnCount" -> 1;
+                    case "getColumnLabel", "getColumnName" -> "status";
+                    case "getColumnType" -> Types.VARCHAR;
+                    case "getColumnClassName" -> "java.lang.String";
+                    default -> defaultValue(method.getReturnType());
+                });
+        boolean[] rowRead = {false};
         ResultSet result = (ResultSet) Proxy.newProxyInstance(
                 JdbcInboxDeduplicatorTest.class.getClassLoader(), new Class<?>[]{ResultSet.class},
                 (proxy, method, args) -> {
+                    if (method.getName().equals("getMetaData")) return metaData;
                     if (method.getName().equals("next") && failures.containsKey("result-next")) {
                         throw failures.get("result-next");
                     }
                     if (method.getName().equals("close") && failures.containsKey("result-close")) {
                         throw failures.get("result-close");
                     }
-                    if (method.getName().equals("next")) return true;
+                    if (method.getName().equals("next")) {
+                        if (rowRead[0]) return false;
+                        rowRead[0] = true;
+                        return true;
+                    }
                     if (method.getName().equals("getString")) return "PROCESSED";
+                    if (method.getName().equals("wasNull")) return false;
                     return defaultValue(method.getReturnType());
                 });
         PreparedStatement insert = (PreparedStatement) Proxy.newProxyInstance(
                 JdbcInboxDeduplicatorTest.class.getClassLoader(), new Class<?>[]{PreparedStatement.class},
                 (proxy, method, args) -> {
-                    if (method.getName().equals("executeUpdate")) {
+                    if (method.getName().equals("executeUpdate")
+                            || method.getName().equals("execute")) {
                         calls.add("duplicate");
                         throw duplicate;
                     }
@@ -256,9 +279,13 @@ class JdbcInboxDeduplicatorTest {
         PreparedStatement lookup = (PreparedStatement) Proxy.newProxyInstance(
                 JdbcInboxDeduplicatorTest.class.getClassLoader(), new Class<?>[]{PreparedStatement.class},
                 (proxy, method, args) -> {
-                    if (method.getName().equals("executeQuery")) {
+                    if (method.getName().equals("executeQuery")
+                            || method.getName().equals("execute")) {
                         calls.add("lookup");
                         if (failures.containsKey("query")) throw failures.get("query");
+                        return method.getReturnType() == boolean.class ? true : result;
+                    }
+                    if (method.getName().equals("getResultSet")) {
                         return result;
                     }
                     if (method.getName().equals("close") && failures.containsKey("query-close")) {

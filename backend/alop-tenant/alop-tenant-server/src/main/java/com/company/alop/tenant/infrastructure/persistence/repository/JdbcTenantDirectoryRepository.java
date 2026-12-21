@@ -2,25 +2,26 @@ package com.company.alop.tenant.infrastructure.persistence.repository;
 
 import com.company.alop.tenant.api.dto.TenantDirectoryItem;
 import com.company.alop.tenant.application.port.TenantDirectoryRepository;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
 
-/**
- * Lock-free batch point query for internal tenant directory metadata.
- */
+/** Lock-free batch point query for internal tenant directory metadata via MyBatis-Plus + XML. */
 public class JdbcTenantDirectoryRepository implements TenantDirectoryRepository {
 
-  private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
 
   public JdbcTenantDirectoryRepository(DataSource dataSource) {
-    this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this(TenantMapperSupport.factoryFrom(dataSource));
+  }
+
+  public JdbcTenantDirectoryRepository(SqlSessionFactory sqlSessionFactory) {
+    this.sqlSessionFactory =
+        Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
   }
 
   @Override
@@ -28,29 +29,22 @@ public class JdbcTenantDirectoryRepository implements TenantDirectoryRepository 
     if (tenantIds == null || tenantIds.isEmpty()) {
       return List.of();
     }
-    String placeholders = String.join(", ", Collections.nCopies(tenantIds.size(), "?"));
-    String sql = "SELECT id, tenant_code, tenant_name, status FROM tenant WHERE id IN ("
-        + placeholders + ") ORDER BY id ASC";
-    List<TenantDirectoryItem> items = new ArrayList<>(tenantIds.size());
-    try (Connection connection = dataSource.getConnection();
-         PreparedStatement statement = connection.prepareStatement(sql)) {
-      for (int i = 0; i < tenantIds.size(); i++) {
-        statement.setLong(i + 1, tenantIds.get(i));
+    List<Map<String, Object>> rows = TenantMapperSupport.inAutoCommitSession(
+        sqlSessionFactory, mapper -> mapper.findTenantDirectoryByIds(tenantIds));
+    List<TenantDirectoryItem> items = new ArrayList<>(rows.size());
+    for (Map<String, Object> row : rows) {
+      long tenantId = ((Number) TenantMapperSupport.col(row, "id")).longValue();
+      Object statusValue = TenantMapperSupport.col(row, "status");
+      String status = statusValue == null ? null : statusValue.toString();
+      if (status == null || status.isBlank()) {
+        throw new SQLException("Tenant status is null or blank for tenantId=" + tenantId);
       }
-      try (ResultSet rs = statement.executeQuery()) {
-        while (rs.next()) {
-          String status = rs.getString("status");
-          if (status == null || status.isBlank()) {
-            throw new SQLException("Tenant status is null or blank for tenantId=" + rs.getLong("id"));
-          }
-          items.add(new TenantDirectoryItem(
-              rs.getLong("id"),
-              rs.getString("tenant_code"),
-              rs.getString("tenant_name"),
-              status
-          ));
-        }
-      }
+      items.add(new TenantDirectoryItem(
+          tenantId,
+          (String) TenantMapperSupport.col(row, "tenant_code"),
+          (String) TenantMapperSupport.col(row, "tenant_name"),
+          status
+      ));
     }
     return List.copyOf(items);
   }

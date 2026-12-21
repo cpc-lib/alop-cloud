@@ -44,8 +44,8 @@ class TenantCreateV2ControllerTest {
         createTenantService = new CreateTenantService(
                 f.mysqlCompatibleDataSource(),
                 f.tenantRepository,
-                new JdbcTenantPackageRepository(),
-                new JdbcTenantCreateIdempotencyRepository(),
+                new JdbcTenantPackageRepository(f.mysqlCompatibleDataSource()),
+                new JdbcTenantCreateIdempotencyRepository(f.mysqlCompatibleDataSource()),
                 tenantIds::incrementAndGet,
                 idempotencyIds::incrementAndGet,
                 new JdbcTenantProvisioningRequestedPublisher(f.outboxStore, eventIds::incrementAndGet, f.provider));
@@ -190,7 +190,8 @@ class TenantCreateV2ControllerTest {
                     throw new SQLException("SELECT * FROM secret_table failed");
                 });
         CreateTenantService brokenService = new CreateTenantService(broken, f.tenantRepository,
-                new JdbcTenantPackageRepository(), new JdbcTenantCreateIdempotencyRepository(),
+                new JdbcTenantPackageRepository(f.mysqlCompatibleDataSource()),
+                new JdbcTenantCreateIdempotencyRepository(f.mysqlCompatibleDataSource()),
                 () -> 1L, () -> 2L, (c, t, cmd) -> { });
         TenantCreateV2Controller controller = new TenantCreateV2Controller(
                 (auth, perm) -> new PlatformActor(9999L), brokenService);

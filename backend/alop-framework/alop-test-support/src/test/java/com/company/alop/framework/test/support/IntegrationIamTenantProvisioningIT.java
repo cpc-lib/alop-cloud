@@ -67,7 +67,7 @@ class IntegrationIamTenantProvisioningIT {
         context.refresh();
         var provider = context.getBean(InternalEventContext.Provider.class);
         AtomicLong ids = new AtomicLong(10000);
-        service = new TenantProvisioningService(new JdbcTenantProvisioningRepository(ids::incrementAndGet),
+        service = new TenantProvisioningService(new JdbcTenantProvisioningRepository(source, ids::incrementAndGet),
                 new JdbcOutboxStore(), ids::incrementAndGet, provider);
         consumer = new TenantProvisioningConsumer(source, new JdbcInboxDeduplicator(new SnowflakeIdGenerator(30)),
                 provider, service, "alop-iam.tenant-provisioning");

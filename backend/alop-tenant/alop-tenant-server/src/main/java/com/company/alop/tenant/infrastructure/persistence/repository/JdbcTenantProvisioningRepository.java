@@ -4,19 +4,27 @@ import com.company.alop.tenant.application.provisioning.TenantBaselineConflictEx
 import com.company.alop.tenant.application.provisioning.TenantProvisioningPolicy.Route;
 import com.company.alop.tenant.domain.tenant.Tenant;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.LongSupplier;
+import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
 
-/** Tenant-owned baseline initialization and deterministic failure tasks. */
+/** Tenant-owned baseline initialization and deterministic failure tasks via MyBatis-Plus + XML. */
 public final class JdbcTenantProvisioningRepository {
+    private final SqlSessionFactory sqlSessionFactory;
     private final LongSupplier ids;
 
-    public JdbcTenantProvisioningRepository(LongSupplier ids) {
+    public JdbcTenantProvisioningRepository(DataSource dataSource, LongSupplier ids) {
+        this(TenantMapperSupport.factoryFrom(dataSource), ids);
+    }
+
+    public JdbcTenantProvisioningRepository(SqlSessionFactory sqlSessionFactory, LongSupplier ids) {
+        this.sqlSessionFactory =
+                Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
         this.ids = Objects.requireNonNull(ids, "ids");
     }
 
@@ -28,15 +36,15 @@ public final class JdbcTenantProvisioningRepository {
         Objects.requireNonNull(route, "route");
         Objects.requireNonNull(features, "features");
 
-        if (!rowExists(db, "SELECT 1 FROM tenant_quota WHERE tenant_id=?", tenant.id())) {
-            try (PreparedStatement statement = db.prepareStatement(
-                    "INSERT INTO tenant_quota (id, tenant_id) VALUES (?, ?)")) {
-                statement.setLong(1, ids.getAsLong());
-                statement.setLong(2, tenant.id());
-                statement.executeUpdate();
+        if (!rowExists(db, tenant.id())) {
+            try {
+                long quotaId = ids.getAsLong();
+                TenantMapperSupport.onConnection(db, sqlSessionFactory, mapper -> {
+                    mapper.insertTenantQuota(quotaId, tenant.id());
+                    return null;
+                });
             } catch (SQLException collision) {
-                if (collision.getErrorCode() != 1062
-                        || !rowExists(db, "SELECT 1 FROM tenant_quota WHERE tenant_id=?", tenant.id())) {
+                if (collision.getErrorCode() != 1062 || !rowExists(db, tenant.id())) {
                     throw collision;
                 }
             }
@@ -44,13 +52,12 @@ public final class JdbcTenantProvisioningRepository {
         for (String feature : features) {
             Integer existingEnabled = findFeatureEnabled(db, tenant.id(), feature);
             if (existingEnabled == null) {
-                try (PreparedStatement statement = db.prepareStatement(
-                        "INSERT INTO tenant_feature (id, tenant_id, feature_key, enabled) "
-                                + "VALUES (?, ?, ?, 1)")) {
-                    statement.setLong(1, ids.getAsLong());
-                    statement.setLong(2, tenant.id());
-                    statement.setString(3, feature);
-                    statement.executeUpdate();
+                try {
+                    long featureId = ids.getAsLong();
+                    TenantMapperSupport.onConnection(db, sqlSessionFactory, mapper -> {
+                        mapper.insertTenantFeature(featureId, tenant.id(), feature);
+                        return null;
+                    });
                 } catch (SQLException collision) {
                     if (collision.getErrorCode() != 1062) {
                         throw collision;
@@ -63,21 +70,13 @@ public final class JdbcTenantProvisioningRepository {
         }
         Route existingRoute = findRoute(db, tenant.id());
         if (existingRoute == null) {
-            try (PreparedStatement statement = db.prepareStatement("""
-                    INSERT INTO tenant_route
-                      (tenant_id, route_type, datasource_key, schema_name, region, storage_namespace,
-                       search_namespace, status, route_version)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
-                    """)) {
-                statement.setLong(1, tenant.id());
-                statement.setString(2, route.routeType());
-                statement.setString(3, route.datasourceKey());
-                statement.setString(4, route.schemaName());
-                statement.setString(5, route.region());
-                statement.setString(6, route.storageNamespace());
-                statement.setString(7, route.searchNamespace());
-                statement.setString(8, route.status());
-                statement.executeUpdate();
+            try {
+                TenantMapperSupport.onConnection(db, sqlSessionFactory, mapper -> {
+                    mapper.insertTenantRoute(tenant.id(), route.routeType(), route.datasourceKey(),
+                            route.schemaName(), route.region(), route.storageNamespace(),
+                            route.searchNamespace(), route.status());
+                    return null;
+                });
             } catch (SQLException collision) {
                 if (collision.getErrorCode() != 1062) {
                     throw collision;
@@ -95,56 +94,39 @@ public final class JdbcTenantProvisioningRepository {
         }
     }
 
-    private static void enableFeature(Connection db, long tenantId, String feature) throws SQLException {
-        try (PreparedStatement statement = db.prepareStatement(
-                "UPDATE tenant_feature SET enabled=1 WHERE tenant_id=? AND feature_key=?")) {
-            statement.setLong(1, tenantId);
-            statement.setString(2, feature);
-            statement.executeUpdate();
-        }
+    private void enableFeature(Connection db, long tenantId, String feature) throws SQLException {
+        TenantMapperSupport.onConnection(db, sqlSessionFactory, mapper -> {
+            mapper.enableTenantFeature(tenantId, feature);
+            return null;
+        });
     }
 
-    private static boolean rowExists(Connection db, String sql, long tenantId) throws SQLException {
-        try (PreparedStatement statement = db.prepareStatement(sql)) {
-            statement.setLong(1, tenantId);
-            try (ResultSet result = statement.executeQuery()) {
-                return result.next();
-            }
-        }
+    private boolean rowExists(Connection db, long tenantId) throws SQLException {
+        Integer exists = TenantMapperSupport.onConnection(
+                db, sqlSessionFactory, mapper -> mapper.findTenantQuotaExists(tenantId));
+        return exists != null;
     }
 
-    private static Integer findFeatureEnabled(Connection db, long tenantId, String featureKey) throws SQLException {
-        try (PreparedStatement statement = db.prepareStatement(
-                "SELECT enabled FROM tenant_feature WHERE tenant_id=? AND feature_key=?")) {
-            statement.setLong(1, tenantId);
-            statement.setString(2, featureKey);
-            try (ResultSet result = statement.executeQuery()) {
-                return result.next() ? result.getInt(1) : null;
-            }
-        }
+    private Integer findFeatureEnabled(Connection db, long tenantId, String featureKey)
+            throws SQLException {
+        return TenantMapperSupport.onConnection(
+                db, sqlSessionFactory, mapper -> mapper.findTenantFeatureEnabled(tenantId, featureKey));
     }
 
-    private static Route findRoute(Connection db, long tenantId) throws SQLException {
-        try (PreparedStatement statement = db.prepareStatement("""
-                SELECT route_type, datasource_key, schema_name, region, storage_namespace,
-                       search_namespace, status
-                  FROM tenant_route WHERE tenant_id=?
-                """)) {
-            statement.setLong(1, tenantId);
-            try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) {
-                    return null;
-                }
-                return new Route(
-                        result.getString("route_type"),
-                        result.getString("datasource_key"),
-                        result.getString("schema_name"),
-                        result.getString("region"),
-                        result.getString("storage_namespace"),
-                        result.getString("search_namespace"),
-                        result.getString("status"));
-            }
+    private Route findRoute(Connection db, long tenantId) throws SQLException {
+        Map<String, Object> row = TenantMapperSupport.onConnection(
+                db, sqlSessionFactory, mapper -> mapper.findTenantRoute(tenantId));
+        if (row == null) {
+            return null;
         }
+        return new Route(
+                (String) TenantMapperSupport.col(row, "route_type"),
+                (String) TenantMapperSupport.col(row, "datasource_key"),
+                (String) TenantMapperSupport.col(row, "schema_name"),
+                (String) TenantMapperSupport.col(row, "region"),
+                (String) TenantMapperSupport.col(row, "storage_namespace"),
+                (String) TenantMapperSupport.col(row, "search_namespace"),
+                (String) TenantMapperSupport.col(row, "status"));
     }
 
     public Optional<String> packageCapability(Connection db, long packageId) throws SQLException {
@@ -152,13 +134,9 @@ public final class JdbcTenantProvisioningRepository {
         if (packageId <= 0) {
             throw new IllegalArgumentException("Package ID must be positive");
         }
-        try (PreparedStatement statement = db.prepareStatement(
-                "SELECT capability_json FROM tenant_package WHERE id=?")) {
-            statement.setLong(1, packageId);
-            try (ResultSet result = statement.executeQuery()) {
-                return result.next() ? Optional.ofNullable(result.getString(1)) : Optional.empty();
-            }
-        }
+        String capability = TenantMapperSupport.onConnection(
+                db, sqlSessionFactory, mapper -> mapper.findTenantPackageCapability(packageId));
+        return Optional.ofNullable(capability);
     }
 
     public void recordFailure(Connection db, long tenantId, String eventId, String traceId,
@@ -168,23 +146,12 @@ public final class JdbcTenantProvisioningRepository {
                 || errorCode == null || errorCode.isBlank() || errorCode.length() > 128) {
             throw new IllegalArgumentException("Invalid failure task identity");
         }
-        try (PreparedStatement statement = db.prepareStatement("""
-                INSERT INTO integration_task
-                  (id, tenant_id, task_type, business_type, business_id, event_id, trace_id,
-                   status, retry_count, last_error_code, last_error_message, manual_required,
-                   created_at, updated_at)
-                VALUES (?, ?, 'TENANT_PROVISIONING', 'TENANT', ?, ?, ?, 'OPEN', 0, ?,
-                        'Tenant provisioning requires manual review', 1,
-                        UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
-                """)) {
-            statement.setLong(1, ids.getAsLong());
-            statement.setLong(2, tenantId);
-            statement.setLong(3, tenantId);
-            statement.setString(4, eventId);
-            statement.setString(5, traceId != null && traceId.length() <= 128 ? traceId : null);
-            statement.setString(6, errorCode);
-            statement.executeUpdate();
-        }
+        long taskId = ids.getAsLong();
+        String safeTraceId = traceId != null && traceId.length() <= 128 ? traceId : null;
+        TenantMapperSupport.onConnection(db, sqlSessionFactory, mapper -> {
+            mapper.insertProvisioningFailureTask(taskId, tenantId, eventId, safeTraceId, errorCode);
+            return null;
+        });
     }
 
     private static void transaction(Connection db) throws SQLException {

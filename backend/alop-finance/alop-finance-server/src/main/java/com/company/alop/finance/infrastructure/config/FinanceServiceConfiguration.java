@@ -8,13 +8,15 @@ import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import java.time.Clock;
-import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
+@MapperScan("com.company.alop.finance.infrastructure.persistence.mapper")
 public class FinanceServiceConfiguration {
 
   @Bean
@@ -34,30 +36,31 @@ public class FinanceServiceConfiguration {
 
   @Bean
   FinanceAllocationService financeAllocationService(
-      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       SnowflakeIdGenerator ids,
       JdbcOutboxStore outboxStore,
       ObjectProvider<InternalEventContext.Provider> contextProvider,
       JdbcAuditLogWriter financeAuditLogWriter) {
     return new FinanceAllocationService(
-        dataSource, ids::nextId, Clock.systemUTC(), outboxStore, contextProvider.getIfAvailable(),
-        financeAuditLogWriter);
+        sqlSessionFactory, ids::nextId, Clock.systemUTC(), outboxStore,
+        contextProvider.getIfAvailable(), financeAuditLogWriter);
   }
 
   @Bean
   FinanceEnterpriseService financeEnterpriseService(
-      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       SnowflakeIdGenerator ids,
       JdbcOutboxStore outboxStore,
       ObjectProvider<InternalEventContext.Provider> contextProvider,
       JdbcAuditLogWriter financeAuditLogWriter) {
     return new FinanceEnterpriseService(
-        dataSource, ids::nextId, Clock.systemUTC(), outboxStore, contextProvider.getIfAvailable(),
-        financeAuditLogWriter);
+        sqlSessionFactory, ids::nextId, Clock.systemUTC(), outboxStore,
+        contextProvider.getIfAvailable(), financeAuditLogWriter);
   }
 
   @Bean
-  EscrowBankInstructionService escrowBankInstructionService(DataSource dataSource, SnowflakeIdGenerator ids) {
-    return new EscrowBankInstructionService(dataSource, ids::nextId, Clock.systemUTC());
+  EscrowBankInstructionService escrowBankInstructionService(
+      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
+    return new EscrowBankInstructionService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
   }
 }

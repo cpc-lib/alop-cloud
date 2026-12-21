@@ -1,7 +1,6 @@
 package com.company.alop.finance.application.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import com.company.alop.agreement.application.service.AgreementLifecycleService;
 import com.company.alop.billing.application.service.BillingService;

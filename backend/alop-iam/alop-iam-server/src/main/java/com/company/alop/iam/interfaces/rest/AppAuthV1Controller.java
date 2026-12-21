@@ -9,10 +9,8 @@ import com.company.alop.iam.application.service.AuthSession;
 import com.company.alop.iam.application.service.AuthSessionStore;
 import com.company.alop.iam.application.service.JwtTokenIssuer;
 import com.company.alop.iam.application.service.MiniAppOAuthPort;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
+import com.company.alop.iam.infrastructure.persistence.repository.JdbcMembershipProfileRepository;
 import java.sql.SQLException;
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -180,15 +178,8 @@ public class AppAuthV1Controller {
             .body(Map.of("code", CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "message", "Unauthorized", "traceId", tid));
       }
       if (ds != null && req != null && req.displayName() != null && !req.displayName().isBlank()) {
-        try (Connection conn = ds.getConnection();
-             PreparedStatement ps = conn.prepareStatement(
-                 "UPDATE tenant_user_membership SET display_name = ?, version = version + 1 "
-                     + "WHERE tenant_id = ? AND user_id = ? AND status = 'ACTIVE'")) {
-          ps.setString(1, req.displayName().trim());
-          ps.setLong(2, tenantId);
-          ps.setLong(3, userId);
-          ps.executeUpdate();
-        }
+        new JdbcMembershipProfileRepository(ds)
+            .updateDisplayName(tenantId, userId, req.displayName().trim());
       }
       return ResponseEntity.ok(envelope("0", "success", tid, Map.of(
           "userId", userId,

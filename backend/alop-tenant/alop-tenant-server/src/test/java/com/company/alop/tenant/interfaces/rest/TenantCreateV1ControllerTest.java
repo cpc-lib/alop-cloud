@@ -30,8 +30,8 @@ class TenantCreateV1ControllerTest {
     createTenantService = new CreateTenantService(
         f.mysqlCompatibleDataSource(),
         f.tenantRepository,
-        new JdbcTenantPackageRepository(),
-        new JdbcTenantCreateIdempotencyRepository(),
+        new JdbcTenantPackageRepository(f.mysqlCompatibleDataSource()),
+        new JdbcTenantCreateIdempotencyRepository(f.mysqlCompatibleDataSource()),
         tenantIds::incrementAndGet,
         idempotencyIds::incrementAndGet,
         new JdbcTenantProvisioningRequestedPublisher(f.outboxStore, eventIds::incrementAndGet, f.provider));

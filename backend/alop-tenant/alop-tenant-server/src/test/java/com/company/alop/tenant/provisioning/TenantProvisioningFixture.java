@@ -40,7 +40,7 @@ public final class TenantProvisioningFixture implements AutoCloseable {
     public final JdbcDataSource dataSource = new JdbcDataSource();
     public final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
     public final InternalEventContext.Provider provider;
-    public final JdbcTenantRepository tenantRepository = new JdbcTenantRepository();
+    public final JdbcTenantRepository tenantRepository;
     public final JdbcTenantProvisioningRepository provisioningRepository;
     public final JdbcOutboxStore outboxStore = new JdbcOutboxStore();
     public final AtomicLong ids = new AtomicLong(5000);
@@ -48,6 +48,7 @@ public final class TenantProvisioningFixture implements AutoCloseable {
 
     public TenantProvisioningFixture() throws Exception {
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        tenantRepository = new JdbcTenantRepository(mysqlCompatibleDataSource());
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("tenant",
                 Map.of("alop.messaging.internal.service-name", "alop-tenant")));
         context.register(InternalEventContextAutoConfiguration.class);
@@ -72,7 +73,8 @@ public final class TenantProvisioningFixture implements AutoCloseable {
             statement.execute("ALTER TABLE tenant ADD COLUMN tenant_create_request_id VARCHAR(128) NOT NULL");
             statement.execute("CREATE UNIQUE INDEX uk_tenant_create_request_id ON tenant(tenant_create_request_id)");
         }
-        provisioningRepository = new JdbcTenantProvisioningRepository(ids::incrementAndGet);
+        provisioningRepository = new JdbcTenantProvisioningRepository(
+                mysqlCompatibleDataSource(), ids::incrementAndGet);
         seedPackage(1L, "standard", "{\"features\":[\"asset_ledger\",\"billing_core\"]}");
         seedCreatingTenant(42L, "create-42", "acme-42", "Acme Corp", "ENTERPRISE", 1L,
                 "Asia/Tokyo", "USD");

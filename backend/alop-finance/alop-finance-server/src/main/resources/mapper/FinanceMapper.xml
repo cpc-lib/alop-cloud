@@ -1,0 +1,450 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.finance.infrastructure.persistence.mapper.FinanceMapper">
+
+  <insert id="insertEscrowBankInstruction">
+    INSERT INTO escrow_bank_instruction (
+      id, tenant_id, instruction_no, escrow_account_id,
+      direction, source_type, source_id, amount, currency, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{instructionNo}, #{escrowAccountId},
+      #{direction}, #{sourceType}, #{sourceId}, #{amount}, #{currency}, #{status}, 0, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="confirmEscrowBankInstructionResult">
+    UPDATE escrow_bank_instruction
+    SET status = #{targetStatus},
+        bank_ref = COALESCE(#{bankRef}, bank_ref),
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{instructionId}
+      AND status IN ('PENDING', 'UNKNOWN') AND version = #{expectedVersion}
+  </update>
+
+  <select id="calculateEscrowSettledBalance" resultType="java.math.BigDecimal">
+    SELECT COALESCE(SUM(CASE WHEN direction = 'INBOUND' THEN amount ELSE -amount END), 0)
+    FROM escrow_bank_instruction
+    WHERE tenant_id = #{tenantId} AND escrow_account_id = #{escrowAccountId} AND status = 'SETTLED'
+  </select>
+
+  <insert id="insertReceivable">
+    INSERT INTO receivable (
+      id, tenant_id, receivable_no, customer_id, agreement_id, bill_id,
+      charge_type, due_date, original_amount, adjustment_amount, receivable_amount,
+      allocated_amount, outstanding_amount, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{receivableNo}, #{customerId}, #{agreementId}, #{billId},
+      #{chargeType}, #{dueDate}, #{amount}, 0, #{amount}, 0, #{amount}, 'OPEN', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <insert id="insertCollectionRecord">
+    INSERT INTO collection_record (
+      id, tenant_id, collection_no, customer_id, collection_type,
+      source_type, source_id, currency, amount, allocated_amount, unallocated_amount,
+      collection_date, status, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{collectionNo}, #{customerId}, #{collectionType},
+      #{sourceType}, #{sourceId}, #{currency}, #{amount}, 0, #{amount},
+      #{collectionDate}, #{status}, 0
+    )
+  </insert>
+
+  <update id="allocateCollectionRecord">
+    UPDATE collection_record
+    SET allocated_amount = allocated_amount + #{amount},
+        unallocated_amount = unallocated_amount - #{amount},
+        status = CASE WHEN unallocated_amount - #{amount} = 0 THEN 'ALLOCATED' ELSE 'PARTIAL' END,
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{collectionId}
+      AND version = #{expectedVersion} AND unallocated_amount &gt;= #{amount}
+  </update>
+
+  <update id="allocateReceivable">
+    UPDATE receivable
+    SET allocated_amount = allocated_amount + #{amount},
+        outstanding_amount = outstanding_amount - #{amount},
+        status = CASE WHEN outstanding_amount - #{amount} = 0 THEN 'PAID' ELSE 'PARTIAL' END,
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{receivableId}
+      AND version = #{expectedVersion} AND outstanding_amount &gt;= #{amount}
+  </update>
+
+  <insert id="insertPaymentAllocation">
+    INSERT INTO payment_allocation (
+      id, tenant_id, collection_id, receivable_id, allocation_amount,
+      allocation_type, operator_id, allocated_at, status
+    ) VALUES (
+      #{id}, #{tenantId}, #{collectionId}, #{receivableId}, #{amount},
+      'MANUAL', #{operatorId}, #{allocatedAt}, 'POSTED'
+    )
+  </insert>
+
+  <insert id="insertAccountingEntry">
+    INSERT INTO accounting_entry (
+      id, tenant_id, entry_no, business_type, business_id, posting_type,
+      occurred_at, posting_date, status, description
+    ) VALUES (
+      #{id}, #{tenantId}, #{entryNo}, 'ALLOCATION', #{businessId}, #{postingType},
+      #{occurredAt}, #{postingDate}, 'POSTED', #{description}
+    )
+  </insert>
+
+  <insert id="insertAccountingLine">
+    INSERT INTO accounting_line (
+      id, tenant_id, entry_id, account_code, direction, amount, currency
+    ) VALUES (
+      #{id}, #{tenantId}, #{entryId}, #{accountCode}, #{direction}, #{amount}, #{currency}
+    )
+  </insert>
+
+  <select id="findReceivableOutstanding" resultType="java.math.BigDecimal">
+    SELECT outstanding_amount FROM receivable WHERE tenant_id = #{tenantId} AND id = #{receivableId}
+  </select>
+
+  <select id="listReceivables" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, receivable_no, customer_id, agreement_id, bill_id, charge_type,
+           due_date, receivable_amount, allocated_amount, outstanding_amount, status, version
+    FROM receivable
+    WHERE tenant_id = #{tenantId}
+    <if test="customerId != null">
+      AND customer_id = #{customerId}
+    </if>
+    <if test="agreementId != null">
+      AND agreement_id = #{agreementId}
+    </if>
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+  </select>
+
+  <select id="findPaymentAllocation" resultType="java.util.LinkedHashMap">
+    SELECT collection_id, receivable_id, allocation_amount, status
+    FROM payment_allocation
+    WHERE tenant_id = #{tenantId} AND id = #{allocationId}
+  </select>
+
+  <update id="markPaymentAllocationReversed">
+    UPDATE payment_allocation
+    SET status = 'REVERSED'
+    WHERE tenant_id = #{tenantId} AND id = #{allocationId} AND status = 'POSTED'
+  </update>
+
+  <insert id="insertAllocationReversal">
+    INSERT INTO allocation_reversal (
+      id, tenant_id, original_allocation_id, reversal_amount, reason, operator_id, reversed_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{originalAllocationId}, #{reversalAmount}, #{reason}, #{operatorId}, #{reversedAt}
+    )
+  </insert>
+
+  <select id="findCollectionForReversal" resultType="java.util.LinkedHashMap">
+    SELECT currency, version FROM collection_record
+    WHERE tenant_id = #{tenantId} AND id = #{collectionId}
+  </select>
+
+  <update id="reverseCollectionRecord">
+    UPDATE collection_record
+    SET allocated_amount = allocated_amount - #{amount},
+        unallocated_amount = unallocated_amount + #{amount},
+        status = CASE WHEN allocated_amount - #{amount} = 0 THEN 'OPEN' ELSE 'PARTIAL' END,
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{collectionId}
+      AND version = #{expectedVersion} AND allocated_amount &gt;= #{amount}
+  </update>
+
+  <select id="findReceivableVersion" resultType="java.lang.Integer">
+    SELECT version FROM receivable WHERE tenant_id = #{tenantId} AND id = #{receivableId}
+  </select>
+
+  <update id="reverseReceivable">
+    UPDATE receivable
+    SET allocated_amount = allocated_amount - #{amount},
+        outstanding_amount = outstanding_amount + #{amount},
+        status = CASE WHEN allocated_amount - #{amount} = 0 THEN 'OPEN' ELSE 'PARTIAL' END,
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{receivableId}
+      AND version = #{expectedVersion} AND allocated_amount &gt;= #{amount}
+  </update>
+
+  <select id="findReceivableForQuote" resultType="java.util.LinkedHashMap">
+    SELECT receivable_no, charge_type, outstanding_amount
+    FROM receivable
+    WHERE tenant_id = #{tenantId} AND id = #{receivableId} AND customer_id = #{customerId}
+  </select>
+
+  <select id="findDepositForQuote" resultType="java.util.LinkedHashMap">
+    SELECT currency, required_amount, received_amount
+    FROM security_deposit_account
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId} AND customer_id = #{customerId}
+  </select>
+
+  <select id="findRefundReservationByRequestId" resultType="java.util.LinkedHashMap">
+    SELECT id, reservation_no, reserved_amount, currency, status
+    FROM refund_amount_reservation
+    WHERE tenant_id = #{tenantId} AND refund_request_id = #{refundRequestId}
+  </select>
+
+  <select id="findRefundReservationByNo" resultType="java.util.LinkedHashMap">
+    SELECT id, reserved_amount, currency, status, version
+    FROM refund_amount_reservation
+    WHERE tenant_id = #{tenantId} AND reservation_no = #{reservationNo}
+  </select>
+
+  <select id="listRefundReservationTargets" resultType="java.util.LinkedHashMap">
+    SELECT target_type, target_id, reserved_amount
+    FROM refund_reservation_target
+    WHERE tenant_id = #{tenantId} AND refund_reservation_id = #{refundReservationId}
+    ORDER BY id
+  </select>
+
+  <select id="findPostedAllocationAmount" resultType="java.math.BigDecimal">
+    SELECT allocation_amount
+    FROM payment_allocation
+    WHERE tenant_id = #{tenantId} AND id = #{allocationId} AND status = 'POSTED'
+  </select>
+
+  <select id="sumActiveRefundReservedForAllocation" resultType="java.math.BigDecimal">
+    SELECT COALESCE(SUM(t.reserved_amount), 0)
+    FROM refund_reservation_target t
+    JOIN refund_amount_reservation r
+      ON t.refund_reservation_id = r.id AND t.tenant_id = r.tenant_id
+    WHERE t.tenant_id = #{tenantId}
+      AND t.target_type = 'ALLOCATION'
+      AND t.target_id = #{allocationId}
+      AND r.status IN ('RESERVED', 'CONFIRMED')
+  </select>
+
+  <insert id="insertRefundAmountReservation">
+    INSERT INTO refund_amount_reservation (
+      id, tenant_id, reservation_no, refund_request_id,
+      payment_order_id, original_payment_transaction_id, customer_id, currency,
+      requested_amount, reserved_amount, confirmed_amount, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{reservationNo}, #{refundRequestId},
+      #{paymentOrderId}, #{originalPaymentTransactionId}, #{customerId}, #{currency},
+      #{requestedAmount}, #{reservedAmount}, 0, 'RESERVED', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <insert id="insertRefundReservationTarget">
+    INSERT INTO refund_reservation_target (
+      id, tenant_id, refund_reservation_id, target_type, target_id, reserved_amount, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{refundReservationId}, #{targetType}, #{targetId}, #{reservedAmount}, #{now}
+    )
+  </insert>
+
+  <update id="confirmRefundReservation">
+    UPDATE refund_amount_reservation
+    SET status = 'CONFIRMED', confirmed_amount = #{confirmedAmount}, version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND status = 'RESERVED' AND version = #{expectedVersion}
+  </update>
+
+  <update id="releaseRefundReservation">
+    UPDATE refund_amount_reservation
+    SET status = 'RELEASED', version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND status = 'RESERVED' AND version = #{expectedVersion}
+  </update>
+
+  <select id="sumInvoiceQuotaReserved" resultType="java.math.BigDecimal">
+    SELECT COALESCE(SUM(reserved_amount), 0)
+    FROM invoice_quota_reservation
+    WHERE tenant_id = #{tenantId} AND allocation_id = #{allocationId}
+      AND status IN ('RESERVED', 'COMMITTED')
+  </select>
+
+  <select id="findInvoiceQuotaReservationByAppId" resultType="java.util.LinkedHashMap">
+    SELECT id, allocation_id, invoice_application_id, reserved_amount, status
+    FROM invoice_quota_reservation
+    WHERE tenant_id = #{tenantId} AND invoice_application_id = #{invoiceApplicationId}
+  </select>
+
+  <insert id="insertInvoiceQuotaReservation">
+    INSERT INTO invoice_quota_reservation (
+      id, tenant_id, allocation_id, invoice_application_id,
+      reserved_amount, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{allocationId}, #{invoiceApplicationId},
+      #{reservedAmount}, 'RESERVED', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <select id="findReconciliationBatch" resultType="java.util.LinkedHashMap">
+    SELECT id, batch_no, status, matched_count, exception_count
+    FROM reconciliation_batch
+    WHERE tenant_id = #{tenantId} AND channel = #{channel} AND statement_date = #{statementDate}
+  </select>
+
+  <insert id="insertReconciliationBatch">
+    INSERT INTO reconciliation_batch (
+      id, tenant_id, batch_no, channel, statement_date, status,
+      total_channel_count, total_local_count, matched_count, exception_count, started_at, finished_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{batchNo}, #{channel}, #{statementDate}, 'COMPLETED',
+      0, 0, 0, 0, #{now}, #{now}
+    )
+  </insert>
+
+  <select id="listOverdueReceivableCandidates" resultType="java.util.LinkedHashMap">
+    SELECT tenant_id, id, version
+    FROM receivable
+    WHERE status IN ('OPEN', 'PARTIAL') AND outstanding_amount &gt; 0 AND due_date &lt; #{today}
+    ORDER BY due_date ASC, id ASC
+    LIMIT #{limit}
+  </select>
+
+  <update id="markReceivableOverdue">
+    UPDATE receivable
+    SET status = 'OVERDUE', version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND status IN ('OPEN', 'PARTIAL')
+      AND outstanding_amount &gt; 0
+      AND due_date &lt; #{today}
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findSecurityDepositByAgreement" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, agreement_id, customer_id, currency, required_amount, received_amount,
+           deducted_amount, refunded_amount, available_balance, status, version
+    FROM security_deposit_account
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+  </select>
+
+  <select id="findSecurityDepositById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, agreement_id, customer_id, currency, required_amount, received_amount,
+           deducted_amount, refunded_amount, available_balance, status, version
+    FROM security_deposit_account
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <update id="settleSecurityDeposit">
+    UPDATE security_deposit_account
+    SET deducted_amount = deducted_amount + #{deductionTotal},
+        refunded_amount = refunded_amount + #{refundAmt},
+        available_balance = #{newBalance},
+        status = #{nextStatus},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{expectedVersion}
+  </update>
+
+  <update id="deductSecurityDeposit">
+    UPDATE security_deposit_account
+    SET deducted_amount = deducted_amount + #{amount},
+        available_balance = available_balance - #{amount},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND version = #{expectedVersion} AND available_balance &gt;= #{amount}
+  </update>
+
+  <update id="refundSecurityDeposit">
+    UPDATE security_deposit_account
+    SET refunded_amount = refunded_amount + #{amount},
+        available_balance = available_balance - #{amount},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND version = #{expectedVersion} AND available_balance &gt;= #{amount}
+  </update>
+
+  <insert id="insertSecurityDepositTransaction">
+    INSERT INTO security_deposit_transaction (
+      id, tenant_id, deposit_account_id, transaction_type,
+      source_type, source_id, amount, currency, occurred_at, reason, created_by, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{depositAccountId}, #{transactionType},
+      #{sourceType}, #{sourceId}, #{amount}, #{currency}, #{now}, #{reason}, #{createdBy}, #{now}
+    )
+  </insert>
+
+  <select id="listUnidentifiedCollections" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, source_type, source_id, payer_name_raw, currency, amount, received_at,
+           status, claimed_customer_id, resulting_collection_id, version
+    FROM unidentified_collection
+    WHERE tenant_id = #{tenantId}
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <select id="findUnidentifiedCollection" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, source_type, source_id, payer_name_raw, currency, amount, received_at,
+           status, claimed_customer_id, resulting_collection_id, version
+    FROM unidentified_collection
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <update id="claimUnidentifiedCollection">
+    UPDATE unidentified_collection
+    SET status = 'CLAIMED',
+        claimed_customer_id = #{customerId},
+        claimed_agreement_id = #{agreementId},
+        resulting_collection_id = #{resultingCollectionId},
+        claimed_by = #{operatorId},
+        claimed_at = #{now},
+        claim_reason = #{claimReason},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND status IN ('PENDING', 'UNIDENTIFIED') AND version = #{expectedVersion}
+  </update>
+
+  <update id="refundUnidentifiedCollection">
+    UPDATE unidentified_collection
+    SET status = 'REFUNDED',
+        claim_reason = #{reason},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND status IN ('PENDING', 'UNIDENTIFIED') AND version = #{expectedVersion}
+  </update>
+
+  <update id="reopenUnidentifiedCollection">
+    UPDATE unidentified_collection
+    SET status = 'PENDING',
+        claim_reason = #{reason},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND status IN ('CLAIMED', 'REFUNDED') AND version = #{expectedVersion}
+  </update>
+
+  <select id="countOutboxByStatus" resultType="long">
+    SELECT COUNT(1) FROM mq_outbox WHERE status = #{status}
+  </select>
+
+  <select id="countOpenReceivables" resultType="long">
+    SELECT COUNT(1) FROM receivable
+    WHERE tenant_id = #{tenantId} AND status IN ('OPEN', 'PARTIAL', 'OVERDUE') AND outstanding_amount &gt; 0
+  </select>
+
+  <select id="countUnidentifiedCollections" resultType="long">
+    SELECT COUNT(1) FROM unidentified_collection
+    WHERE tenant_id = #{tenantId} AND status IN ('PENDING', 'UNIDENTIFIED')
+  </select>
+
+  <select id="countHeldSecurityDeposits" resultType="long">
+    SELECT COUNT(1) FROM security_deposit_account
+    WHERE tenant_id = #{tenantId} AND status = 'ACTIVE' AND available_balance &gt; 0
+  </select>
+
+  <select id="countReservedRefunds" resultType="long">
+    SELECT COUNT(1) FROM refund_amount_reservation
+    WHERE tenant_id = #{tenantId} AND status IN ('RESERVED', 'CONFIRMED')
+  </select>
+
+  <select id="countOpenReconciliationExceptions" resultType="long">
+    SELECT COUNT(1) FROM reconciliation_exception
+    WHERE tenant_id = #{tenantId} AND status NOT IN ('RESOLVED', 'CLOSED', 'IGNORED')
+  </select>
+
+</mapper>

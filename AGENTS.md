@@ -27,6 +27,7 @@
 - **同租户归属隔离**：`/api/app/v1/**` 涉及客户/收件人归属的查询与写入统一按 `actor.userId()` 过滤，忽略请求体 `customerId`。
 - **Spring MVC 参数显式命名**：统一显式指定 `@PathVariable("name")` 与 `@RequestParam("name")`。
 - **前端导入别名**：`alop-admin-web` 与 `alop-miniapp` 禁止跨目录 `./`、`../` 相对导入，统一使用 `@/`。
+- **持久化层技术**：统一使用 MyBatis-Plus + XML Mapper（`alop-spring-boot-starter-mybatis`），SQL 统一编写在 `src/main/resources/mapper/*.xml` 映射文件中。
 - **数据库驱动与打包**：新增 JDBC 服务须同时声明 `com.mysql:mysql-connector-j`（`runtime`）；若被其他 Maven 模块测试编译引用，须为 `spring-boot-maven-plugin` 配置 `<classifier>exec</classifier>`。
 
 ## DDD 四层包结构与装配约定
@@ -37,7 +38,7 @@
 interfaces/      # REST 控制器、内部 mTLS 端点、MQ Consumer、HMAC Webhook
 application/     # Use Case、事务边界、乐观 CAS 协调、Saga
 domain/          # 领域模型、状态机、仓储接口
-infrastructure/  # JDBC 仓储、Outbox/Inbox、MQ、Spring @Configuration 装配
+infrastructure/  # MyBatis-Plus + XML 仓储、Outbox/Inbox、MQ、Spring @Configuration 装配
 ```
 
 - `domain` 禁止依赖 Spring MVC / MyBatis / Redis / RabbitMQ / Flowable / MinIO。

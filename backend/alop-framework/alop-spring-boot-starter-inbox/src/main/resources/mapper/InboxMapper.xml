@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.framework.inbox.InboxMapper">
+
+  <insert id="insertInbox">
+    INSERT INTO mq_inbox
+      (id,tenant_id,consumer_group,event_id,aggregate_version,status)
+    VALUES
+      (#{id},#{tenantId},#{consumerGroup},#{eventId},
+       #{aggregateVersion,jdbcType=BIGINT},'PROCESSING')
+  </insert>
+
+  <select id="selectInboxStatus" resultType="java.lang.String">
+    SELECT status FROM mq_inbox
+    WHERE tenant_id=#{tenantId} AND consumer_group=#{consumerGroup} AND event_id=#{eventId}
+  </select>
+
+  <update id="markProcessed">
+    UPDATE mq_inbox SET status='PROCESSED',processed_at=UTC_TIMESTAMP(3)
+    WHERE tenant_id=#{tenantId} AND consumer_group=#{consumerGroup} AND event_id=#{eventId}
+      AND status='PROCESSING'
+  </update>
+</mapper>

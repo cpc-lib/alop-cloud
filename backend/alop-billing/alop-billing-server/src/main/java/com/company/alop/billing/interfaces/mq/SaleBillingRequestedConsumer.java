@@ -1,7 +1,9 @@
 package com.company.alop.billing.interfaces.mq;
 
+import com.company.alop.billing.infrastructure.persistence.mapper.BillingMapper;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
@@ -10,16 +12,15 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
-import java.sql.Date;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.sql.Timestamp;
-import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
@@ -37,6 +38,7 @@ public class SaleBillingRequestedConsumer {
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private final DataSource dataSource;
+  private final SqlSessionFactory sqlSessionFactory;
   private final JdbcInboxDeduplicator inbox;
   private final InternalEventContext.Provider internalContextProvider;
   private final LongSupplier idGenerator;
@@ -46,7 +48,25 @@ public class SaleBillingRequestedConsumer {
       JdbcInboxDeduplicator inbox,
       InternalEventContext.Provider internalContextProvider,
       LongSupplier idGenerator) {
+    this(
+        dataSource,
+        MybatisSqlSessionFactoryHelper.build(
+            Objects.requireNonNull(dataSource, "dataSource must not be null"),
+            List.of(BillingMapper.class),
+            List.of("mapper/BillingMapper.xml")),
+        inbox,
+        internalContextProvider,
+        idGenerator);
+  }
+
+  public SaleBillingRequestedConsumer(
+      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
+      JdbcInboxDeduplicator inbox,
+      InternalEventContext.Provider internalContextProvider,
+      LongSupplier idGenerator) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.inbox = Objects.requireNonNull(inbox, "inbox must not be null");
     this.internalContextProvider = Objects.requireNonNull(internalContextProvider, "internalContextProvider must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
@@ -97,7 +117,7 @@ public class SaleBillingRequestedConsumer {
       throw new IllegalArgumentException("plannedAmount must be positive");
     }
     LocalDate dueDate = LocalDate.parse(dueDateRaw);
-    Instant periodStart = dueDate.atStartOfDay().toInstant(ZoneOffset.UTC);
+    LocalDateTime periodStart = dueDate.atStartOfDay();
 
     try (Connection conn = dataSource.getConnection()) {
       boolean prev = conn.getAutoCommit();
@@ -108,41 +128,22 @@ public class SaleBillingRequestedConsumer {
         boolean applied = inbox.consume(
             conn, internalContextProvider.context(), "alop-billing", tenantId, CONSUMER_GROUP,
             eventId, aggregateVersion, txConn -> {
-              long billId = idGenerator.getAsLong();
-              try (PreparedStatement ps = txConn.prepareStatement(
-                  "INSERT INTO bill (id, tenant_id, bill_no, agreement_id, customer_id, period_start, period_end, "
-                      + "original_amount, adjustment_amount, payable_amount, due_date, status, version, "
-                      + "source_type, milestone_id, escrow_account_id) "
-                      + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'DRAFT', 0, 'SALE', ?, ?)")) {
-                ps.setLong(1, billId);
-                ps.setLong(2, tenantId);
-                ps.setString(3, "SBILL-" + milestoneId);
-                ps.setLong(4, contractId);
-                ps.setLong(5, customerId);
-                ps.setTimestamp(6, Timestamp.from(periodStart));
-                ps.setTimestamp(7, Timestamp.from(periodStart));
-                ps.setBigDecimal(8, amount);
-                ps.setBigDecimal(9, amount);
-                ps.setDate(10, Date.valueOf(dueDate));
-                ps.setLong(11, milestoneId);
-                ps.setObject(12, escrowAccountId > 0 ? escrowAccountId : null);
-                ps.executeUpdate();
-              }
-              try (PreparedStatement item = txConn.prepareStatement(
-                  "INSERT INTO bill_item (id, tenant_id, bill_id, charge_type, description, quantity, unit_price, "
-                      + "original_amount, discount_amount, final_amount, source_rule_id, calculation_trace) "
-                      + "VALUES (?, ?, ?, ?, ?, 1, ?, ?, 0, ?, ?, ?)")) {
-                item.setLong(1, idGenerator.getAsLong());
-                item.setLong(2, tenantId);
-                item.setLong(3, billId);
-                item.setString(4, milestoneType);
-                item.setString(5, "Presale milestone " + milestoneType);
-                item.setBigDecimal(6, amount);
-                item.setBigDecimal(7, amount);
-                item.setBigDecimal(8, amount);
-                item.setLong(9, milestoneId);
-                item.setString(10, "{\"eventId\":\"" + eventId + "\",\"sourceType\":\"SALE\"}");
-                item.executeUpdate();
+              // Do NOT close SqlSession because DefaultSqlSession.close() closes the caller-owned txConn.
+              SqlSession session = sqlSessionFactory.openSession(txConn);
+              try {
+                BillingMapper mapper = session.getMapper(BillingMapper.class);
+                long billId = idGenerator.getAsLong();
+                mapper.insertSaleBill(
+                    billId, tenantId, "SBILL-" + milestoneId, contractId, customerId,
+                    periodStart, periodStart, amount, amount, dueDate,
+                    milestoneId, escrowAccountId > 0 ? escrowAccountId : null);
+                mapper.insertBillItem(
+                    idGenerator.getAsLong(), tenantId, billId, milestoneType,
+                    "Presale milestone " + milestoneType,
+                    BigDecimal.ONE, amount, amount, BigDecimal.ZERO, amount, milestoneId,
+                    "{\"eventId\":\"" + eventId + "\",\"sourceType\":\"SALE\"}");
+              } finally {
+                session.clearCache();
               }
             });
         conn.commit();

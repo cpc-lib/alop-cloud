@@ -38,7 +38,7 @@ class TenantLifecycleServiceTest {
     void setup() throws Exception {
         f = new TenantProvisioningFixture();
         f.sql("UPDATE tenant SET status='ACTIVE', version=1 WHERE id=42");
-        repository = new JdbcTenantLifecycleRepository();
+        repository = new JdbcTenantLifecycleRepository(f.mysqlCompatibleDataSource());
         eventIds = new AtomicLong(9000L);
         publisher = new JdbcTenantLifecycleEventPublisher(f.outboxStore, eventIds::incrementAndGet, f.provider);
     }

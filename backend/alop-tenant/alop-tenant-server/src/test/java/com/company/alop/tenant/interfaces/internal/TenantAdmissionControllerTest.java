@@ -3,7 +3,6 @@ package com.company.alop.tenant.interfaces.internal;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.company.alop.tenant.api.dto.TenantAdmissionError;
-import com.company.alop.tenant.api.dto.TenantAdmissionResponse;
 import com.company.alop.tenant.domain.tenant.TenantStatus;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.InputStream;

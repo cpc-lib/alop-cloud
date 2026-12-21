@@ -1,17 +1,18 @@
 package com.company.alop.finance.infrastructure.config;
 
+import com.company.alop.finance.infrastructure.persistence.mapper.FinanceMapper;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
+import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import com.company.alop.framework.outbox.OutboxRelay;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.TopicExchange;
@@ -76,19 +77,26 @@ public class FinanceOutboxRelayConfiguration {
 
   @Bean
   FinanceBacklogGaugePoller financeBacklogGaugePoller(
-      DataSource dataSource, ObjectProvider<MeterRegistry> meterRegistryProvider) {
-    return new FinanceBacklogGaugePoller(dataSource, meterRegistryProvider.getIfAvailable());
+      SqlSessionFactory sqlSessionFactory, ObjectProvider<MeterRegistry> meterRegistryProvider) {
+    return new FinanceBacklogGaugePoller(sqlSessionFactory, meterRegistryProvider.getIfAvailable());
   }
 
   static final class FinanceBacklogGaugePoller {
     private static final Logger log = LoggerFactory.getLogger(FinanceBacklogGaugePoller.class);
-    private final DataSource dataSource;
+    private final SqlSessionFactory sqlSessionFactory;
     private final AtomicLong pending = new AtomicLong();
     private final AtomicLong retry = new AtomicLong();
     private final AtomicLong dead = new AtomicLong();
 
     FinanceBacklogGaugePoller(DataSource dataSource, MeterRegistry registry) {
-      this.dataSource = dataSource;
+      this(
+          MybatisSqlSessionFactoryHelper.build(
+              dataSource, List.of(FinanceMapper.class), List.of("mapper/FinanceMapper.xml")),
+          registry);
+    }
+
+    FinanceBacklogGaugePoller(SqlSessionFactory sqlSessionFactory, MeterRegistry registry) {
+      this.sqlSessionFactory = sqlSessionFactory;
       if (registry != null) {
         Gauge.builder("alop.outbox.backlog", pending, AtomicLong::get)
             .tag("service", "alop-finance").tag("status", "PENDING").register(registry);
@@ -101,18 +109,13 @@ public class FinanceOutboxRelayConfiguration {
 
     @Scheduled(fixedDelayString = "${alop.observability.db-gauges.delay-ms:30000}")
     void refresh() {
-      try (Connection conn = dataSource.getConnection()) {
-        pending.set(queryCount(conn, "SELECT COUNT(1) FROM mq_outbox WHERE status = 'PENDING'"));
-        retry.set(queryCount(conn, "SELECT COUNT(1) FROM mq_outbox WHERE status = 'RETRY'"));
-        dead.set(queryCount(conn, "SELECT COUNT(1) FROM mq_outbox WHERE status = 'DEAD'"));
+      try (SqlSession session = sqlSessionFactory.openSession(true)) {
+        FinanceMapper mapper = session.getMapper(FinanceMapper.class);
+        pending.set(mapper.countOutboxByStatus("PENDING"));
+        retry.set(mapper.countOutboxByStatus("RETRY"));
+        dead.set(mapper.countOutboxByStatus("DEAD"));
       } catch (Exception ex) {
         log.warn("Finance backlog gauge refresh failed: {}", ex.getMessage());
-      }
-    }
-
-    private static long queryCount(Connection conn, String sql) throws SQLException {
-      try (PreparedStatement ps = conn.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? rs.getLong(1) : 0L;
       }
     }
   }

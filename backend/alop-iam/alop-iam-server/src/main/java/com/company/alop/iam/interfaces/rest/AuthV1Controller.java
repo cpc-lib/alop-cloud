@@ -3,7 +3,6 @@ package com.company.alop.iam.interfaces.rest;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.iam.application.service.AuthService;
-import com.company.alop.iam.application.service.AuthSessionUnavailableException;
 import com.company.alop.iam.application.service.CaptchaVerificationPort;
 import com.company.alop.iam.application.service.PasswordCredentialService;
 import java.security.SecureRandom;

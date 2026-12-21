@@ -59,8 +59,18 @@ class JdbcPlatformAuthorizationAuthorityTest {
     }
 
     @Test
-    void sqlReferencesExactlyTheFivePlatformTablesAndNoTenantRbacTables() {
-        String sql = JdbcPlatformAuthorizationAuthority.querySql();
+    void sqlReferencesExactlyTheFivePlatformTablesAndNoTenantRbacTables() throws Exception {
+        Path root = Path.of("").toAbsolutePath();
+        while (!Files.isDirectory(root.resolve("spec/alop-v7.0"))) {
+            root = root.getParent();
+        }
+        String xml = Files.readString(
+                root.resolve("backend/alop-iam/alop-iam-server/src/main/resources/mapper/IamMapper.xml"));
+        java.util.regex.Matcher matcher = Pattern
+                .compile("(?s)<select id=\"findPlatformPermission\".*?</select>")
+                .matcher(xml);
+        assertTrue(matcher.find(), "Missing findPlatformPermission statement");
+        String sql = matcher.group();
         for (String table : new String[] {
                 "platform_user", "platform_user_role", "platform_role",
                 "platform_role_permission", "platform_permission"

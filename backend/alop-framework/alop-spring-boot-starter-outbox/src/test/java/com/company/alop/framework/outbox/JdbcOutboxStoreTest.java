@@ -21,7 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.Types;
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
 class JdbcOutboxStoreTest {
@@ -121,14 +124,30 @@ class JdbcOutboxStoreTest {
         List<String> executedSql = new ArrayList<>();
         AtomicInteger rowCursor = new AtomicInteger(0);
         AtomicInteger updateCursor = new AtomicInteger(0);
+        String[] columns = {"id", "tenant_id", "event_id", "event_type", "event_version",
+                "payload_json", "retry_count"};
+
+        ResultSetMetaData metaData = (ResultSetMetaData) Proxy.newProxyInstance(
+                JdbcOutboxStoreTest.class.getClassLoader(), new Class<?>[]{ResultSetMetaData.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getColumnCount" -> columns.length;
+                    case "getColumnLabel", "getColumnName" -> columns[(int) args[0] - 1];
+                    case "getColumnType" -> ((int) args[0] <= 2 || (int) args[0] == 7)
+                            ? Types.BIGINT : Types.VARCHAR;
+                    case "getColumnClassName" -> ((int) args[0] <= 2 || (int) args[0] == 7)
+                            ? "java.lang.Long" : "java.lang.String";
+                    default -> defaultValue(method.getReturnType());
+                });
 
         ResultSet rs = (ResultSet) Proxy.newProxyInstance(
                 JdbcOutboxStoreTest.class.getClassLoader(), new Class<?>[]{ResultSet.class},
                 (proxy, method, args) -> switch (method.getName()) {
+                    case "getMetaData" -> metaData;
                     case "next" -> rowCursor.getAndIncrement() < 2;
-                    case "getLong" -> ((int) args[0] == 1) ? (100L + rowCursor.get()) : 42L;
-                    case "getString" -> "val-" + rowCursor.get() + "-" + args[0];
+                    case "getLong" -> columnIndex(args[0]) == 1 ? (100L + rowCursor.get()) : 42L;
+                    case "getString" -> "val-" + rowCursor.get() + "-" + columnIndex(args[0]);
                     case "getInt" -> 0;
+                    case "wasNull" -> false;
                     default -> defaultValue(method.getReturnType());
                 });
 
@@ -141,7 +160,9 @@ class JdbcOutboxStoreTest {
                         return (PreparedStatement) Proxy.newProxyInstance(
                                 JdbcOutboxStoreTest.class.getClassLoader(), new Class<?>[]{PreparedStatement.class},
                                 (p, m, a) -> switch (m.getName()) {
-                                    case "executeQuery" -> rs;
+                                    case "execute", "executeQuery" -> true;
+                                    case "getResultSet" -> rs;
+                                    case "getUpdateCount" -> updateCursor.getAndIncrement() == 0 ? 0 : 1;
                                     // First row contended (0 rows updated), second row won (1 row updated)
                                     case "executeUpdate" -> updateCursor.getAndIncrement() == 0 ? 0 : 1;
                                     default -> defaultValue(m.getReturnType());
@@ -152,13 +173,19 @@ class JdbcOutboxStoreTest {
 
         List<JdbcOutboxStore.Claim> claimed = store.claim(conn, "worker-1", 10, 30);
 
-        assertEquals(2, executedSql.size());
+        long selects = executedSql.stream()
+                .filter(sql -> sql.trim().toUpperCase(Locale.ROOT).startsWith("SELECT")).count();
+        long updates = executedSql.stream()
+                .filter(sql -> sql.trim().toUpperCase(Locale.ROOT).startsWith("UPDATE")).count();
+        assertEquals(1, selects);
+        assertEquals(2, updates);
         for (String sql : executedSql) {
-            String upper = sql.toUpperCase(java.util.Locale.ROOT);
+            String upper = sql.toUpperCase(Locale.ROOT);
             assertFalse(upper.contains("FOR UPDATE"), "Must not use FOR UPDATE: " + sql);
             assertFalse(upper.contains("SKIP LOCKED"), "Must not use SKIP LOCKED: " + sql);
         }
-        assertTrue(executedSql.get(1).contains("status='CLAIMED'"), "Update must enforce lease CAS");
+        assertTrue(executedSql.stream().anyMatch(sql -> sql.contains("status='CLAIMED'")),
+                "Update must enforce lease CAS");
         assertEquals(1, claimed.size());
         assertEquals(102L, claimed.get(0).id());
         assertTrue(claimed.get(0).claimToken().startsWith("worker-1:"));
@@ -187,8 +214,12 @@ class JdbcOutboxStoreTest {
                         parameters.put((Integer) args[0], args[1]);
                         return null;
                     }
-                    if (method.getName().equals("executeUpdate")) {
+                    if (method.getName().equals("executeUpdate")
+                            || method.getName().equals("execute")) {
                         if (executeFailure != null) throw executeFailure;
+                        return method.getReturnType() == boolean.class ? false : 1;
+                    }
+                    if (method.getName().equals("getUpdateCount")) {
                         return 1;
                     }
                     return defaultValue(method.getReturnType());
@@ -213,6 +244,20 @@ class JdbcOutboxStoreTest {
         } catch (ReflectiveOperationException failure) {
             throw new AssertionError("Test provider setup failed", failure);
         }
+    }
+
+    private static int columnIndex(Object arg) {
+        if (arg instanceof Integer i) return i;
+        return switch (String.valueOf(arg).toLowerCase(Locale.ROOT)) {
+            case "id" -> 1;
+            case "tenant_id" -> 2;
+            case "event_id" -> 3;
+            case "event_type" -> 4;
+            case "event_version" -> 5;
+            case "payload_json", "payload" -> 6;
+            case "retry_count" -> 7;
+            default -> 0;
+        };
     }
 
     private static Object defaultValue(Class<?> type) {

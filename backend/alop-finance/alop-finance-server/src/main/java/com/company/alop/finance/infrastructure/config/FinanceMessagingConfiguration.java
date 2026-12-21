@@ -8,6 +8,7 @@ import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import java.time.Clock;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
@@ -59,11 +60,13 @@ public class FinanceMessagingConfiguration {
   @Bean
   PaymentSucceededConsumer paymentSucceededConsumer(
       DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       InternalEventContext.Provider internalContextProvider,
       SnowflakeIdGenerator ids,
       JdbcOutboxStore outboxStore) {
     return new PaymentSucceededConsumer(
         dataSource,
+        sqlSessionFactory,
         new JdbcInboxDeduplicator(ids),
         internalContextProvider,
         ids::nextId,
@@ -74,10 +77,12 @@ public class FinanceMessagingConfiguration {
   @Bean
   BillIssuedConsumer billIssuedConsumer(
       DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
       InternalEventContext.Provider internalContextProvider,
       SnowflakeIdGenerator ids) {
     return new BillIssuedConsumer(
         dataSource,
+        sqlSessionFactory,
         new JdbcInboxDeduplicator(ids),
         internalContextProvider,
         ids::nextId,

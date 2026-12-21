@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.tenant.infrastructure.persistence.mapper.TenantMapper">
+
+  <select id="findTenantById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_create_request_id, tenant_code, tenant_name, tenant_type, status,
+           package_id, timezone, currency, version
+      FROM tenant
+     WHERE id = #{id}
+  </select>
+
+  <insert id="insertTenant">
+    INSERT INTO tenant
+      (id, tenant_create_request_id, tenant_code, tenant_name, tenant_type, status, package_id, version,
+       timezone, currency, created_at, updated_at)
+    VALUES
+      (#{id}, #{tenantCreateRequestId}, #{tenantCode}, #{tenantName}, #{tenantType}, #{status},
+       #{packageId,jdbcType=BIGINT}, 0, #{timezone}, #{currency}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+  </insert>
+
+  <update id="updateTenantLifecycle">
+    UPDATE tenant
+       SET status = #{status}, version = version + 1, updated_at = UTC_TIMESTAMP(3)
+     WHERE id = #{id} AND version = #{expectedVersion}
+  </update>
+
+  <update id="compareAndUpdateTenantLifecycle">
+    UPDATE tenant
+       SET status = #{status}, version = version + 1, updated_by = #{updatedBy},
+           updated_at = UTC_TIMESTAMP(3)
+     WHERE id = #{id} AND status = #{expectedStatus} AND version = #{expectedVersion}
+  </update>
+
+  <select id="findActiveTenantPackageIdByCode" resultType="java.lang.Long">
+    SELECT id FROM tenant_package WHERE package_code = #{packageCode} AND status = 'ACTIVE'
+  </select>
+
+  <insert id="insertIdempotencyPending">
+    INSERT INTO idempotency_record
+      (id, tenant_id, user_id, api_code, idempotency_key, request_hash,
+       status, expire_at, created_at)
+    VALUES
+      (#{id}, 0, 0, 'TENANT_CREATE_V2', #{idempotencyKey}, #{requestHash}, 'PENDING',
+       DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 3650 DAY), UTC_TIMESTAMP(3))
+  </insert>
+
+  <select id="findIdempotencyByKey"
+          resultType="com.company.alop.tenant.infrastructure.persistence.entity.IdempotencyRecordEntity">
+    SELECT request_hash, status, response_code, response_body
+      FROM idempotency_record
+     WHERE tenant_id = 0 AND user_id = 0 AND api_code = 'TENANT_CREATE_V2'
+       AND idempotency_key = #{idempotencyKey}
+  </select>
+
+  <update id="completeIdempotency">
+    UPDATE idempotency_record
+       SET request_hash=#{requestHash}, response_code=#{responseCode},
+           response_body=#{responseBody}, status = 'COMPLETED'
+     WHERE tenant_id = 0 AND user_id = 0 AND api_code = 'TENANT_CREATE_V2'
+       AND idempotency_key = #{idempotencyKey} AND status = 'PENDING'
+  </update>
+
+  <select id="findTenantQuotaExists" resultType="java.lang.Integer">
+    SELECT 1 FROM tenant_quota WHERE tenant_id = #{tenantId} LIMIT 1
+  </select>
+
+  <insert id="insertTenantQuota">
+    INSERT INTO tenant_quota (id, tenant_id) VALUES (#{id}, #{tenantId})
+  </insert>
+
+  <select id="findTenantFeatureEnabled" resultType="java.lang.Integer">
+    SELECT enabled FROM tenant_feature WHERE tenant_id = #{tenantId} AND feature_key = #{featureKey}
+  </select>
+
+  <insert id="insertTenantFeature">
+    INSERT INTO tenant_feature (id, tenant_id, feature_key, enabled)
+    VALUES (#{id}, #{tenantId}, #{featureKey}, 1)
+  </insert>
+
+  <update id="enableTenantFeature">
+    UPDATE tenant_feature SET enabled = 1 WHERE tenant_id = #{tenantId} AND feature_key = #{featureKey}
+  </update>
+
+  <select id="findTenantRoute" resultType="java.util.LinkedHashMap">
+    SELECT route_type, datasource_key, schema_name, region, storage_namespace,
+           search_namespace, status
+      FROM tenant_route
+     WHERE tenant_id = #{tenantId}
+  </select>
+
+  <insert id="insertTenantRoute">
+    INSERT INTO tenant_route
+      (tenant_id, route_type, datasource_key, schema_name, region, storage_namespace,
+       search_namespace, status, route_version)
+    VALUES
+      (#{tenantId}, #{routeType}, #{datasourceKey}, #{schemaName}, #{region},
+       #{storageNamespace}, #{searchNamespace}, #{status}, 0)
+  </insert>
+
+  <select id="findTenantPackageCapability" resultType="java.lang.String">
+    SELECT capability_json FROM tenant_package WHERE id = #{packageId}
+  </select>
+
+  <insert id="insertProvisioningFailureTask">
+    INSERT INTO integration_task
+      (id, tenant_id, task_type, business_type, business_id, event_id, trace_id,
+       status, retry_count, last_error_code, last_error_message, manual_required,
+       created_at, updated_at)
+    VALUES
+      (#{id}, #{tenantId}, 'TENANT_PROVISIONING', 'TENANT', #{tenantId}, #{eventId},
+       #{traceId,jdbcType=VARCHAR}, 'OPEN', 0, #{errorCode},
+       'Tenant provisioning requires manual review', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+  </insert>
+
+  <select id="findTenantStatusRow" resultType="java.util.LinkedHashMap">
+    SELECT status FROM tenant WHERE id = #{tenantId}
+  </select>
+
+  <select id="findTenantDirectoryByIds" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_code, tenant_name, status
+      FROM tenant
+     WHERE id IN
+       <foreach collection="ids" item="tenantId" open="(" separator="," close=")">
+         #{tenantId}
+       </foreach>
+     ORDER BY id ASC
+  </select>
+
+  <insert id="insertSupportSession">
+    INSERT INTO support_session
+      (id, platform_user_id, tenant_id, reason, permissions_json, start_time, expire_time,
+       status, created_at)
+    VALUES
+      (#{id}, #{platformUserId}, #{tenantId}, #{reason}, #{permissionsJson}, #{startTime},
+       #{expireTime}, 'ACTIVE', #{createdAt})
+  </insert>
+
+  <select id="findSupportSessionById"
+          resultType="com.company.alop.tenant.infrastructure.persistence.entity.SupportSessionEntity">
+    SELECT id, platform_user_id, tenant_id, reason, permissions_json, start_time,
+           expire_time, status, created_at
+      FROM support_session
+     WHERE id = #{id}
+  </select>
+
+  <update id="revokeSupportSession">
+    UPDATE support_session SET status = 'REVOKED' WHERE id = #{id} AND status = 'ACTIVE'
+  </update>
+
+  <select id="findOverdueActiveTenants" resultType="java.util.LinkedHashMap">
+    SELECT id, version
+      FROM tenant
+     WHERE status = 'ACTIVE' AND expires_at IS NOT NULL AND expires_at &lt;= #{now}
+     ORDER BY expires_at ASC, id ASC
+     LIMIT #{limit}
+  </select>
+
+  <update id="expireTenantCas">
+    UPDATE tenant
+       SET status = 'EXPIRED', version = version + 1, updated_at = #{now}
+     WHERE id = #{id} AND status = 'ACTIVE' AND version = #{expectedVersion}
+       AND expires_at IS NOT NULL AND expires_at &lt;= #{now}
+  </update>
+</mapper>
