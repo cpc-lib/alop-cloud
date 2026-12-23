@@ -85,6 +85,10 @@ public interface NotificationMapper {
 
   List<Map<String, Object>> listProviderConfigs(@Param("tenantId") long tenantId);
 
+  Long findActiveProviderTenantId(
+      @Param("channel") String channel,
+      @Param("providerCode") String providerCode);
+
   int insertProviderConfig(
       @Param("id") long id,
       @Param("tenantId") long tenantId,
@@ -122,6 +126,10 @@ public interface NotificationMapper {
       @Param("attemptNo") int attemptNo,
       @Param("providerRequestNo") String providerRequestNo,
       @Param("attemptedAt") LocalDateTime attemptedAt);
+
+  Map<String, Object> findDeliveryAttemptByRequestNo(
+      @Param("tenantId") long tenantId,
+      @Param("providerRequestNo") String providerRequestNo);
 
   Map<String, Object> findPreference(
       @Param("tenantId") long tenantId,
@@ -161,6 +169,7 @@ public interface NotificationMapper {
       @Param("targetStatus") String targetStatus,
       @Param("deliveredAt") LocalDateTime deliveredAt,
       @Param("updatedAt") LocalDateTime updatedAt,
+      @Param("tenantId") long tenantId,
       @Param("channel") String channel,
       @Param("providerCode") String providerCode,
       @Param("providerMessageId") String providerMessageId);

@@ -6,15 +6,22 @@ import com.company.alop.framework.common.error.ErrorDefinition;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import com.company.alop.notification.infrastructure.persistence.mapper.NotificationMapper;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.HexFormat;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 import javax.sql.DataSource;
@@ -29,6 +36,15 @@ public class NotificationManagementService {
 
   public static final ErrorDefinition NOTIFICATION_NOT_FOUND =
       new ErrorDefinition("NOTIFICATION_RESOURCE_NOT_FOUND", 404, false, "Notification resource not found");
+  public static final ErrorDefinition TEMPLATE_VARIABLE_MISSING =
+      new ErrorDefinition("NOTIFICATION_TEMPLATE_VARIABLE_MISSING", 409, false,
+          "Notification template is missing required variables");
+  private static final Pattern TEMPLATE_VARIABLE = Pattern.compile("\\$\\{([^}]+)}|\\{\\{([^}]+)}}");
+  private static final Set<String> CHANNELS = Set.of("IN_APP", "SMS", "EMAIL");
+  private static final Set<String> PROVIDER_CHANNELS = Set.of("SMS", "EMAIL");
+  private static final Set<String> CATEGORIES = Set.of("MARKETING", "TRANSACTIONAL", "LEGAL", "OPERATIONAL");
+  private static final Set<String> FALLBACK_POLICIES = Set.of(
+      "NONE", "SMS_THEN_EMAIL", "EMAIL_THEN_SMS", "PARALLEL_SMS_EMAIL");
 
   private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
@@ -100,25 +116,39 @@ public class NotificationManagementService {
       long tenantId, String ruleCode, String businessEventType, String category,
       String recipientStrategy, List<String> channels, String fallbackPolicy,
       Integer priority, String quietHourPolicy) throws SQLException {
-    if (ruleCode == null || businessEventType == null || category == null
-        || recipientStrategy == null || channels == null || channels.isEmpty()) {
+    if (tenantId <= 0 || isBlank(ruleCode) || isBlank(businessEventType) || isBlank(category)
+        || isBlank(recipientStrategy) || channels == null || channels.isEmpty()) {
       throw new IllegalArgumentException("Missing required notification rule fields");
+    }
+    String normCategory = category.trim().toUpperCase(Locale.ROOT);
+    if (!CATEGORIES.contains(normCategory)) {
+      throw new IllegalArgumentException("Unsupported notification category");
+    }
+    List<String> normChannels = channels.stream()
+        .map(value -> value == null ? "" : value.trim().toUpperCase(Locale.ROOT))
+        .toList();
+    if (normChannels.stream().anyMatch(value -> !CHANNELS.contains(value))
+        || normChannels.size() != new HashSet<>(normChannels).size()) {
+      throw new IllegalArgumentException("Unsupported or duplicate notification channel");
     }
     LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
     long id = idGenerator.getAsLong();
-    String channelJson = "[" + channels.stream()
-        .map(c -> "\"" + c.trim().toUpperCase() + "\"")
+    String channelJson = "[" + normChannels.stream()
+        .map(c -> "\"" + c + "\"")
         .collect(Collectors.joining(",")) + "]";
     String fallback = (fallbackPolicy == null || fallbackPolicy.isBlank()) ? "NONE" : fallbackPolicy.trim().toUpperCase();
+    if (!FALLBACK_POLICIES.contains(fallback)) {
+      throw new IllegalArgumentException("Unsupported notification fallback policy");
+    }
     String quiet = (quietHourPolicy == null || quietHourPolicy.isBlank()) ? "DEFAULT" : quietHourPolicy.trim();
     int prio = priority != null ? priority : 100;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       session.getMapper(NotificationMapper.class).insertRule(
-          id, tenantId, ruleCode.trim(), businessEventType.trim(), category.trim().toUpperCase(),
+          id, tenantId, ruleCode.trim(), businessEventType.trim(), normCategory,
           recipientStrategy.trim(), channelJson, fallback, quiet, prio, now, now);
     }
     return new RuleView(
-        id, tenantId, ruleCode.trim(), businessEventType.trim(), category.trim().toUpperCase(),
+        id, tenantId, ruleCode.trim(), businessEventType.trim(), normCategory,
         recipientStrategy.trim(), channelJson, fallback, quiet, prio, "ACTIVE", 0);
   }
 
@@ -126,7 +156,8 @@ public class NotificationManagementService {
       long tenantId, String templateCode, String channel, String category,
       String subjectTemplate, String bodyTemplate, String plainTextTemplate, String providerTemplateRef)
       throws SQLException {
-    if (templateCode == null || channel == null || category == null || bodyTemplate == null) {
+    if (tenantId <= 0 || isBlank(templateCode) || isBlank(channel) || isBlank(category)
+        || isBlank(bodyTemplate)) {
       throw new IllegalArgumentException("templateCode, channel, category, bodyTemplate are required");
     }
     LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
@@ -134,6 +165,9 @@ public class NotificationManagementService {
     String code = templateCode.trim();
     String normChannel = channel.trim().toUpperCase();
     String normCategory = category.trim().toUpperCase();
+    if (!CHANNELS.contains(normChannel) || !CATEGORIES.contains(normCategory)) {
+      throw new IllegalArgumentException("Unsupported notification template channel or category");
+    }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       NotificationMapper mapper = session.getMapper(NotificationMapper.class);
       int nextVer = mapper.nextTemplateVersion(tenantId, code, normChannel);
@@ -156,6 +190,8 @@ public class NotificationManagementService {
       if (row == null) {
         throw new BusinessException(NOTIFICATION_NOT_FOUND);
       }
+      requireTemplateVariables(toStr(col(row, "subject_template")), variables);
+      requireTemplateVariables(toStr(col(row, "body_template")), variables);
       String subject = render(toStr(col(row, "subject_template")), variables);
       String body = render(toStr(col(row, "body_template")), variables);
       return Map.of(
@@ -185,18 +221,27 @@ public class NotificationManagementService {
   public ProviderConfigView createProviderConfig(
       long tenantId, String channel, String providerMode, String providerCode,
       String senderIdentity, String credentialRef, String callbackSecretRef) throws SQLException {
-    if (channel == null || providerMode == null || providerCode == null || credentialRef == null) {
+    if (tenantId <= 0 || isBlank(channel) || isBlank(providerMode) || isBlank(providerCode)
+        || isBlank(credentialRef)) {
       throw new IllegalArgumentException("channel, providerMode, providerCode, credentialRef are required");
+    }
+    String normChannel = channel.trim().toUpperCase(Locale.ROOT);
+    String normMode = providerMode.trim().toUpperCase(Locale.ROOT);
+    if (!PROVIDER_CHANNELS.contains(normChannel)
+        || (!"PLATFORM_PROVIDER".equals(normMode) && !"TENANT_PROVIDER".equals(normMode))
+        || !credentialRef.trim().startsWith("secret://")
+        || credentialRef.trim().startsWith("secret://CHANGE_ME")) {
+      throw new IllegalArgumentException("Invalid notification provider configuration");
     }
     LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
     long id = idGenerator.getAsLong();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       session.getMapper(NotificationMapper.class).insertProviderConfig(
-          id, tenantId, channel.trim().toUpperCase(), providerMode.trim().toUpperCase(),
+          id, tenantId, normChannel, normMode,
           providerCode.trim(), senderIdentity, credentialRef.trim(), callbackSecretRef, now, now);
     }
     return new ProviderConfigView(
-        id, tenantId, channel.trim().toUpperCase(), providerMode.trim().toUpperCase(),
+        id, tenantId, normChannel, normMode,
         providerCode.trim(), senderIdentity, maskSecret(credentialRef), "ACTIVE", 0);
   }
 
@@ -221,9 +266,30 @@ public class NotificationManagementService {
   }
 
   public DeliveryView retryDelivery(long tenantId, long deliveryId) throws SQLException {
+    return retryDelivery(tenantId, deliveryId,
+        "legacy-" + tenantId + "-" + deliveryId + "-" + idGenerator.getAsLong());
+  }
+
+  public DeliveryView retryDelivery(long tenantId, long deliveryId, String idempotencyKey) throws SQLException {
+    if (tenantId <= 0 || idempotencyKey == null || idempotencyKey.isBlank()
+        || idempotencyKey.length() < 8 || idempotencyKey.length() > 128) {
+      throw new IllegalArgumentException("Idempotency-Key must be 8-128 characters");
+    }
     LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+    String providerRequestNo = retryRequestNo(tenantId, idempotencyKey);
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       NotificationMapper mapper = session.getMapper(NotificationMapper.class);
+      Map<String, Object> previous = mapper.findDeliveryAttemptByRequestNo(tenantId, providerRequestNo);
+      if (previous != null) {
+        long previousDeliveryId = toLong(col(previous, "delivery_id"));
+        if (previousDeliveryId != deliveryId) {
+          throw new BusinessException(CommonErrors.IDEMPOTENCY_KEY_CONFLICT);
+        }
+        return listDeliveries(tenantId, null, null, null, null).stream()
+            .filter(d -> d.id() == deliveryId)
+            .findFirst()
+            .orElseThrow(() -> new BusinessException(NOTIFICATION_NOT_FOUND));
+      }
       Map<String, Object> row = mapper.findDeliveryForRetry(tenantId, deliveryId);
       if (row == null) {
         throw new BusinessException(NOTIFICATION_NOT_FOUND);
@@ -238,12 +304,22 @@ public class NotificationManagementService {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
       long attId = idGenerator.getAsLong();
-      mapper.insertDeliveryAttempt(attId, tenantId, deliveryId, retryCount + 1, "NRETRY-" + attId, now);
+      mapper.insertDeliveryAttempt(attId, tenantId, deliveryId, retryCount + 1, providerRequestNo, now);
     }
     return listDeliveries(tenantId, null, null, null, null).stream()
         .filter(d -> d.id() == deliveryId)
         .findFirst()
         .orElseThrow(() -> new BusinessException(NOTIFICATION_NOT_FOUND));
+  }
+
+  private static String retryRequestNo(long tenantId, String idempotencyKey) {
+    try {
+      byte[] digest = MessageDigest.getInstance("SHA-256")
+          .digest((tenantId + ":" + idempotencyKey).getBytes(StandardCharsets.UTF_8));
+      return "NRETRY-" + HexFormat.of().formatHex(digest);
+    } catch (Exception ex) {
+      throw new IllegalStateException("Unable to derive retry request number", ex);
+    }
   }
 
   public PreferenceView getPreference(long tenantId, String subjectType, long subjectId) throws SQLException {
@@ -299,16 +375,23 @@ public class NotificationManagementService {
       String channel, String providerCode, String providerMessageId, String eventStatus) throws SQLException {
     LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
     String normChannel = channel.trim().toUpperCase();
-    String targetStatus = (eventStatus != null && (eventStatus.equalsIgnoreCase("BOUNCE")
-        || eventStatus.equalsIgnoreCase("FAILED"))) ? "FAILED" : "DELIVERED";
+    String targetStatus = eventStatus != null && eventStatus.equalsIgnoreCase("BOUNCE")
+        ? "BOUNCED"
+        : (eventStatus != null && eventStatus.equalsIgnoreCase("FAILED") ? "FAILED" : "DELIVERED");
     int updated = 0;
     if (providerMessageId != null && !providerMessageId.isBlank()) {
       try (SqlSession session = sqlSessionFactory.openSession(true)) {
-        // Terminal-state CAS guard: once DELIVERED, late FAILED/BOUNCE or duplicate receipts cannot regress it.
-        updated = session.getMapper(NotificationMapper.class).updateDeliveryFromCallback(
+        NotificationMapper mapper = session.getMapper(NotificationMapper.class);
+        Long tenantId = mapper.findActiveProviderTenantId(normChannel, providerCode);
+        if (tenantId == null) {
+          throw new IllegalArgumentException("Active notification provider is not configured");
+        }
+        // Provider identity resolves the tenant. Payload tenant fields are never trusted.
+        updated = mapper.updateDeliveryFromCallback(
             targetStatus,
             "DELIVERED".equals(targetStatus) ? now : null,
             now,
+            tenantId,
             normChannel,
             providerCode,
             providerMessageId.trim());
@@ -332,10 +415,27 @@ public class NotificationManagementService {
     return out;
   }
 
+  private static void requireTemplateVariables(String template, Map<String, Object> variables) {
+    if (template == null || template.isEmpty()) {
+      return;
+    }
+    Matcher matcher = TEMPLATE_VARIABLE.matcher(template);
+    while (matcher.find()) {
+      String name = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+      if (variables == null || !variables.containsKey(name) || variables.get(name) == null) {
+        throw new BusinessException(TEMPLATE_VARIABLE_MISSING);
+      }
+    }
+  }
+
   private static String maskSecret(String secret) {
     if (secret == null || secret.isBlank()) return "****";
     if (secret.length() <= 6) return "****";
     return secret.substring(0, 3) + "****" + secret.substring(secret.length() - 3);
+  }
+
+  private static boolean isBlank(String value) {
+    return value == null || value.isBlank();
   }
 
   private static Object col(Map<String, Object> row, String name) {

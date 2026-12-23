@@ -143,7 +143,11 @@ public class FinanceEnterpriseService {
         BigDecimal remaining = account.availableBalance().subtract(deductionTotal);
         BigDecimal refundAmt = refundRemaining ? remaining : BigDecimal.ZERO;
         BigDecimal newBalance = remaining.subtract(refundAmt);
-        String nextStatus = newBalance.compareTo(BigDecimal.ZERO) == 0 ? "SETTLED" : account.status();
+        String nextStatus = refundAmt.compareTo(BigDecimal.ZERO) > 0
+            ? "REFUNDED"
+            : (newBalance.compareTo(BigDecimal.ZERO) == 0
+                ? "CLOSED"
+                : (deductionTotal.compareTo(BigDecimal.ZERO) > 0 ? "PARTIALLY_DEDUCTED" : account.status()));
 
         if (mapper.settleSecurityDeposit(
             tenantId, account.id(), expectedVersion, deductionTotal, refundAmt, newBalance, nextStatus, nowDt) != 1) {
@@ -153,14 +157,14 @@ public class FinanceEnterpriseService {
         if (deductions != null) {
           for (DepositDeductionItemCmd item : deductions) {
             mapper.insertSecurityDepositTransaction(
-                idGenerator.getAsLong(), tenantId, account.id(), "DEDUCT", "RECEIVABLE",
-                item.receivableId(), item.amount(), account.currency(), reason, actorUserId, nowDt);
+                idGenerator.getAsLong(), tenantId, account.id(), "DEDUCTION", "RECEIVABLE",
+                item.receivableId(), item.amount(), account.currency(), reason, null, actorUserId, nowDt);
           }
         }
         if (refundAmt.compareTo(BigDecimal.ZERO) > 0) {
           mapper.insertSecurityDepositTransaction(
-              idGenerator.getAsLong(), tenantId, account.id(), "REFUND", "AGREEMENT",
-              agreementId, refundAmt, account.currency(), reason, actorUserId, nowDt);
+              idGenerator.getAsLong(), tenantId, account.id(), "REFUND_SUCCESS", "AGREEMENT",
+              agreementId, refundAmt, account.currency(), reason, null, actorUserId, nowDt);
         }
         Map<String, Object> updated = mapper.findSecurityDepositById(tenantId, account.id());
         if (updated == null) {
@@ -209,16 +213,21 @@ public class FinanceEnterpriseService {
           throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
         }
         SecurityDepositAccountView account = mapDeposit(acctRow);
+        BigDecimal newBalance = account.availableBalance().subtract(amount);
+        String nextStatus = "DEDUCT".equals(txType)
+            ? "PARTIALLY_DEDUCTED"
+            : (newBalance.compareTo(BigDecimal.ZERO) == 0 ? "REFUNDED" : "REFUNDING");
         int updated = "DEDUCT".equals(txType)
-            ? mapper.deductSecurityDeposit(tenantId, depositAccountId, expectedVersion, amount, nowDt)
-            : mapper.refundSecurityDeposit(tenantId, depositAccountId, expectedVersion, amount, nowDt);
+            ? mapper.deductSecurityDeposit(tenantId, depositAccountId, expectedVersion, amount, nextStatus, nowDt)
+            : mapper.refundSecurityDeposit(tenantId, depositAccountId, expectedVersion, amount, nextStatus, nowDt);
         if (updated != 1) {
           session.rollback();
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
         mapper.insertSecurityDepositTransaction(
-            idGenerator.getAsLong(), tenantId, depositAccountId, txType, sourceType,
-            sourceId, amount, account.currency(), reason, actorUserId, nowDt);
+            idGenerator.getAsLong(), tenantId, depositAccountId,
+            "DEDUCT".equals(txType) ? "DEDUCTION" : "REFUND_SUCCESS", sourceType,
+            sourceId, amount, account.currency(), reason, null, actorUserId, nowDt);
         if (auditLogWriter != null) {
           BigDecimal afterBalance = account.availableBalance().subtract(amount);
           String action = "DEDUCT".equals(txType) ? "DEPOSIT_DEDUCTED" : "DEPOSIT_REFUNDED";
@@ -276,6 +285,18 @@ public class FinanceEnterpriseService {
           throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
         }
         UnidentifiedCollectionView row = mapUnidentified(existing);
+        if ("CLAIMED".equals(row.status())) {
+          if (Objects.equals(row.claimedCustomerId(), customerId)) {
+            session.rollback();
+            return row;
+          }
+          throw new BusinessException(FinanceAllocationService.INVALID_STATE_TRANSITION);
+        }
+        if (!"OPEN".equals(row.status())
+            && !"MATCH_CANDIDATE".equals(row.status())
+            && !"CLAIM_PENDING_APPROVAL".equals(row.status())) {
+          throw new BusinessException(FinanceAllocationService.INVALID_STATE_TRANSITION);
+        }
         int matchVer = expectedVersion != null ? expectedVersion : row.version();
         long colId = idGenerator.getAsLong();
         mapper.insertCollectionRecord(
@@ -319,6 +340,12 @@ public class FinanceEnterpriseService {
         throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
       }
       UnidentifiedCollectionView row = mapUnidentified(existing);
+      if (!"OPEN".equals(row.status())
+          && !"MATCH_CANDIDATE".equals(row.status())
+          && !"CLAIM_PENDING_APPROVAL".equals(row.status())
+          && !"REFUND_PENDING".equals(row.status())) {
+        throw new BusinessException(FinanceAllocationService.INVALID_STATE_TRANSITION);
+      }
       if (amount.compareTo(row.amount()) > 0) {
         throw new BusinessException(FinanceAllocationService.INSUFFICIENT_REFUNDABLE_AMOUNT);
       }

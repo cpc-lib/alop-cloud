@@ -45,7 +45,11 @@ class NotificationManagementServiceTest {
     assertTrue(p.credentialRefMasked().contains("****"));
     assertEquals(1, svc.listProviderConfigs(10L).size());
 
-    assertEquals("RETRY_QUEUED", svc.retryDelivery(10L, 10L).status());
+    assertEquals("RETRY_QUEUED", svc.retryDelivery(10L, 10L, "retry-key-001").status());
+    assertEquals("RETRY_QUEUED", svc.retryDelivery(10L, 10L, "retry-key-001").status());
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("UPDATE notification_delivery SET status = 'SENT' WHERE id = 10");
+    }
     assertEquals("DELIVERED", svc.processProviderCallback("EMAIL", "ALI_EMAIL", "pm-001", "DELIVERED").get("status"));
     assertEquals("DELIVERED", svc.listDeliveries(10L, "DELIVERED", "EMAIL", "BILL", 500L).get(0).status());
 

@@ -1,6 +1,8 @@
 package com.company.alop.asset.application.service;
 
 import com.company.alop.asset.infrastructure.persistence.mapper.AssetMapper;
+import com.company.alop.asset.domain.meter.MeterReading;
+import com.company.alop.asset.domain.model.ScheduleInterval;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
@@ -128,14 +130,23 @@ public class UtilityParkingService {
         || currentReading.compareTo(previousReading) < 0 || sourceType == null) {
       throw new IllegalArgumentException("Invalid meter reading submission");
     }
+    ScheduleInterval period = new ScheduleInterval(periodStart, periodEnd);
     LocalDateTime now = toUtc(clock.instant());
     long id = idGenerator.getAsLong();
     String readingNo = "MR-" + id;
-    BigDecimal consumption = currentReading.subtract(previousReading);
     String normSource = sourceType.trim().toUpperCase();
+    BigDecimal consumption;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      session.getMapper(AssetMapper.class).insertMeterReading(
-          id, tenantId, meterId, readingNo, toUtc(periodStart), toUtc(periodEnd),
+      AssetMapper mapper = session.getMapper(AssetMapper.class);
+      Map<String, Object> meter = mapper.findMeter(tenantId, meterId);
+      if (meter == null) throw new BusinessException(UTILITY_NOT_FOUND);
+      BigDecimal multiplier = toDecimal(col(meter, "multiplier"));
+      MeterReading reading = MeterReading.draft(id, tenantId, meterId, period,
+          previousReading, currentReading, multiplier, 1, null);
+      reading.submit();
+      consumption = reading.consumption();
+      mapper.insertMeterReading(
+          id, tenantId, meterId, readingNo, toUtc(period.start()), toUtc(period.end()),
           previousReading, currentReading, consumption, normSource, 1, null,
           handoverOrderId, evidenceFileId, operatorId, now);
     }
@@ -179,9 +190,17 @@ public class UtilityParkingService {
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
         int nextVer = orig.versionNo() + 1;
+        Map<String, Object> meter = mapper.findMeter(tenantId, orig.meterId());
+        if (meter == null) {
+          session.rollback();
+          throw new BusinessException(UTILITY_NOT_FOUND);
+        }
+        MeterReading corrected = MeterReading.draft(
+            newId, tenantId, orig.meterId(), new ScheduleInterval(orig.periodStart(), orig.periodEnd()),
+            previousReading, currentReading, toDecimal(col(meter, "multiplier")), nextVer, readingId);
         mapper.insertMeterReading(
             newId, tenantId, orig.meterId(), newNo, toUtc(orig.periodStart()), toUtc(orig.periodEnd()),
-            previousReading, currentReading, consumption, orig.sourceType(), nextVer,
+            previousReading, currentReading, corrected.consumption(), orig.sourceType(), nextVer,
             readingId, null, evidenceFileId, operatorId, now);
         MeterReadingView created = queryReading(mapper, tenantId, newId);
         session.commit();

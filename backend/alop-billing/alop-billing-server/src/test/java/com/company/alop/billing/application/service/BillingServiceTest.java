@@ -31,7 +31,7 @@ class BillingServiceTest {
       st.execute("CREATE TABLE utility_usage_period (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, meter_id BIGINT NOT NULL, utility_type VARCHAR(32) NOT NULL, billable_usage DECIMAL(20,6) NOT NULL, tariff_plan_id BIGINT NOT NULL, status VARCHAR(32) NOT NULL)");
       st.execute("CREATE TABLE utility_tariff_plan (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, tariff_code VARCHAR(64) NOT NULL, tariff_name VARCHAR(128) NOT NULL, utility_type VARCHAR(32) NOT NULL, pricing_mode VARCHAR(32) NOT NULL, currency CHAR(3) NOT NULL, unit_code VARCHAR(16) NOT NULL, version_no INT NOT NULL, effective_from TIMESTAMP NOT NULL, effective_to TIMESTAMP NULL, status VARCHAR(32) NOT NULL, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
       st.execute("CREATE TABLE utility_tariff_tier (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, tariff_plan_id BIGINT NOT NULL, tier_no INT NOT NULL, threshold_from DECIMAL(20,8) NOT NULL DEFAULT 0, threshold_to DECIMAL(20,8) NULL, time_bucket VARCHAR(32) NULL, unit_price DECIMAL(20,8) NOT NULL)");
-      st.execute("INSERT INTO billing_rule VALUES (901, 10, 200, 'PROPERTY_FEE', DATE '2026-12-01', DATE '2026-12-31', 30.00000000, 100.000000, 10, 'ACTIVE')");
+      st.execute("INSERT INTO billing_rule VALUES (901, 10, 200, 'PROPERTY_MANAGEMENT_FEE', DATE '2026-12-01', DATE '2026-12-31', 30.00000000, 100.000000, 10, 'ACTIVE')");
       st.execute("INSERT INTO utility_tariff_tier VALUES (801, 10, 701, 1, 0, NULL, 'FLAT', 1.25000000)");
       st.execute("INSERT INTO utility_usage_period VALUES (601, 10, 501, 'ELECTRICITY', 120.000000, 701, 'VERIFIED')");
     }

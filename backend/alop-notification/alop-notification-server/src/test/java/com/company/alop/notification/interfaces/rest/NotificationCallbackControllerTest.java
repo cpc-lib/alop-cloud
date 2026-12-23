@@ -20,7 +20,10 @@ class NotificationCallbackControllerTest {
     ds.setURL("jdbc:h2:mem:noticb_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
     try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
       st.execute("CREATE TABLE notification_delivery (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, notification_message_id BIGINT NOT NULL, channel VARCHAR(32) NOT NULL, template_code VARCHAR(64) NOT NULL, template_version INT NOT NULL, provider_code VARCHAR(64) NULL, provider_message_id VARCHAR(256) NULL, provider_request_no VARCHAR(128) NOT NULL, status VARCHAR(32) NOT NULL, retry_count INT NOT NULL DEFAULT 0, next_retry_at TIMESTAMP NULL, delivered_at TIMESTAMP NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
+      st.execute("CREATE TABLE notification_provider_config (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, channel VARCHAR(32) NOT NULL, provider_mode VARCHAR(32) NOT NULL, provider_code VARCHAR(64) NOT NULL, sender_identity VARCHAR(256) NULL, credential_ref VARCHAR(512) NOT NULL, callback_secret_ref VARCHAR(512) NULL, status VARCHAR(32) NOT NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
       st.execute("INSERT INTO notification_delivery VALUES (10, 10, 1, 'SMS', 'T1', 1, 'ALI_SMS', 'pm-cb-1', 'req-1', 'SENT', 0, NULL, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+      st.execute("INSERT INTO notification_provider_config VALUES (1, 10, 'SMS', 'PLATFORM_PROVIDER', 'ALI_SMS', NULL, 'secret://sms', 'secret://callback', 'ACTIVE', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+      st.execute("INSERT INTO notification_delivery VALUES (20, 20, 2, 'SMS', 'T1', 1, 'ALI_SMS', 'pm-foreign', 'req-2', 'SENT', 0, NULL, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
     }
 
     NotificationManagementService svc = new NotificationManagementService(
@@ -38,6 +41,12 @@ class NotificationCallbackControllerTest {
     String validSig = NotificationCallbackController.hmacSha256Hex(secret, body);
     assertEquals(HttpStatus.OK, controller.smsCallback("ALI_SMS", validSig, body).getStatusCode());
 
+    String foreignBody = "{\"tenantId\":20,\"providerMessageId\":\"pm-foreign\",\"status\":\"DELIVERED\"}";
+    String foreignSig = NotificationCallbackController.hmacSha256Hex(secret, foreignBody);
+    var foreign = controller.smsCallback("ALI_SMS", foreignSig, foreignBody);
+    assertEquals(HttpStatus.OK, foreign.getStatusCode());
+    assertEquals(false, foreign.getBody().get("updated"));
+
     // Terminal-state protection: late FAILED receipt must NOT overwrite DELIVERED
     String failedBody = "{\"providerMessageId\":\"pm-cb-1\",\"status\":\"FAILED\"}";
     String failedSig = NotificationCallbackController.hmacSha256Hex(secret, failedBody);
@@ -49,6 +58,11 @@ class NotificationCallbackControllerTest {
          java.sql.ResultSet rs = st.executeQuery("SELECT status FROM notification_delivery WHERE id = 10")) {
       rs.next();
       assertEquals("DELIVERED", rs.getString(1));
+    }
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement();
+         java.sql.ResultSet rs = st.executeQuery("SELECT status FROM notification_delivery WHERE id = 20")) {
+      rs.next();
+      assertEquals("SENT", rs.getString(1));
     }
 
     // Timestamp + Nonce replay protection

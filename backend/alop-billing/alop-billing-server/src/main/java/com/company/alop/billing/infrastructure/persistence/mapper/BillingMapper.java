@@ -130,6 +130,10 @@ public interface BillingMapper {
       @Param("tenantId") long tenantId,
       @Param("tariffPlanId") long tariffPlanId);
 
+  List<Map<String, Object>> listUtilityTariffTiers(
+      @Param("tenantId") long tenantId,
+      @Param("tariffPlanId") long tariffPlanId);
+
   Map<String, Object> findBillingRule(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId,

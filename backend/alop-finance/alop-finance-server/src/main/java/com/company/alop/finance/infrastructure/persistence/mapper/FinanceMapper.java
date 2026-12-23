@@ -67,6 +67,14 @@ public interface FinanceMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("amount") BigDecimal amount);
 
+  Map<String, Object> findCollectionForAllocation(
+      @Param("tenantId") long tenantId,
+      @Param("collectionId") long collectionId);
+
+  Map<String, Object> findReceivableForAllocation(
+      @Param("tenantId") long tenantId,
+      @Param("receivableId") long receivableId);
+
   int allocateReceivable(
       @Param("tenantId") long tenantId,
       @Param("receivableId") long receivableId,
@@ -263,6 +271,22 @@ public interface FinanceMapper {
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 
+  Map<String, Object> findSecurityDepositTransactionByIdempotencyKey(
+      @Param("tenantId") long tenantId,
+      @Param("depositAccountId") long depositAccountId,
+      @Param("idempotencyKey") String idempotencyKey);
+
+  Map<String, Object> findReceivableForDepositDeduction(
+      @Param("tenantId") long tenantId,
+      @Param("receivableId") long receivableId);
+
+  int deductReceivable(
+      @Param("tenantId") long tenantId,
+      @Param("receivableId") long receivableId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("amount") BigDecimal amount,
+      @Param("now") LocalDateTime now);
+
   int settleSecurityDeposit(
       @Param("tenantId") long tenantId,
       @Param("id") long id,
@@ -278,6 +302,7 @@ public interface FinanceMapper {
       @Param("id") long id,
       @Param("expectedVersion") int expectedVersion,
       @Param("amount") BigDecimal amount,
+      @Param("nextStatus") String nextStatus,
       @Param("now") LocalDateTime now);
 
   int refundSecurityDeposit(
@@ -285,6 +310,7 @@ public interface FinanceMapper {
       @Param("id") long id,
       @Param("expectedVersion") int expectedVersion,
       @Param("amount") BigDecimal amount,
+      @Param("nextStatus") String nextStatus,
       @Param("now") LocalDateTime now);
 
   int insertSecurityDepositTransaction(
@@ -297,6 +323,7 @@ public interface FinanceMapper {
       @Param("amount") BigDecimal amount,
       @Param("currency") String currency,
       @Param("reason") String reason,
+      @Param("idempotencyKey") String idempotencyKey,
       @Param("createdBy") long createdBy,
       @Param("now") LocalDateTime now);
 
@@ -346,4 +373,128 @@ public interface FinanceMapper {
   long countReservedRefunds(@Param("tenantId") long tenantId);
 
   long countOpenReconciliationExceptions(@Param("tenantId") long tenantId);
+
+  Map<String, Object> findReceivableDetailById(
+      @Param("tenantId") long tenantId,
+      @Param("receivableId") long receivableId);
+
+  List<Map<String, Object>> listReceivableDetailsByCustomer(
+      @Param("tenantId") long tenantId,
+      @Param("customerId") long customerId);
+
+  int updateReceivableState(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("originalAmount") BigDecimal originalAmount,
+      @Param("adjustmentAmount") BigDecimal adjustmentAmount,
+      @Param("receivableAmount") BigDecimal receivableAmount,
+      @Param("allocatedAmount") BigDecimal allocatedAmount,
+      @Param("outstandingAmount") BigDecimal outstandingAmount,
+      @Param("status") String status,
+      @Param("now") LocalDateTime now);
+
+  Map<String, Object> findCollectionDetailById(
+      @Param("tenantId") long tenantId,
+      @Param("collectionId") long collectionId);
+
+  List<Map<String, Object>> listCollectionDetailsByCustomer(
+      @Param("tenantId") long tenantId,
+      @Param("customerId") long customerId);
+
+  int updateCollectionState(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("allocatedAmount") BigDecimal allocatedAmount,
+      @Param("unallocatedAmount") BigDecimal unallocatedAmount,
+      @Param("status") String status);
+
+  Map<String, Object> findRefundReservationDetailByNo(
+      @Param("tenantId") long tenantId,
+      @Param("reservationNo") String reservationNo);
+
+  Map<String, Object> findRefundReservationDetailByRequestId(
+      @Param("tenantId") long tenantId,
+      @Param("refundRequestId") String refundRequestId);
+
+  int updateRefundReservationState(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("confirmedAmount") BigDecimal confirmedAmount,
+      @Param("status") String status,
+      @Param("now") LocalDateTime now);
+
+  int updateSecurityDepositState(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("receivedAmount") BigDecimal receivedAmount,
+      @Param("deductedAmount") BigDecimal deductedAmount,
+      @Param("refundedAmount") BigDecimal refundedAmount,
+      @Param("reservedRefundAmount") BigDecimal reservedRefundAmount,
+      @Param("availableBalance") BigDecimal availableBalance,
+      @Param("status") String status);
+
+  Map<String, Object> findUnidentifiedCollectionDetail(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id);
+
+  int insertUnidentifiedCollection(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("sourceType") String sourceType,
+      @Param("sourceId") long sourceId,
+      @Param("payerNameRaw") String payerNameRaw,
+      @Param("currency") String currency,
+      @Param("amount") BigDecimal amount,
+      @Param("receivedAt") LocalDateTime receivedAt,
+      @Param("status") String status,
+      @Param("now") LocalDateTime now);
+
+  int updateUnidentifiedCollectionState(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("status") String status,
+      @Param("claimedCustomerId") Long claimedCustomerId,
+      @Param("claimedAgreementId") Long claimedAgreementId,
+      @Param("resultingCollectionId") Long resultingCollectionId,
+      @Param("claimedBy") Long claimedBy,
+      @Param("claimedAt") LocalDateTime claimedAt,
+      @Param("claimReason") String claimReason,
+      @Param("now") LocalDateTime now);
+
+  Map<String, Object> findReconciliationBatchById(
+      @Param("tenantId") long tenantId,
+      @Param("batchId") long batchId);
+
+  int updateReconciliationBatchState(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("totalChannelCount") long totalChannelCount,
+      @Param("totalLocalCount") long totalLocalCount,
+      @Param("matchedCount") long matchedCount,
+      @Param("exceptionCount") long exceptionCount,
+      @Param("status") String status,
+      @Param("finishedAt") LocalDateTime finishedAt);
+
+  int insertReconciliationBatchState(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("batchNo") String batchNo,
+      @Param("channel") String channel,
+      @Param("statementDate") LocalDate statementDate,
+      @Param("status") String status,
+      @Param("totalChannelCount") long totalChannelCount,
+      @Param("totalLocalCount") long totalLocalCount,
+      @Param("matchedCount") long matchedCount,
+      @Param("exceptionCount") long exceptionCount,
+      @Param("startedAt") LocalDateTime startedAt,
+      @Param("finishedAt") LocalDateTime finishedAt);
+
+  Map<String, Object> findPaymentAllocationDetailById(
+      @Param("tenantId") long tenantId,
+      @Param("allocationId") long allocationId);
 }

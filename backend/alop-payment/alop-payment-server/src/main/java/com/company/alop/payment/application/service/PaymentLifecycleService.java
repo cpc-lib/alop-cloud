@@ -44,6 +44,12 @@ public class PaymentLifecycleService {
   public static final ErrorDefinition PAYMENT_CURRENCY_MISMATCH =
       new ErrorDefinition("PAYMENT_CURRENCY_MISMATCH", 409, false, "Payment currency does not match expected order currency");
 
+  public static final ErrorDefinition PAYMENT_MERCHANT_MISMATCH =
+      new ErrorDefinition("PAYMENT_MERCHANT_MISMATCH", 403, false, "Payment callback merchant identity does not match the bound merchant");
+
+  public static final ErrorDefinition PAYMENT_PROVIDER_TRADE_CONFLICT =
+      new ErrorDefinition("PAYMENT_PROVIDER_TRADE_CONFLICT", 409, false, "Provider trade number is already bound to another payment order");
+
   public static final ErrorDefinition REFUND_EXCEEDS_PAID =
       new ErrorDefinition("REFUND_EXCEEDS_PAID", 409, false, "Refund amount exceeds paid transaction amount");
 
@@ -254,6 +260,15 @@ public class PaymentLifecycleService {
       String status = toStr(col(order, "status"));
       if ("SUCCEEDED".equals(status) || "SUCCESS".equals(status) || "CLOSED".equals(status) || "UNKNOWN".equals(status)) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      Map<String, Object> currentAttempt = mapper.findLatestPaymentAttempt(tenantId, orderId);
+      if (currentAttempt != null) {
+        String currentStatus = toStr(col(currentAttempt, "status"));
+        if ("PREPAY_CREATED".equals(currentStatus)
+            || "USER_PAYING".equals(currentStatus)
+            || "UNKNOWN".equals(currentStatus)) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
       }
       Long resolvedTenant = mapper.findTenantIdByOrderId(orderId);
       if (resolvedTenant == null) {
@@ -489,6 +504,15 @@ public class PaymentLifecycleService {
   public Map<String, Object> handlePaymentCallback(
       String channel, String paymentNo, String channelTradeNo, BigDecimal amount,
       String currency, boolean signatureValid, String bodyHash) throws SQLException {
+    return handlePaymentCallback(
+        channel, paymentNo, channelTradeNo, amount, currency, signatureValid, bodyHash, null, null);
+  }
+
+  /** Handles only provider-verified facts; callback tenant fields are intentionally not accepted. */
+  public Map<String, Object> handlePaymentCallback(
+      String channel, String paymentNo, String channelTradeNo, BigDecimal amount,
+      String currency, boolean signatureValid, String bodyHash,
+      String callbackMerchantId, String callbackAppId) throws SQLException {
     Instant now = clock.instant();
     LocalDateTime nowDt = toUtc(now);
     String normChannel = channel.trim().toUpperCase();
@@ -515,6 +539,40 @@ public class PaymentLifecycleService {
       orderCurrency = toStr(col(order, "currency"));
       status = toStr(col(order, "status"));
       version = toInt(col(order, "version"));
+
+      Map<String, Object> existingTransaction = readSession.getMapper(PaymentMapper.class)
+          .findPaymentTransactionByTrade(normChannel, channelTradeNo);
+      if (existingTransaction != null) {
+        long existingTenantId = toLong(col(existingTransaction, "tenant_id"));
+        long existingOrderId = toLong(col(existingTransaction, "payment_order_id"));
+        if (existingTenantId != tenantId || existingOrderId != orderId) {
+          logCb(tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true,
+              "REJECTED_PROVIDER_TRADE_CONFLICT", nowDt);
+          recordMismatchTask(tenantId, "PAYMENT", orderId, PAYMENT_PROVIDER_TRADE_CONFLICT.code(),
+              "provider trade number is already bound to another order", nowDt);
+          throw new BusinessException(PAYMENT_PROVIDER_TRADE_CONFLICT);
+        }
+        logCb(tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true, "IDEMPOTENT_REPLAY", nowDt);
+        return Map.of("ack", "SUCCESS", "result", "IDEMPOTENT_REPLAY", "paymentNo", paymentNo);
+      }
+
+      if (callbackMerchantId != null || callbackAppId != null) {
+        Map<String, Object> attempt = readSession.getMapper(PaymentMapper.class)
+            .findLatestPaymentAttempt(tenantId, orderId);
+        long merchantConfigId = attempt == null ? 0L : toLong(col(attempt, "merchant_config_id"));
+        Map<String, Object> merchant = merchantConfigId <= 0
+            ? null : readSession.getMapper(PaymentMapper.class).findMerchantByTenantAndId(tenantId, merchantConfigId);
+        String boundMerchantId = merchant == null ? null : toStr(col(merchant, "merchant_id"));
+        String boundAppId = merchant == null ? null : toStr(col(merchant, "app_id"));
+        if (!Objects.equals(boundMerchantId, callbackMerchantId)
+            || !Objects.equals(boundAppId, callbackAppId)) {
+          logCb(tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true,
+              "REJECTED_MERCHANT_MISMATCH", nowDt);
+          recordMismatchTask(tenantId, "PAYMENT", orderId, PAYMENT_MERCHANT_MISMATCH.code(),
+              "callback merchant identity does not match bound config", nowDt);
+          throw new BusinessException(PAYMENT_MERCHANT_MISMATCH);
+        }
+      }
     }
     if ("SUCCEEDED".equals(status) || "SUCCESS".equals(status)) {
       logCb(tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true, "IDEMPOTENT_REPLAY", nowDt);
@@ -541,7 +599,10 @@ public class PaymentLifecycleService {
         mapper.insertPaymentTransaction(
             txId, tenantId, orderId, normChannel, channelTradeNo,
             orderAmount, orderCurrency.trim().toUpperCase(), nowDt, bodyHash);
-        if (mapper.markPaymentOrderSucceeded(tenantId, orderId, version, nowDt) != 1) {
+        int transitioned = "CLOSED".equals(status)
+            ? mapper.markPaymentOrderLateSucceeded(tenantId, orderId, version, nowDt)
+            : mapper.markPaymentOrderSucceeded(tenantId, orderId, version, nowDt);
+        if (transitioned != 1) {
           session.rollback();
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }

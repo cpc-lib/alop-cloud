@@ -1,0 +1,398 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.agreement.infrastructure.persistence.mapper.AgreementDomainMapper">
+
+  <sql id="agreementColumns">
+    id, tenant_id, agreement_no, agreement_type, customer_id, source_quotation_version_id,
+    source_reservation_id, previous_agreement_id, sign_time, start_time, end_time, currency,
+    total_amount, deposit_amount, status, expiry_stage, workflow_instance_id, version,
+    created_at, updated_at
+  </sql>
+
+  <insert id="insertAgreement">
+    INSERT INTO agreement (
+      id, tenant_id, agreement_no, agreement_type, customer_id, source_quotation_version_id,
+      source_reservation_id, previous_agreement_id, sign_time, start_time, end_time, currency,
+      total_amount, deposit_amount, status, expiry_stage, workflow_instance_id, version,
+      created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementNo}, #{agreementType}, #{customerId},
+      #{sourceQuotationVersionId}, #{sourceReservationId}, #{previousAgreementId}, #{signTime},
+      #{startTime}, #{endTime}, #{currency}, #{totalAmount}, #{depositAmount}, #{status},
+      #{expiryStage}, #{workflowInstanceId}, #{version}, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updateAgreement">
+    UPDATE agreement SET
+      sign_time = #{e.signTime},
+      start_time = #{e.startTime},
+      end_time = #{e.endTime},
+      total_amount = #{e.totalAmount},
+      deposit_amount = #{e.depositAmount},
+      status = #{e.status},
+      expiry_stage = #{e.expiryStage},
+      workflow_instance_id = #{e.workflowInstanceId},
+      version = #{e.version},
+      updated_at = #{e.updatedAt}
+    WHERE tenant_id = #{e.tenantId} AND id = #{e.id} AND version = #{expectedVersion}
+  </update>
+
+  <select id="findAgreementById" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementEntity">
+    SELECT <include refid="agreementColumns"/> FROM agreement
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="findAgreementByNo" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementEntity">
+    SELECT <include refid="agreementColumns"/> FROM agreement
+    WHERE tenant_id = #{tenantId} AND agreement_no = #{agreementNo}
+  </select>
+
+  <select id="listAgreementsByTenant" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementEntity">
+    SELECT <include refid="agreementColumns"/> FROM agreement
+    WHERE tenant_id = #{tenantId} ORDER BY id DESC
+  </select>
+
+  <select id="listAgreementsByCustomer" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementEntity">
+    SELECT <include refid="agreementColumns"/> FROM agreement
+    WHERE tenant_id = #{tenantId} AND customer_id = #{customerId} ORDER BY id DESC
+  </select>
+
+  <sql id="itemColumns">
+    id, tenant_id, agreement_id, resource_unit_id, offering_id, start_time, end_time, unit_price,
+    quantity, discount_amount, amount, effective_from, effective_to, status,
+    chargeable_area_snapshot, property_fee_rate, property_fee_period, utility_meter_refs,
+    utility_tariff_policy_id, parking_profile_snapshot
+  </sql>
+
+  <insert id="insertAgreementItem">
+    INSERT INTO agreement_item (
+      id, tenant_id, agreement_id, resource_unit_id, offering_id, start_time, end_time, unit_price,
+      quantity, discount_amount, amount, effective_from, effective_to, status,
+      chargeable_area_snapshot, property_fee_rate, property_fee_period, utility_meter_refs,
+      utility_tariff_policy_id, parking_profile_snapshot
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{resourceUnitId}, #{offeringId}, #{startTime},
+      #{endTime}, #{unitPrice}, #{quantity}, #{discountAmount}, #{amount}, #{effectiveFrom},
+      #{effectiveTo}, #{status}, #{chargeableAreaSnapshot}, #{propertyFeeRate},
+      #{propertyFeePeriod}, #{utilityMeterRefs}, #{utilityTariffPolicyId},
+      #{parkingProfileSnapshot}
+    )
+  </insert>
+
+  <update id="updateAgreementItem">
+    UPDATE agreement_item SET
+      effective_to = #{e.effectiveTo}, status = #{e.status}, amount = #{e.amount}
+    WHERE tenant_id = #{e.tenantId} AND id = #{e.id}
+  </update>
+
+  <select id="findAgreementItem" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementItemEntity">
+    SELECT <include refid="itemColumns"/> FROM agreement_item
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="listAgreementItems" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementItemEntity">
+    SELECT <include refid="itemColumns"/> FROM agreement_item
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId} ORDER BY id ASC
+  </select>
+
+  <sql id="partyColumns">
+    id, tenant_id, agreement_id, party_role, party_type, customer_id, organization_id,
+    external_party_ref, legal_name_snapshot, unified_credit_code_snapshot,
+    id_number_masked_snapshot, contact_name_snapshot, phone_masked_snapshot,
+    email_masked_snapshot, address_snapshot, bank_name_snapshot, bank_account_masked_snapshot,
+    tax_no_snapshot, effective_from, effective_to, status, source_type, source_id, version,
+    created_by, created_at, updated_by, updated_at
+  </sql>
+
+  <insert id="insertAgreementParty">
+    INSERT INTO agreement_party (
+      id, tenant_id, agreement_id, party_role, party_type, customer_id, organization_id,
+      external_party_ref, legal_name_snapshot, unified_credit_code_snapshot,
+      id_number_masked_snapshot, contact_name_snapshot, phone_masked_snapshot,
+      email_masked_snapshot, address_snapshot, bank_name_snapshot, bank_account_masked_snapshot,
+      tax_no_snapshot, effective_from, effective_to, status, source_type, source_id, version,
+      created_by, created_at, updated_by, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{partyRole}, #{partyType}, #{customerId},
+      #{organizationId}, #{externalPartyRef}, #{legalNameSnapshot}, #{unifiedCreditCodeSnapshot},
+      #{idNumberMaskedSnapshot}, #{contactNameSnapshot}, #{phoneMaskedSnapshot},
+      #{emailMaskedSnapshot}, #{addressSnapshot}, #{bankNameSnapshot},
+      #{bankAccountMaskedSnapshot}, #{taxNoSnapshot}, #{effectiveFrom}, #{effectiveTo}, #{status},
+      #{sourceType}, #{sourceId}, #{version}, #{createdBy},
+      COALESCE(#{createdAt}, CURRENT_TIMESTAMP), #{updatedBy},
+      COALESCE(#{updatedAt}, CURRENT_TIMESTAMP)
+    )
+  </insert>
+
+  <update id="updateAgreementParty">
+    UPDATE agreement_party SET
+      effective_to = #{e.effectiveTo}, status = #{e.status}, version = #{e.version},
+      updated_by = #{e.updatedBy}, updated_at = COALESCE(#{e.updatedAt}, CURRENT_TIMESTAMP)
+    WHERE tenant_id = #{e.tenantId} AND id = #{e.id} AND version = #{expectedVersion}
+  </update>
+
+  <select id="findAgreementParty" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementPartyEntity">
+    SELECT <include refid="partyColumns"/> FROM agreement_party
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="listAgreementParties" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementPartyEntity">
+    SELECT <include refid="partyColumns"/> FROM agreement_party
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+    <if test="!includeRemoved">AND status = 'ACTIVE'</if>
+    ORDER BY id ASC
+  </select>
+
+  <insert id="insertAgreementChange">
+    INSERT INTO agreement_change (
+      id, tenant_id, agreement_id, change_no, change_type, effective_date, reason,
+      before_snapshot, after_snapshot, workflow_instance_id, status, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{changeNo}, #{changeType}, #{effectiveDate}, #{reason},
+      #{beforeSnapshot}, #{afterSnapshot}, #{workflowInstanceId}, #{status}, #{createdAt}
+    )
+  </insert>
+
+  <update id="updateAgreementChange">
+    UPDATE agreement_change SET status = #{e.status}, workflow_instance_id = #{e.workflowInstanceId}
+    WHERE tenant_id = #{e.tenantId} AND id = #{e.id}
+  </update>
+
+  <select id="findAgreementChange" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementChangeEntity">
+    SELECT id, tenant_id, agreement_id, change_no, change_type, effective_date, reason,
+           before_snapshot, after_snapshot, workflow_instance_id, status, created_at
+    FROM agreement_change WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="listAgreementChanges" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementChangeEntity">
+    SELECT id, tenant_id, agreement_id, change_no, change_type, effective_date, reason,
+           before_snapshot, after_snapshot, workflow_instance_id, status, created_at
+    FROM agreement_change WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+    ORDER BY id DESC
+  </select>
+
+  <insert id="insertAgreementSnapshot">
+    INSERT INTO agreement_snapshot (
+      id, tenant_id, agreement_id, snapshot_version, snapshot_type, payload, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{snapshotVersion}, #{snapshotType}, #{payload}, #{createdAt}
+    )
+  </insert>
+
+  <select id="listAgreementSnapshots" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementSnapshotEntity">
+    SELECT id, tenant_id, agreement_id, snapshot_version, snapshot_type, payload, created_at
+    FROM agreement_snapshot WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+    ORDER BY snapshot_version ASC, id ASC
+  </select>
+
+  <select id="findLatestAgreementSnapshot" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementSnapshotEntity">
+    SELECT id, tenant_id, agreement_id, snapshot_version, snapshot_type, payload, created_at
+    FROM agreement_snapshot
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId} AND snapshot_type = #{snapshotType}
+    ORDER BY snapshot_version DESC, id DESC LIMIT 1
+  </select>
+
+  <insert id="insertSignatureProcess">
+    INSERT INTO signature_process (
+      id, tenant_id, agreement_id, provider, provider_process_no, status, signed_file_id,
+      file_sha256, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{provider}, #{providerProcessNo}, #{status},
+      #{signedFileId}, #{fileSha256}, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updateSignatureProcess">
+    UPDATE signature_process SET
+      provider = #{provider}, provider_process_no = #{providerProcessNo}, status = #{status},
+      signed_file_id = #{signedFileId}, file_sha256 = #{fileSha256}, updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+  </update>
+
+  <select id="findSignatureProcessByAgreement" resultType="com.company.alop.agreement.infrastructure.persistence.entity.SignatureProcessEntity">
+    SELECT id, tenant_id, agreement_id, provider, provider_process_no, status,
+           signed_file_id, file_sha256, created_at, updated_at
+    FROM signature_process WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+  </select>
+
+  <insert id="insertHandoverOrder">
+    INSERT INTO handover_order (
+      id, tenant_id, handover_no, agreement_id, handover_type, planned_at, completed_at,
+      status, signed_file_id
+    ) VALUES (
+      #{id}, #{tenantId}, #{handoverNo}, #{agreementId}, #{handoverType}, #{plannedAt},
+      #{completedAt}, #{status}, #{signedFileId}
+    )
+  </insert>
+
+  <update id="updateHandoverOrder">
+    UPDATE handover_order SET
+      completed_at = #{completedAt}, status = #{status}, signed_file_id = #{signedFileId}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </update>
+
+  <select id="findHandoverOrder" resultType="com.company.alop.agreement.infrastructure.persistence.entity.HandoverOrderEntity">
+    SELECT id, tenant_id, handover_no, agreement_id, handover_type, planned_at, completed_at,
+           status, signed_file_id
+    FROM handover_order WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="listHandoverOrders" resultType="com.company.alop.agreement.infrastructure.persistence.entity.HandoverOrderEntity">
+    SELECT id, tenant_id, handover_no, agreement_id, handover_type, planned_at, completed_at,
+           status, signed_file_id
+    FROM handover_order WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+    ORDER BY id ASC
+  </select>
+
+  <insert id="insertHandoverItem">
+    INSERT INTO handover_item (
+      id, tenant_id, handover_order_id, item_type, item_name, before_value, after_value,
+      amount, evidence_file_id
+    ) VALUES (
+      #{id}, #{tenantId}, #{handoverOrderId}, #{itemType}, #{itemName}, #{beforeValue},
+      #{afterValue}, #{amount}, #{evidenceFileId}
+    )
+  </insert>
+
+  <select id="listHandoverItems" resultType="com.company.alop.agreement.infrastructure.persistence.entity.HandoverItemEntity">
+    SELECT id, tenant_id, handover_order_id, item_type, item_name, before_value, after_value,
+           amount, evidence_file_id
+    FROM handover_item WHERE tenant_id = #{tenantId} AND handover_order_id = #{handoverOrderId}
+    ORDER BY id ASC
+  </select>
+
+  <insert id="insertRenewalPriority">
+    INSERT INTO renewal_priority (
+      id, tenant_id, agreement_id, customer_id, resource_unit_id, priority_start, priority_end,
+      priority_mode, status, decision_at, decision_by, decision_reason
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{customerId}, #{resourceUnitId}, #{priorityStart},
+      #{priorityEnd}, #{priorityMode}, #{status}, #{decisionAt}, #{decisionBy}, #{decisionReason}
+    )
+  </insert>
+
+  <update id="updateRenewalPriority">
+    UPDATE renewal_priority SET
+      status = #{status}, decision_at = #{decisionAt}, decision_by = #{decisionBy},
+      decision_reason = #{decisionReason}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </update>
+
+  <select id="findRenewalPriority" resultType="com.company.alop.agreement.infrastructure.persistence.entity.RenewalPriorityEntity">
+    SELECT id, tenant_id, agreement_id, customer_id, resource_unit_id, priority_start,
+           priority_end, priority_mode, status, decision_at, decision_by, decision_reason
+    FROM renewal_priority WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="listRenewalPriorities" resultType="com.company.alop.agreement.infrastructure.persistence.entity.RenewalPriorityEntity">
+    SELECT id, tenant_id, agreement_id, customer_id, resource_unit_id, priority_start,
+           priority_end, priority_mode, status, decision_at, decision_by, decision_reason
+    FROM renewal_priority WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+    ORDER BY id DESC
+  </select>
+
+  <sql id="transferColumns">
+    id, tenant_id, transfer_no, agreement_id, customer_id, from_resource_unit_id,
+    to_resource_unit_id, requested_effective_at, actual_effective_at, reason_type, reason,
+    price_difference, deposit_difference, billing_impact_status, status, workflow_instance_id,
+    version, created_by, created_at, updated_by, updated_at
+  </sql>
+
+  <insert id="insertResourceTransfer">
+    INSERT INTO resource_transfer (
+      id, tenant_id, transfer_no, agreement_id, customer_id, from_resource_unit_id,
+      to_resource_unit_id, requested_effective_at, actual_effective_at, reason_type, reason,
+      price_difference, deposit_difference, billing_impact_status, status, workflow_instance_id,
+      version, created_by, created_at, updated_by, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{transferNo}, #{agreementId}, #{customerId}, #{fromResourceUnitId},
+      #{toResourceUnitId}, #{requestedEffectiveAt}, #{actualEffectiveAt}, #{reasonType}, #{reason},
+      #{priceDifference}, #{depositDifference}, #{billingImpactStatus}, #{status},
+      #{workflowInstanceId}, #{version}, #{createdBy},
+      COALESCE(#{createdAt}, CURRENT_TIMESTAMP), #{updatedBy},
+      COALESCE(#{updatedAt}, CURRENT_TIMESTAMP)
+    )
+  </insert>
+
+  <update id="updateResourceTransfer">
+    UPDATE resource_transfer SET
+      actual_effective_at = #{e.actualEffectiveAt},
+      price_difference = #{e.priceDifference},
+      deposit_difference = #{e.depositDifference},
+      billing_impact_status = #{e.billingImpactStatus},
+      status = #{e.status},
+      workflow_instance_id = #{e.workflowInstanceId},
+      version = #{e.version},
+      updated_by = #{e.updatedBy},
+      updated_at = COALESCE(#{e.updatedAt}, CURRENT_TIMESTAMP)
+    WHERE tenant_id = #{e.tenantId} AND id = #{e.id} AND version = #{expectedVersion}
+  </update>
+
+  <select id="findResourceTransfer" resultType="com.company.alop.agreement.infrastructure.persistence.entity.ResourceTransferEntity">
+    SELECT <include refid="transferColumns"/> FROM resource_transfer
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="listResourceTransfers" resultType="com.company.alop.agreement.infrastructure.persistence.entity.ResourceTransferEntity">
+    SELECT <include refid="transferColumns"/> FROM resource_transfer
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId} ORDER BY id DESC
+  </select>
+
+  <insert id="insertSignSaga">
+    INSERT INTO agreement_sign_process (
+      id, tenant_id, agreement_id, reservation_id, process_status, asset_commit_status,
+      agreement_commit_status, retry_count, last_error, request_id, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{reservationId}, #{processStatus},
+      #{assetCommitStatus}, #{agreementCommitStatus}, #{retryCount}, #{lastError},
+      #{requestId}, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updateSignSaga">
+    UPDATE agreement_sign_process SET
+      process_status = #{processStatus}, asset_commit_status = #{assetCommitStatus},
+      agreement_commit_status = #{agreementCommitStatus}, retry_count = #{retryCount},
+      last_error = #{lastError}, updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </update>
+
+  <select id="findSignSagaByRequestId" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementSignSagaEntity">
+    SELECT id, tenant_id, agreement_id, reservation_id, process_status, asset_commit_status,
+           agreement_commit_status, retry_count, last_error, request_id, updated_at
+    FROM agreement_sign_process WHERE tenant_id = #{tenantId} AND request_id = #{requestId}
+  </select>
+
+  <select id="findSignSagaByAgreementId" resultType="com.company.alop.agreement.infrastructure.persistence.entity.AgreementSignSagaEntity">
+    SELECT id, tenant_id, agreement_id, reservation_id, process_status, asset_commit_status,
+           agreement_commit_status, retry_count, last_error, request_id, updated_at
+    FROM agreement_sign_process WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+  </select>
+
+  <insert id="insertTransferSaga">
+    INSERT INTO agreement_resource_transfer_saga (
+      id, tenant_id, transfer_id, agreement_id, from_resource_unit_id, to_resource_unit_id,
+      status, source_released, last_error, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{transferId}, #{agreementId}, #{fromResourceUnitId},
+      #{toResourceUnitId}, #{status}, #{sourceReleased}, #{lastError}, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updateTransferSaga">
+    UPDATE agreement_resource_transfer_saga SET
+      status = #{status}, source_released = #{sourceReleased}, last_error = #{lastError},
+      updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </update>
+
+  <select id="findTransferSagaByTransferId" resultType="com.company.alop.agreement.infrastructure.persistence.entity.ResourceTransferSagaEntity">
+    SELECT id, tenant_id, transfer_id, agreement_id, from_resource_unit_id, to_resource_unit_id,
+           status, source_released, last_error, updated_at
+    FROM agreement_resource_transfer_saga
+    WHERE tenant_id = #{tenantId} AND transfer_id = #{transferId}
+  </select>
+
+</mapper>

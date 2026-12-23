@@ -102,6 +102,12 @@ public interface PaymentMapper {
       @Param("version") int version,
       @Param("updatedAt") LocalDateTime updatedAt);
 
+  int markPaymentOrderLateSucceeded(
+      @Param("tenantId") long tenantId,
+      @Param("orderId") long orderId,
+      @Param("version") int version,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
   int markPaymentOrderSucceededSimple(
       @Param("tenantId") long tenantId,
       @Param("orderId") long orderId,
@@ -118,6 +124,10 @@ public interface PaymentMapper {
       @Param("currency") String currency,
       @Param("occurredAt") LocalDateTime occurredAt,
       @Param("rawPayloadHash") String rawPayloadHash);
+
+  Map<String, Object> findPaymentTransactionByTrade(
+      @Param("channel") String channel,
+      @Param("channelTradeNo") String channelTradeNo);
 
   List<Map<String, Object>> listTransactions(
       @Param("tenantId") long tenantId,

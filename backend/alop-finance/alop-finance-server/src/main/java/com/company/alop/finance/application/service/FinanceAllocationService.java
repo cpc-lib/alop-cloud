@@ -11,6 +11,7 @@ import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Date;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -50,6 +51,12 @@ public class FinanceAllocationService {
 
   public static final ErrorDefinition INVOICE_QUOTA_EXCEEDED =
       new ErrorDefinition("INVOICE_QUOTA_EXCEEDED", 409, false, "Invoiceable quota exceeded");
+  public static final ErrorDefinition INVALID_STATE_TRANSITION =
+      new ErrorDefinition("FINANCE_INVALID_STATE_TRANSITION", 409, false, "Finance state transition is not allowed");
+  public static final ErrorDefinition CUSTOMER_MISMATCH =
+      new ErrorDefinition("FINANCE_CUSTOMER_MISMATCH", 409, false, "Collection and receivable belong to different customers");
+  public static final ErrorDefinition INVALID_MONEY =
+      new ErrorDefinition("FINANCE_INVALID_MONEY", 400, false, "Money amount must be positive and have at most two decimals");
 
   public record ReceivableView(
       long id, long tenantId, String receivableNo, long customerId, long agreementId, long billId,
@@ -139,6 +146,7 @@ public class FinanceAllocationService {
   public long createReceivable(
       long tenantId, String receivableNo, long customerId, long agreementId, long billId,
       String chargeType, LocalDate dueDate, BigDecimal amount) throws SQLException {
+    amount = normalizeMoney(amount);
     long id = idGenerator.getAsLong();
     LocalDateTime now = toUtc(clock.instant());
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
@@ -151,6 +159,7 @@ public class FinanceAllocationService {
   public long createCollection(
       long tenantId, String collectionNo, long customerId, String sourceType, long sourceId,
       String currency, BigDecimal amount) throws SQLException {
+    amount = normalizeMoney(amount);
     long id = idGenerator.getAsLong();
     Instant now = clock.instant();
     LocalDateTime nowDt = toUtc(now);
@@ -179,8 +188,9 @@ public class FinanceAllocationService {
       long receivableId, int receivableVersion,
       BigDecimal amount, String currency, long operatorId) throws SQLException {
     if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
-      throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
+      throw new BusinessException(INVALID_MONEY);
     }
+    amount = normalizeMoney(amount);
     Instant now = clock.instant();
     LocalDateTime nowDt = toUtc(now);
     LocalDate postingDate = now.atOffset(ZoneOffset.UTC).toLocalDate();
@@ -191,6 +201,17 @@ public class FinanceAllocationService {
       boolean committed = false;
       try {
         FinanceMapper mapper = session.getMapper(FinanceMapper.class);
+        Map<String, Object> collection = mapper.findCollectionForAllocation(tenantId, collectionId);
+        Map<String, Object> receivable = mapper.findReceivableForAllocation(tenantId, receivableId);
+        if (collection == null || receivable == null) {
+          throw new BusinessException(FINANCE_NOT_FOUND);
+        }
+        if (toLong(col(collection, "customer_id")) != toLong(col(receivable, "customer_id"))) {
+          throw new BusinessException(CUSTOMER_MISMATCH);
+        }
+        if (!Objects.equals(toStr(col(collection, "currency")), currency.trim().toUpperCase(Locale.ROOT))) {
+          throw new BusinessException(INVALID_MONEY);
+        }
         if (mapper.allocateCollectionRecord(tenantId, collectionId, collectionVersion, amount) != 1) {
           session.rollback();
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
@@ -369,6 +390,7 @@ public class FinanceAllocationService {
         || requestedAmount.compareTo(BigDecimal.ZERO) <= 0) {
       throw new IllegalArgumentException("Invalid refund reservation request");
     }
+    requestedAmount = normalizeMoney(requestedAmount);
     LocalDateTime nowDt = toUtc(clock.instant());
     String resolvedCurrency = (currency == null || currency.isBlank()) ? "CNY" : currency.trim().toUpperCase();
     String normReqId = refundRequestId.trim();
@@ -445,7 +467,7 @@ public class FinanceAllocationService {
   private RefundReservationView transitionRefundReservation(
       long tenantId, String reservationNo, String targetStatus, BigDecimal confirmedAmount) throws SQLException {
     LocalDateTime nowDt = toUtc(clock.instant());
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
       FinanceMapper mapper = session.getMapper(FinanceMapper.class);
       Map<String, Object> r = mapper.findRefundReservationByNo(tenantId, reservationNo);
       if (r == null) {
@@ -462,6 +484,11 @@ public class FinanceAllocationService {
       if (!"RESERVED".equals(status)) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      if ("CONFIRMED".equals(targetStatus)
+          && (confirmedAmount == null || confirmedAmount.compareTo(BigDecimal.ZERO) <= 0
+              || normalizeMoney(confirmedAmount).compareTo(reservedAmt) > 0)) {
+        throw new BusinessException(INSUFFICIENT_REFUNDABLE_AMOUNT);
+      }
       int updated = "CONFIRMED".equals(targetStatus)
           ? mapper.confirmRefundReservation(
               tenantId, id, version, confirmedAmount != null ? confirmedAmount : reservedAmt, nowDt)
@@ -469,7 +496,10 @@ public class FinanceAllocationService {
       if (updated != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      return new RefundReservationView(reservationNo, reservedAmt, currency, targetStatus, loadRefundTargets(mapper, tenantId, id));
+      RefundReservationView view = new RefundReservationView(
+          reservationNo, reservedAmt, currency, targetStatus, loadRefundTargets(mapper, tenantId, id));
+      session.commit();
+      return view;
     }
   }
 
@@ -601,6 +631,13 @@ public class FinanceAllocationService {
     if (val == null) return null;
     if (val instanceof BigDecimal bd) return bd;
     return new BigDecimal(String.valueOf(val));
+  }
+
+  private static BigDecimal normalizeMoney(BigDecimal amount) {
+    if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0 || amount.scale() > 2) {
+      throw new BusinessException(INVALID_MONEY);
+    }
+    return amount.setScale(2, RoundingMode.HALF_UP);
   }
 
   private static LocalDate toLocalDate(Object val) {

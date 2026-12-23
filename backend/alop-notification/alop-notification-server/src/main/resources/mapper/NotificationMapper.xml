@@ -15,7 +15,7 @@
       created_at, updated_at
     ) VALUES (
       #{id}, #{tenantId}, #{messageNo}, #{category}, #{businessType}, #{businessId},
-      #{ruleCode}, #{triggerKey}, #{recipientRefType}, 'PENDING', 100, #{dedupKey},
+      #{ruleCode}, #{triggerKey}, #{recipientRefType}, 'CREATED', 100, #{dedupKey},
       #{createdAt}, #{updatedAt}
     )
   </insert>
@@ -28,7 +28,7 @@
     ) VALUES (
       #{id}, #{tenantId}, #{messageNo}, #{category}, #{businessType}, #{businessId},
       #{businessEventId}, #{ruleCode}, #{triggerKey}, #{recipientRefType}, #{recipientRefId},
-      'PENDING', 100, #{dedupKey}, #{traceId}, #{createdAt}, #{updatedAt}
+      'CREATED', 100, #{dedupKey}, #{traceId}, #{createdAt}, #{updatedAt}
     )
   </insert>
 
@@ -85,6 +85,16 @@
     FROM notification_provider_config
     WHERE tenant_id = #{tenantId}
     ORDER BY id DESC
+  </select>
+
+  <select id="findActiveProviderTenantId" resultType="java.lang.Long">
+    SELECT tenant_id
+    FROM notification_provider_config
+    WHERE channel = #{channel}
+      AND provider_code = #{providerCode}
+      AND status = 'ACTIVE'
+    ORDER BY id ASC
+    LIMIT 1
   </select>
 
   <insert id="insertProviderConfig">
@@ -145,6 +155,12 @@
     )
   </insert>
 
+  <select id="findDeliveryAttemptByRequestNo" resultType="java.util.LinkedHashMap">
+    SELECT delivery_id, attempt_no
+    FROM notification_delivery_attempt
+    WHERE tenant_id = #{tenantId} AND provider_request_no = #{providerRequestNo}
+  </select>
+
   <select id="findPreference" resultType="java.util.LinkedHashMap">
     SELECT marketing_email_enabled, marketing_sms_enabled, transactional_email_enabled,
            transactional_sms_enabled, preferred_channel, version
@@ -191,10 +207,11 @@
         delivered_at = #{deliveredAt},
         updated_at = #{updatedAt},
         version = version + 1
-    WHERE channel = #{channel}
+    WHERE tenant_id = #{tenantId}
+      AND channel = #{channel}
       AND provider_code = #{providerCode}
       AND provider_message_id = #{providerMessageId}
-      AND status &lt;&gt; 'DELIVERED'
+      AND status = 'SENT'
   </update>
 
   <select id="listMyMessages" resultType="java.util.LinkedHashMap">

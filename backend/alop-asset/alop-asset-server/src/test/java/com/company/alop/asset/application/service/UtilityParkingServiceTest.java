@@ -27,19 +27,20 @@ class UtilityParkingServiceTest {
 
     UtilityParkingService svc = new UtilityParkingService(ds, new AtomicLong(100L)::incrementAndGet, Clock.systemUTC());
     UtilityParkingService.MeterView meter = svc.registerMeter(
-        10L, "ELEC-101", "ELECTRICITY", "KWH", "RESOURCE", "MANUAL", BigDecimal.ONE, "SN-01");
+        10L, "ELEC-101", "ELECTRICITY", "KWH", "RESOURCE", "MANUAL", new BigDecimal("1.50"), "SN-01");
     assertEquals("ACTIVE", svc.bindMeter(10L, meter.id(), 1L, null, 201L, "DIRECT", BigDecimal.ONE,
         Instant.parse("2026-12-01T00:00:00Z"), null).status());
 
     UtilityParkingService.MeterReadingView r1 = svc.submitReading(
         10L, meter.id(), Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-31T00:00:00Z"),
         new BigDecimal("100.0"), new BigDecimal("250.0"), "MANUAL", null, null, 1L);
+    assertEquals(0, new BigDecimal("225.0").compareTo(r1.consumption()));
     assertEquals("VERIFIED", svc.verifyReading(10L, r1.id(), 2L).status());
 
     UtilityParkingService.MeterReadingView r2 = svc.correctReading(
         10L, r1.id(), new BigDecimal("100.0"), new BigDecimal("240.0"), null, 2L);
     assertEquals(2, r2.versionNo());
-    assertEquals(0, new BigDecimal("140.0").compareTo(r2.consumption()));
+    assertEquals(0, new BigDecimal("210.0").compareTo(r2.consumption()));
 
     assertEquals(0, svc.upsertParkingProfile(10L, 201L, "B2-001", "B2", "-2", "EV_CHARGING", true, true, meter.id(), "SUV").version());
     assertEquals(1, svc.upsertParkingProfile(10L, 201L, "B2-001", "B2", "-2", "STANDARD", true, false, null, "SUV").version());

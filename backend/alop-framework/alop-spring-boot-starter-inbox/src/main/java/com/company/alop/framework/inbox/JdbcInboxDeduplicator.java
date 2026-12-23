@@ -67,9 +67,12 @@ public final class JdbcInboxDeduplicator {
                     return null;
                 });
             } catch (SQLException failure) {
-                // MySQL duplicate-key 1062 may be from either the PK or the Inbox unique key.
-                // Never treat an unrelated Snowflake ID collision as successful deduplication.
-                if (failure.getErrorCode() != 1062 || failure.getSuppressed().length > 0) throw failure;
+                // MySQL duplicate-key 1062 (H2 test profile: SQLState 23505) may be from either
+                // the PK or the Inbox unique key. Never treat an unrelated Snowflake ID
+                // collision as successful deduplication.
+                boolean duplicateKey = failure.getErrorCode() == 1062
+                        || "23505".equals(failure.getSQLState());
+                if (!duplicateKey || failure.getSuppressed().length > 0) throw failure;
                 boolean processed;
                 try {
                     String status = InboxMapperSupport.onConnection(connection,

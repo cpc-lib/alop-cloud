@@ -97,6 +97,19 @@ public class PaymentService {
     }
     PaymentOrderRecord order = findByPaymentNo(tenantId, paymentNo)
         .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      Map<String, Object> existing = session.getMapper(PaymentMapper.class)
+          .findPaymentTransactionByTrade(channel.trim().toUpperCase(Locale.ROOT), channelTradeNo);
+      if (existing != null) {
+        long existingTenant = toLong(col(existing, "tenant_id"));
+        long existingOrder = toLong(col(existing, "payment_order_id"));
+        if (existingTenant != tenantId || existingOrder != order.id()) {
+          throw new BusinessException(PaymentLifecycleService.PAYMENT_PROVIDER_TRADE_CONFLICT);
+        }
+        logCallback(tenantId, channel, paymentNo, bodyHash, true, "IDEMPOTENT_REPLAY", now);
+        return "IDEMPOTENT_REPLAY";
+      }
+    }
     if ("SUCCEEDED".equals(order.status())) {
       logCallback(tenantId, channel, paymentNo, bodyHash, true, "IDEMPOTENT_REPLAY", now);
       return "IDEMPOTENT_REPLAY";

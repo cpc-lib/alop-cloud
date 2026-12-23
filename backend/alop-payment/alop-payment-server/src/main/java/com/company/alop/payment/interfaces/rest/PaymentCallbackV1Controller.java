@@ -143,7 +143,7 @@ public class PaymentCallbackV1Controller {
 
   public record PaymentCbReq(
       String paymentNo, String channelTradeNo, BigDecimal amount, String currency,
-      boolean signatureValid, String bodyHash) {}
+      boolean signatureValid, String bodyHash, String merchantId, String appId) {}
 
   public record RefundCbReq(
       String refundNo, String providerRefundNo, BigDecimal amount,
@@ -189,7 +189,7 @@ public class PaymentCallbackV1Controller {
       String computedHash = sha256Hex(rawBody);
       Map<String, Object> result = lifecycleService.handlePaymentCallback(
           channel, req.paymentNo(), req.channelTradeNo(), req.amount(), req.currency(),
-          true, computedHash);
+          true, computedHash, req.merchantId(), req.appId());
       recordCallback("payment", "accepted");
       return ResponseEntity.ok(result);
     } catch (BusinessException ex) {

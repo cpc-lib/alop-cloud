@@ -7,6 +7,7 @@ import com.company.alop.framework.common.error.ErrorDefinition;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import com.company.alop.framework.outbox.OutboxEvent;
+import com.company.alop.asset.domain.model.ScheduleInterval;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -152,8 +153,14 @@ public class AssetHierarchyService {
     }
     repository.findResourceUnit(tenantId, resourceUnitId)
         .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
+    ScheduleInterval interval = new ScheduleInterval(startTime, endTime);
+    Set<Long> conflictScope = repository.findConflictingResourceIds(tenantId, resourceUnitId);
+    if (repository.hasOverlappingActiveRenovation(tenantId, conflictScope, interval.start(), interval.end())) {
+      throw new BusinessException(CONFLICT_RENOVATION_OVERLAP);
+    }
     long id = idGenerator.getAsLong();
-    repository.insertRenovationOrder(id, tenantId, renovationNo.trim(), resourceUnitId, startTime, endTime, reason);
+    repository.insertRenovationOrder(id, tenantId, renovationNo.trim(), resourceUnitId,
+        interval.start(), interval.end(), reason);
     return id;
   }
 

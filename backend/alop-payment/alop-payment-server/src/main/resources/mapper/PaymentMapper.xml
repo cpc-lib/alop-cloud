@@ -111,6 +111,13 @@
       AND status IN ('CREATED', 'PENDING', 'PAYING', 'UNKNOWN') AND version = #{version}
   </update>
 
+  <update id="markPaymentOrderLateSucceeded">
+    UPDATE payment_order
+    SET status = 'SUCCESS', version = version + 1, updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{orderId}
+      AND status = 'CLOSED' AND version = #{version}
+  </update>
+
   <update id="markPaymentOrderSucceededSimple">
     UPDATE payment_order
     SET status = 'SUCCEEDED', version = version + 1, updated_at = #{updatedAt}
@@ -127,6 +134,14 @@
       'PAY', #{amount}, #{currency}, 'SUCCEEDED', #{occurredAt}, #{rawPayloadHash}
     )
   </insert>
+
+  <select id="findPaymentTransactionByTrade" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, payment_order_id, channel, channel_trade_no, status
+    FROM payment_transaction
+    WHERE channel = #{channel} AND channel_trade_no = #{channelTradeNo}
+    ORDER BY id ASC
+    LIMIT 1
+  </select>
 
   <select id="listTransactions" resultType="java.util.LinkedHashMap">
     SELECT id, channel, channel_trade_no, transaction_type, amount, currency, status, occurred_at

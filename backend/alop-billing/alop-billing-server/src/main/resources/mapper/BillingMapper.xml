@@ -148,6 +148,13 @@
     LIMIT 1
   </select>
 
+  <select id="listUtilityTariffTiers" resultType="java.util.LinkedHashMap">
+    SELECT tier_no, threshold_from, threshold_to, time_bucket, unit_price
+    FROM utility_tariff_tier
+    WHERE tenant_id = #{tenantId} AND tariff_plan_id = #{tariffPlanId}
+    ORDER BY tier_no ASC
+  </select>
+
   <select id="findBillingRule" resultType="java.util.LinkedHashMap">
     SELECT unit_price, quantity
     FROM billing_rule

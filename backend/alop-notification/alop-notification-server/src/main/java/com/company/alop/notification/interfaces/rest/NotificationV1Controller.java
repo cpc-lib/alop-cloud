@@ -214,8 +214,9 @@ public class NotificationV1Controller {
   public ResponseEntity<Map<String, Object>> retryDelivery(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("deliveryId") long deliveryId,
+      @RequestHeader("Idempotency-Key") String idempotencyKey,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> managementService.retryDelivery(actor.tenantId(), deliveryId));
+    return execute(traceId, () -> managementService.retryDelivery(actor.tenantId(), deliveryId, idempotencyKey));
   }
 
   @RequirePermission("notification:rule:view")

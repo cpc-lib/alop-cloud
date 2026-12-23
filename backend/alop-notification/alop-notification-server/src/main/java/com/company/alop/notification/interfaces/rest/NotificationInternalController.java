@@ -1,5 +1,6 @@
 package com.company.alop.notification.interfaces.rest;
 
+import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.notification.application.service.NotificationDispatchService;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
@@ -9,6 +10,7 @@ import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -30,7 +32,7 @@ public class NotificationInternalController {
 
   @PostMapping
   public ResponseEntity<Map<String, Object>> sendInternal(
-      @RequestHeader("X-Tenant-Id") long tenantId,
+      @RequestAttribute("alop.tenantContext") TenantContext actor,
       @RequestBody InternalNotificationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
@@ -38,7 +40,7 @@ public class NotificationInternalController {
       String dedupKey = req.businessType() + ":" + req.businessId() + ":" + req.ruleCode() + ":" + req.triggerKey();
       String msgNo = "NMSG-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase();
       long id = dispatchService.enqueueIdempotent(
-          tenantId, msgNo, "TRANSACTIONAL", req.businessType(), req.businessId(),
+          actor.tenantId(), msgNo, "TRANSACTIONAL", req.businessType(), req.businessId(),
           req.ruleCode(), req.triggerKey(),
           req.explicitRecipientRefId() != null ? "EXPLICIT" : "CUSTOMER", dedupKey);
       Map<String, Object> body = new LinkedHashMap<>();

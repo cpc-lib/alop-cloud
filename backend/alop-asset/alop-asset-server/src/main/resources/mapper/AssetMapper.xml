@@ -200,6 +200,13 @@
     )
   </insert>
 
+  <select id="findMeter" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, meter_no, utility_type, unit_code, meter_scope, reading_mode,
+           multiplier, serial_no, status, version
+    FROM utility_meter
+    WHERE tenant_id = #{tenantId} AND id = #{meterId}
+  </select>
+
   <insert id="insertMeterBinding">
     INSERT INTO utility_meter_binding (
       id, tenant_id, meter_id, asset_id, space_id, resource_unit_id,

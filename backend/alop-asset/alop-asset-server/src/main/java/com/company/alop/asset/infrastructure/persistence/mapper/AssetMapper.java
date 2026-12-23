@@ -158,6 +158,8 @@ public interface AssetMapper {
       @Param("serialNo") String serialNo,
       @Param("now") LocalDateTime now);
 
+  Map<String, Object> findMeter(@Param("tenantId") long tenantId, @Param("meterId") long meterId);
+
   int insertMeterBinding(
       @Param("id") long id,
       @Param("tenantId") long tenantId,

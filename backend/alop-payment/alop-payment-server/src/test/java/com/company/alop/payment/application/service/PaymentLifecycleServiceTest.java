@@ -51,6 +51,12 @@ class PaymentLifecycleServiceTest {
         10L, 300L, "WECHAT_MINI_PROGRAM", new BigDecimal("1000.00"), "idem-app-1",
         List.of(new PaymentLifecycleService.BusinessTargetCmd("RECEIVABLE", 801L, new BigDecimal("1000.00"))));
     assertEquals("PAYING", intent.status());
+    assertThrows(BusinessException.class,
+        () -> service.createPaymentAttempt(10L, intent.paymentNo(), "ALIPAY_APP"));
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.executeUpdate("UPDATE payment_attempt SET status = 'FAILED' WHERE payment_order_id = "
+          + "(SELECT id FROM payment_order WHERE payment_no = '" + intent.paymentNo() + "')");
+    }
     assertEquals("ALIPAY", service.createPaymentAttempt(10L, intent.paymentNo(), "ALIPAY_APP").channel());
 
     assertThrows(BusinessException.class, () -> service.handlePaymentCallback(

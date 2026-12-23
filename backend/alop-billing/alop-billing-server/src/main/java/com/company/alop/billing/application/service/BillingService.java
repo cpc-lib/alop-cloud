@@ -1,6 +1,10 @@
 package com.company.alop.billing.application.service;
 
 import com.company.alop.billing.infrastructure.persistence.mapper.BillingMapper;
+import com.company.alop.billing.domain.billitem.BillItem;
+import com.company.alop.billing.api.enums.TariffPricingMode;
+import com.company.alop.billing.domain.tariff.TariffTier;
+import com.company.alop.billing.domain.tariff.UtilityTariffPlan;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
@@ -121,13 +125,17 @@ public class BillingService {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
     long billId = idGenerator.getAsLong();
+    List<BillItem> domainItems = new ArrayList<>(items.size());
     BigDecimal totalOriginal = BigDecimal.ZERO;
     BigDecimal totalPayable = BigDecimal.ZERO;
     for (BillItemCmd item : items) {
-      BigDecimal orig = item.quantity().multiply(item.unitPrice()).setScale(2, RoundingMode.HALF_UP);
-      BigDecimal disc = item.discountAmount() != null ? item.discountAmount() : BigDecimal.ZERO;
-      totalOriginal = totalOriginal.add(orig);
-      totalPayable = totalPayable.add(orig.subtract(disc));
+      BillItem domainItem = new BillItem(
+          idGenerator.getAsLong(), tenantId, item.chargeType(), item.description(), item.quantity(),
+          item.unitPrice(), item.discountAmount(), item.sourceRuleId(),
+          item.calculationTraceJson() != null ? item.calculationTraceJson() : "{}");
+      domainItems.add(domainItem);
+      totalOriginal = totalOriginal.add(domainItem.originalAmount());
+      totalPayable = totalPayable.add(domainItem.finalAmount());
     }
     String normBillNo = billNo.trim();
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
@@ -137,14 +145,11 @@ public class BillingService {
         mapper.insertBill(
             billId, tenantId, normBillNo, agreementId, customerId,
             toUtc(periodStart), toUtc(periodEnd), totalOriginal, totalPayable, dueDate);
-        for (BillItemCmd item : items) {
-          BigDecimal orig = item.quantity().multiply(item.unitPrice()).setScale(2, RoundingMode.HALF_UP);
-          BigDecimal disc = item.discountAmount() != null ? item.discountAmount() : BigDecimal.ZERO;
-          BigDecimal fin = orig.subtract(disc);
+        for (BillItem item : domainItems) {
           mapper.insertBillItem(
-              idGenerator.getAsLong(), tenantId, billId, item.chargeType(), item.description(),
-              item.quantity(), item.unitPrice(), orig, disc, fin, item.sourceRuleId(),
-              item.calculationTraceJson() != null ? item.calculationTraceJson() : "{}");
+              item.id(), tenantId, billId, item.chargeType().name(), item.description(),
+              item.quantity(), item.unitPrice(), item.originalAmount(), item.discountAmount(),
+              item.finalAmount(), item.sourceRuleId(), item.calculationTrace());
         }
         session.commit();
         committed = true;
@@ -363,11 +368,29 @@ public class BillingService {
       BigDecimal usage = toDecimal(col(r, "billable_usage"));
       long tariffPlanId = toLong(col(r, "tariff_plan_id"));
       String status = toStr(col(r, "status"));
-      BigDecimal unitPrice = mapper.findFirstUtilityTariffTierPrice(tenantId, tariffPlanId);
-      if (unitPrice == null) {
-        unitPrice = BigDecimal.ONE;
+      List<Map<String, Object>> tariffRows = mapper.listUtilityTariffTiers(tenantId, tariffPlanId);
+      BigDecimal estimated;
+      if (tariffRows.size() > 1) {
+        List<TariffTier> tiers = new ArrayList<>(tariffRows.size());
+        for (Map<String, Object> tier : tariffRows) {
+          String code = toStr(col(tier, "time_bucket"));
+          if (code == null || code.isBlank()) {
+            code = "T" + toInt(col(tier, "tier_no"));
+          }
+          tiers.add(new TariffTier(code, toDecimal(col(tier, "threshold_to")),
+              toDecimal(col(tier, "unit_price"))));
+        }
+        UtilityTariffPlan plan = new UtilityTariffPlan(
+            tariffPlanId, tenantId, "preview", TariffPricingMode.TIERED,
+            "CNY", null, 1, Instant.MIN, null, tiers);
+        estimated = plan.calculate(usage);
+      } else {
+        BigDecimal unitPrice = mapper.findFirstUtilityTariffTierPrice(tenantId, tariffPlanId);
+        if (unitPrice == null) {
+          unitPrice = BigDecimal.ONE;
+        }
+        estimated = usage.multiply(unitPrice).setScale(2, RoundingMode.HALF_UP);
       }
-      BigDecimal estimated = usage.multiply(unitPrice).setScale(2, RoundingMode.HALF_UP);
       return new UtilityPreviewResult(usagePeriodId, meterId, utilityType, usage, tariffPlanId, estimated, status);
     }
   }

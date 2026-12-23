@@ -11,7 +11,8 @@ import java.util.Set;
 public final class InternalEventContext {
     private static final Set<String> ALLOWED_SERVICE_IDENTITIES = Set.of(
             "alop-tenant", "alop-iam", "alop-payment", "alop-finance",
-            "alop-agreement", "alop-billing", "alop-notification", "alop-search", "alop-asset", "alop-ap");
+            "alop-agreement", "alop-billing", "alop-notification", "alop-search", "alop-asset", "alop-ap",
+            "alop-operations", "alop-crm");
     private final String serviceName;
 
     private InternalEventContext(Provider provider) {

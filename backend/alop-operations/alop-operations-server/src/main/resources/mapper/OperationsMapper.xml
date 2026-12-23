@@ -1,0 +1,261 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.operations.infrastructure.persistence.mapper.OperationsMapper">
+
+  <sql id="workOrderColumns">
+    id, tenant_id, work_order_no, work_order_type, resource_unit_id, customer_id, agreement_id,
+    external_ticket_id, priority, status, assignee_id, sla_due_at, description, version,
+    created_at, updated_at
+  </sql>
+
+  <insert id="insertWorkOrder" parameterType="com.company.alop.operations.infrastructure.persistence.entity.WorkOrderEntity">
+    INSERT INTO operation_work_order (
+      id, tenant_id, work_order_no, work_order_type, resource_unit_id, customer_id, agreement_id,
+      external_ticket_id, priority, status, assignee_id, sla_due_at, description, version,
+      created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{workOrderNo}, #{workOrderType}, #{resourceUnitId}, #{customerId},
+      #{agreementId}, #{externalTicketId}, #{priority}, #{status}, #{assigneeId}, #{slaDueAt},
+      #{description}, #{version}, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updateWorkOrder" parameterType="com.company.alop.operations.infrastructure.persistence.entity.WorkOrderEntity">
+    UPDATE operation_work_order
+    SET resource_unit_id = #{resourceUnitId},
+        customer_id = #{customerId},
+        agreement_id = #{agreementId},
+        external_ticket_id = #{externalTicketId},
+        priority = #{priority},
+        status = #{status},
+        assignee_id = #{assigneeId},
+        sla_due_at = #{slaDueAt},
+        description = #{description},
+        version = #{version},
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
+  </update>
+
+  <select id="findWorkOrderById" resultType="com.company.alop.operations.infrastructure.persistence.entity.WorkOrderEntity">
+    SELECT <include refid="workOrderColumns"/>
+    FROM operation_work_order
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="findWorkOrderByExternalTicketId" resultType="com.company.alop.operations.infrastructure.persistence.entity.WorkOrderEntity">
+    SELECT <include refid="workOrderColumns"/>
+    FROM operation_work_order
+    WHERE tenant_id = #{tenantId} AND external_ticket_id = #{externalTicketId}
+  </select>
+
+  <select id="listOpenWorkOrders" resultType="com.company.alop.operations.infrastructure.persistence.entity.WorkOrderEntity">
+    SELECT <include refid="workOrderColumns"/>
+    FROM operation_work_order
+    WHERE tenant_id = #{tenantId} AND status IN ('OPEN', 'ASSIGNED', 'IN_PROGRESS', 'WAITING_VERIFICATION')
+    ORDER BY id ASC
+  </select>
+
+  <select id="listWorkOrdersByCustomer" resultType="com.company.alop.operations.infrastructure.persistence.entity.WorkOrderEntity">
+    SELECT <include refid="workOrderColumns"/>
+    FROM operation_work_order
+    WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
+    ORDER BY id DESC
+  </select>
+
+  <insert id="insertWorkOrderLog" parameterType="com.company.alop.operations.infrastructure.persistence.entity.WorkOrderLogEntity">
+    INSERT INTO operation_work_order_log (
+      id, tenant_id, work_order_id, action, from_status, to_status, operator_id, remark, occurred_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{workOrderId}, #{action}, #{fromStatus}, #{toStatus}, #{operatorId},
+      #{remark}, #{occurredAt}
+    )
+  </insert>
+
+  <select id="listWorkOrderLogs" resultType="com.company.alop.operations.infrastructure.persistence.entity.WorkOrderLogEntity">
+    SELECT id, tenant_id, work_order_id, action, from_status, to_status, operator_id, remark, occurred_at
+    FROM operation_work_order_log
+    WHERE tenant_id = #{tenantId} AND work_order_id = #{workOrderId}
+    ORDER BY id ASC
+  </select>
+
+  <insert id="insertRenovation" parameterType="com.company.alop.operations.infrastructure.persistence.entity.RenovationOrderEntity">
+    INSERT INTO renovation_order (
+      id, tenant_id, renovation_no, resource_unit_id, start_time, end_time, status, reason, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{renovationNo}, #{resourceUnitId}, #{startTime}, #{endTime},
+      #{status}, #{reason}, #{version}
+    )
+  </insert>
+
+  <update id="updateRenovation" parameterType="com.company.alop.operations.infrastructure.persistence.entity.RenovationOrderEntity">
+    UPDATE renovation_order
+    SET status = #{status},
+        reason = #{reason},
+        version = #{version}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
+  </update>
+
+  <select id="findRenovationById" resultType="com.company.alop.operations.infrastructure.persistence.entity.RenovationOrderEntity">
+    SELECT id, tenant_id, renovation_no, resource_unit_id, start_time, end_time, status, reason, version
+    FROM renovation_order
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="listRenovationsByResource" resultType="com.company.alop.operations.infrastructure.persistence.entity.RenovationOrderEntity">
+    SELECT id, tenant_id, renovation_no, resource_unit_id, start_time, end_time, status, reason, version
+    FROM renovation_order
+    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+    ORDER BY start_time ASC
+  </select>
+
+  <insert id="insertMaintenance" parameterType="com.company.alop.operations.infrastructure.persistence.entity.MaintenanceOrderEntity">
+    INSERT INTO maintenance_order (
+      id, tenant_id, maintenance_no, resource_unit_id, emergency, planned_start, planned_end,
+      status, problem, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{maintenanceNo}, #{resourceUnitId}, #{emergency}, #{plannedStart},
+      #{plannedEnd}, #{status}, #{problem}, #{version}
+    )
+  </insert>
+
+  <update id="updateMaintenance" parameterType="com.company.alop.operations.infrastructure.persistence.entity.MaintenanceOrderEntity">
+    UPDATE maintenance_order
+    SET status = #{status},
+        problem = #{problem},
+        version = #{version}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
+  </update>
+
+  <select id="findMaintenanceById" resultType="com.company.alop.operations.infrastructure.persistence.entity.MaintenanceOrderEntity">
+    SELECT id, tenant_id, maintenance_no, resource_unit_id, emergency, planned_start, planned_end,
+           status, problem, version
+    FROM maintenance_order
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <insert id="insertComplaint" parameterType="com.company.alop.operations.infrastructure.persistence.entity.ComplaintEntity">
+    INSERT INTO complaint (
+      id, tenant_id, complaint_no, customer_id, work_order_id, category, description, status,
+      resolution, version, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{complaintNo}, #{customerId}, #{workOrderId}, #{category},
+      #{description}, #{status}, #{resolution}, #{version}, #{createdAt}
+    )
+  </insert>
+
+  <update id="updateComplaint" parameterType="com.company.alop.operations.infrastructure.persistence.entity.ComplaintEntity">
+    UPDATE complaint
+    SET status = #{status},
+        resolution = #{resolution},
+        version = #{version}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
+  </update>
+
+  <select id="findComplaintById" resultType="com.company.alop.operations.infrastructure.persistence.entity.ComplaintEntity">
+    SELECT id, tenant_id, complaint_no, customer_id, work_order_id, category, description, status,
+           resolution, version, created_at
+    FROM complaint
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="listComplaintsByCustomer" resultType="com.company.alop.operations.infrastructure.persistence.entity.ComplaintEntity">
+    SELECT id, tenant_id, complaint_no, customer_id, work_order_id, category, description, status,
+           resolution, version, created_at
+    FROM complaint
+    WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
+    ORDER BY id DESC
+  </select>
+
+  <insert id="insertHandover" parameterType="com.company.alop.operations.infrastructure.persistence.entity.HandoverOperationEntity">
+    INSERT INTO handover_operation (
+      id, tenant_id, handover_no, agreement_id, resource_unit_id, handover_type, status,
+      water_reading, electricity_reading, utility_settled, fixed_utility_mode, parking_space_no,
+      vehicle_plate_no, access_device_status, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{handoverNo}, #{agreementId}, #{resourceUnitId}, #{handoverType},
+      #{status}, #{waterReading}, #{electricityReading}, #{utilitySettled}, #{fixedUtilityMode},
+      #{parkingSpaceNo}, #{vehiclePlateNo}, #{accessDeviceStatus}, #{version}
+    )
+  </insert>
+
+  <update id="updateHandover" parameterType="com.company.alop.operations.infrastructure.persistence.entity.HandoverOperationEntity">
+    UPDATE handover_operation
+    SET status = #{status},
+        water_reading = #{waterReading},
+        electricity_reading = #{electricityReading},
+        utility_settled = #{utilitySettled},
+        fixed_utility_mode = #{fixedUtilityMode},
+        parking_space_no = #{parkingSpaceNo},
+        vehicle_plate_no = #{vehiclePlateNo},
+        access_device_status = #{accessDeviceStatus},
+        version = #{version}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
+  </update>
+
+  <select id="findHandoverById" resultType="com.company.alop.operations.infrastructure.persistence.entity.HandoverOperationEntity">
+    SELECT id, tenant_id, handover_no, agreement_id, resource_unit_id, handover_type, status,
+           water_reading, electricity_reading, utility_settled, fixed_utility_mode,
+           parking_space_no, vehicle_plate_no, access_device_status, version
+    FROM handover_operation
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <delete id="deleteHandoverEvidence">
+    DELETE FROM handover_evidence
+    WHERE tenant_id = #{tenantId} AND handover_id = #{handoverId}
+  </delete>
+
+  <insert id="insertHandoverEvidence" parameterType="com.company.alop.operations.infrastructure.persistence.entity.HandoverEvidenceEntity">
+    INSERT INTO handover_evidence (
+      id, tenant_id, handover_id, evidence_type, evidence_value, file_id
+    ) VALUES (
+      #{id}, #{tenantId}, #{handoverId}, #{evidenceType}, #{evidenceValue}, #{fileId}
+    )
+  </insert>
+
+  <select id="listHandoverEvidence" resultType="com.company.alop.operations.infrastructure.persistence.entity.HandoverEvidenceEntity">
+    SELECT id, tenant_id, handover_id, evidence_type, evidence_value, file_id
+    FROM handover_evidence
+    WHERE tenant_id = #{tenantId} AND handover_id = #{handoverId}
+    ORDER BY id ASC
+  </select>
+
+  <insert id="insertConflictTask" parameterType="com.company.alop.operations.infrastructure.persistence.entity.ConflictTaskEntity">
+    INSERT INTO conflict_task (
+      id, tenant_id, task_no, resource_unit_id, source_type, source_id, conflict_start,
+      conflict_end, status, resolution, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{taskNo}, #{resourceUnitId}, #{sourceType}, #{sourceId},
+      #{conflictStart}, #{conflictEnd}, #{status}, #{resolution}, #{version}
+    )
+  </insert>
+
+  <update id="updateConflictTask" parameterType="com.company.alop.operations.infrastructure.persistence.entity.ConflictTaskEntity">
+    UPDATE conflict_task
+    SET status = #{status},
+        resolution = #{resolution},
+        version = #{version}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
+  </update>
+
+  <select id="findConflictTaskById" resultType="com.company.alop.operations.infrastructure.persistence.entity.ConflictTaskEntity">
+    SELECT id, tenant_id, task_no, resource_unit_id, source_type, source_id, conflict_start,
+           conflict_end, status, resolution, version
+    FROM conflict_task
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="listOpenConflictTasksByResource" resultType="com.company.alop.operations.infrastructure.persistence.entity.ConflictTaskEntity">
+    SELECT id, tenant_id, task_no, resource_unit_id, source_type, source_id, conflict_start,
+           conflict_end, status, resolution, version
+    FROM conflict_task
+    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId} AND status = 'OPEN'
+    ORDER BY id ASC
+  </select>
+
+  <select id="countOutboxByStatus" resultType="int">
+    SELECT COUNT(1) FROM mq_outbox WHERE status = #{status}
+  </select>
+
+</mapper>

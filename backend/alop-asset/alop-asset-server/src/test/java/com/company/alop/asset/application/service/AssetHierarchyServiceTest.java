@@ -20,6 +20,44 @@ import org.junit.jupiter.api.Test;
 class AssetHierarchyServiceTest {
 
   @Test
+  void rejectsOverlappingRenovationInTheConflictScopeBeforePersisting() throws Exception {
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:asset_renovation_conflict_"
+        + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("CREATE TABLE resource_unit (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, "
+          + "asset_id BIGINT NOT NULL, space_id BIGINT NULL, resource_code VARCHAR(64) NOT NULL, "
+          + "resource_name VARCHAR(128) NOT NULL, resource_type VARCHAR(32) NOT NULL, area DECIMAL(12,2) NULL, "
+          + "capacity INT NULL, rentable TINYINT NOT NULL, sellable TINYINT NOT NULL, "
+          + "physical_status VARCHAR(32) NOT NULL, sale_status VARCHAR(32) NOT NULL, version INT NOT NULL, "
+          + "deleted TINYINT NOT NULL, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
+      st.execute("CREATE TABLE resource_conflict_group (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, "
+          + "group_code VARCHAR(64) NOT NULL, group_type VARCHAR(32) NOT NULL, name VARCHAR(128) NOT NULL, status VARCHAR(32) NOT NULL)");
+      st.execute("CREATE TABLE resource_conflict_group_member (tenant_id BIGINT NOT NULL, group_id BIGINT NOT NULL, "
+          + "resource_unit_id BIGINT NOT NULL, PRIMARY KEY(tenant_id, group_id, resource_unit_id))");
+      st.execute("CREATE TABLE renovation_order (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, "
+          + "renovation_no VARCHAR(64) NOT NULL, resource_unit_id BIGINT NOT NULL, start_time TIMESTAMP NOT NULL, "
+          + "end_time TIMESTAMP NOT NULL, status VARCHAR(32) NOT NULL, reason VARCHAR(512) NULL)");
+      st.execute("INSERT INTO resource_unit VALUES (101, 10, 1, NULL, 'R-101', 'Room 101', 'ROOM', 10, 2, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+      st.execute("INSERT INTO resource_unit VALUES (102, 10, 1, NULL, 'R-102', 'Room 102', 'ROOM', 10, 2, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+      st.execute("INSERT INTO resource_conflict_group VALUES (201, 10, 'CG-1', 'MUTUAL_EXCLUSIVE', 'Rooms', 'ACTIVE')");
+      st.execute("INSERT INTO resource_conflict_group_member VALUES (10, 201, 101)");
+      st.execute("INSERT INTO resource_conflict_group_member VALUES (10, 201, 102)");
+    }
+
+    AssetHierarchyService service = new AssetHierarchyService(
+        new JdbcAssetRepository(ds), new AtomicLong(1_000L)::incrementAndGet, Clock.systemUTC());
+    Instant start = Instant.parse("2027-01-01T00:00:00Z");
+    Instant end = Instant.parse("2027-01-10T00:00:00Z");
+    service.scheduleRenovation(10L, "RENO-1", 101L, start, end, "HVAC");
+
+    BusinessException conflict = assertThrows(BusinessException.class,
+        () -> service.scheduleRenovation(10L, "RENO-2", 102L,
+            Instant.parse("2027-01-05T00:00:00Z"), Instant.parse("2027-01-06T00:00:00Z"), "HVAC"));
+    assertEquals("CONFLICT_RENOVATION_OVERLAP", conflict.error().code());
+  }
+
+  @Test
   void managesHierarchyOptimisticSubmitAndConflictGroupAvailability() throws Exception {
     JdbcDataSource ds = new JdbcDataSource();
     ds.setURL("jdbc:h2:mem:asset_core_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
