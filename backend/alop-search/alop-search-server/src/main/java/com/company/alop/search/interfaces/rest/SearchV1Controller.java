@@ -4,10 +4,16 @@ import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.framework.datascope.DataScope;
 import com.company.alop.framework.datascope.RequirePermission;
 import com.company.alop.search.application.service.TenantSearchIndexService;
+import com.company.alop.search.infrastructure.integration.SearchListingGateway;
+import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
@@ -24,9 +30,16 @@ public class SearchV1Controller {
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
   private final TenantSearchIndexService service;
+  private final SearchListingGateway listingGateway;
 
   public SearchV1Controller(TenantSearchIndexService service) {
+    this(service, null);
+  }
+
+  @Autowired
+  public SearchV1Controller(TenantSearchIndexService service, SearchListingGateway listingGateway) {
     this.service = Objects.requireNonNull(service, "service must not be null");
+    this.listingGateway = listingGateway;
   }
 
   @RequirePermission("asset:view")
@@ -43,5 +56,49 @@ public class SearchV1Controller {
     body.put("traceId", tid);
     body.put("data", service.search(actor.tenantId(), docType, q));
     return ResponseEntity.ok(body);
+  }
+
+  @RequirePermission("asset:view")
+  @GetMapping("/listings")
+  public ResponseEntity<Map<String, Object>> searchListings(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "cityCode", required = false) String cityCode,
+      @RequestParam(value = "resourceType", required = false) String resourceType,
+      @RequestParam(value = "priceMin", required = false) BigDecimal priceMin,
+      @RequestParam(value = "priceMax", required = false) BigDecimal priceMax,
+      @RequestParam(value = "orientation", required = false) String orientation,
+      @RequestParam(value = "minDistanceMeters", required = false) Integer minDistanceMeters,
+      @RequestParam(value = "maxDistanceMeters", required = false) Integer maxDistanceMeters,
+      @RequestParam(value = "userLat", required = false) Double userLat,
+      @RequestParam(value = "userLng", required = false) Double userLng,
+      @RequestParam(value = "keyword", required = false) String keyword,
+      @RequestParam(value = "sortBy", required = false) String sortBy,
+      @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+      @RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    List<String> orientations = (orientation == null || orientation.isBlank())
+        ? List.of()
+        : Arrays.stream(orientation.split(","))
+            .map(String::trim).filter(s -> !s.isEmpty())
+            .map(s -> s.toUpperCase(Locale.ROOT)).toList();
+    List<SearchListingGateway.ListingSearchHit> hits = listingGateway == null
+        ? List.of()
+        : listingGateway.searchPublished(new SearchListingGateway.ListingSearchQuery(
+            actor.tenantId(), cityCode, resourceType, priceMin, priceMax, orientations,
+            minDistanceMeters, maxDistanceMeters, userLat, userLng, keyword, sortBy, pageNo, pageSize));
+    return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", hits));
+  }
+
+  @RequirePermission("asset:view")
+  @GetMapping("/listings/cities")
+  public ResponseEntity<Map<String, Object>> aggregateListingCities(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    List<SearchListingGateway.CityCount> cities = listingGateway == null
+        ? List.of()
+        : listingGateway.aggregateCities(actor.tenantId());
+    return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", cities));
   }
 }

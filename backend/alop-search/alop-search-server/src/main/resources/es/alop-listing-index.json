@@ -1,0 +1,30 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 1
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "tenantId": { "type": "long" },
+      "resourceUnitId": { "type": "long" },
+      "assetId": { "type": "long" },
+      "resourceCode": { "type": "keyword" },
+      "title": { "type": "text" },
+      "resourceType": { "type": "keyword" },
+      "status": { "type": "keyword" },
+      "cityCode": { "type": "keyword" },
+      "cityName": { "type": "keyword" },
+      "districtName": { "type": "text", "fields": { "keyword": { "type": "keyword" } } },
+      "nearbyLandmark": { "type": "text", "fields": { "keyword": { "type": "keyword" } } },
+      "monthlyRent": { "type": "double" },
+      "area": { "type": "double" },
+      "orientation": { "type": "keyword" },
+      "distanceMeters": { "type": "integer" },
+      "location": { "type": "geo_point" },
+      "highlights": { "type": "text" },
+      "sourceEventId": { "type": "keyword" },
+      "sourceVersion": { "type": "long" }
+    }
+  }
+}

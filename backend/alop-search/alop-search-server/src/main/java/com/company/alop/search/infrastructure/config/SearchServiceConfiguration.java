@@ -2,6 +2,9 @@ package com.company.alop.search.infrastructure.config;
 
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.search.application.service.TenantSearchIndexService;
+import com.company.alop.search.infrastructure.integration.ElasticsearchListingIndexGateway;
+import com.company.alop.search.infrastructure.integration.InMemoryListingSearchGateway;
+import com.company.alop.search.infrastructure.integration.SearchListingGateway;
 import com.company.alop.search.infrastructure.persistence.repository.MyBatisSearchDocumentRepository;
 import java.time.Clock;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -28,5 +31,17 @@ public class SearchServiceConfiguration {
   @Bean
   TenantSearchIndexService tenantSearchIndexService(MyBatisSearchDocumentRepository repository) {
     return new TenantSearchIndexService(repository);
+  }
+
+  @Bean
+  SearchListingGateway searchListingGateway(
+      @Value("${alop.search.es.enabled:false}") boolean esEnabled,
+      @Value("${alop.search.es.base-url:}") String esBaseUrl,
+      @Value("${alop.search.es.index-alias:alop_listing_read}") String indexAlias,
+      @Value("${alop.search.es.api-key:}") String apiKey) {
+    if (esEnabled && esBaseUrl != null && !esBaseUrl.isBlank()) {
+      return new ElasticsearchListingIndexGateway(esBaseUrl, indexAlias, apiKey);
+    }
+    return new InMemoryListingSearchGateway();
   }
 }

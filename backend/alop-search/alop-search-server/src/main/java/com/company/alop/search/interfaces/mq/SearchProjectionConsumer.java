@@ -3,6 +3,8 @@ package com.company.alop.search.interfaces.mq;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
 import com.company.alop.search.domain.repository.SearchDocumentRepository.SearchIndexDocument;
+import com.company.alop.search.infrastructure.integration.SearchListingGateway;
+import com.company.alop.search.infrastructure.mq.SearchProjectionMessageParser;
 import com.company.alop.search.infrastructure.persistence.repository.MyBatisSearchDocumentRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,10 +32,14 @@ public class SearchProjectionConsumer {
   public static final String AGREEMENT_CLOSED_EVENT = "agreement.agreement.closed.v1";
   public static final String COLLECTION_CREATED_EVENT = "finance.collection.created.v1";
   public static final String RESOURCE_SOLD_EVENT = "asset.resource.sold.v1";
+  public static final String LISTING_PUBLISHED_EVENT = "asset.listing.published.v1";
+  public static final String LISTING_OFFLINE_EVENT = "asset.listing.offline.v1";
 
   public static final String AGREEMENT_CLOSED_GROUP = "alop-search.agreement-closed";
   public static final String COLLECTION_CREATED_GROUP = "alop-search.collection-created";
   public static final String RESOURCE_SOLD_GROUP = "alop-search.resource-sold";
+  public static final String LISTING_PUBLISHED_GROUP = "alop-search.listing-published";
+  public static final String LISTING_OFFLINE_GROUP = "alop-search.listing-offline";
 
   private static final Logger log = LoggerFactory.getLogger(SearchProjectionConsumer.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -42,16 +48,27 @@ public class SearchProjectionConsumer {
   private final JdbcInboxDeduplicator inbox;
   private final MyBatisSearchDocumentRepository repository;
   private final InternalEventContext.Provider internalContextProvider;
+  private final SearchListingGateway listingGateway;
 
   public SearchProjectionConsumer(
       DataSource dataSource,
       JdbcInboxDeduplicator inbox,
       MyBatisSearchDocumentRepository repository,
       InternalEventContext.Provider internalContextProvider) {
+    this(dataSource, inbox, repository, internalContextProvider, null);
+  }
+
+  public SearchProjectionConsumer(
+      DataSource dataSource,
+      JdbcInboxDeduplicator inbox,
+      MyBatisSearchDocumentRepository repository,
+      InternalEventContext.Provider internalContextProvider,
+      SearchListingGateway listingGateway) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.inbox = Objects.requireNonNull(inbox, "inbox must not be null");
     this.repository = Objects.requireNonNull(repository, "repository must not be null");
     this.internalContextProvider = Objects.requireNonNull(internalContextProvider, "internalContextProvider must not be null");
+    this.listingGateway = listingGateway;
   }
 
   @RabbitListener(
@@ -73,6 +90,86 @@ public class SearchProjectionConsumer {
       ackMode = "MANUAL")
   public void onResourceSold(Message message, Channel channel) throws IOException {
     handleDelivery(message, channel, RESOURCE_SOLD_EVENT);
+  }
+
+  @RabbitListener(
+      queues = "${alop.search.consumer.listing-published-queue:alop-search.listing-published}",
+      ackMode = "MANUAL")
+  public void onListingPublished(Message message, Channel channel) throws IOException {
+    handleListingDelivery(message, channel, LISTING_PUBLISHED_EVENT);
+  }
+
+  @RabbitListener(
+      queues = "${alop.search.consumer.listing-offline-queue:alop-search.listing-offline}",
+      ackMode = "MANUAL")
+  public void onListingOffline(Message message, Channel channel) throws IOException {
+    handleListingDelivery(message, channel, LISTING_OFFLINE_EVENT);
+  }
+
+  private void handleListingDelivery(Message message, Channel channel, String expectedEventType) throws IOException {
+    long tag = message.getMessageProperties().getDeliveryTag();
+    try {
+      String payload = new String(message.getBody(), StandardCharsets.UTF_8);
+      processListingPayload(payload, expectedEventType);
+      channel.basicAck(tag, false);
+    } catch (IllegalArgumentException ex) {
+      log.warn("Rejecting malformed {} listing projection event: {}", expectedEventType, ex.getMessage());
+      channel.basicNack(tag, false, false);
+    } catch (SQLException | RuntimeException ex) {
+      log.warn("Requeueing {} listing projection event after transient failure: {}", expectedEventType, ex.getMessage());
+      channel.basicNack(tag, false, true);
+    }
+  }
+
+  /**
+   * Consumes {@code asset.listing.published.v1} or {@code asset.listing.offline.v1} with
+   * Inbox deduplication and monotonic {@code external_gte} projection into Elasticsearch
+   * (plus MySQL {@code search_document} read model). Never physically deletes offlined listings.
+   */
+  public boolean processListingPayload(String payloadJson, String expectedEventType) throws SQLException {
+    SearchProjectionMessageParser.ListingProjectionEnvelope env =
+        SearchProjectionMessageParser.parseListingEvent(payloadJson, expectedEventType);
+    var domainDoc = env.listingDocument();
+    var versioned = domainDoc.toSearchDocument();
+    SearchIndexDocument mysqlDoc = new SearchIndexDocument(
+        versioned.tenantId(), versioned.docType(), versioned.docId(),
+        versioned.title(), versioned.keywords(), versioned.status(),
+        env.eventId(), env.aggregateVersion());
+
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      boolean rolledBack = false;
+      try {
+        boolean applied = inbox.consume(
+            conn,
+            internalContextProvider.context(),
+            "alop-search",
+            env.tenantId(),
+            env.consumerGroup(),
+            env.eventId(),
+            env.aggregateVersion(),
+            txConn -> {
+              repository.upsert(txConn, mysqlDoc, true);
+              if (listingGateway != null) {
+                listingGateway.upsertVersioned(domainDoc);
+              }
+            });
+        conn.commit();
+        committed = true;
+        return applied;
+      } catch (SQLException | RuntimeException | Error ex) {
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
+        throw ex;
+      } finally {
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
+      }
+    }
   }
 
   private void handleDelivery(Message message, Channel channel, String expectedEventType) throws IOException {

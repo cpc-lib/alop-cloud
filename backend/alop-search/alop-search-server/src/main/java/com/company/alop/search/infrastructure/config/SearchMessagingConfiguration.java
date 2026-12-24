@@ -3,6 +3,7 @@ package com.company.alop.search.infrastructure.config;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.inbox.JdbcInboxDeduplicator;
+import com.company.alop.search.infrastructure.integration.SearchListingGateway;
 import com.company.alop.search.infrastructure.persistence.repository.MyBatisSearchDocumentRepository;
 import com.company.alop.search.interfaces.mq.SearchProjectionConsumer;
 import javax.sql.DataSource;
@@ -73,15 +74,45 @@ public class SearchMessagingConfiguration {
   }
 
   @Bean
+  Queue listingPublishedSearchQueue(
+      @Value("${alop.search.consumer.listing-published-queue:alop-search.listing-published}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding listingPublishedSearchBinding(
+      Queue listingPublishedSearchQueue, TopicExchange searchEventsExchange) {
+    return BindingBuilder.bind(listingPublishedSearchQueue)
+        .to(searchEventsExchange)
+        .with(SearchProjectionConsumer.LISTING_PUBLISHED_EVENT);
+  }
+
+  @Bean
+  Queue listingOfflineSearchQueue(
+      @Value("${alop.search.consumer.listing-offline-queue:alop-search.listing-offline}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding listingOfflineSearchBinding(
+      Queue listingOfflineSearchQueue, TopicExchange searchEventsExchange) {
+    return BindingBuilder.bind(listingOfflineSearchQueue)
+        .to(searchEventsExchange)
+        .with(SearchProjectionConsumer.LISTING_OFFLINE_EVENT);
+  }
+
+  @Bean
   SearchProjectionConsumer searchProjectionConsumer(
       DataSource dataSource,
       SnowflakeIdGenerator ids,
       MyBatisSearchDocumentRepository repository,
-      InternalEventContext.Provider internalContextProvider) {
+      InternalEventContext.Provider internalContextProvider,
+      SearchListingGateway listingGateway) {
     return new SearchProjectionConsumer(
         dataSource,
         new JdbcInboxDeduplicator(ids),
         repository,
-        internalContextProvider);
+        internalContextProvider,
+        listingGateway);
   }
 }

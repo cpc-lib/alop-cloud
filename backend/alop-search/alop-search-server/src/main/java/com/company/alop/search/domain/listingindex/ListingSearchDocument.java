@@ -2,9 +2,15 @@ package com.company.alop.search.domain.listingindex;
 
 import com.company.alop.search.domain.model.VersionedSearchDocument;
 import com.company.alop.search.domain.service.KeywordTokenizer;
+import java.math.BigDecimal;
+import java.util.Locale;
 
 /**
  * Specialized domain projection model for {@code LISTING} search documents.
+ *
+ * <p>Uses logical {@code status} ({@code PUBLISHED} / {@code OFFLINE}) as a tombstone so
+ * delayed out-of-order {@code PUBLISHED} events with lower {@code sourceVersion} never
+ * resurrect taken-down listings under Elasticsearch {@code version_type=external_gte}.
  */
 public record ListingSearchDocument(
     long tenantId,
@@ -14,9 +20,37 @@ public record ListingSearchDocument(
     String title,
     String status,
     String sourceEventId,
-    long sourceVersion) {
+    long sourceVersion,
+    String resourceType,
+    String cityCode,
+    String cityName,
+    String districtName,
+    BigDecimal monthlyRent,
+    BigDecimal area,
+    String orientation,
+    Integer distanceMeters,
+    String nearbyLandmark,
+    BigDecimal longitude,
+    BigDecimal latitude,
+    String highlights) {
 
   public static final String DOC_TYPE = "LISTING";
+  public static final String STATUS_PUBLISHED = "PUBLISHED";
+  public static final String STATUS_OFFLINE = "OFFLINE";
+
+  /** Backwards-compatible minimal constructor for existing callers and tests. */
+  public ListingSearchDocument(
+      long tenantId,
+      long listingId,
+      String listingNo,
+      long assetId,
+      String title,
+      String status,
+      String sourceEventId,
+      long sourceVersion) {
+    this(tenantId, listingId, listingNo, assetId, title, status, sourceEventId, sourceVersion,
+        null, null, null, null, null, null, null, null, null, null, null, null);
+  }
 
   public ListingSearchDocument {
     if (tenantId <= 0 || listingId <= 0 || assetId <= 0) {
@@ -30,7 +64,26 @@ public record ListingSearchDocument(
     }
     listingNo = listingNo.trim();
     title = (title == null || title.isBlank()) ? listingNo : title.trim();
-    status = (status == null || status.isBlank()) ? "ACTIVE" : status.trim().toUpperCase(java.util.Locale.ROOT);
+    status = (status == null || status.isBlank()) ? STATUS_PUBLISHED : status.trim().toUpperCase(Locale.ROOT);
+    resourceType = trimToNull(resourceType);
+    cityCode = trimToNull(cityCode) == null ? null : cityCode.trim().toUpperCase(Locale.ROOT);
+    cityName = trimToNull(cityName);
+    districtName = trimToNull(districtName);
+    orientation = trimToNull(orientation) == null ? null : orientation.trim().toUpperCase(Locale.ROOT);
+    nearbyLandmark = trimToNull(nearbyLandmark);
+    highlights = trimToNull(highlights);
+  }
+
+  public boolean isOffline() {
+    return STATUS_OFFLINE.equals(status) || "SOLD".equals(status);
+  }
+
+  public boolean hasGeoPoint() {
+    return latitude != null && longitude != null;
+  }
+
+  public String documentId() {
+    return tenantId + ":" + listingId;
   }
 
   public VersionedSearchDocument toSearchDocument() {
@@ -38,8 +91,18 @@ public record ListingSearchDocument(
         listingNo,
         title,
         status,
+        cityName == null ? "" : cityName,
+        districtName == null ? "" : districtName,
+        nearbyLandmark == null ? "" : nearbyLandmark,
+        highlights == null ? "" : highlights,
         "asset:" + assetId);
     return new VersionedSearchDocument(
         tenantId, DOC_TYPE, listingId, title, keywords, status, sourceEventId, sourceVersion);
+  }
+
+  private static String trimToNull(String value) {
+    if (value == null) return null;
+    String t = value.trim();
+    return t.isEmpty() ? null : t;
   }
 }
