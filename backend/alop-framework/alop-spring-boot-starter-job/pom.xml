@@ -10,4 +10,11 @@
     <relativePath>../pom.xml</relativePath>
   </parent>
   <artifactId>alop-spring-boot-starter-job</artifactId>
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
 </project>

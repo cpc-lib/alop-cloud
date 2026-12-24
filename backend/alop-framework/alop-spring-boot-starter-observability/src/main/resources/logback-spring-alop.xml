@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Shared ALOP Cloud V7.0 single-line JSON Logback template for ELK harvesting.
+  Include from a service's logback-spring.xml:
+    <include resource="logback-spring-alop.xml"/>
+  Zero extra encoder JARs required; writes structured JSON directly to stdout.
+-->
+<included>
+  <springProperty scope="context" name="ALOP_SERVICE_NAME" source="spring.application.name" defaultValue="alop-service"/>
+  <springProperty scope="context" name="ALOP_ENV" source="alop.env" defaultValue="local"/>
+  <springProperty scope="context" name="ALOP_LOG_LEVEL" source="logging.level.root" defaultValue="INFO"/>
+
+  <appender name="ALOP_JSON_STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
+      <charset>UTF-8</charset>
+      <pattern>{"timestamp":"%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX,UTC}","level":"%level","service":"${ALOP_SERVICE_NAME}","env":"${ALOP_ENV}","traceId":"%X{traceId:-}","spanId":"%X{spanId:-}","tenantId":"%X{tenantId:-}","userId":"%X{userId:-}","httpMethod":"%X{httpMethod:-}","httpPath":"%X{httpPath:-}","httpQuery":"%replace(%replace(%X{httpQuery:-}){'\\','\\\\'}){'"','\\"'}","httpStatus":"%X{httpStatus:-}","durationMs":"%X{durationMs:-}","requestBody":"%replace(%replace(%X{requestBody:-}){'\\','\\\\'}){'"','\\"'}","responseBody":"%replace(%replace(%X{responseBody:-}){'\\','\\\\'}){'"','\\"'}","thread":"%replace(%thread){'"','\''}","logger":"%logger{36}","message":"%replace(%replace(%replace(%msg){'[\r\n]+',' '}){'\\','\\\\'}){'"','\\"'}"}%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="${ALOP_LOG_LEVEL}">
+    <appender-ref ref="ALOP_JSON_STDOUT"/>
+  </root>
+</included>

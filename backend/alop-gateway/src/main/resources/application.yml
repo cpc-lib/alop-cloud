@@ -5,6 +5,16 @@ spring:
     gateway:
       server:
         webflux:
+          httpclient:
+            connect-timeout: 2000
+            response-timeout: 10s
+            compression: true
+            pool:
+              type: elastic
+              max-connections: ${ALOP_GATEWAY_HTTP_MAX_CONNECTIONS:2000}
+              max-idle-time: 30s
+              max-life-time: 120s
+              acquire-timeout: 3000
           routes:
             - id: alop-iam-auth-public
               uri: lb://alop-iam
@@ -25,7 +35,7 @@ spring:
             - id: alop-asset
               uri: lb://alop-asset
               predicates:
-                - Path=/api/admin/v1/assets/**,/api/admin/v1/resources/**,/api/admin/v1/parking-spaces/**,/api/admin/v1/conflict-groups/**,/api/admin/v1/renovations/**,/api/admin/v1/utility-meters/**,/api/admin/v1/utility-readings/**,/api/app/v1/resources/**
+                - Path=/api/admin/v1/assets/**,/api/admin/v1/resources/**,/api/admin/v1/parking-spaces/**,/api/admin/v1/conflict-groups/**,/api/admin/v1/renovations/**,/api/admin/v1/utility-meters/**,/api/admin/v1/utility-readings/**,/api/app/v1/resources/**,/api/app/v1/public/resources/**
             - id: alop-reservation
               uri: lb://alop-reservation
               predicates:
@@ -96,6 +106,10 @@ spring:
                 - Path=/api/admin/v1/infra/**
 server:
   port: 48080
+  compression:
+    enabled: true
+    min-response-size: 1024
+    mime-types: application/json,text/plain,text/html,text/css,application/javascript
 management:
   server:
     port: ${ALOP_MANAGEMENT_PORT:48090}
@@ -122,12 +136,15 @@ alop:
       base-url: ${ALOP_IAM_BASE_URL:}
       ssl-bundle: ${ALOP_IAM_CLIENT_SSL_BUNDLE:}
       verify-timeout: ${ALOP_IAM_VERIFY_TIMEOUT:500ms}
-      max-in-flight: ${ALOP_IAM_VERIFY_MAX_IN_FLIGHT:128}
+      max-in-flight: ${ALOP_IAM_VERIFY_MAX_IN_FLIGHT:512}
       public-paths:
         - /api/admin/v1/auth/login
         - /api/admin/v1/auth/refresh
         - /api/admin/v1/auth/password/change
         - /api/app/v1/auth/login
+        - /api/app/v1/public/resources
+        - /api/app/v1/public/resources/detail
+        - /api/app/v1/public/resources/cities
         - /.well-known/jwks.json
         - /api/callback/v1/payments/wechat
         - /api/callback/v1/payments/alipay
@@ -139,5 +156,5 @@ alop:
       base-url: ${ALOP_TENANT_BASE_URL:}
       ssl-bundle: ${ALOP_TENANT_CLIENT_SSL_BUNDLE:}
       verify-timeout: ${ALOP_TENANT_VERIFY_TIMEOUT:500ms}
-      max-in-flight: ${ALOP_TENANT_VERIFY_MAX_IN_FLIGHT:128}
+      max-in-flight: ${ALOP_TENANT_VERIFY_MAX_IN_FLIGHT:512}
       bypass-paths: []

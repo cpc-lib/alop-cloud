@@ -1,1 +1,2 @@
 com.company.alop.framework.security.AlopDownstreamSecurityAutoConfiguration
+com.company.alop.framework.security.AlopTraceMdcAutoConfiguration

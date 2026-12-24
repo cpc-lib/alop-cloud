@@ -1,6 +1,7 @@
 package com.company.alop.gateway.security;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.ObservationRegistry;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Clock;
@@ -69,18 +70,34 @@ public class GatewayTenantSecurityConfiguration {
 
     @Bean("iamMembershipWebClient")
     @Qualifier("iamMembershipWebClient")
-    WebClient iamMembershipWebClient(IamMembershipClientProperties properties, SslBundles sslBundles) {
+    WebClient iamMembershipWebClient(
+            IamMembershipClientProperties properties,
+            SslBundles sslBundles,
+            ObjectProvider<ObservationRegistry> observationRegistryProvider) {
         properties.validate();
         return buildMtlsWebClient(
-                properties.getBaseUrl(), properties.getSslBundle(), properties.getVerifyTimeout(), sslBundles);
+                properties.getBaseUrl(), properties.getSslBundle(), properties.getVerifyTimeout(),
+                sslBundles, observationRegistryProvider != null ? observationRegistryProvider.getIfAvailable() : null);
+    }
+
+    WebClient iamMembershipWebClient(IamMembershipClientProperties properties, SslBundles sslBundles) {
+        return iamMembershipWebClient(properties, sslBundles, null);
     }
 
     @Bean("tenantAdmissionWebClient")
     @Qualifier("tenantAdmissionWebClient")
-    WebClient tenantAdmissionWebClient(TenantAdmissionClientProperties properties, SslBundles sslBundles) {
+    WebClient tenantAdmissionWebClient(
+            TenantAdmissionClientProperties properties,
+            SslBundles sslBundles,
+            ObjectProvider<ObservationRegistry> observationRegistryProvider) {
         properties.validate();
         return buildMtlsWebClient(
-                properties.getBaseUrl(), properties.getSslBundle(), properties.getVerifyTimeout(), sslBundles);
+                properties.getBaseUrl(), properties.getSslBundle(), properties.getVerifyTimeout(),
+                sslBundles, observationRegistryProvider != null ? observationRegistryProvider.getIfAvailable() : null);
+    }
+
+    WebClient tenantAdmissionWebClient(TenantAdmissionClientProperties properties, SslBundles sslBundles) {
+        return tenantAdmissionWebClient(properties, sslBundles, null);
     }
 
     @Bean
@@ -135,7 +152,7 @@ public class GatewayTenantSecurityConfiguration {
     }
 
     private static WebClient buildMtlsWebClient(URI baseUrl, String sslBundleName,
-            Duration timeout, SslBundles sslBundles) {
+            Duration timeout, SslBundles sslBundles, ObservationRegistry observationRegistry) {
         if (sslBundles == null) {
             throw new IllegalStateException("SslBundles is required for internal mTLS verification");
         }
@@ -163,11 +180,14 @@ public class GatewayTenantSecurityConfiguration {
                 .build();
         JdkClientHttpConnector connector = new JdkClientHttpConnector(httpClient);
         connector.setReadTimeout(timeout);
-        return WebClient.builder()
+        WebClient.Builder builder = WebClient.builder()
                 .baseUrl(baseUrl.toString())
                 .clientConnector(connector)
-                .codecs(c -> c.defaultCodecs().maxInMemorySize(MAX_VERIFY_RESPONSE_BYTES))
-                .build();
+                .codecs(c -> c.defaultCodecs().maxInMemorySize(MAX_VERIFY_RESPONSE_BYTES));
+        if (observationRegistry != null) {
+            builder.observationRegistry(observationRegistry);
+        }
+        return builder.build();
     }
 
     /**
