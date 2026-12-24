@@ -31,7 +31,8 @@ class AppResourceV1ControllerTest {
           + "city_name VARCHAR(64) NULL, monthly_rent DECIMAL(12,2) NULL, "
           + "orientation VARCHAR(32) NULL, distance_meters INT NULL, nearby_landmark VARCHAR(128) NULL, "
           + "district_name VARCHAR(128) NULL, longitude DECIMAL(10,7) NULL, latitude DECIMAL(10,7) NULL, "
-          + "highlights VARCHAR(512) NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+          + "highlights VARCHAR(512) NULL, listing_status VARCHAR(32) NOT NULL DEFAULT 'PUBLISHED', "
+          + "data_version BIGINT NOT NULL DEFAULT 1, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
       st.execute("INSERT INTO resource_unit VALUES "
           + "(701, 10, 1, 2, 'ROOM-101', 'Suite 101 South', 'APARTMENT_UNIT', 62.00, 2, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0),"
           + "(703, 10, 1, 2, 'ROOM-103', 'Suite 103 North', 'APARTMENT_UNIT', 88.00, 3, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0),"

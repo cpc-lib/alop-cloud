@@ -120,6 +120,8 @@ public interface AssetMapper {
       @Param("longitude") BigDecimal longitude,
       @Param("latitude") BigDecimal latitude,
       @Param("highlights") String highlights,
+      @Param("listingStatus") String listingStatus,
+      @Param("dataVersion") long dataVersion,
       @Param("now") LocalDateTime now);
 
   int updateListingProfile(
@@ -135,6 +137,13 @@ public interface AssetMapper {
       @Param("longitude") BigDecimal longitude,
       @Param("latitude") BigDecimal latitude,
       @Param("highlights") String highlights,
+      @Param("listingStatus") String listingStatus,
+      @Param("dataVersion") long dataVersion,
+      @Param("now") LocalDateTime now);
+
+  int markListingOffline(
+      @Param("tenantId") long tenantId,
+      @Param("resourceUnitId") long resourceUnitId,
       @Param("now") LocalDateTime now);
 
   int insertConflictGroup(

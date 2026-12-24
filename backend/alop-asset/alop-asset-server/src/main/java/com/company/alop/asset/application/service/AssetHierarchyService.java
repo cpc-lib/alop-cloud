@@ -69,6 +69,9 @@ public class AssetHierarchyService {
   public static final ErrorDefinition INVALID_LISTING_PROFILE =
       new ErrorDefinition("INVALID_LISTING_PROFILE", 400, false, "Invalid listing price, orientation, or distance");
 
+  public static final String LISTING_PUBLISHED_EVENT = "asset.listing.published.v1";
+  public static final String LISTING_OFFLINE_EVENT = "asset.listing.offline.v1";
+
   public static final Set<String> ALLOWED_ORIENTATIONS = Set.of(
       "SOUTH", "NORTH_SOUTH", "EAST", "WEST", "NORTH", "SOUTHEAST", "SOUTHWEST", "NORTHEAST", "NORTHWEST");
 
@@ -206,18 +209,97 @@ public class AssetHierarchyService {
     Instant now = clock.instant();
     repository.insertResourceUnit(unit, now);
     if (validatedProfile != null) {
-      repository.upsertListingProfile(validatedProfile, now);
+      repository.upsertListingProfile(
+          validatedProfile, now, listingOutboxHook(tenantId, unit, LISTING_PUBLISHED_EVENT, now));
     }
     return unit;
   }
 
   public JdbcAssetRepository.ListingProfileRecord upsertListingProfile(
       long tenantId, long resourceUnitId, ListingProfileCmd profile) throws SQLException {
-    repository.findResourceUnit(tenantId, resourceUnitId)
+    JdbcAssetRepository.ResourceUnitRecord unit = repository.findResourceUnit(tenantId, resourceUnitId)
         .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
     JdbcAssetRepository.ListingProfileRecord record = validateListingProfile(tenantId, resourceUnitId, profile);
-    repository.upsertListingProfile(record, clock.instant());
-    return record;
+    Instant now = clock.instant();
+    return repository.upsertListingProfile(
+        record, now, listingOutboxHook(tenantId, unit, LISTING_PUBLISHED_EVENT, now));
+  }
+
+  /**
+   * Logically takes a listing offline ({@code listing_status = OFFLINE}), increments {@code data_version},
+   * and atomically enqueues {@code asset.listing.offline.v1} into {@code mq_outbox} (no ES dual write).
+   */
+  public JdbcAssetRepository.ListingProfileRecord offlineListing(long tenantId, long resourceUnitId)
+      throws SQLException {
+    JdbcAssetRepository.ResourceUnitRecord unit = repository.findResourceUnit(tenantId, resourceUnitId)
+        .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
+    Instant now = clock.instant();
+    return repository.markListingOffline(
+            tenantId, resourceUnitId, now, listingOutboxHook(tenantId, unit, LISTING_OFFLINE_EVENT, now))
+        .orElseThrow(() -> new BusinessException(RESOURCE_NOT_AVAILABLE));
+  }
+
+  private JdbcAssetRepository.ListingOutboxHook listingOutboxHook(
+      long tenantId, JdbcAssetRepository.ResourceUnitRecord unit, String eventType, Instant now) {
+    return (conn, persisted) -> {
+      if (outboxStore == null || internalContextProvider == null) {
+        return;
+      }
+      String eventId = "evt-" + UUID.randomUUID();
+      String payload = buildListingEventJson(eventId, eventType, tenantId, unit, persisted, now);
+      OutboxEvent evt = new OutboxEvent(
+          idGenerator.getAsLong(), tenantId, eventId, "Listing",
+          Long.toString(persisted.resourceUnitId()), (int) persisted.dataVersion(),
+          eventType, "1.0", payload);
+      outboxStore.enqueue(conn, internalContextProvider.context(), "alop-asset", evt);
+    };
+  }
+
+  private static String buildListingEventJson(
+      String eventId, String eventType, long tenantId,
+      JdbcAssetRepository.ResourceUnitRecord unit,
+      JdbcAssetRepository.ListingProfileRecord p, Instant now) {
+    StringBuilder sb = new StringBuilder(512);
+    sb.append("{\"eventId\":\"").append(eventId)
+        .append("\",\"eventType\":\"").append(eventType)
+        .append("\",\"eventVersion\":\"1.0\"")
+        .append(",\"aggregateType\":\"Listing\",\"aggregateId\":\"").append(p.resourceUnitId())
+        .append("\",\"aggregateVersion\":").append(p.dataVersion())
+        .append(",\"tenantId\":\"").append(tenantId)
+        .append("\",\"traceId\":\"").append(eventId)
+        .append("\",\"occurredAt\":\"").append(now)
+        .append("\",\"data\":{\"resourceUnitId\":").append(p.resourceUnitId())
+        .append(",\"assetId\":").append(unit.assetId())
+        .append(",\"resourceCode\":\"").append(escapeJson(unit.resourceCode()))
+        .append("\",\"resourceName\":\"").append(escapeJson(unit.resourceName()))
+        .append("\",\"resourceType\":\"").append(escapeJson(unit.resourceType()))
+        .append("\",\"status\":\"").append(escapeJson(p.listingStatus()))
+        .append("\",\"dataVersion\":").append(p.dataVersion());
+    appendJsonDecimal(sb, "area", unit.area());
+    appendJsonString(sb, "cityCode", p.cityCode());
+    appendJsonString(sb, "cityName", p.cityName());
+    appendJsonDecimal(sb, "monthlyRent", p.monthlyRent());
+    appendJsonString(sb, "orientation", p.orientation());
+    if (p.distanceMeters() != null) sb.append(",\"distanceMeters\":").append(p.distanceMeters());
+    appendJsonString(sb, "nearbyLandmark", p.nearbyLandmark());
+    appendJsonString(sb, "districtName", p.districtName());
+    appendJsonDecimal(sb, "longitude", p.longitude());
+    appendJsonDecimal(sb, "latitude", p.latitude());
+    appendJsonString(sb, "highlights", p.highlights());
+    sb.append("}}");
+    return sb.toString();
+  }
+
+  private static void appendJsonString(StringBuilder sb, String key, String value) {
+    if (value != null && !value.isBlank()) {
+      sb.append(",\"").append(key).append("\":\"").append(escapeJson(value)).append("\"");
+    }
+  }
+
+  private static void appendJsonDecimal(StringBuilder sb, String key, BigDecimal value) {
+    if (value != null) {
+      sb.append(",\"").append(key).append("\":").append(value.toPlainString());
+    }
   }
 
   private static JdbcAssetRepository.ListingProfileRecord validateListingProfile(

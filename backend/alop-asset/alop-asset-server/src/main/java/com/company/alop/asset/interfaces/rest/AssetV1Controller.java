@@ -114,6 +114,15 @@ public class AssetV1Controller {
     return execute(traceId, () -> service.upsertListingProfile(actor.tenantId(), resourceId, profile));
   }
 
+  @RequirePermission("asset:edit")
+  @PostMapping("/resources/{resourceId}/offline")
+  public ResponseEntity<Map<String, Object>> offlineListing(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("resourceId") long resourceId,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.offlineListing(actor.tenantId(), resourceId));
+  }
+
   @RequirePermission("asset:view")
   @GetMapping("/resources/{resourceId}/availability")
   public ResponseEntity<Map<String, Object>> checkAvailability(

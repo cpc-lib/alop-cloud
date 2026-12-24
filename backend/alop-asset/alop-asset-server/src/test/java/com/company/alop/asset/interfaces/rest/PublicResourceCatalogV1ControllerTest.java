@@ -74,6 +74,8 @@ class PublicResourceCatalogV1ControllerTest {
             longitude DECIMAL(10,7) NULL,
             latitude DECIMAL(10,7) NULL,
             highlights VARCHAR(512) NULL,
+            listing_status VARCHAR(32) NOT NULL DEFAULT 'PUBLISHED',
+            data_version BIGINT NOT NULL DEFAULT 1,
             updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
           )
           """);
@@ -200,5 +202,15 @@ class PublicResourceCatalogV1ControllerTest {
     // 4. Non-rentable and cross-tenant units return 404
     mvc.perform(get("/api/app/v1/public/resources/detail").param("id", "102")).andExpect(status().isNotFound());
     mvc.perform(get("/api/app/v1/public/resources/detail").param("id", "201")).andExpect(status().isNotFound());
+
+    // 5. Logical offline increments data_version and excludes listing from catalog & city count
+    var offlined = svc.offlineListing(100L, unit.id());
+    assertEquals("OFFLINE", offlined.listingStatus());
+    assertEquals(2L, offlined.dataVersion());
+    MvcResult afterOfflineCities = mvc.perform(get("/api/app/v1/public/resources/cities"))
+        .andExpect(status().isOk())
+        .andReturn();
+    JsonNode afterCities = mapper.readTree(afterOfflineCities.getResponse().getContentAsString()).path("data");
+    assertEquals(2, afterCities.get(0).path("listingCount").asInt());
   }
 }

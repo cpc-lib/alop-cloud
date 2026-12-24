@@ -71,7 +71,21 @@ public class JdbcAssetRepository {
       long resourceUnitId, long tenantId, String cityCode, String cityName,
       BigDecimal monthlyRent, String orientation, Integer distanceMeters,
       String nearbyLandmark, String districtName,
-      BigDecimal longitude, BigDecimal latitude, String highlights) {
+      BigDecimal longitude, BigDecimal latitude, String highlights,
+      String listingStatus, long dataVersion) {
+    public ListingProfileRecord(
+        long resourceUnitId, long tenantId, String cityCode, String cityName,
+        BigDecimal monthlyRent, String orientation, Integer distanceMeters,
+        String nearbyLandmark, String districtName,
+        BigDecimal longitude, BigDecimal latitude, String highlights) {
+      this(resourceUnitId, tenantId, cityCode, cityName, monthlyRent, orientation,
+          distanceMeters, nearbyLandmark, districtName, longitude, latitude, highlights, "PUBLISHED", 1L);
+    }
+  }
+
+  @FunctionalInterface
+  public interface ListingOutboxHook {
+    void accept(Connection conn, ListingProfileRecord persisted) throws SQLException;
   }
 
   public record OfferingRecord(
@@ -161,22 +175,88 @@ public class JdbcAssetRepository {
     }
   }
 
-  public void upsertListingProfile(ListingProfileRecord profile, Instant now) throws SQLException {
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      AssetMapper mapper = session.getMapper(AssetMapper.class);
-      Map<String, Object> existing = mapper.findListingProfile(profile.tenantId(), profile.resourceUnitId());
-      if (existing == null) {
-        mapper.insertListingProfile(
+  public ListingProfileRecord upsertListingProfile(ListingProfileRecord profile, Instant now) throws SQLException {
+    return upsertListingProfile(profile, now, null);
+  }
+
+  public ListingProfileRecord upsertListingProfile(
+      ListingProfileRecord profile, Instant now, ListingOutboxHook outboxHook) throws SQLException {
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      boolean committed = false;
+      try {
+        AssetMapper mapper = session.getMapper(AssetMapper.class);
+        Map<String, Object> existing = mapper.findListingProfile(profile.tenantId(), profile.resourceUnitId());
+        long nextVersion = existing == null ? 1L : toLong(col(existing, "data_version")) + 1L;
+        String status = (profile.listingStatus() == null || profile.listingStatus().isBlank())
+            ? "PUBLISHED" : profile.listingStatus().trim().toUpperCase(Locale.ROOT);
+        ListingProfileRecord persisted = new ListingProfileRecord(
             profile.resourceUnitId(), profile.tenantId(), profile.cityCode(), profile.cityName(),
-            profile.monthlyRent(), profile.orientation(),
-            profile.distanceMeters(), profile.nearbyLandmark(), profile.districtName(),
-            profile.longitude(), profile.latitude(), profile.highlights(), toUtc(now));
-      } else {
-        mapper.updateListingProfile(
-            profile.resourceUnitId(), profile.tenantId(), profile.cityCode(), profile.cityName(),
-            profile.monthlyRent(), profile.orientation(),
-            profile.distanceMeters(), profile.nearbyLandmark(), profile.districtName(),
-            profile.longitude(), profile.latitude(), profile.highlights(), toUtc(now));
+            profile.monthlyRent(), profile.orientation(), profile.distanceMeters(),
+            profile.nearbyLandmark(), profile.districtName(),
+            profile.longitude(), profile.latitude(), profile.highlights(),
+            status, nextVersion);
+        if (existing == null) {
+          mapper.insertListingProfile(
+              persisted.resourceUnitId(), persisted.tenantId(), persisted.cityCode(), persisted.cityName(),
+              persisted.monthlyRent(), persisted.orientation(),
+              persisted.distanceMeters(), persisted.nearbyLandmark(), persisted.districtName(),
+              persisted.longitude(), persisted.latitude(), persisted.highlights(),
+              persisted.listingStatus(), persisted.dataVersion(), toUtc(now));
+        } else {
+          mapper.updateListingProfile(
+              persisted.resourceUnitId(), persisted.tenantId(), persisted.cityCode(), persisted.cityName(),
+              persisted.monthlyRent(), persisted.orientation(),
+              persisted.distanceMeters(), persisted.nearbyLandmark(), persisted.districtName(),
+              persisted.longitude(), persisted.latitude(), persisted.highlights(),
+              persisted.listingStatus(), persisted.dataVersion(), toUtc(now));
+        }
+        if (outboxHook != null) {
+          outboxHook.accept(session.getConnection(), persisted);
+        }
+        session.commit();
+        committed = true;
+        return persisted;
+      } finally {
+        if (!committed) {
+          session.rollback();
+        }
+      }
+    }
+  }
+
+  public Optional<ListingProfileRecord> markListingOffline(
+      long tenantId, long resourceUnitId, Instant now, ListingOutboxHook outboxHook) throws SQLException {
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      boolean committed = false;
+      try {
+        AssetMapper mapper = session.getMapper(AssetMapper.class);
+        Map<String, Object> existing = mapper.findListingProfile(tenantId, resourceUnitId);
+        if (existing == null) {
+          return Optional.empty();
+        }
+        int updated = mapper.markListingOffline(tenantId, resourceUnitId, toUtc(now));
+        if (updated != 1) {
+          return Optional.empty();
+        }
+        long nextVersion = toLong(col(existing, "data_version")) + 1L;
+        ListingProfileRecord persisted = new ListingProfileRecord(
+            resourceUnitId, tenantId,
+            toStr(col(existing, "city_code")), toStr(col(existing, "city_name")),
+            toDecimal(col(existing, "monthly_rent")), toStr(col(existing, "orientation")),
+            toIntObj(col(existing, "distance_meters")), toStr(col(existing, "nearby_landmark")),
+            toStr(col(existing, "district_name")),
+            toDecimal(col(existing, "longitude")), toDecimal(col(existing, "latitude")),
+            toStr(col(existing, "highlights")), "OFFLINE", nextVersion);
+        if (outboxHook != null) {
+          outboxHook.accept(session.getConnection(), persisted);
+        }
+        session.commit();
+        committed = true;
+        return Optional.of(persisted);
+      } finally {
+        if (!committed) {
+          session.rollback();
+        }
       }
     }
   }

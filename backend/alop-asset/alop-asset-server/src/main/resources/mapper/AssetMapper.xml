@@ -87,7 +87,9 @@
     SELECT r.id, r.asset_id, r.space_id, r.resource_code, r.resource_name, r.resource_type,
            r.area, r.capacity, r.rentable, r.sellable, r.physical_status, r.sale_status,
            p.city_code, p.city_name, p.monthly_rent, p.orientation, p.distance_meters,
-           p.nearby_landmark, p.district_name, p.longitude, p.latitude, p.highlights
+           p.nearby_landmark, p.district_name, p.longitude, p.latitude, p.highlights,
+           COALESCE(p.listing_status, 'PUBLISHED') AS listing_status,
+           COALESCE(p.data_version, 1) AS data_version
     FROM resource_unit r
     LEFT JOIN resource_listing_profile p
       ON p.tenant_id = r.tenant_id AND p.resource_unit_id = r.id
@@ -104,11 +106,14 @@
     SELECT r.id, r.asset_id, r.space_id, r.resource_code, r.resource_name, r.resource_type,
            r.area, r.capacity, r.rentable, r.sellable, r.physical_status, r.sale_status,
            p.city_code, p.city_name, p.monthly_rent, p.orientation, p.distance_meters,
-           p.nearby_landmark, p.district_name, p.longitude, p.latitude, p.highlights
+           p.nearby_landmark, p.district_name, p.longitude, p.latitude, p.highlights,
+           COALESCE(p.listing_status, 'PUBLISHED') AS listing_status,
+           COALESCE(p.data_version, 1) AS data_version
     FROM resource_unit r
     LEFT JOIN resource_listing_profile p
       ON p.tenant_id = r.tenant_id AND p.resource_unit_id = r.id
     WHERE r.tenant_id = #{tenantId} AND r.deleted = 0 AND r.rentable = 1
+      AND (p.listing_status IS NULL OR p.listing_status &lt;&gt; 'OFFLINE')
     <if test="resourceType != null and resourceType != ''">
       AND r.resource_type = #{resourceType}
     </if>
@@ -183,6 +188,7 @@
     INNER JOIN resource_listing_profile p
       ON p.tenant_id = r.tenant_id AND p.resource_unit_id = r.id
     WHERE r.tenant_id = #{tenantId} AND r.deleted = 0 AND r.rentable = 1
+      AND (p.listing_status IS NULL OR p.listing_status &lt;&gt; 'OFFLINE')
       AND ((p.city_code IS NOT NULL AND p.city_code &lt;&gt; '') OR (p.city_name IS NOT NULL AND p.city_name &lt;&gt; ''))
     GROUP BY p.city_code, p.city_name
     ORDER BY listing_count DESC, p.city_code ASC
@@ -190,7 +196,8 @@
 
   <select id="findListingProfile" resultType="java.util.LinkedHashMap">
     SELECT resource_unit_id, tenant_id, city_code, city_name, monthly_rent, orientation,
-           distance_meters, nearby_landmark, district_name, longitude, latitude, highlights
+           distance_meters, nearby_landmark, district_name, longitude, latitude, highlights,
+           listing_status, data_version
     FROM resource_listing_profile
     WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
   </select>
@@ -198,10 +205,10 @@
   <insert id="insertListingProfile">
     INSERT INTO resource_listing_profile (
       resource_unit_id, tenant_id, city_code, city_name, monthly_rent, orientation, distance_meters,
-      nearby_landmark, district_name, longitude, latitude, highlights, updated_at
+      nearby_landmark, district_name, longitude, latitude, highlights, listing_status, data_version, updated_at
     ) VALUES (
       #{resourceUnitId}, #{tenantId}, #{cityCode}, #{cityName}, #{monthlyRent}, #{orientation}, #{distanceMeters},
-      #{nearbyLandmark}, #{districtName}, #{longitude}, #{latitude}, #{highlights}, #{now}
+      #{nearbyLandmark}, #{districtName}, #{longitude}, #{latitude}, #{highlights}, #{listingStatus}, #{dataVersion}, #{now}
     )
   </insert>
 
@@ -217,6 +224,16 @@
         longitude = #{longitude},
         latitude = #{latitude},
         highlights = #{highlights},
+        listing_status = #{listingStatus},
+        data_version = #{dataVersion},
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+  </update>
+
+  <update id="markListingOffline">
+    UPDATE resource_listing_profile
+    SET listing_status = 'OFFLINE',
+        data_version = data_version + 1,
         updated_at = #{now}
     WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
   </update>
