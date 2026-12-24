@@ -101,4 +101,20 @@ public class SearchV1Controller {
         : listingGateway.aggregateCities(actor.tenantId());
     return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", cities));
   }
+
+  @RequirePermission("asset:view")
+  @GetMapping("/listings/dashboard")
+  public ResponseEntity<Map<String, Object>> getListingDashboard(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "cityCode", required = false) String cityCode,
+      @RequestParam(value = "resourceType", required = false) String resourceType,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    SearchListingGateway.ListingDashboardStats stats = listingGateway == null
+        ? new SearchListingGateway.ListingDashboardStats(
+            new SearchListingGateway.DashboardKpi(0L, 0L, 0.0, 0.0, 0.0, 0),
+            List.of(), List.of(), List.of(), List.of(), List.of())
+        : listingGateway.aggregateDashboard(actor.tenantId(), cityCode, resourceType);
+    return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", stats));
+  }
 }

@@ -128,6 +128,107 @@ public class ElasticsearchListingIndexGateway implements SearchListingGateway {
   }
 
   @Override
+  public ListingDashboardStats aggregateDashboard(long tenantId, String cityCode, String resourceType) {
+    String url = baseUrl + "/" + indexAlias + "/_search";
+    ObjectNode root = MAPPER.createObjectNode();
+    root.put("size", 0);
+    ObjectNode bool = root.putObject("query").putObject("bool");
+    ArrayNode filters = bool.putArray("filter");
+    filters.addObject().putObject("term").put("tenantId", tenantId);
+    if (cityCode != null && !cityCode.isBlank()) {
+      filters.addObject().putObject("term").put("cityCode", cityCode.trim().toUpperCase(Locale.ROOT));
+    }
+    if (resourceType != null && !resourceType.isBlank()) {
+      filters.addObject().putObject("term").put("resourceType", resourceType.trim());
+    }
+
+    ObjectNode aggs = root.putObject("aggs");
+    aggs.putObject("offline_count").putObject("filter").putObject("term").put("status", ListingSearchDocument.STATUS_OFFLINE);
+    ObjectNode pubAgg = aggs.putObject("published");
+    pubAgg.putObject("filter").putObject("term").put("status", ListingSearchDocument.STATUS_PUBLISHED);
+    ObjectNode sub = pubAgg.putObject("aggs");
+    sub.putObject("total_area").putObject("sum").put("field", "area");
+    sub.putObject("total_rent").putObject("sum").put("field", "monthlyRent");
+    sub.putObject("avg_rent").putObject("avg").put("field", "monthlyRent");
+    sub.putObject("cities").putObject("terms").put("field", "cityCode").put("size", 50);
+    sub.putObject("types").putObject("terms").put("field", "resourceType").put("size", 20);
+    sub.putObject("orientations").putObject("terms").put("field", "orientation").put("size", 20);
+
+    ObjectNode priceRange = sub.putObject("prices").putObject("range");
+    priceRange.put("field", "monthlyRent");
+    ArrayNode pRanges = priceRange.putArray("ranges");
+    pRanges.addObject().put("key", "¥4k以下").put("to", 4000);
+    pRanges.addObject().put("key", "¥4k-7k").put("from", 4000).put("to", 7000);
+    pRanges.addObject().put("key", "¥7k-15k").put("from", 7000).put("to", 15000);
+    pRanges.addObject().put("key", "¥15k以上").put("from", 15000);
+
+    ObjectNode distRange = sub.putObject("distances").putObject("range");
+    distRange.put("field", "distanceMeters");
+    ArrayNode dRanges = distRange.putArray("ranges");
+    dRanges.addObject().put("key", "500m内").put("to", 501);
+    dRanges.addObject().put("key", "500m-1km").put("from", 501).put("to", 1001);
+    dRanges.addObject().put("key", "1km-2km").put("from", 1001).put("to", 2001);
+    dRanges.addObject().put("key", "2km以上").put("from", 2001);
+
+    try {
+      HttpResponse<String> resp = send("POST", url, MAPPER.writeValueAsString(root));
+      if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+        throw new IllegalStateException("ES dashboard agg failed with HTTP " + resp.statusCode() + ": " + resp.body());
+      }
+      JsonNode a = MAPPER.readTree(resp.body()).path("aggregations");
+      long offlineCount = a.path("offline_count").path("doc_count").asLong(0L);
+      JsonNode pub = a.path("published");
+      long publishedCount = pub.path("doc_count").asLong(0L);
+      double totalArea = round2(pub.path("total_area").path("value").asDouble(0.0));
+      double totalRent = pub.path("total_rent").path("value").asDouble(0.0);
+      double avgRent = pub.path("avg_rent").hasNonNull("value")
+          ? round2(pub.path("avg_rent").path("value").asDouble(0.0)) : 0.0;
+      double avgPerSqm = totalArea > 0 ? round2(totalRent / totalArea) : 0.0;
+
+      List<CityCount> cities = new ArrayList<>();
+      for (JsonNode b : pub.path("cities").path("buckets")) {
+        String code = b.path("key").asText("");
+        if (!code.isBlank()) cities.add(new CityCount(code, code, b.path("doc_count").asLong(0L)));
+      }
+      List<BucketCount> types = parseBuckets(pub.path("types").path("buckets"));
+      List<BucketCount> oris = parseBuckets(pub.path("orientations").path("buckets"));
+      List<RangeBucketCount> prices = parseRangeBuckets(pub.path("prices").path("buckets"));
+      List<RangeBucketCount> dists = parseRangeBuckets(pub.path("distances").path("buckets"));
+
+      return new ListingDashboardStats(
+          new DashboardKpi(publishedCount, offlineCount, totalArea, avgRent, avgPerSqm, cities.size()),
+          cities, types, prices, oris, dists);
+    } catch (IOException | InterruptedException ex) {
+      if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+      throw new IllegalStateException("Failed to aggregate listing dashboard in Elasticsearch", ex);
+    }
+  }
+
+  private static List<BucketCount> parseBuckets(JsonNode buckets) {
+    List<BucketCount> out = new ArrayList<>();
+    for (JsonNode b : buckets) {
+      String code = b.path("key").asText("");
+      if (!code.isBlank()) out.add(new BucketCount(code, code, b.path("doc_count").asLong(0L)));
+    }
+    return out;
+  }
+
+  private static List<RangeBucketCount> parseRangeBuckets(JsonNode buckets) {
+    List<RangeBucketCount> out = new ArrayList<>();
+    for (JsonNode b : buckets) {
+      String key = b.path("key").asText("");
+      Double from = b.hasNonNull("from") ? b.path("from").asDouble() : null;
+      Double to = b.hasNonNull("to") ? b.path("to").asDouble() : null;
+      out.add(new RangeBucketCount(key, from, to, b.path("doc_count").asLong(0L)));
+    }
+    return out;
+  }
+
+  private static double round2(double v) {
+    return Math.round(v * 100.0) / 100.0;
+  }
+
+  @Override
   public void switchReadAlias(String newPhysicalIndex, String aliasName) {
     ObjectNode root = MAPPER.createObjectNode();
     ArrayNode actions = root.putArray("actions");

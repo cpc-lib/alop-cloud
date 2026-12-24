@@ -38,6 +38,16 @@ export const assetApi = {
     apiRequest(`/api/admin/v1/resources/${resourceId}/availability?startTime=${encodeURIComponent(startTime)}&endTime=${encodeURIComponent(endTime)}`, { method: 'GET' }),
 };
 
+export const searchApi = {
+  getListingDashboard: (cityCode?: string, resourceType?: string) => {
+    const query = new URLSearchParams();
+    if (cityCode) query.set('cityCode', cityCode);
+    if (resourceType) query.set('resourceType', resourceType);
+    const qs = query.toString();
+    return apiRequest(`/api/admin/v1/search/listings/dashboard${qs ? `?${qs}` : ''}`, { method: 'GET' });
+  },
+};
+
 export const reservationApi = {
   listReservations: (status?: string) =>
     apiRequest(`/api/admin/v1/reservations${status ? `?status=${encodeURIComponent(status)}` : ''}`, { method: 'GET' }),

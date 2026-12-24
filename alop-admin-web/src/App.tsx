@@ -4,6 +4,7 @@ import zhCN from 'antd/locale/zh_CN';
 import {
   Bell,
   Buildings,
+  ChartBar,
   CreditCard,
   FileText,
   Handshake,
@@ -25,6 +26,7 @@ import { AgreementConsole } from '@/features/agreement/AgreementConsole';
 import { ApOwnerConsole } from '@/features/ap/ApOwnerConsole';
 import { AssetDashboard } from '@/features/asset/AssetDashboard';
 import { CrmReservationConsole } from '@/features/crm/CrmReservationConsole';
+import { ListingDataDashboard } from '@/features/dashboard/ListingDataDashboard';
 import { FinanceConsole } from '@/features/finance/FinanceConsole';
 import { LoginPage } from '@/features/iam/LoginPage';
 import { RbacConsole } from '@/features/iam/RbacConsole';
@@ -38,6 +40,7 @@ import { PermissionProvider } from '@/permissions/PermissionProvider';
 import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
 
 type TabKey =
+  | 'dashboard'
   | 'asset'
   | 'crm'
   | 'agreement'
@@ -60,6 +63,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     group: '资产与招商',
     items: [
+      { key: 'dashboard', label: '数据大屏', icon: <ChartBar size={16} /> },
       { key: 'asset', label: '资产与房源', icon: <Buildings size={16} /> },
       { key: 'crm', label: 'CRM 与预订', icon: <UsersThree size={16} /> },
       { key: 'agreement', label: '合同与履约', icon: <FileText size={16} /> },
@@ -323,6 +327,7 @@ export const App: React.FC = () => {
                   steps={leasingOverviewSteps}
                 />
               )}
+              {tab === 'dashboard' && <ListingDataDashboard />}
               {tab === 'asset' && <AssetDashboard onNavigateCrm={() => setTab('crm')} />}
               {tab === 'crm' && <CrmReservationConsole onNavigateAgreement={() => setTab('agreement')} />}
               {tab === 'agreement' && <AgreementConsole />}

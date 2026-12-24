@@ -141,4 +141,46 @@ class ListingSearchExternalVersionAndOfflineTest {
     assertEquals("OFFLINE", off.listingDocument().status());
     assertEquals(3L, off.aggregateVersion());
   }
+
+  @Test
+  void aggregatesDashboardKpiAndCrossFilteredDistributions() {
+    InMemoryListingSearchGateway gw = new InMemoryListingSearchGateway();
+    gw.upsertVersioned(new ListingSearchDocument(
+        100L, 1L, "SH-1", 1L, "静安一居", "PUBLISHED", "e1", 1L,
+        "APARTMENT_UNIT", "SHANGHAI", "上海", "静安",
+        new BigDecimal("5000"), new BigDecimal("50"), "SOUTH", 300, "静安寺", null, null, null));
+    gw.upsertVersioned(new ListingSearchDocument(
+        100L, 2L, "SH-2", 1L, "徐汇办公", "PUBLISHED", "e2", 1L,
+        "OFFICE_UNIT", "SHANGHAI", "上海", "徐汇",
+        new BigDecimal("18000"), new BigDecimal("150"), "SOUTHEAST", 1500, "徐家汇", null, null, null));
+    gw.upsertVersioned(new ListingSearchDocument(
+        100L, 3L, "BJ-1", 2L, "国贸一居", "PUBLISHED", "e3", 1L,
+        "APARTMENT_UNIT", "BEIJING", "北京", "国贸",
+        new BigDecimal("6500"), new BigDecimal("65"), "SOUTH", 450, "国贸", null, null, null));
+    gw.upsertVersioned(new ListingSearchDocument(
+        100L, 4L, "SH-OFF", 1L, "已下架", "OFFLINE", "e4", 2L,
+        "APARTMENT_UNIT", "SHANGHAI", "上海", "静安",
+        new BigDecimal("4000"), new BigDecimal("40"), "NORTH", 800, "静安寺", null, null, null));
+    // Other tenant doc must never leak
+    gw.upsertVersioned(new ListingSearchDocument(
+        200L, 9L, "OT-1", 9L, "他域", "PUBLISHED", "e9", 1L,
+        "APARTMENT_UNIT", "SHANGHAI", "上海", "静安",
+        new BigDecimal("9999"), new BigDecimal("99"), "SOUTH", 100, "静安寺", null, null, null));
+
+    var all = gw.aggregateDashboard(100L, null, null);
+    assertEquals(3L, all.kpi().publishedCount());
+    assertEquals(1L, all.kpi().offlineCount());
+    assertEquals(265.0, all.kpi().totalArea(), 0.01);
+    assertEquals(2, all.kpi().cityCount());
+    assertEquals(2L, all.cities().get(0).listingCount());
+    assertEquals(1L, all.priceBuckets().get(3).count()); // ¥15k以上
+    assertEquals(2L, all.distanceBands().get(0).count()); // 500m内
+    assertEquals(1L, all.distanceBands().get(2).count()); // 1km-2km
+
+    // Cross-filter by cityCode=SHANGHAI
+    var sh = gw.aggregateDashboard(100L, "SHANGHAI", null);
+    assertEquals(2L, sh.kpi().publishedCount());
+    assertEquals(1L, sh.kpi().offlineCount());
+    assertEquals(200.0, sh.kpi().totalArea(), 0.01);
+  }
 }

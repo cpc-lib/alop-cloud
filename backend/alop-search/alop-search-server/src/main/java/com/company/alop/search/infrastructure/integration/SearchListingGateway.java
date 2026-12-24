@@ -41,6 +41,33 @@ public interface SearchListingGateway {
       String cityName,
       long listingCount) {}
 
+  record BucketCount(
+      String code,
+      String label,
+      long count) {}
+
+  record RangeBucketCount(
+      String label,
+      Double min,
+      Double max,
+      long count) {}
+
+  record DashboardKpi(
+      long publishedCount,
+      long offlineCount,
+      double totalArea,
+      double avgMonthlyRent,
+      double avgRentPerSqm,
+      int cityCount) {}
+
+  record ListingDashboardStats(
+      DashboardKpi kpi,
+      List<CityCount> cities,
+      List<BucketCount> resourceTypes,
+      List<RangeBucketCount> priceBuckets,
+      List<BucketCount> orientations,
+      List<RangeBucketCount> distanceBands) {}
+
   /**
    * Indexes or logically updates a listing using {@code external_gte} semantics.
    *
@@ -51,6 +78,8 @@ public interface SearchListingGateway {
   List<ListingSearchHit> searchPublished(ListingSearchQuery query);
 
   List<CityCount> aggregateCities(long tenantId);
+
+  ListingDashboardStats aggregateDashboard(long tenantId, String cityCode, String resourceType);
 
   /** Atomically points the read alias to a newly built index during zero-downtime reindex. */
   void switchReadAlias(String newPhysicalIndex, String aliasName);
