@@ -423,6 +423,100 @@ services:
       timeout: 3s
       retries: 30
 
+  alop-finance:
+    image: eclipse-temurin:21-jre-alpine
+    depends_on:
+      mysql:
+        condition: service_healthy
+      alop-iam:
+        condition: service_healthy
+    volumes:
+      - ../../backend/alop-finance/alop-finance-server/target/alop-finance-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+      - ./.local-certs:/certs:ro
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Djavax.net.ssl.trustStore=/certs/truststore.p12
+        -Djavax.net.ssl.trustStorePassword=changeit
+        -Djavax.net.ssl.trustStoreType=PKCS12
+        -Djavax.net.ssl.keyStore=/certs/client.p12
+        -Djavax.net.ssl.keyStorePassword=changeit
+        -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_finance?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
+      ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
+      ALOP_JWT_ISSUER: https://iam.alop.local
+      ALOP_JWT_AUDIENCE: alop-api
+      ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: finance-client
+      SPRING_APPLICATION_JSON: >-
+        {"spring":{"ssl":{"bundle":{"jks":{
+          "finance-client":{
+            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
+            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
+          }
+        }}}}}
+      ALOP_TRACING_ENABLED: "true"
+      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
+      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
+      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
+    command: ["java", "-jar", "/app/app.jar"]
+    ports:
+      - "48112:48112"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 48112"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  alop-operations:
+    image: eclipse-temurin:21-jre-alpine
+    depends_on:
+      mysql:
+        condition: service_healthy
+      alop-iam:
+        condition: service_healthy
+    volumes:
+      - ../../backend/alop-operations/alop-operations-server/target/alop-operations-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+      - ./.local-certs:/certs:ro
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Djavax.net.ssl.trustStore=/certs/truststore.p12
+        -Djavax.net.ssl.trustStorePassword=changeit
+        -Djavax.net.ssl.trustStoreType=PKCS12
+        -Djavax.net.ssl.keyStore=/certs/client.p12
+        -Djavax.net.ssl.keyStorePassword=changeit
+        -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_operations?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
+      ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
+      ALOP_JWT_ISSUER: https://iam.alop.local
+      ALOP_JWT_AUDIENCE: alop-api
+      ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: operations-client
+      SPRING_APPLICATION_JSON: >-
+        {"spring":{"ssl":{"bundle":{"jks":{
+          "operations-client":{
+            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
+            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
+          }
+        }}}}}
+      ALOP_TRACING_ENABLED: "true"
+      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
+      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
+      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
+    command: ["java", "-jar", "/app/app.jar"]
+    ports:
+      - "48117:48117"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 48117"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
   alop-notification:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -489,6 +583,10 @@ services:
       alop-payment:
         condition: service_healthy
       alop-notification:
+        condition: service_healthy
+      alop-finance:
+        condition: service_healthy
+      alop-operations:
         condition: service_healthy
     volumes:
       - ../../backend/alop-gateway/target/alop-gateway-1.0.0-SNAPSHOT.jar:/app/app.jar:ro

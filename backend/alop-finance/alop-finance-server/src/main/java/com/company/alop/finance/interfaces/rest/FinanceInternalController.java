@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Internal Finance endpoints for payment quoting, refund reservation, and invoice quota checks. */
-@RestController
+@RestController("financeRestInternalController")
 @RequestMapping("/internal/v1")
 public class FinanceInternalController {
 
