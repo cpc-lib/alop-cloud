@@ -1,0 +1,308 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.ownersettlement.infrastructure.persistence.mapper.OwnerSettlementDomainMapper">
+
+  <!-- ==================== property_owner ==================== -->
+
+  <insert id="insertPropertyOwner">
+    INSERT INTO property_owner (
+      id, tenant_id, owner_no, owner_type, owner_name, tax_no, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{ownerNo}, #{ownerType}, #{ownerName}, #{taxNo}, #{status}, #{version},
+      #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updatePropertyOwnerCas">
+    UPDATE property_owner
+    SET owner_name = #{ownerName},
+        tax_no = #{taxNo},
+        status = #{status},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findPropertyOwnerById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, owner_no, owner_type, owner_name, tax_no, status, version, created_at, updated_at
+    FROM property_owner
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+  </select>
+
+  <select id="findPropertyOwnerByOwnerNo" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, owner_no, owner_type, owner_name, tax_no, status, version, created_at, updated_at
+    FROM property_owner
+    WHERE tenant_id = #{tenantId}
+      AND owner_no = #{ownerNo}
+  </select>
+
+  <select id="findPropertyOwnersByTenant" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, owner_no, owner_type, owner_name, tax_no, status, version, created_at, updated_at
+    FROM property_owner
+    WHERE tenant_id = #{tenantId}
+    ORDER BY id ASC
+  </select>
+
+  <!-- ==================== owner_operating_agreement ==================== -->
+
+  <insert id="insertOperatingAgreement">
+    INSERT INTO owner_operating_agreement (
+      id, tenant_id, owner_id, asset_id, agreement_no, effective_from, effective_to,
+      status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{ownerId}, #{assetId}, #{agreementNo}, #{effectiveFrom}, #{effectiveTo},
+      #{status}, #{version}, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updateOperatingAgreementCas">
+    UPDATE owner_operating_agreement
+    SET status = #{status},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findOperatingAgreementById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, owner_id, asset_id, agreement_no, effective_from, effective_to,
+           status, version, created_at, updated_at
+    FROM owner_operating_agreement
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+  </select>
+
+  <select id="findOperatingAgreementsByOwner" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, owner_id, asset_id, agreement_no, effective_from, effective_to,
+           status, version, created_at, updated_at
+    FROM owner_operating_agreement
+    WHERE tenant_id = #{tenantId}
+      AND owner_id = #{ownerId}
+    ORDER BY id ASC
+  </select>
+
+  <select id="findOperatingAgreementsByOwnerAndAsset" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, owner_id, asset_id, agreement_no, effective_from, effective_to,
+           status, version, created_at, updated_at
+    FROM owner_operating_agreement
+    WHERE tenant_id = #{tenantId}
+      AND owner_id = #{ownerId}
+      AND asset_id = #{assetId}
+    ORDER BY id ASC
+  </select>
+
+  <!-- ==================== owner_settlement_rule ==================== -->
+
+  <insert id="insertSettlementRule">
+    INSERT INTO owner_settlement_rule (
+      id, tenant_id, owner_operating_agreement_id, rule_type, rule_json,
+      effective_from, effective_to, version_no, status
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{ruleType}, #{ruleJson},
+      #{effectiveFrom}, #{effectiveTo}, #{versionNo}, #{status}
+    )
+  </insert>
+
+  <update id="updateSettlementRuleStatus">
+    UPDATE owner_settlement_rule
+    SET status = #{status}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+  </update>
+
+  <select id="findSettlementRuleById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, owner_operating_agreement_id, rule_type, rule_json,
+           effective_from, effective_to, version_no, status
+    FROM owner_settlement_rule
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+  </select>
+
+  <select id="findSettlementRulesByAgreement" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, owner_operating_agreement_id, rule_type, rule_json,
+           effective_from, effective_to, version_no, status
+    FROM owner_settlement_rule
+    WHERE tenant_id = #{tenantId}
+      AND owner_operating_agreement_id = #{agreementId}
+    ORDER BY version_no ASC, id ASC
+  </select>
+
+  <select id="findSettlementRulesByTenant" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, owner_operating_agreement_id, rule_type, rule_json,
+           effective_from, effective_to, version_no, status
+    FROM owner_settlement_rule
+    WHERE tenant_id = #{tenantId}
+    ORDER BY id ASC
+  </select>
+
+  <!-- ==================== owner_settlement_batch ==================== -->
+
+  <insert id="insertBatch">
+    INSERT INTO owner_settlement_batch (
+      id, tenant_id, batch_no, owner_id, period_start, period_end,
+      gross_eligible_amount, deduction_amount, payable_amount, currency,
+      status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{batchNo}, #{ownerId}, #{periodStart}, #{periodEnd},
+      #{grossEligibleAmount}, #{deductionAmount}, #{payableAmount}, #{currency},
+      #{status}, #{version}, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updateBatchCas">
+    UPDATE owner_settlement_batch
+    SET gross_eligible_amount = #{grossEligibleAmount},
+        deduction_amount = #{deductionAmount},
+        payable_amount = #{payableAmount},
+        status = #{status},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+      AND version = #{expectedVersion}
+      AND status = 'DRAFT'
+  </update>
+
+  <select id="findBatchById" resultType="java.util.LinkedHashMap">
+    SELECT b.id, b.tenant_id, b.batch_no, b.owner_id, b.period_start, b.period_end,
+           b.gross_eligible_amount, b.deduction_amount, b.payable_amount, b.currency,
+           b.status, b.version, b.created_at, b.updated_at
+    FROM owner_settlement_batch b
+    WHERE b.tenant_id = #{tenantId}
+      AND b.id = #{id}
+      AND NOT EXISTS (
+        SELECT 1 FROM owner_settlement_item s
+        WHERE s.tenant_id = b.tenant_id
+          AND s.batch_id = b.id
+          AND s.source_type = 'OWNER_STATEMENT'
+      )
+  </select>
+
+  <select id="findBatchByBatchNo" resultType="java.util.LinkedHashMap">
+    SELECT b.id, b.tenant_id, b.batch_no, b.owner_id, b.period_start, b.period_end,
+           b.gross_eligible_amount, b.deduction_amount, b.payable_amount, b.currency,
+           b.status, b.version, b.created_at, b.updated_at
+    FROM owner_settlement_batch b
+    WHERE b.tenant_id = #{tenantId}
+      AND b.batch_no = #{batchNo}
+      AND NOT EXISTS (
+        SELECT 1 FROM owner_settlement_item s
+        WHERE s.tenant_id = b.tenant_id
+          AND s.batch_id = b.id
+          AND s.source_type = 'OWNER_STATEMENT'
+      )
+  </select>
+
+  <select id="findBatchesByTenant" resultType="java.util.LinkedHashMap">
+    SELECT b.id, b.tenant_id, b.batch_no, b.owner_id, b.period_start, b.period_end,
+           b.gross_eligible_amount, b.deduction_amount, b.payable_amount, b.currency,
+           b.status, b.version, b.created_at, b.updated_at
+    FROM owner_settlement_batch b
+    WHERE b.tenant_id = #{tenantId}
+      AND NOT EXISTS (
+        SELECT 1 FROM owner_settlement_item s
+        WHERE s.tenant_id = b.tenant_id
+          AND s.batch_id = b.id
+          AND s.source_type = 'OWNER_STATEMENT'
+      )
+    <if test="ownerId != null">
+      AND b.owner_id = #{ownerId}
+    </if>
+    <if test="status != null and status != ''">
+      AND b.status = #{status}
+    </if>
+    ORDER BY b.id ASC
+  </select>
+
+  <!-- ==================== owner_settlement_item ==================== -->
+
+  <insert id="insertBatchItem">
+    INSERT INTO owner_settlement_item (
+      id, tenant_id, batch_id, source_type, source_id,
+      gross_amount, deduction_amount, settlement_amount, calculation_trace_json
+    ) VALUES (
+      #{id}, #{tenantId}, #{batchId}, #{sourceType}, #{sourceId},
+      #{grossAmount}, #{deductionAmount}, #{settlementAmount}, #{calculationTraceJson}
+    )
+  </insert>
+
+  <update id="updateBatchItemTrace">
+    UPDATE owner_settlement_item
+    SET calculation_trace_json = #{calculationTraceJson}
+    WHERE tenant_id = #{tenantId}
+      AND batch_id = #{batchId}
+      AND source_type = #{sourceType}
+      AND source_id = #{sourceId}
+  </update>
+
+  <delete id="deleteBatchItems">
+    DELETE FROM owner_settlement_item
+    WHERE tenant_id = #{tenantId}
+      AND batch_id = #{batchId}
+  </delete>
+
+  <select id="findItemsByBatchId" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, batch_id, source_type, source_id,
+           gross_amount, deduction_amount, settlement_amount, calculation_trace_json
+    FROM owner_settlement_item
+    WHERE tenant_id = #{tenantId}
+      AND batch_id = #{batchId}
+    ORDER BY id ASC
+  </select>
+
+  <!-- ==================== owner_statement ==================== -->
+
+  <update id="updateStatementCas">
+    UPDATE owner_settlement_batch
+    SET status = #{status},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="updateStatementTimestampCas">
+    UPDATE owner_settlement_batch
+    SET updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findStatementById" resultType="java.util.LinkedHashMap">
+    SELECT b.id, b.tenant_id, b.batch_no, b.owner_id, b.period_start, b.period_end,
+           b.gross_eligible_amount, b.deduction_amount, b.payable_amount, b.currency,
+           b.status, b.version, b.created_at, b.updated_at,
+           s.calculation_trace_json AS statement_meta_json
+    FROM owner_settlement_batch b
+    INNER JOIN owner_settlement_item s
+      ON s.tenant_id = b.tenant_id
+     AND s.batch_id = b.id
+     AND s.source_type = 'OWNER_STATEMENT'
+    WHERE b.tenant_id = #{tenantId}
+      AND b.id = #{id}
+  </select>
+
+  <select id="findStatementsByOwner" resultType="java.util.LinkedHashMap">
+    SELECT b.id, b.tenant_id, b.batch_no, b.owner_id, b.period_start, b.period_end,
+           b.gross_eligible_amount, b.deduction_amount, b.payable_amount, b.currency,
+           b.status, b.version, b.created_at, b.updated_at,
+           s.calculation_trace_json AS statement_meta_json
+    FROM owner_settlement_batch b
+    INNER JOIN owner_settlement_item s
+      ON s.tenant_id = b.tenant_id
+     AND s.batch_id = b.id
+     AND s.source_type = 'OWNER_STATEMENT'
+    WHERE b.tenant_id = #{tenantId}
+      AND b.owner_id = #{ownerId}
+    ORDER BY b.id ASC
+  </select>
+
+</mapper>

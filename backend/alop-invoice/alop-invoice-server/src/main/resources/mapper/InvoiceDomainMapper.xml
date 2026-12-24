@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.invoice.infrastructure.persistence.mapper.InvoiceDomainMapper">
+
+  <!-- ==================== invoice ==================== -->
+
+  <select id="findInvoiceById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, invoice_no, application_id, provider, provider_invoice_id,
+           invoice_type, blue_or_red, amount, tax_amount, status, issued_at, version,
+           created_at, updated_at
+    FROM invoice
+    WHERE tenant_id = #{tenantId}
+      AND id = #{invoiceId}
+  </select>
+
+  <select id="findInvoiceVersion" resultType="java.lang.Integer">
+    SELECT version
+    FROM invoice
+    WHERE tenant_id = #{tenantId}
+      AND id = #{invoiceId}
+  </select>
+
+  <insert id="insertInvoice">
+    INSERT INTO invoice (
+      id, tenant_id, invoice_no, application_id, provider, provider_invoice_id,
+      invoice_type, blue_or_red, amount, tax_amount, status, issued_at,
+      version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{invoiceNo}, #{applicationId}, #{provider}, #{providerInvoiceId},
+      #{invoiceType}, #{blueOrRed}, #{amount}, #{taxAmount}, #{status}, #{issuedAt},
+      #{version}, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="updateInvoiceCas">
+    UPDATE invoice
+    SET status = #{status},
+        provider_invoice_id = #{providerInvoiceId},
+        issued_at = COALESCE(issued_at, #{issuedAt}),
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{invoiceId}
+      AND version = #{expectedVersion}
+  </update>
+
+  <!-- ==================== invoice_application ==================== -->
+
+  <select id="findApplicationById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, application_no, customer_id, invoice_type, title,
+           requested_amount, delivery_mode, status, provider_request_no,
+           submitted_at, version
+    FROM invoice_application
+    WHERE tenant_id = #{tenantId}
+      AND id = #{applicationId}
+  </select>
+
+  <select id="findApplicationByNo" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, application_no, customer_id, invoice_type, title,
+           requested_amount, delivery_mode, status, provider_request_no,
+           submitted_at, version
+    FROM invoice_application
+    WHERE tenant_id = #{tenantId}
+      AND application_no = #{applicationNo}
+  </select>
+
+  <select id="findApplicationVersion" resultType="java.lang.Integer">
+    SELECT version
+    FROM invoice_application
+    WHERE tenant_id = #{tenantId}
+      AND id = #{applicationId}
+  </select>
+
+  <select id="listUnknownApplications" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, application_no, customer_id, invoice_type, title,
+           requested_amount, delivery_mode, status, provider_request_no,
+           submitted_at, version
+    FROM invoice_application
+    WHERE status = 'UNKNOWN'
+    ORDER BY id ASC
+    LIMIT #{limit}
+  </select>
+
+  <insert id="insertApplication">
+    INSERT INTO invoice_application (
+      id, tenant_id, application_no, customer_id, invoice_type, title,
+      requested_amount, delivery_mode, status, provider_request_no,
+      submitted_at, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{applicationNo}, #{customerId}, #{invoiceType}, #{title},
+      #{requestedAmount}, #{deliveryMode}, #{status}, #{providerRequestNo},
+      #{submittedAt}, #{version}
+    )
+  </insert>
+
+  <update id="updateApplicationCas">
+    UPDATE invoice_application
+    SET delivery_mode = #{deliveryMode},
+        status = #{status},
+        provider_request_no = #{providerRequestNo},
+        submitted_at = COALESCE(#{submittedAt}, submitted_at),
+        version = version + 1
+    WHERE tenant_id = #{tenantId}
+      AND id = #{applicationId}
+      AND version = #{expectedVersion}
+  </update>
+
+  <!-- ==================== invoice_red_flush_application ==================== -->
+
+  <select id="findRedFlushById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, application_no, original_invoice_id, reason,
+           requested_amount, status, provider_request_no, created_at
+    FROM invoice_red_flush_application
+    WHERE tenant_id = #{tenantId}
+      AND id = #{redFlushApplicationId}
+  </select>
+
+  <select id="listUnknownRedFlushes" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, application_no, original_invoice_id, reason,
+           requested_amount, status, provider_request_no, created_at
+    FROM invoice_red_flush_application
+    WHERE status = 'UNKNOWN'
+    ORDER BY id ASC
+    LIMIT #{limit}
+  </select>
+
+  <insert id="insertRedFlush">
+    INSERT INTO invoice_red_flush_application (
+      id, tenant_id, application_no, original_invoice_id, reason,
+      requested_amount, status, provider_request_no, created_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{applicationNo}, #{originalInvoiceId}, #{reason},
+      #{requestedAmount}, #{status}, #{providerRequestNo}, #{createdAt}
+    )
+  </insert>
+
+  <update id="updateRedFlushStatusCas">
+    UPDATE invoice_red_flush_application
+    SET status = #{status},
+        provider_request_no = COALESCE(#{providerRequestNo}, provider_request_no)
+    WHERE tenant_id = #{tenantId}
+      AND id = #{redFlushApplicationId}
+      AND status = #{expectedStatus}
+  </update>
+
+  <!-- ==================== invoice_relation ==================== -->
+
+  <select id="findRelationsBySourceInvoiceId" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, source_invoice_id, target_invoice_id, relation_type
+    FROM invoice_relation
+    WHERE tenant_id = #{tenantId}
+      AND source_invoice_id = #{sourceInvoiceId}
+    ORDER BY id ASC
+  </select>
+
+  <insert id="insertRelation">
+    INSERT INTO invoice_relation (
+      id, tenant_id, source_invoice_id, target_invoice_id, relation_type
+    ) VALUES (
+      #{id}, #{tenantId}, #{sourceInvoiceId}, #{targetInvoiceId}, #{relationType}
+    )
+  </insert>
+
+  <!-- ==================== invoice_delivery_instruction ==================== -->
+
+  <select id="findDeliveryById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, invoice_id, application_id, delivery_type, source,
+           template_code, recipient_set_hash, status, requested_at, sent_at,
+           version, created_at, updated_at
+    FROM invoice_delivery_instruction
+    WHERE tenant_id = #{tenantId}
+      AND id = #{instructionId}
+  </select>
+
+  <select id="findDeliveriesByInvoiceId" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, invoice_id, application_id, delivery_type, source,
+           template_code, recipient_set_hash, status, requested_at, sent_at,
+           version, created_at, updated_at
+    FROM invoice_delivery_instruction
+    WHERE tenant_id = #{tenantId}
+      AND invoice_id = #{invoiceId}
+    ORDER BY id ASC
+  </select>
+
+  <select id="findDeliveryVersion" resultType="java.lang.Integer">
+    SELECT version
+    FROM invoice_delivery_instruction
+    WHERE tenant_id = #{tenantId}
+      AND id = #{instructionId}
+  </select>
+
+  <insert id="insertDelivery">
+    INSERT INTO invoice_delivery_instruction (
+      id, tenant_id, invoice_id, application_id, delivery_type, source,
+      template_code, recipient_set_hash, dedup_key, status, requested_at,
+      version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{invoiceId}, #{applicationId}, #{deliveryType}, #{source},
+      #{templateCode}, #{recipientSetHash}, NULL, #{status}, #{requestedAt},
+      #{version}, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="updateDeliveryCas">
+    UPDATE invoice_delivery_instruction
+    SET status = #{status},
+        sent_at = COALESCE(sent_at, #{sentAt}),
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{instructionId}
+      AND version = #{expectedVersion}
+  </update>
+
+</mapper>

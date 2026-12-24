@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.ap.infrastructure.persistence.mapper.ApDomainMapper">
+
+  <!-- payable -->
+
+  <select id="findPayableById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, payable_no, supplier_id, source_type, source_id, currency,
+           original_amount, adjustment_amount, payable_amount, paid_amount,
+           outstanding_amount, due_date, status, version, created_at, updated_at
+    FROM payable
+    WHERE tenant_id = #{tenantId}
+      AND id = #{payableId}
+  </select>
+
+  <select id="findPayableBySource" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, payable_no, supplier_id, source_type, source_id, currency,
+           original_amount, adjustment_amount, payable_amount, paid_amount,
+           outstanding_amount, due_date, status, version, created_at, updated_at
+    FROM payable
+    WHERE tenant_id = #{tenantId}
+      AND source_type = #{sourceType}
+      AND source_id = #{sourceId}
+  </select>
+
+  <select id="findPayableVersion" resultType="java.lang.Integer">
+    SELECT version
+    FROM payable
+    WHERE tenant_id = #{tenantId}
+      AND id = #{payableId}
+  </select>
+
+  <insert id="insertPayable">
+    INSERT INTO payable (
+      id, tenant_id, payable_no, supplier_id, source_type, source_id, currency,
+      original_amount, adjustment_amount, payable_amount, paid_amount,
+      outstanding_amount, due_date, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{payableNo}, #{supplierId}, #{sourceType}, #{sourceId}, #{currency},
+      #{originalAmount}, #{adjustmentAmount}, #{payableAmount}, #{paidAmount},
+      #{outstandingAmount}, #{dueDate}, #{status}, #{version}, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="updatePayableCas">
+    UPDATE payable
+    SET adjustment_amount = #{adjustmentAmount},
+        payable_amount = #{payableAmount},
+        paid_amount = #{paidAmount},
+        outstanding_amount = #{outstandingAmount},
+        status = #{status},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{payableId}
+      AND version = #{expectedVersion}
+  </update>
+
+  <!-- payment_request & payment_request_item -->
+
+  <select id="findPaymentRequestById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, request_no, supplier_id, currency, requested_amount,
+           status, workflow_instance_id, version, created_at, updated_at
+    FROM payment_request
+    WHERE tenant_id = #{tenantId}
+      AND id = #{requestId}
+  </select>
+
+  <select id="findPaymentRequestItems" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, payment_request_id, payable_id, amount
+    FROM payment_request_item
+    WHERE tenant_id = #{tenantId}
+      AND payment_request_id = #{paymentRequestId}
+    ORDER BY id ASC
+  </select>
+
+  <select id="findPaymentRequestVersion" resultType="java.lang.Integer">
+    SELECT version
+    FROM payment_request
+    WHERE tenant_id = #{tenantId}
+      AND id = #{requestId}
+  </select>
+
+  <select id="countActiveRequestsForPayable" resultType="long">
+    SELECT COUNT(1)
+    FROM payment_request_item pri
+    INNER JOIN payment_request pr
+      ON pr.tenant_id = pri.tenant_id
+     AND pr.id = pri.payment_request_id
+    WHERE pri.tenant_id = #{tenantId}
+      AND pri.payable_id = #{payableId}
+      AND pr.status IN ('PENDING_APPROVAL', 'APPROVED', 'PROCESSING', 'UNKNOWN')
+  </select>
+
+  <insert id="insertPaymentRequest">
+    INSERT INTO payment_request (
+      id, tenant_id, request_no, supplier_id, currency, requested_amount,
+      status, workflow_instance_id, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{requestNo}, #{supplierId}, #{currency}, #{requestedAmount},
+      #{status}, #{workflowInstanceId}, #{version}, #{now}, #{now}
+    )
+  </insert>
+
+  <insert id="insertPaymentRequestItem">
+    INSERT INTO payment_request_item (
+      id, tenant_id, payment_request_id, payable_id, amount
+    ) VALUES (
+      #{id}, #{tenantId}, #{paymentRequestId}, #{payableId}, #{amount}
+    )
+  </insert>
+
+  <update id="updatePaymentRequestCas">
+    UPDATE payment_request
+    SET status = #{status},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{requestId}
+      AND version = #{expectedVersion}
+  </update>
+
+  <!-- payout_order -->
+
+  <select id="findPayoutOrderByRequestId" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, payout_no, request_id, channel, provider_request_no,
+           provider_status, amount, currency, status, unknown_since, last_query_at,
+           query_count, version, reservation_held, late_success, created_at, updated_at
+    FROM payout_order
+    WHERE tenant_id = #{tenantId}
+      AND request_id = #{requestId}
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <select id="findPayoutOrderByProviderRequestNo" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, payout_no, request_id, channel, provider_request_no,
+           provider_status, amount, currency, status, unknown_since, last_query_at,
+           query_count, version, reservation_held, late_success, created_at, updated_at
+    FROM payout_order
+    WHERE tenant_id = #{tenantId}
+      AND provider_request_no = #{providerRequestNo}
+  </select>
+
+  <select id="findPayoutOrderVersion" resultType="java.lang.Integer">
+    SELECT version
+    FROM payout_order
+    WHERE tenant_id = #{tenantId}
+      AND provider_request_no = #{providerRequestNo}
+  </select>
+
+  <insert id="insertPayoutOrder">
+    INSERT INTO payout_order (
+      id, tenant_id, payout_no, request_id, channel, provider_request_no,
+      provider_status, amount, currency, status, unknown_since, last_query_at,
+      query_count, version, reservation_held, late_success, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{payoutNo}, #{requestId}, #{channel}, #{providerRequestNo},
+      #{providerStatus}, #{amount}, #{currency}, #{status}, #{unknownSince}, #{lastQueryAt},
+      #{queryCount}, #{version}, #{reservationHeld}, #{lateSuccess}, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="updatePayoutOrderCas">
+    UPDATE payout_order
+    SET provider_status = #{providerStatus},
+        status = #{status},
+        unknown_since = #{unknownSince},
+        last_query_at = #{lastQueryAt},
+        query_count = #{queryCount},
+        reservation_held = #{reservationHeld},
+        late_success = #{lateSuccess},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND provider_request_no = #{providerRequestNo}
+      AND version = #{expectedVersion}
+  </update>
+
+</mapper>

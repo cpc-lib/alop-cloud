@@ -66,6 +66,34 @@ public final class Payable {
     return new Payable(id, tenantId, payableNo, supplierId, sourceType, sourceId, originalAmount, dueDate);
   }
 
+  public static Payable restore(
+      long id,
+      long tenantId,
+      String payableNo,
+      long supplierId,
+      String sourceType,
+      long sourceId,
+      Money originalAmount,
+      Money adjustmentAmount,
+      Money paidAmount,
+      LocalDate dueDate,
+      PayableStatus status,
+      int version) {
+    Payable payable = new Payable(
+        id, tenantId, payableNo, supplierId, sourceType, sourceId, originalAmount, dueDate);
+    payable.requireMoney(adjustmentAmount);
+    payable.requireMoney(paidAmount);
+    Objects.requireNonNull(status, "status must not be null");
+    if (version < 0) {
+      throw new IllegalArgumentException("version must not be negative");
+    }
+    payable.adjustmentAmount = adjustmentAmount;
+    payable.paidAmount = paidAmount;
+    payable.status = status;
+    payable.version = version;
+    return payable;
+  }
+
   public void adjust(Money delta) {
     requireMoney(delta);
     requireNonTerminal();

@@ -70,6 +70,26 @@ public final class PaymentRequest {
     return new PaymentRequest(id, tenantId, requestNo, supplierId, requestedAmount, items);
   }
 
+  public static PaymentRequest restore(
+      long id,
+      long tenantId,
+      String requestNo,
+      long supplierId,
+      Money requestedAmount,
+      List<PaymentRequestItem> items,
+      PaymentRequestStatus status,
+      int version) {
+    PaymentRequest request = new PaymentRequest(
+        id, tenantId, requestNo, supplierId, requestedAmount, items);
+    Objects.requireNonNull(status, "status must not be null");
+    if (version < 0) {
+      throw new IllegalArgumentException("version must not be negative");
+    }
+    request.status = status;
+    request.version = version;
+    return request;
+  }
+
   public void submit(
       Collection<PayableAvailability> availablePayables,
       Set<Long> payableIdsWithActiveRequest) {

@@ -53,6 +53,36 @@ public final class PayoutOrder {
     return new PayoutOrder(payoutNo, requestId, channel, providerRequestNo, amount);
   }
 
+  public static PayoutOrder restore(
+      String payoutNo,
+      long requestId,
+      String channel,
+      String providerRequestNo,
+      Money amount,
+      PayoutStatus status,
+      String providerStatus,
+      Instant unknownSince,
+      Instant lastQueryAt,
+      int queryCount,
+      int version,
+      boolean reservationHeld,
+      boolean lateSuccess) {
+    PayoutOrder order = new PayoutOrder(payoutNo, requestId, channel, providerRequestNo, amount);
+    Objects.requireNonNull(status, "status must not be null");
+    if (queryCount < 0 || version < 0) {
+      throw new IllegalArgumentException("queryCount and version must not be negative");
+    }
+    order.status = status;
+    order.providerStatus = providerStatus;
+    order.unknownSince = unknownSince;
+    order.lastQueryAt = lastQueryAt;
+    order.queryCount = queryCount;
+    order.version = version;
+    order.reservationHeld = reservationHeld;
+    order.lateSuccess = lateSuccess;
+    return order;
+  }
+
   public void startProcessing() {
     status = PayoutStateMachine.transition(status, PayoutStateMachine.Trigger.START_PROCESSING);
     providerStatus = "PROCESSING";

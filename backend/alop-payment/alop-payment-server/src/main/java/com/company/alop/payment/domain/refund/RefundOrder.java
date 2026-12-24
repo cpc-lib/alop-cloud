@@ -30,6 +30,15 @@ public final class RefundOrder {
     return new RefundOrder(tenantId, id, paymentOrderId, amount, reason);
   }
 
+  public static RefundOrder rehydrate(long tenantId, long id, long paymentOrderId, Money amount, String reason,
+      RefundOrderStatus status, String refundReservationId, Instant unknownSince) {
+    RefundOrder order = new RefundOrder(tenantId, id, paymentOrderId, amount, reason);
+    order.status = status == null ? RefundOrderStatus.DRAFT : status;
+    order.refundReservationId = refundReservationId;
+    order.unknownSince = unknownSince;
+    return order;
+  }
+
   public void submit(String reservationId, boolean approvalRequired) {
     if (reservationId == null || reservationId.isBlank()) throw new PaymentDomainException("REFUND_RESERVATION_REQUIRED", "Finance reservation is required");
     if (status != RefundOrderStatus.DRAFT) throw invalid();

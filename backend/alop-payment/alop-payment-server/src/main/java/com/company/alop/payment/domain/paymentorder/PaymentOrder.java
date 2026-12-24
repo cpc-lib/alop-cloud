@@ -51,6 +51,15 @@ public final class PaymentOrder {
     return new PaymentOrder(id, tenantId, paymentNo, customerId, paymentScene, amount, expireAt);
   }
 
+  public static PaymentOrder rehydrate(long id, long tenantId, String paymentNo, long customerId,
+      PaymentScene paymentScene, Money amount, Instant expireAt, PaymentOrderStatus status,
+      Instant paidAt) {
+    PaymentOrder order = new PaymentOrder(id, tenantId, paymentNo, customerId, paymentScene, amount, expireAt);
+    order.status = status == null ? PaymentOrderStatus.CREATED : status;
+    order.paidAt = paidAt;
+    return order;
+  }
+
   public void startAttempt(PaymentAttempt attempt) {
     if (attempt == null || attempt.tenantId() != tenantId || !attempt.paymentOrderNo().equals(paymentNo)) {
       throw new PaymentDomainException("PAYMENT_TENANT_OR_ORDER_MISMATCH", "attempt does not belong to order");

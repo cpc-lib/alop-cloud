@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.billing.infrastructure.persistence.mapper.BillingDomainMapper">
+
+  <resultMap id="billEntityMap" type="com.company.alop.billing.infrastructure.persistence.entity.BillEntity">
+    <constructor>
+      <idArg column="id" javaType="_long"/>
+      <arg column="tenant_id" javaType="_long"/>
+      <arg column="bill_no" javaType="java.lang.String"/>
+      <arg column="agreement_id" javaType="_long"/>
+      <arg column="customer_id" javaType="_long"/>
+      <arg column="period_start" javaType="java.time.LocalDateTime"/>
+      <arg column="period_end" javaType="java.time.LocalDateTime"/>
+      <arg column="original_amount" javaType="java.math.BigDecimal"/>
+      <arg column="payable_amount" javaType="java.math.BigDecimal"/>
+      <arg column="due_date" javaType="java.time.LocalDate"/>
+      <arg column="status" javaType="java.lang.String"/>
+      <arg column="version" javaType="_int"/>
+    </constructor>
+  </resultMap>
+
+  <resultMap id="billItemEntityMap" type="com.company.alop.billing.infrastructure.persistence.entity.BillItemEntity">
+    <constructor>
+      <idArg column="id" javaType="_long"/>
+      <arg column="tenant_id" javaType="_long"/>
+      <arg column="bill_id" javaType="_long"/>
+      <arg column="charge_type" javaType="java.lang.String"/>
+      <arg column="description" javaType="java.lang.String"/>
+      <arg column="quantity" javaType="java.math.BigDecimal"/>
+      <arg column="unit_price" javaType="java.math.BigDecimal"/>
+      <arg column="original_amount" javaType="java.math.BigDecimal"/>
+      <arg column="discount_amount" javaType="java.math.BigDecimal"/>
+      <arg column="final_amount" javaType="java.math.BigDecimal"/>
+      <arg column="source_rule_id" javaType="_long"/>
+      <arg column="calculation_trace" javaType="java.lang.String"/>
+    </constructor>
+  </resultMap>
+
+  <resultMap id="billingPlanEntityMap" type="com.company.alop.billing.infrastructure.persistence.entity.BillingPlanEntity">
+    <constructor>
+      <idArg column="id" javaType="_long"/>
+      <arg column="tenant_id" javaType="_long"/>
+      <arg column="agreement_id" javaType="_long"/>
+      <arg column="plan_version" javaType="_int"/>
+      <arg column="status" javaType="java.lang.String"/>
+      <arg column="generated_at" javaType="java.time.LocalDateTime"/>
+    </constructor>
+  </resultMap>
+
+  <resultMap id="utilityTariffPlanEntityMap" type="com.company.alop.billing.infrastructure.persistence.entity.UtilityTariffPlanEntity">
+    <constructor>
+      <idArg column="id" javaType="_long"/>
+      <arg column="tenant_id" javaType="_long"/>
+      <arg column="tariff_code" javaType="java.lang.String"/>
+      <arg column="utility_type" javaType="java.lang.String"/>
+      <arg column="pricing_mode" javaType="java.lang.String"/>
+      <arg column="currency" javaType="java.lang.String"/>
+      <arg column="unit_code" javaType="java.lang.String"/>
+      <arg column="version_no" javaType="_int"/>
+      <arg column="effective_from" javaType="java.time.LocalDateTime"/>
+      <arg column="effective_to" javaType="java.time.LocalDateTime"/>
+      <arg column="status" javaType="java.lang.String"/>
+    </constructor>
+  </resultMap>
+
+  <resultMap id="tariffTierMap" type="com.company.alop.billing.domain.tariff.TariffTier">
+    <constructor>
+      <arg column="time_bucket" javaType="java.lang.String"/>
+      <arg column="threshold_to" javaType="java.math.BigDecimal"/>
+      <arg column="unit_price" javaType="java.math.BigDecimal"/>
+    </constructor>
+  </resultMap>
+
+  <!-- Bill & BillItem -->
+
+  <insert id="insertBill">
+    INSERT INTO bill (
+      id, tenant_id, bill_no, agreement_id, customer_id,
+      period_start, period_end, original_amount, adjustment_amount,
+      payable_amount, due_date, status, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{billNo}, #{agreementId}, #{customerId},
+      #{periodStart}, #{periodEnd}, #{originalAmount}, #{adjustmentAmount},
+      #{payableAmount}, #{dueDate}, #{status}, #{version}
+    )
+  </insert>
+
+  <insert id="insertBillItem">
+    INSERT INTO bill_item (
+      id, tenant_id, bill_id, charge_type, description,
+      quantity, unit_price, original_amount, discount_amount,
+      final_amount, source_rule_id, calculation_trace
+    ) VALUES (
+      #{id}, #{tenantId}, #{billId}, #{chargeType}, #{description},
+      #{quantity}, #{unitPrice}, #{originalAmount}, #{discountAmount},
+      #{finalAmount}, #{sourceRuleId}, #{calculationTrace}
+    )
+  </insert>
+
+  <sql id="billColumns">
+    id, tenant_id, bill_no, agreement_id, customer_id,
+    period_start, period_end, original_amount, payable_amount,
+    due_date, status, version
+  </sql>
+
+  <select id="findBillById" resultMap="billEntityMap">
+    SELECT <include refid="billColumns"/>
+    FROM bill
+    WHERE tenant_id = #{tenantId} AND id = #{billId}
+  </select>
+
+  <select id="findBillByNo" resultMap="billEntityMap">
+    SELECT <include refid="billColumns"/>
+    FROM bill
+    WHERE tenant_id = #{tenantId} AND bill_no = #{billNo}
+  </select>
+
+  <select id="listBillsByCustomer" resultMap="billEntityMap">
+    SELECT <include refid="billColumns"/>
+    FROM bill
+    WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+    LIMIT 50
+  </select>
+
+  <select id="listBillItemsByBillId" resultMap="billItemEntityMap">
+    SELECT id, tenant_id, bill_id, charge_type, description,
+           quantity, unit_price, original_amount, discount_amount,
+           final_amount, source_rule_id, calculation_trace
+    FROM bill_item
+    WHERE tenant_id = #{tenantId} AND bill_id = #{billId}
+    ORDER BY id ASC
+  </select>
+
+  <update id="issueBillWithOptimisticLock">
+    UPDATE bill
+    SET status = 'ISSUED', issued_at = #{issuedAt}, version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{billId}
+      AND status = 'DRAFT' AND version = #{expectedVersion}
+  </update>
+
+  <!-- BillingPlan -->
+
+  <insert id="insertBillingPlan">
+    INSERT INTO billing_plan (
+      id, tenant_id, agreement_id, plan_version, status, generated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{planVersion}, #{status}, #{generatedAt}
+    )
+  </insert>
+
+  <select id="findBillingPlanByAgreementAndVersion" resultMap="billingPlanEntityMap">
+    SELECT id, tenant_id, agreement_id, plan_version, status, generated_at
+    FROM billing_plan
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId} AND plan_version = #{planVersion}
+  </select>
+
+  <!-- UtilityTariffPlan & TariffTier -->
+
+  <select id="nextUtilityTariffPlanVersion" resultType="int">
+    SELECT COALESCE(MAX(version_no), 0) + 1
+    FROM utility_tariff_plan
+    WHERE tenant_id = #{tenantId} AND tariff_code = #{tariffCode}
+  </select>
+
+  <insert id="insertUtilityTariffPlan">
+    INSERT INTO utility_tariff_plan (
+      id, tenant_id, tariff_code, tariff_name, utility_type,
+      pricing_mode, currency, unit_code, version_no,
+      effective_from, effective_to, status, created_at, updated_at
+    ) VALUES (
+      #{plan.id}, #{plan.tenantId}, #{plan.tariffCode}, #{tariffName}, #{plan.utilityType},
+      #{plan.pricingMode}, #{plan.currency}, #{plan.unitCode}, #{plan.versionNo},
+      #{plan.effectiveFrom}, #{plan.effectiveTo}, #{plan.status}, #{now}, #{now}
+    )
+  </insert>
+
+  <insert id="insertUtilityTariffTier">
+    INSERT INTO utility_tariff_tier (
+      id, tenant_id, tariff_plan_id, tier_no, threshold_from, threshold_to, time_bucket, unit_price
+    ) VALUES (
+      #{id}, #{tenantId}, #{tariffPlanId}, #{tierNo}, #{thresholdFrom}, #{thresholdTo}, #{timeBucket}, #{unitPrice}
+    )
+  </insert>
+
+  <select id="findUtilityTariffPlanById" resultMap="utilityTariffPlanEntityMap">
+    SELECT id, tenant_id, tariff_code, utility_type, pricing_mode,
+           currency, unit_code, version_no, effective_from, effective_to, status
+    FROM utility_tariff_plan
+    WHERE tenant_id = #{tenantId} AND id = #{tariffPlanId}
+  </select>
+
+  <select id="listUtilityTariffTiers" resultMap="tariffTierMap">
+    SELECT time_bucket, threshold_to, unit_price
+    FROM utility_tariff_tier
+    WHERE tenant_id = #{tenantId} AND tariff_plan_id = #{tariffPlanId}
+    ORDER BY tier_no ASC
+  </select>
+
+</mapper>

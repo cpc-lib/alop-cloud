@@ -34,6 +34,20 @@ public final class DeliveryInstruction {
         return new DeliveryInstruction(id, tenantId, invoiceId, requestedAt);
     }
 
+    public static DeliveryInstruction reconstitute(
+            long id,
+            long tenantId,
+            long invoiceId,
+            Instant requestedAt,
+            DeliveryInstructionStatus status) {
+        if (status == null) {
+            throw new IllegalArgumentException("status must not be null");
+        }
+        DeliveryInstruction instruction = new DeliveryInstruction(id, tenantId, invoiceId, requestedAt);
+        instruction.status = status;
+        return instruction;
+    }
+
     public long id() {
         return id;
     }

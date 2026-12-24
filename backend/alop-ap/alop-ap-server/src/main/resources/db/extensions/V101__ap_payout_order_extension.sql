@@ -1,0 +1,25 @@
+-- Extension DDL outside frozen spec/alop-v7.0/ adding AP payout order execution persistence.
+CREATE TABLE payout_order (
+  id BIGINT NOT NULL,
+  tenant_id BIGINT NOT NULL,
+  payout_no VARCHAR(64) NOT NULL,
+  request_id BIGINT NOT NULL,
+  channel VARCHAR(64) NOT NULL,
+  provider_request_no VARCHAR(128) NOT NULL,
+  provider_status VARCHAR(32) NOT NULL,
+  amount DECIMAL(18,2) NOT NULL,
+  currency CHAR(3) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  unknown_since DATETIME(3) NULL,
+  last_query_at DATETIME(3) NULL,
+  query_count INT NOT NULL DEFAULT 0,
+  version INT NOT NULL DEFAULT 0,
+  reservation_held TINYINT(1) NOT NULL DEFAULT 1,
+  late_success TINYINT(1) NOT NULL DEFAULT 0,
+  created_at DATETIME(3) NOT NULL,
+  updated_at DATETIME(3) NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_payout_order_no (tenant_id, payout_no),
+  UNIQUE KEY uk_payout_order_provider_req (tenant_id, provider_request_no),
+  KEY idx_payout_order_request (tenant_id, request_id)
+);

@@ -36,6 +36,19 @@ public final class Invoice {
         return new Invoice(id, tenantId, applicationNo, amount);
     }
 
+    public static Invoice reconstitute(
+            long id,
+            long tenantId,
+            String applicationNo,
+            BigDecimal amount,
+            InvoiceStatus status,
+            String providerInvoiceNo) {
+        Invoice invoice = new Invoice(id, tenantId, applicationNo, amount);
+        invoice.status = Objects.requireNonNull(status, "status");
+        invoice.providerInvoiceNo = providerInvoiceNo;
+        return invoice;
+    }
+
     public long id() {
         return id;
     }

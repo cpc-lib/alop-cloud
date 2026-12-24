@@ -49,6 +49,16 @@ public final class TaxRule {
         effectiveFrom, effectiveUntil, versionNo);
   }
 
+  public static TaxRule reconstitute(long id, long tenantId, String jurisdictionCode,
+      String taxCategoryCode, TaxMode taxMode, BigDecimal taxRate, Instant effectiveFrom,
+      Instant effectiveUntil, int versionNo, TaxRuleStatus status) {
+    Objects.requireNonNull(status, "status must not be null");
+    TaxRule rule = new TaxRule(id, tenantId, jurisdictionCode, taxCategoryCode, taxMode, taxRate,
+        effectiveFrom, effectiveUntil, versionNo);
+    rule.status = status;
+    return rule;
+  }
+
   public void publish(Instant now) {
     Objects.requireNonNull(now, "now must not be null");
     if (status != TaxRuleStatus.DRAFT) {
