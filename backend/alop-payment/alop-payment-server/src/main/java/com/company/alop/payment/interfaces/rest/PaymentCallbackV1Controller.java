@@ -7,6 +7,9 @@ import com.company.alop.framework.security.CallbackReplayGuard.CallbackReplaySto
 import com.company.alop.framework.security.CallbackSecretResolver;
 import com.company.alop.framework.security.InMemoryCallbackReplayGuard;
 import com.company.alop.payment.application.service.PaymentLifecycleService;
+import com.company.alop.payment.application.service.PaymentLifecycleService.MerchantCallbackBinding;
+import com.company.alop.payment.application.service.TenantMerchantCallbackKeyResolver;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
@@ -19,6 +22,7 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.ObjectProvider;
@@ -51,6 +55,7 @@ public class PaymentCallbackV1Controller {
   private final PaymentLifecycleService lifecycleService;
   private final CallbackSecretResolver secretResolver;
   private final CallbackPublicKeyResolver publicKeyResolver;
+  private final TenantMerchantCallbackKeyResolver tenantDirectKeyResolver;
   private final boolean requireTimestamp;
   private final long toleranceSeconds;
   private final Clock clock;
@@ -58,11 +63,11 @@ public class PaymentCallbackV1Controller {
   private final MeterRegistry meterRegistry;
 
   public PaymentCallbackV1Controller(PaymentLifecycleService lifecycleService) {
-    this(lifecycleService, new CallbackSecretResolver(""), EMPTY_PUBLIC_KEYS, false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard(), null);
+    this(lifecycleService, new CallbackSecretResolver(""), EMPTY_PUBLIC_KEYS, TenantMerchantCallbackKeyResolver.noop(), false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard(), null);
   }
 
   public PaymentCallbackV1Controller(PaymentLifecycleService lifecycleService, String callbackSecret) {
-    this(lifecycleService, new CallbackSecretResolver(callbackSecret), EMPTY_PUBLIC_KEYS, false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard(), null);
+    this(lifecycleService, new CallbackSecretResolver(callbackSecret), EMPTY_PUBLIC_KEYS, TenantMerchantCallbackKeyResolver.noop(), false, 300L, Clock.systemUTC(), new InMemoryCallbackReplayGuard(), null);
   }
 
   @Autowired
@@ -73,10 +78,13 @@ public class PaymentCallbackV1Controller {
       @Value("${alop.payment.callback.tolerance-seconds:300}") long toleranceSeconds,
       CallbackReplayGuard replayGuard,
       ObjectProvider<MeterRegistry> meterRegistryProvider,
-      ObjectProvider<CallbackPublicKeyResolver> publicKeyResolverProvider) {
+      ObjectProvider<CallbackPublicKeyResolver> publicKeyResolverProvider,
+      ObjectProvider<TenantMerchantCallbackKeyResolver> tenantDirectKeyResolverProvider) {
     this(lifecycleService, secretResolver,
         publicKeyResolverProvider == null || publicKeyResolverProvider.getIfAvailable() == null
             ? EMPTY_PUBLIC_KEYS : publicKeyResolverProvider.getIfAvailable(),
+        tenantDirectKeyResolverProvider == null || tenantDirectKeyResolverProvider.getIfAvailable() == null
+            ? TenantMerchantCallbackKeyResolver.noop() : tenantDirectKeyResolverProvider.getIfAvailable(),
         requireTimestamp, toleranceSeconds, Clock.systemUTC(), replayGuard,
         meterRegistryProvider == null ? null : meterRegistryProvider.getIfAvailable());
   }
@@ -87,7 +95,7 @@ public class PaymentCallbackV1Controller {
       boolean requireTimestamp,
       long toleranceSeconds,
       Clock clock) {
-    this(lifecycleService, new CallbackSecretResolver(callbackSecret), EMPTY_PUBLIC_KEYS, requireTimestamp, toleranceSeconds, clock,
+    this(lifecycleService, new CallbackSecretResolver(callbackSecret), EMPTY_PUBLIC_KEYS, TenantMerchantCallbackKeyResolver.noop(), requireTimestamp, toleranceSeconds, clock,
         new InMemoryCallbackReplayGuard(10_000, clock), null);
   }
 
@@ -98,7 +106,7 @@ public class PaymentCallbackV1Controller {
       long toleranceSeconds,
       Clock clock,
       CallbackReplayGuard replayGuard) {
-    this(lifecycleService, new CallbackSecretResolver(callbackSecret), EMPTY_PUBLIC_KEYS, requireTimestamp, toleranceSeconds, clock, replayGuard, null);
+    this(lifecycleService, new CallbackSecretResolver(callbackSecret), EMPTY_PUBLIC_KEYS, TenantMerchantCallbackKeyResolver.noop(), requireTimestamp, toleranceSeconds, clock, replayGuard, null);
   }
 
   PaymentCallbackV1Controller(
@@ -108,7 +116,7 @@ public class PaymentCallbackV1Controller {
       long toleranceSeconds,
       Clock clock,
       CallbackReplayGuard replayGuard) {
-    this(lifecycleService, secretResolver, EMPTY_PUBLIC_KEYS, requireTimestamp, toleranceSeconds, clock, replayGuard, null);
+    this(lifecycleService, secretResolver, EMPTY_PUBLIC_KEYS, TenantMerchantCallbackKeyResolver.noop(), requireTimestamp, toleranceSeconds, clock, replayGuard, null);
   }
 
   PaymentCallbackV1Controller(
@@ -119,7 +127,7 @@ public class PaymentCallbackV1Controller {
       Clock clock,
       CallbackReplayGuard replayGuard,
       MeterRegistry meterRegistry) {
-    this(lifecycleService, secretResolver, EMPTY_PUBLIC_KEYS, requireTimestamp, toleranceSeconds, clock, replayGuard, meterRegistry);
+    this(lifecycleService, secretResolver, EMPTY_PUBLIC_KEYS, TenantMerchantCallbackKeyResolver.noop(), requireTimestamp, toleranceSeconds, clock, replayGuard, meterRegistry);
   }
 
   PaymentCallbackV1Controller(
@@ -131,9 +139,25 @@ public class PaymentCallbackV1Controller {
       Clock clock,
       CallbackReplayGuard replayGuard,
       MeterRegistry meterRegistry) {
+    this(lifecycleService, secretResolver, publicKeyResolver, TenantMerchantCallbackKeyResolver.noop(),
+        requireTimestamp, toleranceSeconds, clock, replayGuard, meterRegistry);
+  }
+
+  PaymentCallbackV1Controller(
+      PaymentLifecycleService lifecycleService,
+      CallbackSecretResolver secretResolver,
+      CallbackPublicKeyResolver publicKeyResolver,
+      TenantMerchantCallbackKeyResolver tenantDirectKeyResolver,
+      boolean requireTimestamp,
+      long toleranceSeconds,
+      Clock clock,
+      CallbackReplayGuard replayGuard,
+      MeterRegistry meterRegistry) {
     this.lifecycleService = Objects.requireNonNull(lifecycleService, "lifecycleService must not be null");
     this.secretResolver = Objects.requireNonNull(secretResolver, "secretResolver must not be null");
     this.publicKeyResolver = Objects.requireNonNull(publicKeyResolver, "publicKeyResolver must not be null");
+    this.tenantDirectKeyResolver = tenantDirectKeyResolver == null
+        ? TenantMerchantCallbackKeyResolver.noop() : tenantDirectKeyResolver;
     this.requireTimestamp = requireTimestamp;
     this.toleranceSeconds = Math.max(1L, toleranceSeconds);
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
@@ -178,8 +202,9 @@ public class PaymentCallbackV1Controller {
 
   private ResponseEntity<Map<String, Object>> paymentCallbackInternal(
       String channel, String signature, String signatureAlg, String timestamp, String nonce, String keyId, String rawBody) {
+    Optional<MerchantCallbackBinding> directBinding = lookupDirectBinding("payment", "paymentNo", rawBody);
     ResponseEntity<Map<String, Object>> denied =
-        verifySignature("payment", rawBody, signature, signatureAlg, timestamp, nonce, keyId);
+        verifySignature("payment", rawBody, signature, signatureAlg, timestamp, nonce, keyId, directBinding);
     if (denied != null) {
       return denied;
     }
@@ -231,8 +256,9 @@ public class PaymentCallbackV1Controller {
 
   private ResponseEntity<Map<String, Object>> refundCallbackInternal(
       String channel, String signature, String signatureAlg, String timestamp, String nonce, String keyId, String rawBody) {
+    Optional<MerchantCallbackBinding> directBinding = lookupDirectBinding("refund", "refundNo", rawBody);
     ResponseEntity<Map<String, Object>> denied =
-        verifySignature("refund", rawBody, signature, signatureAlg, timestamp, nonce, keyId);
+        verifySignature("refund", rawBody, signature, signatureAlg, timestamp, nonce, keyId, directBinding);
     if (denied != null) {
       return denied;
     }
@@ -259,6 +285,29 @@ public class PaymentCallbackV1Controller {
     }
   }
 
+  /**
+   * Read-only lookup of a {@code TENANT_DIRECT} merchant binding from {@code paymentNo} / {@code refundNo}.
+   * Never trusts any tenant identifier in the callback payload and never mutates state.
+   */
+  private Optional<MerchantCallbackBinding> lookupDirectBinding(String kind, String fieldName, String rawBody) {
+    if (rawBody == null || rawBody.isBlank()) {
+      return Optional.empty();
+    }
+    try {
+      JsonNode node = MAPPER.readTree(rawBody);
+      String docNo = node == null ? "" : node.path(fieldName).asText("").trim();
+      if (docNo.isEmpty()) {
+        return Optional.empty();
+      }
+      Optional<MerchantCallbackBinding> binding = "refund".equals(kind)
+          ? lifecycleService.findRefundCallbackBinding(docNo)
+          : lifecycleService.findPaymentCallbackBinding(docNo);
+      return binding.filter(MerchantCallbackBinding::isTenantDirect);
+    } catch (Exception ignored) {
+      return Optional.empty();
+    }
+  }
+
   private void recordCallback(String kind, String outcome) {
     if (meterRegistry != null) {
       meterRegistry.counter("alop.payment.callback.requests", "kind", kind, "outcome", outcome).increment();
@@ -266,7 +315,8 @@ public class PaymentCallbackV1Controller {
   }
 
   private ResponseEntity<Map<String, Object>> verifySignature(
-      String kind, String rawBody, String signature, String signatureAlg, String timestamp, String nonce, String keyId) {
+      String kind, String rawBody, String signature, String signatureAlg, String timestamp, String nonce, String keyId,
+      Optional<MerchantCallbackBinding> directBinding) {
     String alg = signatureAlg == null ? "" : signatureAlg.trim().toUpperCase(java.util.Locale.ROOT);
     boolean useRsa2 = "RSA2".equals(alg) || "SHA256WITHRSA".equals(alg) || "RSA-SHA256".equals(alg);
     boolean useHmac = alg.isEmpty() || "HMAC_SHA256".equals(alg) || "HMAC-SHA256".equals(alg);
@@ -275,7 +325,17 @@ public class PaymentCallbackV1Controller {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(Map.of("code", "UNSUPPORTED_SIGNATURE_ALG", "message", "Unsupported callback signature algorithm"));
     }
-    if (useRsa2 ? !publicKeyResolver.isConfigured() : !secretResolver.isConfigured()) {
+    // Strictly isolate TENANT_DIRECT orders: NEVER fall back to global/platform keys or another tenant's key.
+    Optional<String> tenantDirectKey = Optional.empty();
+    if (directBinding.isPresent()) {
+      tenantDirectKey = tenantDirectKeyResolver.resolveCallbackKey(directBinding.get().credentialRef());
+      if (tenantDirectKey.isEmpty()) {
+        recordCallback(kind, "not_configured");
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .body(Map.of("code", "CALLBACK_VERIFIER_NOT_CONFIGURED",
+                "message", "Tenant direct merchant callback verifier is not configured"));
+      }
+    } else if (useRsa2 ? !publicKeyResolver.isConfigured() : !secretResolver.isConfigured()) {
       recordCallback(kind, "not_configured");
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "CALLBACK_VERIFIER_NOT_CONFIGURED",
@@ -314,7 +374,21 @@ public class PaymentCallbackV1Controller {
           : tsTrim + "." + nonceTrim + "." + rawBody;
     }
     boolean matched = false;
-    if (useRsa2) {
+    if (tenantDirectKey.isPresent()) {
+      if (useRsa2) {
+        CallbackPublicKeyResolver directRsa = new CallbackPublicKeyResolver(tenantDirectKey.get(), "", Map.of());
+        for (PublicKey candidateKey : directRsa.resolveCandidates(null)) {
+          if (CallbackPublicKeyResolver.verifySha256WithRsa(candidateKey, signedPayload, signature)) {
+            matched = true;
+            break;
+          }
+        }
+      } else {
+        byte[] actualBytes = signature.trim().toLowerCase(java.util.Locale.ROOT).getBytes(StandardCharsets.UTF_8);
+        String expected = hmacSha256Hex(tenantDirectKey.get(), signedPayload);
+        matched = MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), actualBytes);
+      }
+    } else if (useRsa2) {
       for (PublicKey candidateKey : publicKeyResolver.resolveCandidates(keyId)) {
         if (CallbackPublicKeyResolver.verifySha256WithRsa(candidateKey, signedPayload, signature)) {
           matched = true;

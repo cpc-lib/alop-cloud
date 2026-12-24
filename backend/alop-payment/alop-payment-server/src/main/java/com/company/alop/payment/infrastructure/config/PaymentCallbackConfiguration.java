@@ -5,6 +5,9 @@ import com.company.alop.framework.security.CallbackPublicKeyResolver;
 import com.company.alop.framework.security.CallbackReplayGuard;
 import com.company.alop.framework.security.CallbackSecretResolver;
 import com.company.alop.framework.security.InMemoryCallbackReplayGuard;
+import com.company.alop.payment.application.service.TenantMerchantCallbackKeyResolver;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -12,11 +15,27 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
- * Configures callback nonce replay guard and dual-secret {@code keyId} resolver for {@code alop-payment}.
+ * Configures callback nonce replay guard, dual-secret {@code keyId} resolver, and per-tenant
+ * direct-merchant {@code credentialRef} key resolver for {@code alop-payment}.
  * Set {@code alop.payment.callback.replay-store=redis} in multi-replica deployments.
  */
 @Configuration(proxyBeanMethods = false)
 public class PaymentCallbackConfiguration {
+
+  @Bean
+  TenantMerchantCallbackKeyResolver tenantMerchantCallbackKeyResolver(
+      @Value("${alop.payment.callback.tenant-direct-keys:}") String tenantDirectKeysCsv) {
+    Map<String, String> map = new LinkedHashMap<>();
+    if (tenantDirectKeysCsv != null && !tenantDirectKeysCsv.isBlank()) {
+      for (String entry : tenantDirectKeysCsv.split(",")) {
+        int eq = entry.indexOf('=');
+        if (eq > 0 && eq < entry.length() - 1) {
+          map.put(entry.substring(0, eq).trim(), entry.substring(eq + 1).trim());
+        }
+      }
+    }
+    return TenantMerchantCallbackKeyResolver.fromMap(map);
+  }
 
   @Bean
   CallbackSecretResolver paymentCallbackSecretResolver(

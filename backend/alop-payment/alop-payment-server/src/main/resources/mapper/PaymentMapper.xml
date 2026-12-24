@@ -244,7 +244,7 @@
   </update>
 
   <select id="findMerchantByTenantAndId" resultType="java.util.LinkedHashMap">
-    SELECT merchant_id, app_id
+    SELECT merchant_id, app_id, merchant_mode, credential_ref
     FROM tenant_payment_merchant
     WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>

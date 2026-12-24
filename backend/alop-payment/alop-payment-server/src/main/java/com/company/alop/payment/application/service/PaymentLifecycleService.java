@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -499,6 +500,76 @@ public class PaymentLifecycleService {
 
   public RefundOrderView queryRefundProvider(long tenantId, String refundNo) throws SQLException {
     return getRefund(tenantId, refundNo);
+  }
+
+  public record MerchantCallbackBinding(
+      long tenantId, long merchantConfigId, String merchantMode,
+      String merchantId, String appId, String credentialRef) {
+    public boolean isTenantDirect() {
+      return "TENANT_DIRECT".equalsIgnoreCase(merchantMode);
+    }
+  }
+
+  /**
+   * Read-only lookup of the merchant configuration bound to a payment order by globally unique {@code paymentNo}.
+   * Never mutates state; used solely to pick the bound tenant's verification key BEFORE accepting a callback.
+   */
+  public Optional<MerchantCallbackBinding> findPaymentCallbackBinding(String paymentNo) throws SQLException {
+    if (paymentNo == null || paymentNo.isBlank()) {
+      return Optional.empty();
+    }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      PaymentMapper mapper = session.getMapper(PaymentMapper.class);
+      Map<String, Object> order = mapper.findPaymentOrderByNo(paymentNo.trim());
+      if (order == null) {
+        return Optional.empty();
+      }
+      long tenantId = toLong(col(order, "tenant_id"));
+      long orderId = toLong(col(order, "id"));
+      return resolveOrderMerchantBinding(mapper, tenantId, orderId);
+    }
+  }
+
+  /**
+   * Read-only lookup of the merchant configuration bound to a refund's parent payment order by {@code refundNo}.
+   */
+  public Optional<MerchantCallbackBinding> findRefundCallbackBinding(String refundNo) throws SQLException {
+    if (refundNo == null || refundNo.isBlank()) {
+      return Optional.empty();
+    }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      PaymentMapper mapper = session.getMapper(PaymentMapper.class);
+      Map<String, Object> refund = mapper.findRefundByNo(refundNo.trim());
+      if (refund == null) {
+        return Optional.empty();
+      }
+      long tenantId = toLong(col(refund, "tenant_id"));
+      long orderId = toLong(col(refund, "payment_order_id"));
+      return resolveOrderMerchantBinding(mapper, tenantId, orderId);
+    }
+  }
+
+  private static Optional<MerchantCallbackBinding> resolveOrderMerchantBinding(
+      PaymentMapper mapper, long tenantId, long orderId) {
+    Map<String, Object> attempt = mapper.findLatestPaymentAttempt(tenantId, orderId);
+    if (attempt == null) {
+      return Optional.empty();
+    }
+    long merchantConfigId = toLong(col(attempt, "merchant_config_id"));
+    if (merchantConfigId <= 0) {
+      return Optional.empty();
+    }
+    Map<String, Object> mc = mapper.findMerchantByTenantAndId(tenantId, merchantConfigId);
+    if (mc == null) {
+      return Optional.empty();
+    }
+    return Optional.of(new MerchantCallbackBinding(
+        tenantId,
+        merchantConfigId,
+        toStr(col(mc, "merchant_mode")),
+        toStr(col(mc, "merchant_id")),
+        toStr(col(mc, "app_id")),
+        toStr(col(mc, "credential_ref"))));
   }
 
   public Map<String, Object> handlePaymentCallback(
