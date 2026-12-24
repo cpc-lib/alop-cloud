@@ -5,6 +5,7 @@ import com.company.alop.finance.application.query.FinanceQueryHandler;
 import com.company.alop.finance.application.service.EscrowBankInstructionService;
 import com.company.alop.finance.application.service.FinanceAllocationService;
 import com.company.alop.finance.application.service.FinanceEnterpriseService;
+import com.company.alop.finance.application.service.ReconciliationCenterService;
 import com.company.alop.finance.domain.service.FinanceDomainService;
 import com.company.alop.finance.infrastructure.integration.FinanceClientAdapter;
 import com.company.alop.finance.infrastructure.integration.OutboxFinanceEventPublisher;
@@ -69,6 +70,12 @@ public class FinanceServiceConfiguration {
   EscrowBankInstructionService escrowBankInstructionService(
       SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
     return new EscrowBankInstructionService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
+  }
+
+  @Bean
+  ReconciliationCenterService reconciliationCenterService(
+      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
+    return new ReconciliationCenterService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
   }
 
   @Bean

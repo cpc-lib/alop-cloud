@@ -83,3 +83,101 @@ export const apOwnerApi = {
       body: JSON.stringify({ version }),
     }),
 };
+
+export interface ReconciliationOverview {
+  latestBatchStatus: string;
+  latestStatementDate: string | null;
+  totalChannelCount: number;
+  totalLocalCount: number;
+  matchedCount: number;
+  matchRatePercent: number;
+  openExceptionCount: number;
+  criticalExceptionCount: number;
+}
+
+export interface ReconciliationBatch {
+  id: number;
+  batchNo: string;
+  channel: string;
+  statementDate: string;
+  status: string;
+  totalChannelCount: number;
+  totalLocalCount: number;
+  matchedCount: number;
+  exceptionCount: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface ReconciliationItem {
+  id: number;
+  batchId: number;
+  channelTradeNo: string | null;
+  paymentNo: string | null;
+  channelAmount: number | null;
+  localAmount: number | null;
+  diffAmount: number | null;
+  channelStatus: string | null;
+  localStatus: string | null;
+  resultType: string;
+  exceptionId: number | null;
+}
+
+export interface ReconciliationException {
+  id: number;
+  exceptionNo: string;
+  exceptionType: string;
+  severity: string;
+  businessType: string | null;
+  businessId: number | null;
+  channelPayload: string | null;
+  localPayload: string | null;
+  status: string;
+  resolutionType: string | null;
+  resolutionReason: string | null;
+  resolvedBy: number | null;
+  resolvedAt: string | null;
+}
+
+export const reconciliationApi = {
+  getOverview: () =>
+    apiRequest<ReconciliationOverview>('/api/admin/v1/reconciliation/overview', { method: 'GET' }),
+  listBatches: (params?: { channel?: string; statementDate?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.channel) qs.set('channel', params.channel);
+    if (params?.statementDate) qs.set('statementDate', params.statementDate);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ items: ReconciliationBatch[] }>(`/api/admin/v1/reconciliation/batches${suffix}`, { method: 'GET' });
+  },
+  executeBatch: (channel: string, statementDate: string) =>
+    apiRequest<ReconciliationBatch>('/api/admin/v1/reconciliation/batches/execute', {
+      method: 'POST',
+      body: JSON.stringify({ channel, statementDate }),
+    }),
+  listBatchItems: (batchId: number, resultType?: string) => {
+    const suffix = resultType ? `?resultType=${encodeURIComponent(resultType)}` : '';
+    return apiRequest<{ items: ReconciliationItem[] }>(
+      `/api/admin/v1/reconciliation/batches/${batchId}/items${suffix}`,
+      { method: 'GET' }
+    );
+  },
+  listExceptions: (params?: { status?: string; severity?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.severity) qs.set('severity', params.severity);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ items: ReconciliationException[] }>(
+      `/api/admin/v1/reconciliation/exceptions${suffix}`,
+      { method: 'GET' }
+    );
+  },
+  resolveException: (exceptionId: number, resolutionType: string, resolutionReason: string) =>
+    apiRequest<ReconciliationException>(
+      `/api/admin/v1/reconciliation/exceptions/${exceptionId}/resolve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ resolutionType, resolutionReason }),
+      }
+    ),
+};

@@ -10,6 +10,7 @@ import {
 import { financeApi } from '@/api/finance';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
+import { ReconciliationCenter } from '@/features/finance/ReconciliationCenter';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 const TAX_CATEGORIES = [
@@ -269,6 +270,8 @@ export const FinanceConsole: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <ReconciliationCenter />
 
       <PayloadInspector result={result} />
     </section>
