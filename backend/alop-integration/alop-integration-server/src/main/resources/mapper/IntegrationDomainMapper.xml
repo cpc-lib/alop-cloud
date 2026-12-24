@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.integration.infrastructure.persistence.mapper.IntegrationDomainMapper">
+
+  <!-- ===================== ExternalProvider ===================== -->
+
+  <select id="findProviderById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, provider_code, display_name, provider_type, endpoint_url,
+           credential_metadata_id, status, version, updated_at
+    FROM integration_provider
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+  </select>
+
+  <select id="findProviderByCode" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, provider_code, display_name, provider_type, endpoint_url,
+           credential_metadata_id, status, version, updated_at
+    FROM integration_provider
+    WHERE tenant_id = #{tenantId}
+      AND provider_code = #{providerCode}
+  </select>
+
+  <select id="findProvidersByTenant" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, provider_code, display_name, provider_type, endpoint_url,
+           credential_metadata_id, status, version, updated_at
+    FROM integration_provider
+    WHERE tenant_id = #{tenantId}
+    ORDER BY id ASC
+  </select>
+
+  <select id="existsProvider" resultType="java.lang.Integer">
+    SELECT 1
+    FROM integration_provider
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+    LIMIT 1
+  </select>
+
+  <insert id="insertProvider">
+    INSERT INTO integration_provider (
+      id, tenant_id, provider_code, display_name, provider_type, endpoint_url,
+      credential_metadata_id, status, version, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{providerCode}, #{displayName}, #{providerType}, #{endpointUrl},
+      #{credentialMetadataId}, #{status}, #{version}, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updateProviderCas">
+    UPDATE integration_provider
+    SET display_name = #{displayName},
+        endpoint_url = #{endpointUrl},
+        credential_metadata_id = #{credentialMetadataId},
+        status = #{status},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+      AND version = #{expectedVersion}
+  </update>
+
+  <!-- ===================== CredentialMetadata ===================== -->
+
+  <select id="findCredentialById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, provider_code, key_alias, secret_reference, key_version,
+           status, expires_at, rotated_at, revoke_reason, version
+    FROM integration_credential_metadata
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+  </select>
+
+  <select id="findCredentialsByProviderCode" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, provider_code, key_alias, secret_reference, key_version,
+           status, expires_at, rotated_at, revoke_reason, version
+    FROM integration_credential_metadata
+    WHERE tenant_id = #{tenantId}
+      AND provider_code = #{providerCode}
+    ORDER BY id ASC
+  </select>
+
+  <select id="existsCredential" resultType="java.lang.Integer">
+    SELECT 1
+    FROM integration_credential_metadata
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+    LIMIT 1
+  </select>
+
+  <insert id="insertCredential">
+    INSERT INTO integration_credential_metadata (
+      id, tenant_id, provider_code, key_alias, secret_reference, key_version,
+      status, expires_at, rotated_at, revoke_reason, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{providerCode}, #{keyAlias}, #{secretReference}, #{keyVersion},
+      #{status}, #{expiresAt}, #{rotatedAt}, #{revokeReason}, #{version}
+    )
+  </insert>
+
+  <update id="updateCredentialCas">
+    UPDATE integration_credential_metadata
+    SET secret_reference = #{secretReference},
+        key_version = #{keyVersion},
+        status = #{status},
+        expires_at = #{expiresAt},
+        rotated_at = #{rotatedAt},
+        revoke_reason = #{revokeReason},
+        version = version + 1
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+      AND version = #{expectedVersion}
+  </update>
+
+  <!-- ===================== WebhookEndpoint ===================== -->
+
+  <select id="findWebhookById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, provider_code, callback_path, signing_secret_reference,
+           enabled, version, updated_at
+    FROM integration_webhook_endpoint
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+  </select>
+
+  <select id="findWebhookByPath" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, provider_code, callback_path, signing_secret_reference,
+           enabled, version, updated_at
+    FROM integration_webhook_endpoint
+    WHERE tenant_id = #{tenantId}
+      AND callback_path = #{callbackPath}
+  </select>
+
+  <select id="findWebhooksByProviderCode" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, provider_code, callback_path, signing_secret_reference,
+           enabled, version, updated_at
+    FROM integration_webhook_endpoint
+    WHERE tenant_id = #{tenantId}
+      AND provider_code = #{providerCode}
+    ORDER BY id ASC
+  </select>
+
+  <select id="existsWebhook" resultType="java.lang.Integer">
+    SELECT 1
+    FROM integration_webhook_endpoint
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+    LIMIT 1
+  </select>
+
+  <insert id="insertWebhook">
+    INSERT INTO integration_webhook_endpoint (
+      id, tenant_id, provider_code, callback_path, signing_secret_reference,
+      enabled, version, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{providerCode}, #{callbackPath}, #{signingSecretReference},
+      #{enabled}, #{version}, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updateWebhookCas">
+    UPDATE integration_webhook_endpoint
+    SET signing_secret_reference = #{signingSecretReference},
+        enabled = #{enabled},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+      AND version = #{expectedVersion}
+  </update>
+
+</mapper>

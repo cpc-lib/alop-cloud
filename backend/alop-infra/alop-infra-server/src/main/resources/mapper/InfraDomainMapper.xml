@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.infra.infrastructure.persistence.mapper.InfraDomainMapper">
+
+  <!-- audit_log: append-only, intentionally NO update or delete statements -->
+  <insert id="insertAuditLog">
+    INSERT INTO audit_log (
+      id, tenant_id, actor_id, category, action, resource_type, resource_id,
+      before_digest, after_digest, trace_id, immutable, occurred_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{actorId}, #{category}, #{action}, #{resourceType}, #{resourceId},
+      #{beforeDigest}, #{afterDigest}, #{traceId}, #{immutable}, #{occurredAt}
+    )
+  </insert>
+
+  <select id="findAuditLogById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, actor_id, category, action, resource_type, resource_id,
+           before_digest, after_digest, trace_id, immutable, occurred_at
+    FROM audit_log
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+  </select>
+
+  <select id="listAuditLogs" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, actor_id, category, action, resource_type, resource_id,
+           before_digest, after_digest, trace_id, immutable, occurred_at
+    FROM audit_log
+    WHERE tenant_id = #{tenantId}
+    <if test="category != null">
+      AND category = #{category}
+    </if>
+    ORDER BY occurred_at ASC, id ASC
+  </select>
+
+  <!-- integration_task -->
+  <insert id="insertIntegrationTask">
+    INSERT INTO integration_task (
+      id, tenant_id, task_type, business_ref, status, retry_count, max_retries,
+      next_retry_at, last_error_code, last_error_message, owner_id, resolution_note,
+      version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{taskType}, #{businessRef}, #{status}, #{retryCount}, #{maxRetries},
+      #{nextRetryAt}, #{lastErrorCode}, #{lastErrorMessage}, #{ownerId}, #{resolutionNote},
+      #{version}, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updateIntegrationTaskCas">
+    UPDATE integration_task
+    SET status = #{status},
+        retry_count = #{retryCount},
+        next_retry_at = #{nextRetryAt},
+        last_error_code = #{lastErrorCode},
+        last_error_message = #{lastErrorMessage},
+        owner_id = #{ownerId},
+        resolution_note = #{resolutionNote},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findIntegrationTaskById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, task_type, business_ref, status, retry_count, max_retries,
+           next_retry_at, last_error_code, last_error_message, owner_id, resolution_note,
+           version, created_at, updated_at
+    FROM integration_task
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+  </select>
+
+  <select id="listIntegrationTasks" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, task_type, business_ref, status, retry_count, max_retries,
+           next_retry_at, last_error_code, last_error_message, owner_id, resolution_note,
+           version, created_at, updated_at
+    FROM integration_task
+    WHERE tenant_id = #{tenantId}
+    <if test="status != null">
+      AND status = #{status}
+    </if>
+    ORDER BY id ASC
+  </select>
+
+  <!-- job_meta -->
+  <insert id="insertJobMeta">
+    INSERT INTO job_meta (
+      id, tenant_id, job_name, cron_expression, owner_service, status,
+      last_run_at, last_run_status, next_run_at, version, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{jobName}, #{cronExpression}, #{ownerService}, #{status},
+      #{lastRunAt}, #{lastRunStatus}, #{nextRunAt}, #{version}, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updateJobMetaCas">
+    UPDATE job_meta
+    SET cron_expression = #{cronExpression},
+        status = #{status},
+        last_run_at = #{lastRunAt},
+        last_run_status = #{lastRunStatus},
+        next_run_at = #{nextRunAt},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND job_name = #{jobName}
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findJobMetaByName" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, job_name, cron_expression, owner_service, status,
+           last_run_at, last_run_status, next_run_at, version, updated_at
+    FROM job_meta
+    WHERE tenant_id = #{tenantId}
+      AND job_name = #{jobName}
+  </select>
+
+  <select id="listJobMeta" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, job_name, cron_expression, owner_service, status,
+           last_run_at, last_run_status, next_run_at, version, updated_at
+    FROM job_meta
+    WHERE tenant_id = #{tenantId}
+    ORDER BY job_name ASC
+  </select>
+
+</mapper>

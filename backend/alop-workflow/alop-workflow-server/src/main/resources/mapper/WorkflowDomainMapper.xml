@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.workflow.infrastructure.persistence.mapper.WorkflowDomainMapper">
+
+  <!-- ==================== workflow_instance ==================== -->
+
+  <insert id="insertInstance">
+    INSERT INTO workflow_instance (
+      id, tenant_id, instance_id, process_key, process_version,
+      business_type, business_id, starter_id, status, variables_json,
+      version, started_at, completed_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{instanceId}, #{processKey}, #{processVersion},
+      #{businessType}, #{businessId}, #{starterId}, #{status}, #{variablesJson},
+      #{version}, #{startedAt}, #{completedAt}
+    )
+  </insert>
+
+  <update id="updateInstanceCas">
+    UPDATE workflow_instance
+    SET status = #{status},
+        completed_at = #{completedAt},
+        version = version + 1
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findInstanceById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, instance_id, process_key, process_version,
+           business_type, business_id, starter_id, status, variables_json,
+           version, started_at, completed_at
+    FROM workflow_instance
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+  </select>
+
+  <select id="findInstanceByInstanceId" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, instance_id, process_key, process_version,
+           business_type, business_id, starter_id, status, variables_json,
+           version, started_at, completed_at
+    FROM workflow_instance
+    WHERE tenant_id = #{tenantId}
+      AND instance_id = #{instanceId}
+  </select>
+
+  <select id="findInstanceByBusiness" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, instance_id, process_key, process_version,
+           business_type, business_id, starter_id, status, variables_json,
+           version, started_at, completed_at
+    FROM workflow_instance
+    WHERE tenant_id = #{tenantId}
+      AND business_type = #{businessType}
+      AND business_id = #{businessId}
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <!-- ==================== workflow_task ==================== -->
+
+  <insert id="insertTask">
+    INSERT INTO workflow_task (
+      id, tenant_id, workflow_instance_id, task_key, task_name,
+      assignee_role, assignee_id, status, decision, comment,
+      version, created_at, completed_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{workflowInstanceId}, #{taskKey}, #{taskName},
+      #{assigneeRole}, #{assigneeId}, #{status}, #{decision}, #{comment},
+      #{version}, #{createdAt}, #{completedAt}
+    )
+  </insert>
+
+  <update id="updateTaskCas">
+    UPDATE workflow_task
+    SET assignee_id = #{assigneeId},
+        status = #{status},
+        decision = #{decision},
+        comment = #{comment},
+        completed_at = #{completedAt},
+        version = version + 1
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findTaskById" resultType="java.util.LinkedHashMap">
+    SELECT t.id, t.tenant_id, t.workflow_instance_id,
+           i.process_key, i.business_type, i.business_id,
+           t.task_key, t.task_name, t.assignee_role, t.assignee_id,
+           t.status, t.decision, t.comment, t.version, t.created_at, t.completed_at
+    FROM workflow_task t
+    INNER JOIN workflow_instance i
+      ON i.id = t.workflow_instance_id
+     AND i.tenant_id = t.tenant_id
+    WHERE t.id = #{taskId}
+      AND t.tenant_id = #{tenantId}
+  </select>
+
+  <select id="findTasksByFilter" resultType="java.util.LinkedHashMap">
+    SELECT t.id, t.tenant_id, t.workflow_instance_id,
+           i.process_key, i.business_type, i.business_id,
+           t.task_key, t.task_name, t.assignee_role, t.assignee_id,
+           t.status, t.decision, t.comment, t.version, t.created_at, t.completed_at
+    FROM workflow_task t
+    INNER JOIN workflow_instance i
+      ON i.id = t.workflow_instance_id
+     AND i.tenant_id = t.tenant_id
+    WHERE t.tenant_id = #{tenantId}
+    <if test="status != null">
+      AND t.status = #{status}
+    </if>
+    <if test="assigneeRole != null">
+      AND UPPER(t.assignee_role) = UPPER(#{assigneeRole})
+    </if>
+    <if test="assigneeId != null">
+      AND t.assignee_id = #{assigneeId}
+    </if>
+    <if test="processKey != null">
+      AND i.process_key = #{processKey}
+    </if>
+    <if test="businessType != null">
+      AND UPPER(i.business_type) = UPPER(#{businessType})
+    </if>
+    <if test="businessId != null">
+      AND i.business_id = #{businessId}
+    </if>
+    ORDER BY t.id ASC
+  </select>
+
+  <!-- ==================== workflow_process_definition ==================== -->
+
+  <insert id="insertProcessDefinition">
+    INSERT INTO workflow_process_definition (
+      id, tenant_id, process_key, version, display_name,
+      bpmn_resource_path, allowed_business_types_json, active
+    ) VALUES (
+      #{id}, #{tenantId}, #{processKey}, #{version}, #{displayName},
+      #{bpmnResourcePath}, #{allowedBusinessTypesJson}, #{active}
+    )
+  </insert>
+
+  <update id="updateProcessDefinition">
+    UPDATE workflow_process_definition
+    SET display_name = #{displayName},
+        bpmn_resource_path = #{bpmnResourcePath},
+        allowed_business_types_json = #{allowedBusinessTypesJson},
+        active = #{active}
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+  </update>
+
+  <select id="findProcessDefinitionById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, process_key, version, display_name,
+           bpmn_resource_path, allowed_business_types_json, active
+    FROM workflow_process_definition
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+  </select>
+
+  <select id="findLatestActiveProcessDefinition" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, process_key, version, display_name,
+           bpmn_resource_path, allowed_business_types_json, active
+    FROM workflow_process_definition
+    WHERE tenant_id = #{tenantId}
+      AND process_key = #{processKey}
+      AND active = 1
+    ORDER BY version DESC
+    LIMIT 1
+  </select>
+
+  <select id="findProcessDefinitionByKeyAndVersion" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, process_key, version, display_name,
+           bpmn_resource_path, allowed_business_types_json, active
+    FROM workflow_process_definition
+    WHERE tenant_id = #{tenantId}
+      AND process_key = #{processKey}
+      AND version = #{version}
+    LIMIT 1
+  </select>
+
+  <!-- ==================== workflow_approval_policy ==================== -->
+
+  <insert id="insertApprovalPolicy">
+    INSERT INTO workflow_approval_policy (
+      id, tenant_id, process_key, version, active, rules_json
+    ) VALUES (
+      #{id}, #{tenantId}, #{processKey}, #{version}, #{active}, #{rulesJson}
+    )
+  </insert>
+
+  <update id="updateApprovalPolicy">
+    UPDATE workflow_approval_policy
+    SET active = #{active},
+        rules_json = #{rulesJson}
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+  </update>
+
+  <select id="findApprovalPolicyById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, process_key, version, active, rules_json
+    FROM workflow_approval_policy
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+  </select>
+
+  <select id="findActiveApprovalPolicyByProcessKey" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, process_key, version, active, rules_json
+    FROM workflow_approval_policy
+    WHERE tenant_id = #{tenantId}
+      AND process_key = #{processKey}
+      AND active = 1
+    ORDER BY version DESC
+    LIMIT 1
+  </select>
+
+</mapper>

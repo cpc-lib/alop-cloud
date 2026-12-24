@@ -15,6 +15,8 @@ import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
@@ -34,6 +36,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/admin/v1/auth")
 public class AuthV1Controller {
+
+  private static final Logger log = LoggerFactory.getLogger(AuthV1Controller.class);
 
   public static final String SESSION_COOKIE = "alop_session";
   public static final String CSRF_COOKIE = "alop_csrf";
@@ -123,6 +127,7 @@ public class AuthV1Controller {
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
+      log.warn("IAM login failed traceId={} errorType={}: {}", tid, ex.getClass().getSimpleName(), ex.getMessage());
       return error(HttpStatus.SERVICE_UNAVAILABLE, "IAM_UNAVAILABLE", "IAM dependency unavailable", tid);
     }
   }
@@ -142,6 +147,7 @@ public class AuthV1Controller {
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
+      log.warn("IAM login failed traceId={} errorType={}: {}", tid, ex.getClass().getSimpleName(), ex.getMessage());
       return error(HttpStatus.SERVICE_UNAVAILABLE, "IAM_UNAVAILABLE", "IAM dependency unavailable", tid);
     }
   }
@@ -170,6 +176,7 @@ public class AuthV1Controller {
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
+      log.warn("IAM login failed traceId={} errorType={}: {}", tid, ex.getClass().getSimpleName(), ex.getMessage());
       return error(HttpStatus.SERVICE_UNAVAILABLE, "IAM_UNAVAILABLE", "IAM dependency unavailable", tid);
     }
   }
@@ -213,6 +220,7 @@ public class AuthV1Controller {
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
+      log.warn("IAM login failed traceId={} errorType={}: {}", tid, ex.getClass().getSimpleName(), ex.getMessage());
       return error(HttpStatus.SERVICE_UNAVAILABLE, "IAM_UNAVAILABLE", "IAM dependency unavailable", tid);
     }
   }
@@ -232,6 +240,7 @@ public class AuthV1Controller {
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
+      log.warn("IAM login failed traceId={} errorType={}: {}", tid, ex.getClass().getSimpleName(), ex.getMessage());
       return error(HttpStatus.SERVICE_UNAVAILABLE, "IAM_UNAVAILABLE", "IAM dependency unavailable", tid);
     }
   }

@@ -1,5 +1,6 @@
 package com.company.alop.iam.infrastructure.client;
 
+import com.company.alop.framework.observability.TraceHeaderPropagator;
 import com.company.alop.iam.application.service.TenantDirectoryClient;
 import com.company.alop.tenant.api.dto.TenantDirectoryBatchQueryRequest;
 import com.company.alop.tenant.api.dto.TenantDirectoryBatchQueryResponse;
@@ -47,11 +48,12 @@ public class HttpTenantDirectoryClient implements TenantDirectoryClient {
     }
     try {
       byte[] payload = objectMapper.writeValueAsBytes(new TenantDirectoryBatchQueryRequest(tenantIds));
-      HttpRequest request = HttpRequest.newBuilder(endpointUri)
+      HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(endpointUri)
           .timeout(timeout)
           .header("Content-Type", "application/json")
-          .POST(HttpRequest.BodyPublishers.ofByteArray(payload))
-          .build();
+          .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
+      TraceHeaderPropagator.injectCurrentTrace(reqBuilder);
+      HttpRequest request = reqBuilder.build();
       HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
       if (response.statusCode() != 200) {
         throw new IllegalStateException("Tenant directory batch-query failed with HTTP " + response.statusCode());
