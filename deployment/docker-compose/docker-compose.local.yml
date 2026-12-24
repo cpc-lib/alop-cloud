@@ -48,6 +48,20 @@ services:
       timeout: 3s
       retries: 20
 
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    ports:
+      - "49200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
   alop-tenant:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -517,6 +531,64 @@ services:
       - "48080:48080"
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 48080"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  alop-search:
+    image: eclipse-temurin:21-jre-alpine
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      alop-iam:
+        condition: service_healthy
+    volumes:
+      - ../../backend/alop-search/alop-search-server/target/alop-search-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+      - ./.local-certs:/certs:ro
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Djavax.net.ssl.trustStore=/certs/truststore.p12
+        -Djavax.net.ssl.trustStorePassword=changeit
+        -Djavax.net.ssl.trustStoreType=PKCS12
+        -Djavax.net.ssl.keyStore=/certs/client.p12
+        -Djavax.net.ssl.keyStorePassword=changeit
+        -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_search?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      ALOP_SEARCH_WORKER_ID: "36"
+      ALOP_SEARCH_CONSUMER_ENABLED: "true"
+      ALOP_SEARCH_ES_ENABLED: "true"
+      ALOP_SEARCH_ES_BASE_URL: http://elasticsearch:9200
+      ALOP_SEARCH_ES_INDEX_ALIAS: alop_listing_read
+      ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
+      ALOP_JWT_ISSUER: https://iam.alop.local
+      ALOP_JWT_AUDIENCE: alop-api
+      ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: search-client
+      SPRING_APPLICATION_JSON: >-
+        {"spring":{"ssl":{"bundle":{"jks":{
+          "search-client":{
+            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
+            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
+          }
+        }}}}}
+      ALOP_TRACING_ENABLED: "true"
+      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
+      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
+      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
+    command: ["java", "-jar", "/app/app.jar"]
+    ports:
+      - "48118:48118"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 48118"]
       interval: 3s
       timeout: 3s
       retries: 30

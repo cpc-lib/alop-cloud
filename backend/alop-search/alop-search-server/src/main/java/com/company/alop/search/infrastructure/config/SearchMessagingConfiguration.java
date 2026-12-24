@@ -11,6 +11,7 @@ import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.TopicExchange;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -39,7 +40,8 @@ public class SearchMessagingConfiguration {
 
   @Bean
   Binding agreementClosedSearchBinding(
-      Queue agreementClosedSearchQueue, TopicExchange searchEventsExchange) {
+      @Qualifier("agreementClosedSearchQueue") Queue agreementClosedSearchQueue,
+      TopicExchange searchEventsExchange) {
     return BindingBuilder.bind(agreementClosedSearchQueue)
         .to(searchEventsExchange)
         .with(SearchProjectionConsumer.AGREEMENT_CLOSED_EVENT);
@@ -53,7 +55,8 @@ public class SearchMessagingConfiguration {
 
   @Bean
   Binding collectionCreatedSearchBinding(
-      Queue collectionCreatedSearchQueue, TopicExchange searchEventsExchange) {
+      @Qualifier("collectionCreatedSearchQueue") Queue collectionCreatedSearchQueue,
+      TopicExchange searchEventsExchange) {
     return BindingBuilder.bind(collectionCreatedSearchQueue)
         .to(searchEventsExchange)
         .with(SearchProjectionConsumer.COLLECTION_CREATED_EVENT);
@@ -67,7 +70,8 @@ public class SearchMessagingConfiguration {
 
   @Bean
   Binding resourceSoldSearchBinding(
-      Queue resourceSoldSearchQueue, TopicExchange searchEventsExchange) {
+      @Qualifier("resourceSoldSearchQueue") Queue resourceSoldSearchQueue,
+      TopicExchange searchEventsExchange) {
     return BindingBuilder.bind(resourceSoldSearchQueue)
         .to(searchEventsExchange)
         .with(SearchProjectionConsumer.RESOURCE_SOLD_EVENT);
@@ -81,7 +85,8 @@ public class SearchMessagingConfiguration {
 
   @Bean
   Binding listingPublishedSearchBinding(
-      Queue listingPublishedSearchQueue, TopicExchange searchEventsExchange) {
+      @Qualifier("listingPublishedSearchQueue") Queue listingPublishedSearchQueue,
+      TopicExchange searchEventsExchange) {
     return BindingBuilder.bind(listingPublishedSearchQueue)
         .to(searchEventsExchange)
         .with(SearchProjectionConsumer.LISTING_PUBLISHED_EVENT);
@@ -95,7 +100,8 @@ public class SearchMessagingConfiguration {
 
   @Bean
   Binding listingOfflineSearchBinding(
-      Queue listingOfflineSearchQueue, TopicExchange searchEventsExchange) {
+      @Qualifier("listingOfflineSearchQueue") Queue listingOfflineSearchQueue,
+      TopicExchange searchEventsExchange) {
     return BindingBuilder.bind(listingOfflineSearchQueue)
         .to(searchEventsExchange)
         .with(SearchProjectionConsumer.LISTING_OFFLINE_EVENT);

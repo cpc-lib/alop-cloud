@@ -46,8 +46,11 @@ public class MyBatisSearchDocumentRepository implements SearchDocumentRepository
    */
   public boolean upsert(Connection conn, SearchIndexDocument doc, boolean requireNewerVersion) {
     Objects.requireNonNull(conn, "conn must not be null");
-    SqlSession session = sqlSessionFactory.openSession(conn);
-    // Do NOT close caller-owned Connection; flush MyBatis batch/cache state if needed.
+    var config = sqlSessionFactory.getConfiguration();
+    var tx = new org.apache.ibatis.transaction.jdbc.JdbcTransaction(conn);
+    var executor = config.newExecutor(tx, org.apache.ibatis.session.ExecutorType.SIMPLE);
+    SqlSession session = new org.apache.ibatis.session.defaults.DefaultSqlSession(config, executor, false);
+    // Do NOT commit or close caller-owned Connection; JdbcInboxDeduplicator owns tx lifecycle.
     return upsertWithMapper(session.getMapper(SearchDocumentMapper.class), doc, requireNewerVersion);
   }
 

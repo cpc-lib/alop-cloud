@@ -160,6 +160,7 @@ def generate_init_sql() -> None:
         flyway / "notification" / "V1__init_notification.sql",
         flyway / "integration" / "V1__init.sql",
     ])
+    integration_sql = read_sqls([flyway / "integration" / "V1__init.sql"])
 
     seed_sql = f"""
 CREATE DATABASE IF NOT EXISTS alop_iam CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -236,6 +237,24 @@ INSERT INTO notification_provider_config
 VALUES
   (1, 100, 'SMS', 'PLATFORM_MANAGED', 'aliyun', 'ALOP-LOCAL', 'secret://local/aliyun-sms', 'secret://local/aliyun-sms-cb', 'ACTIVE', 0, NOW(3), NOW(3))
 ON DUPLICATE KEY UPDATE status = 'ACTIVE';
+
+CREATE DATABASE IF NOT EXISTS alop_search CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_search;
+CREATE TABLE IF NOT EXISTS search_document (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  doc_type VARCHAR(64) NOT NULL,
+  doc_id BIGINT NOT NULL,
+  title VARCHAR(512) NOT NULL,
+  keywords TEXT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'ACTIVE',
+  source_event_id VARCHAR(64) NULL,
+  source_version BIGINT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMP(3) NOT NULL,
+  UNIQUE KEY uk_search_doc (tenant_id, doc_type, doc_id),
+  KEY idx_search_doc_tenant_type (tenant_id, doc_type, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+{integration_sql}
 """
     (GEN_DIR / "init.sql").write_text(seed_sql, encoding="utf-8")
     print(f"[SQL] Built multi-schema init.sql under {GEN_DIR / 'init.sql'}")
@@ -250,7 +269,8 @@ def build_artifacts() -> None:
         "alop-gateway,alop-iam/alop-iam-server,alop-tenant/alop-tenant-server,"
         "alop-asset/alop-asset-server,alop-reservation/alop-reservation-server,"
         "alop-crm/alop-crm-server,alop-billing/alop-billing-server,"
-        "alop-payment/alop-payment-server,alop-notification/alop-notification-server",
+        "alop-payment/alop-payment-server,alop-notification/alop-notification-server,"
+        "alop-search/alop-search-server",
         "-am", "package", "-DskipTests", "-B",
     ])
     run([npm_exe, "run", "build"], cwd=ROOT / "alop-admin-web")
