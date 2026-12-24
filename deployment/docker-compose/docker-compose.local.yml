@@ -35,6 +35,19 @@ services:
       timeout: 3s
       retries: 30
 
+  zipkin:
+    image: openzipkin/zipkin:3.4
+    environment:
+      STORAGE_TYPE: mem
+      JAVA_OPTS: "-Xms128m -Xmx512m"
+    ports:
+      - "9411:9411"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9411/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   alop-tenant:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -78,6 +91,10 @@ services:
             "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
           }
         }}}}}
+      ALOP_TRACING_ENABLED: "true"
+      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
+      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
+      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48100:48100"
@@ -139,6 +156,10 @@ services:
             "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
           }
         }}}}}
+      ALOP_TRACING_ENABLED: "true"
+      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
+      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
+      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48101:48101"
@@ -175,6 +196,8 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: asset-client
+      ALOP_APP_PUBLIC_CATALOG_TENANT_ID: "${ALOP_LOCAL_PUBLIC_CATALOG_TENANT_ID:-100}"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-}
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
           "asset-client":{
@@ -182,6 +205,10 @@ services:
             "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
           }
         }}}}}
+      ALOP_TRACING_ENABLED: "true"
+      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
+      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
+      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48105:48105"
@@ -218,6 +245,8 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: reservation-client
+      ALOP_ASSET_BASE_URL: http://alop-asset:48105
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-}
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
           "reservation-client":{
@@ -225,6 +254,10 @@ services:
             "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
           }
         }}}}}
+      ALOP_TRACING_ENABLED: "true"
+      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
+      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
+      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48106:48106"
@@ -268,6 +301,10 @@ services:
             "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
           }
         }}}}}
+      ALOP_TRACING_ENABLED: "true"
+      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
+      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
+      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48107:48107"
@@ -311,6 +348,10 @@ services:
             "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
           }
         }}}}}
+      ALOP_TRACING_ENABLED: "true"
+      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
+      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
+      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48109:48109"
@@ -355,6 +396,10 @@ services:
             "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
           }
         }}}}}
+      ALOP_TRACING_ENABLED: "true"
+      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
+      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
+      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48111:48111"
@@ -399,6 +444,10 @@ services:
             "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
           }
         }}}}}
+      ALOP_TRACING_ENABLED: "true"
+      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
+      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
+      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48116:48116"
@@ -459,6 +508,10 @@ services:
             "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
           }
         }}}}}
+      ALOP_TRACING_ENABLED: "true"
+      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
+      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
+      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "48080:48080"

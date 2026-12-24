@@ -1,0 +1,22 @@
+# Optional Arthas debug image for staging/local diagnostics.
+# Does NOT auto-start an agent or expose ports 3658/8563.
+FROM eclipse-temurin:21-jre-alpine
+
+ARG SERVICE_JAR
+ARG ARTHAS_VERSION=4.0.5
+ENV JAVA_OPTS="-XX:+UseG1GC -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom"
+
+RUN addgroup -S alop && adduser -S alop -G alop \
+    && mkdir -p /opt/arthas /app \
+    && apk add --no-cache curl unzip \
+    && curl -fsSL "https://arthas.aliyun.com/download/${ARTHAS_VERSION}?mirror=aliyun" -o /tmp/arthas.zip \
+    && unzip -q /tmp/arthas.zip -d /opt/arthas \
+    && rm -f /tmp/arthas.zip \
+    && chown -R alop:alop /opt/arthas /app
+
+WORKDIR /app
+COPY ${SERVICE_JAR} /app/app.jar
+RUN chown alop:alop /app/app.jar
+
+USER alop
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

@@ -1,0 +1,24 @@
+filebeat.inputs:
+  - type: container
+    paths:
+      - /var/log/containers/alop-*.log
+    parsers:
+      - container:
+          stream: stdout
+          format: auto
+    multiline.type: pattern
+    multiline.pattern: '^\{'
+    multiline.negate: true
+    multiline.match: after
+
+processors:
+  - add_kubernetes_metadata:
+      host: ${NODE_NAME}
+      matchers:
+        - logs_path:
+            logs_path: "/var/log/containers/"
+  - drop_fields:
+      fields: ["input", "ecs", "agent"]
+
+output.logstash:
+  hosts: ["${LOGSTASH_HOSTS:logstash:5044}"]

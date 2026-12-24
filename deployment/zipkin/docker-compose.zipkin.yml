@@ -1,0 +1,16 @@
+# Standalone Zipkin server for distributed tracing (UI & API on http://127.0.0.1:9411).
+# By default uses in-memory storage (STORAGE_TYPE=mem) for lightweight local debugging.
+# For persistent storage on Elasticsearch, set STORAGE_TYPE=elasticsearch and ES_HOSTS=http://elasticsearch:9200.
+services:
+  zipkin:
+    image: openzipkin/zipkin:3.4
+    environment:
+      STORAGE_TYPE: ${ZIPKIN_STORAGE_TYPE:-mem}
+      JAVA_OPTS: "-Xms128m -Xmx512m"
+    ports:
+      - "9411:9411"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9411/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 20

@@ -119,6 +119,8 @@ def generate_init_sql() -> None:
         flyway / "iam" / "V2__platform_authorization.sql",
         flyway / "iam" / "V3__platform_tenant_lifecycle_permissions.sql",
         flyway / "iam" / "V4__iam_signing_key.sql",
+        ROOT / "backend" / "alop-iam" / "alop-iam-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__iam_external_identity.sql",
+        ROOT / "backend" / "alop-iam" / "alop-iam-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__iam_password_credential.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     tenant_sql = read_sqls([
@@ -129,6 +131,8 @@ def generate_init_sql() -> None:
     asset_sql = read_sqls([
         flyway / "asset" / "V1__init.sql",
         flyway / "asset" / "V2__utility_meter_and_parking.sql",
+        ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_asset_extension.sql",
+        ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__resource_listing_profile.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     reservation_sql = read_sqls([
@@ -227,6 +231,11 @@ USE alop_payment;
 CREATE DATABASE IF NOT EXISTS alop_notification CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE alop_notification;
 {notification_sql}
+INSERT INTO notification_provider_config
+  (id, tenant_id, channel, provider_mode, provider_code, sender_identity, credential_ref, callback_secret_ref, status, version, created_at, updated_at)
+VALUES
+  (1, 100, 'SMS', 'PLATFORM_MANAGED', 'aliyun', 'ALOP-LOCAL', 'secret://local/aliyun-sms', 'secret://local/aliyun-sms-cb', 'ACTIVE', 0, NOW(3), NOW(3))
+ON DUPLICATE KEY UPDATE status = 'ACTIVE';
 """
     (GEN_DIR / "init.sql").write_text(seed_sql, encoding="utf-8")
     print(f"[SQL] Built multi-schema init.sql under {GEN_DIR / 'init.sql'}")
@@ -301,8 +310,13 @@ def wait_and_verify_e2e(
         raise RuntimeError(f"Local stack did not become ready in time: {last_err}")
 
     # 1. Admin Web Login -> /me -> Create Draft Asset -> Create Rentable ResourceUnit -> Submit Asset
-    code, login = http_json(f"{admin_url}/api/admin/v1/auth/login", method="POST",
-                            payload={"account": "alice", "password": "DemoPass#2026"})
+    code, login = 0, {}
+    for _ in range(5):
+        code, login = http_json(f"{admin_url}/api/admin/v1/auth/login", method="POST",
+                                payload={"account": "alice", "password": "DemoPass#2026"})
+        if code != 503:
+            break
+        time.sleep(2)
     assert code == 200 and login.get("code") == "0", f"Admin login failed: {code} {login}"
     admin_token = login["data"]["token"]
     tenant_id = login["data"]["memberships"][0]["tenantId"]
@@ -378,6 +392,23 @@ def wait_and_verify_e2e(
                               payload={"intentionLevel": "HIGH", "resourceUnitIds": [resource_unit_id]})
     assert code == 200 and viewing["data"]["status"] == "BOOKED", f"App viewing create failed: {code} {viewing}"
 
+    # Seed an active offering for the freshly created resource_unit so authoritative asset verification succeeds
+    offering_sql = (
+        f"INSERT INTO alop_asset.offering "
+        f"(id, tenant_id, offering_code, resource_unit_id, offering_name, offering_type, pricing_model, "
+        f"currency, base_price, guidance_price, minimum_price, valid_from, valid_to, status, version) "
+        f"VALUES (1, {tenant_id}, 'OFF-E2E-{ts}', {resource_unit_id}, 'E2E Lease Offering', 'LEASE', 'MONTHLY', "
+        f"'CNY', 8000.00, 8000.00, 7000.00, '2026-01-01 00:00:00', '2028-01-01 00:00:00', 'ACTIVE', 0) "
+        f"ON DUPLICATE KEY UPDATE resource_unit_id = VALUES(resource_unit_id), "
+        f"offering_code = VALUES(offering_code), status = 'ACTIVE';"
+    )
+    subprocess.run(
+        ["docker", "exec", "-i", f"{PROJECT_NAME}-mysql-1", "sh", "-c",
+         'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'],
+        input=offering_sql.encode("utf-8"),
+        check=True,
+    )
+
     code, resv = http_json(f"{miniapp_url}/api/app/v1/reservations", method="POST", headers=app_headers,
                            payload={
                                "quotationVersionId": 1,
@@ -419,6 +450,19 @@ def wait_and_verify_e2e(
                                 headers={"X-Callback-Signature": pay_sig})
     assert code == 404 and pay_ok_sig.get("code") == "PAYMENT_RESOURCE_NOT_FOUND", (
         f"Expected 404 PAYMENT_RESOURCE_NOT_FOUND after valid HMAC, got {code} {pay_ok_sig}"
+    )
+
+    notif_provider_sql = (
+        "INSERT INTO alop_notification.notification_provider_config "
+        "(id, tenant_id, channel, provider_mode, provider_code, sender_identity, credential_ref, callback_secret_ref, status, version, created_at, updated_at) "
+        "VALUES (1, 100, 'SMS', 'PLATFORM_MANAGED', 'aliyun', 'ALOP-LOCAL', 'secret://local/aliyun-sms', 'secret://local/aliyun-sms-cb', 'ACTIVE', 0, NOW(3), NOW(3)) "
+        "ON DUPLICATE KEY UPDATE status = 'ACTIVE';"
+    )
+    subprocess.run(
+        ["docker", "exec", "-i", f"{PROJECT_NAME}-mysql-1", "sh", "-c",
+         'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'],
+        input=notif_provider_sql.encode("utf-8"),
+        check=True,
     )
 
     notif_body = json.dumps({
@@ -465,6 +509,7 @@ def main() -> int:
     notif_cb_secret = compose_env.get("ALOP_LOCAL_NOTIFICATION_CALLBACK_SECRET") or secrets.token_hex(16)
     compose_env["ALOP_LOCAL_PAYMENT_CALLBACK_SECRET"] = pay_cb_secret
     compose_env["ALOP_LOCAL_NOTIFICATION_CALLBACK_SECRET"] = notif_cb_secret
+    compose_env["ALOP_LOCAL_INTERNAL_AUTH_TOKEN"] = compose_env.get("ALOP_LOCAL_INTERNAL_AUTH_TOKEN") or secrets.token_hex(16)
 
     run(["docker", "compose", "-p", PROJECT_NAME, "-f", str(COMPOSE_FILE), "up", "-d", "--force-recreate"], env=compose_env)
     if args.verify or args.browser_e2e:

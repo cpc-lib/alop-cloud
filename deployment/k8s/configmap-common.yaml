@@ -25,4 +25,8 @@ data:
   SPRING_DATA_REDIS_SSL_ENABLED: "false" # Set "true" and mount Redis CA cert in TLS clusters
   ALOP_PAYMENT_CALLBACK_REQUIRE_TIMESTAMP: "true"
   ALOP_NOTIFICATION_CALLBACK_REQUIRE_TIMESTAMP: "true"
+  ALOP_TRACING_ENABLED: "true"
+  ALOP_TRACING_SAMPLING_PROBABILITY: "0.1"
+  ALOP_ZIPKIN_ENABLED: "true"
+  ALOP_ZIPKIN_ENDPOINT: "http://zipkin.alop-cloud.svc.cluster.local:9411/api/v2/spans"
   JAVA_OPTS: "-XX:+UseG1GC -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom"

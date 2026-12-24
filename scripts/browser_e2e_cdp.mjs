@@ -139,8 +139,18 @@ try {
 
   await waitFor(
     cdp,
-    `Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('Create Draft Asset'))`,
-    'Acme TENANT_ADMIN Create Draft Asset button visible'
+    `document.body.innerText.includes('房源招租与签约全链路推进进度') && document.body.innerText.includes('房源资产台账') && Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('新建资产'))`,
+    'Acme TENANT_ADMIN ribbon, inventory table, and 新建资产 button visible'
+  );
+
+  // Open 3-step Asset Onboarding Drawer
+  await cdp.evalJs(
+    `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('新建资产')).click()`
+  );
+  await waitFor(
+    cdp,
+    `Boolean(document.querySelector('#drawer-asset-code'))`,
+    'Asset Onboarding Drawer opened'
   );
 
   const assetCode = 'UI-' + Date.now();
@@ -150,35 +160,92 @@ try {
       setter.call(el, val);
       el.dispatchEvent(new Event('input', { bubbles: true }));
     };
-    const inputs = document.querySelectorAll('main input');
-    setVal(inputs[0], '${assetCode}');
-    Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Create Draft Asset')).click();
+    const codeInput = document.querySelector('#drawer-asset-code');
+    setVal(codeInput, '${assetCode}');
+    Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('创建资产草稿')).click();
   })()`);
-  await waitFor(cdp, `document.querySelector('main pre')?.textContent?.includes('"DRAFT"')`, 'Draft asset created in UI');
+  await waitFor(
+    cdp,
+    `(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('提交审批生效'));
+      return Boolean(btn && !btn.disabled);
+    })()`,
+    'Draft asset created in Drawer and Submit enabled'
+  );
 
   await cdp.evalJs(
-    `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Submit Draft Asset')).click()`
+    `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('提交审批生效')).click()`
   );
-  await waitFor(cdp, `document.querySelector('main pre')?.textContent?.includes('"ACTIVE"')`, 'Submitted asset ACTIVE in UI');
-
-  // Switch through new Admin console tabs and verify live CRM Customer creation
-  await cdp.evalJs(
-    `Array.from(document.querySelectorAll('header button')).find(b => b.textContent.includes('CRM & Reservations')).click()`
+  await waitFor(
+    cdp,
+    `document.body.innerText.includes('已生效')`,
+    'Submitted asset ACTIVE in Drawer'
   );
-  await waitFor(cdp, `document.body.innerText.includes('CRM & Reservations Console')`, 'CRM & Reservations console render');
-  await cdp.evalJs(
-    `Array.from(document.querySelectorAll('main button')).find(b => b.textContent.includes('List Reservations')).click()`
-  );
-  await waitFor(cdp, `document.querySelector('main pre')?.textContent?.includes('RES-')`, 'Reservations live query');
 
   await cdp.evalJs(
-    `Array.from(document.querySelectorAll('header button')).find(b => b.textContent.includes('Invoice & Tax')).click()`
+    `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('拆分可租单元')).click()`
+  );
+  await waitFor(
+    cdp,
+    `document.body.innerText.includes('已上架就绪') && document.body.innerText.includes('已完成 2/5 阶段')`,
+    'Rentable unit created and leasing pipeline ribbon advanced to 2/5'
+  );
+
+  // Close Drawer and verify Gallery / Table toggle
+  await cdp.evalJs(`document.querySelector('.ant-drawer-close')?.click()`);
+  await waitFor(
+    cdp,
+    `!document.querySelector('.ant-drawer-open')`,
+    'Asset Onboarding Drawer closed'
+  );
+  await cdp.evalJs(
+    `Array.from(document.querySelectorAll('.ant-segmented-item')).find(el => el.textContent.includes('画廊'))?.click()`
+  );
+  await waitFor(
+    cdp,
+    `document.querySelectorAll('img.alop-prop-photo').length > 0`,
+    'Property gallery photo cards rendered'
+  );
+  await cdp.evalJs(
+    `Array.from(document.querySelectorAll('.ant-segmented-item')).find(el => el.textContent.includes('列表'))?.click()`
+  );
+  await waitFor(cdp, `Boolean(document.querySelector('.ant-table-tbody'))`, 'Switched back to Table view');
+
+  // Switch through Admin console tabs and verify live CRM Reservations table
+  await cdp.evalJs(
+    `Array.from(document.querySelectorAll('aside button, header button')).find(b => b.textContent.includes('CRM 与预订')).click()`
+  );
+  await waitFor(
+    cdp,
+    `document.body.innerText.includes('排期预订台账') && document.querySelector('.ant-table-tbody')?.innerText?.includes('RES-')`,
+    'CRM & Reservations table live query'
+  );
+  await cdp.evalJs(
+    `Array.from(document.querySelectorAll('main button')).find(b => b.textContent.includes('刷新预订')).click()`
+  );
+  await waitFor(
+    cdp,
+    `document.querySelector('.ant-table-tbody')?.innerText?.includes('RES-')`,
+    'Reservations refreshed'
+  );
+
+  await cdp.evalJs(
+    `Array.from(document.querySelectorAll('aside button, header button')).find(b => b.textContent.includes('合同与履约')).click()`
+  );
+  await waitFor(
+    cdp,
+    `document.body.innerText.includes('租赁合同起草与签署') && document.body.innerText.includes('履约状态机')`,
+    'Agreement console and lifecycle steps render'
+  );
+
+  await cdp.evalJs(
+    `Array.from(document.querySelectorAll('aside button, header button')).find(b => b.textContent.includes('发票与税务')).click()`
   );
   await waitFor(cdp, `document.body.innerText.includes('Invoice & Tax Rules Console')`, 'Invoice & Tax console render');
 
-  // Switch to Asset tab and test Beta (101) RBAC hide -> Acme (100) restore
+  // Switch to Asset tab and test Beta (101) RBAC hide
   await cdp.evalJs(
-    `Array.from(document.querySelectorAll('header button')).find(b => b.textContent.includes('Assets')).click()`
+    `Array.from(document.querySelectorAll('aside button, header button')).find(b => b.textContent.includes('资产与房源')).click()`
   );
   await cdp.evalJs(`(() => {
     const sel = document.querySelector('header select');
@@ -188,13 +255,23 @@ try {
   })()`);
   await waitFor(
     cdp,
-    `document.querySelector('header select')?.value === '101' && !Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('Create Draft Asset'))`,
-    'Beta ASSET_VIEWER hides Create Draft Asset button'
+    `document.querySelector('header select')?.value === '101' && !Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('新建资产'))`,
+    'Beta ASSET_VIEWER hides 新建资产 button'
   );
 
   // === Part B: UniApp MiniApp H5 (5174) ===
   await cdp.send('Page.navigate', { url: MINIAPP_URL });
-  await waitFor(cdp, `document.body.innerText.includes('C 端门户登录')`, 'MiniApp H5 Login render');
+  await waitFor(
+    cdp,
+    `document.body.innerText.includes('ALOP 品质租住生活') && (document.body.innerText.includes('SUITE-') || document.body.innerText.includes('UNIT-') || document.body.innerText.includes('APT-'))`,
+    'MiniApp H5 Guest Home browsing without login'
+  );
+
+  await cdp.evalJs(`(() => {
+    const btn = Array.from(document.querySelectorAll('uni-button, button')).find(b => b.textContent.includes('立即登录'));
+    btn?.click();
+  })()`);
+  await waitFor(cdp, `document.body.innerText.includes('欢迎登录')`, 'MiniApp H5 Login render');
 
   await cdp.evalJs(`(() => {
     const inputs = Array.from(document.querySelectorAll('input'));
@@ -212,8 +289,8 @@ try {
 
   await waitFor(
     cdp,
-    `document.body.innerText.includes('ALOP 租户服务门户') && document.body.innerText.includes('SUITE-')`,
-    'MiniApp H5 Home dashboard with live /api/app/v1/resources data'
+    `document.body.innerText.includes('ALOP 品质租住生活') && document.body.innerText.includes('我的租住签约推进进度') && (document.body.innerText.includes('SUITE-') || document.body.innerText.includes('UNIT-'))`,
+    'MiniApp H5 Home dashboard with progress bar and live /api/app/v1/resources data'
   );
 
   cdp.close();

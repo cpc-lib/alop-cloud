@@ -1,0 +1,32 @@
+{
+  "index_patterns": ["alop-logs-*"],
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 1,
+      "index.lifecycle.name": "alop-logs-ilm"
+    },
+    "mappings": {
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "level": { "type": "keyword" },
+        "service": { "type": "keyword" },
+        "env": { "type": "keyword" },
+        "traceId": { "type": "keyword" },
+        "spanId": { "type": "keyword" },
+        "tenantId": { "type": "keyword" },
+        "userId": { "type": "keyword" },
+        "httpMethod": { "type": "keyword" },
+        "httpPath": { "type": "keyword" },
+        "httpQuery": { "type": "text" },
+        "httpStatus": { "type": "integer" },
+        "durationMs": { "type": "long" },
+        "requestBody": { "type": "text" },
+        "responseBody": { "type": "text" },
+        "thread": { "type": "keyword" },
+        "logger": { "type": "keyword" },
+        "logMessage": { "type": "text" }
+      }
+    }
+  }
+}
