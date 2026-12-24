@@ -49,6 +49,10 @@ function goHandover() {
   uni.navigateTo({ url: `/pages/handover/detail?id=${agreementId.value}` })
 }
 
+function goRefundDeposit() {
+  uni.navigateTo({ url: `/pages/wallet/index?action=refund&agreementId=${agreementId.value}` })
+}
+
 onLoad((query) => {
   if (query?.id) {
     agreementId.value = String(query.id)
@@ -87,6 +91,7 @@ onLoad((query) => {
       <view class="actions">
         <button class="btn primary" @click="goSign">在线签署</button>
         <button class="btn secondary" @click="goHandover">查看交接单</button>
+        <button class="btn secondary" @click="goRefundDeposit">申请退押金</button>
       </view>
     </view>
   </view>

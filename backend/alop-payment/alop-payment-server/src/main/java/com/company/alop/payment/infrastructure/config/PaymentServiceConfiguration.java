@@ -6,7 +6,12 @@ import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
 import com.company.alop.payment.application.service.PaymentLifecycleService;
 import com.company.alop.payment.application.service.PaymentService;
+import com.company.alop.payment.application.service.WithdrawOrderService;
+import com.company.alop.payment.infrastructure.payout.AlipayUniTransferAdapter;
+import com.company.alop.payment.infrastructure.payout.BankFallbackPayoutAdapter;
+import com.company.alop.payment.infrastructure.payout.WechatV3TransferBillAdapter;
 import java.time.Clock;
+import java.util.List;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.ObjectProvider;
@@ -52,5 +57,20 @@ public class PaymentServiceConfiguration {
         outboxStore,
         internalContextProvider.getIfAvailable(),
         paymentAuditLogWriter);
+  }
+
+  @Bean
+  WithdrawOrderService withdrawOrderService(
+      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
+    return new WithdrawOrderService(
+        sqlSessionFactory,
+        ids::nextId,
+        Clock.systemUTC(),
+        List.of(
+            WechatV3TransferBillAdapter.failClosed("WECHAT_REFUND"),
+            WechatV3TransferBillAdapter.failClosed("WECHAT_TRANSFER"),
+            AlipayUniTransferAdapter.failClosed("ALIPAY_REFUND"),
+            AlipayUniTransferAdapter.failClosed("ALIPAY_TRANSFER"),
+            new BankFallbackPayoutAdapter()));
   }
 }

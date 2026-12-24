@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.payment.infrastructure.persistence.mapper.WithdrawOrderMapper">
+
+  <select id="findByWithdrawNo" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, withdraw_no, applicant_user_id, source_type, source_id,
+           channel, merchant_mode, credential_ref, amount, currency,
+           payee_name, payee_account_masked, payee_bank_name, original_payment_no,
+           status, provider_bill_no, fail_reason, reviewed_by, reviewed_at,
+           finished_at, version, created_at, updated_at
+    FROM withdraw_order
+    WHERE tenant_id = #{tenantId} AND withdraw_no = #{withdrawNo}
+  </select>
+
+  <select id="findById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, withdraw_no, applicant_user_id, source_type, source_id,
+           channel, merchant_mode, credential_ref, amount, currency,
+           payee_name, payee_account_masked, payee_bank_name, original_payment_no,
+           status, provider_bill_no, fail_reason, reviewed_by, reviewed_at,
+           finished_at, version, created_at, updated_at
+    FROM withdraw_order
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="listByApplicant" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, withdraw_no, applicant_user_id, source_type, source_id,
+           channel, merchant_mode, credential_ref, amount, currency,
+           payee_name, payee_account_masked, payee_bank_name, original_payment_no,
+           status, provider_bill_no, fail_reason, reviewed_by, reviewed_at,
+           finished_at, version, created_at, updated_at
+    FROM withdraw_order
+    WHERE tenant_id = #{tenantId} AND applicant_user_id = #{applicantUserId}
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="listAll" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, withdraw_no, applicant_user_id, source_type, source_id,
+           channel, merchant_mode, credential_ref, amount, currency,
+           payee_name, payee_account_masked, payee_bank_name, original_payment_no,
+           status, provider_bill_no, fail_reason, reviewed_by, reviewed_at,
+           finished_at, version, created_at, updated_at
+    FROM withdraw_order
+    WHERE tenant_id = #{tenantId}
+    <if test="status != null">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <insert id="insert">
+    INSERT INTO withdraw_order (
+      id, tenant_id, withdraw_no, applicant_user_id, source_type, source_id,
+      channel, merchant_mode, credential_ref, amount, currency,
+      payee_name, payee_account_masked, payee_bank_name, original_payment_no,
+      status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{withdrawNo}, #{applicantUserId}, #{sourceType}, #{sourceId},
+      #{channel}, #{merchantMode}, #{credentialRef}, #{amount}, #{currency},
+      #{payeeName}, #{payeeAccountMasked}, #{payeeBankName}, #{originalPaymentNo},
+      #{status}, 0, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="transitionStatus">
+    UPDATE withdraw_order
+    SET status = #{targetStatus},
+        provider_bill_no = COALESCE(#{providerBillNo}, provider_bill_no),
+        fail_reason = COALESCE(#{failReason}, fail_reason),
+        reviewed_by = COALESCE(#{reviewedBy}, reviewed_by),
+        reviewed_at = COALESCE(#{reviewedAt}, reviewed_at),
+        finished_at = COALESCE(#{finishedAt}, finished_at),
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{expectedVersion}
+  </update>
+</mapper>
