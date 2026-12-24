@@ -233,6 +233,31 @@ export const reconciliationApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  checkPayouts: (payload: {
+    channel: string;
+    statementDate: string;
+    localPayouts: Array<{
+      withdrawNo: string;
+      channel: string;
+      amount: number;
+      status: string;
+      providerBillNo?: string | null;
+    }>;
+  }) =>
+    apiRequest<{
+      channel: string;
+      statementDate: string;
+      matchedCount: number;
+      mismatchCount: number;
+      channelOnlyCount: number;
+      localOnlyCount: number;
+      unknownStaleCount: number;
+      balanced: boolean;
+      exceptionNos: string[];
+    }>('/api/admin/v1/reconciliation/payouts/check', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export interface WithdrawAdminItem {

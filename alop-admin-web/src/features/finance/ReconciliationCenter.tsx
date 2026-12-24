@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Drawer, Select, Space, Table, Tag, Input, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { ArrowsClockwise, PlayCircle, Scales, ShieldCheck, WarningCircle } from '@phosphor-icons/react';
+import { ArrowsClockwise, CloudArrowDown, PlayCircle, Scales, ShieldCheck, WarningCircle } from '@phosphor-icons/react';
 import {
   reconciliationApi,
+  withdrawAdminApi,
   type ReconciliationBatch,
   type ReconciliationException,
   type ReconciliationItem,
@@ -70,6 +71,18 @@ export const ReconciliationCenter: React.FC = () => {
     l4InvoiceQuotaMismatches: number;
     l5LedgerImbalances: number;
   } | null>(null);
+  const [payoutResult, setPayoutResult] = useState<{
+    balanced: boolean;
+    matchedCount: number;
+    mismatchCount: number;
+    channelOnlyCount: number;
+    localOnlyCount: number;
+    unknownStaleCount: number;
+  } | null>(null);
+  const [pullDrawerOpen, setPullDrawerOpen] = useState(false);
+  const [pullMerchantId, setPullMerchantId] = useState('1600001001');
+  const [pullCredentialRef, setPullCredentialRef] = useState('secret://tenant/100/wechat');
+  const [pulling, setPulling] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -121,6 +134,60 @@ export const ReconciliationCenter: React.FC = () => {
       message.error(err instanceof Error ? err.message : '五层校验失败');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handlePayoutCheck = async () => {
+    setLoading(true);
+    try {
+      const wdRes = await withdrawAdminApi.list().catch(() => ({ items: [] }));
+      const snapshots = (wdRes.items || []).map((w) => ({
+        withdrawNo: w.withdrawNo,
+        channel: w.channel,
+        amount: Number(w.amount),
+        status: w.status,
+        providerBillNo: w.providerBillNo,
+      }));
+      const res = await reconciliationApi.checkPayouts({
+        channel,
+        statementDate,
+        localPayouts: snapshots,
+      });
+      setPayoutResult(res);
+      if (res.balanced) {
+        message.success('出款单 T+1 对账全部平衡');
+      } else {
+        message.warning(`出款单对账发现 ${res.exceptionNos.length} 条异常，已落入异常池`);
+      }
+      await loadAll();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '出款单对账失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePullStatement = async () => {
+    if (!pullMerchantId.trim()) {
+      message.warning('请填写商户号 merchantId');
+      return;
+    }
+    setPulling(true);
+    try {
+      const res = await reconciliationApi.pullStatement({
+        channel,
+        merchantMode: 'TENANT_DIRECT',
+        merchantId: pullMerchantId.trim(),
+        credentialRef: pullCredentialRef.trim(),
+        statementDate,
+      });
+      message.success(`官方账单拉取归档成功（新增 ${res.importedCount} 条，MinIO Key: ${res.archiveObjectKey || '未启用归档'}）`);
+      setPullDrawerOpen(false);
+      await loadAll();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '官方账单拉取失败（未配置证书时 fail-closed 503）');
+    } finally {
+      setPulling(false);
     }
   };
 
@@ -325,6 +392,20 @@ export const ReconciliationCenter: React.FC = () => {
             >
               L3/L4/L5 五层校验
             </Button>
+            <Button
+              size="small"
+              loading={loading}
+              onClick={() => void handlePayoutCheck()}
+            >
+              出款单 T+1 对账
+            </Button>
+            <Button
+              size="small"
+              icon={<CloudArrowDown size={14} />}
+              onClick={() => setPullDrawerOpen(true)}
+            >
+              拉取官方账单
+            </Button>
           </PermissionGuard>
           <Button size="small" icon={<ArrowsClockwise size={14} />} loading={loading} onClick={() => void loadAll()}>
             刷新
@@ -350,6 +431,30 @@ export const ReconciliationCenter: React.FC = () => {
           <span>L3 收款↔核销差异：{fiveLayerResult.l3CollectionAllocationMismatches}</span>
           <span>L4 核销↔诺诺额度差异：{fiveLayerResult.l4InvoiceQuotaMismatches}</span>
           <span>L5 双分录不平：{fiveLayerResult.l5LedgerImbalances}</span>
+        </div>
+      )}
+
+      {payoutResult && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 8,
+            background: payoutResult.balanced ? '#f6ffed' : '#fff7e6',
+            border: `1px solid ${payoutResult.balanced ? '#b7eb8f' : '#ffd591'}`,
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 16,
+            fontSize: 12,
+          }}
+        >
+          <strong style={{ color: payoutResult.balanced ? '#389e0d' : '#d46b08' }}>
+            {payoutResult.balanced ? '出款单 T+1 对账平衡' : '出款单 T+1 存在差异/滞留'}
+          </strong>
+          <span>匹配：{payoutResult.matchedCount}</span>
+          <span>金额不符：{payoutResult.mismatchCount}</span>
+          <span>渠道多：{payoutResult.channelOnlyCount}</span>
+          <span>本地多：{payoutResult.localOnlyCount}</span>
+          <span>UNKNOWN 滞留：{payoutResult.unknownStaleCount}</span>
         </div>
       )}
 
@@ -507,6 +612,33 @@ export const ReconciliationCenter: React.FC = () => {
             </Space>
           </div>
         )}
+      </Drawer>
+      {/* Official Statement Pull Drawer */}
+      <Drawer
+        title={`拉取官方对账单 · ${channel} (${statementDate})`}
+        width={440}
+        open={pullDrawerOpen}
+        onClose={() => setPullDrawerOpen(false)}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ fontSize: 12, color: '#64748b', lineHeight: 1.5 }}>
+            按 <strong>TENANT_DIRECT</strong> 商户 <code>credential_ref</code> 隔离拉取官方 CSV 并附带 SHA-256 哈希归档至 MinIO。若尚未接入真实商户证书，后端将 fail-closed 返回 503。
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <label style={{ fontSize: 12, fontWeight: 600 }}>租户商户号（merchantId）</label>
+            <Input value={pullMerchantId} onChange={(e) => setPullMerchantId(e.target.value)} />
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <label style={{ fontSize: 12, fontWeight: 600 }}>SecretManager 凭据引用（credential_ref）</label>
+            <Input value={pullCredentialRef} onChange={(e) => setPullCredentialRef(e.target.value)} />
+          </div>
+          <Space style={{ justifyContent: 'flex-end' }}>
+            <Button onClick={() => setPullDrawerOpen(false)}>取消</Button>
+            <Button type="primary" loading={pulling} onClick={() => void handlePullStatement()}>
+              拉取并归档至 MinIO
+            </Button>
+          </Space>
+        </div>
       </Drawer>
     </div>
   );
