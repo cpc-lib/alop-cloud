@@ -271,6 +271,33 @@ public class WithdrawOrderService {
   }
 
   /**
+   * Batch job helper: actively queries provider truth for stale UNKNOWN withdraw orders
+   * without blindly retrying submit. Continues past per-order errors so one tenant cannot stall others.
+   */
+  public int reconcileUnknownWithdrawsBatch(int batchSize) {
+    int safeLimit = Math.max(1, Math.min(batchSize, 200));
+    List<Map<String, Object>> candidates;
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      candidates = session.getMapper(WithdrawOrderMapper.class).listUnknownWithdraws(safeLimit);
+    }
+    int resolved = 0;
+    for (Map<String, Object> row : candidates) {
+      long tenantId = toLong(col(row, "tenant_id"));
+      long id = toLong(col(row, "id"));
+      int version = toInt(col(row, "version"));
+      try {
+        WithdrawOrderView after = reconcileUnknown(tenantId, id, version);
+        if (!"UNKNOWN".equals(after.status())) {
+          resolved++;
+        }
+      } catch (RuntimeException ignored) {
+        // Keep UNKNOWN and retry status query on the next scheduled cycle.
+      }
+    }
+    return resolved;
+  }
+
+  /**
    * Completes a WeChat V3 transfer-bills order after the user confirms receipt (WAIT_USER_CONFIRM -> SUCCEEDED).
    */
   public WithdrawOrderView confirmUserReceipt(

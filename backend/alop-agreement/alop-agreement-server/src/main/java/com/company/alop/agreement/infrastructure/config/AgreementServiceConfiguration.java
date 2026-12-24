@@ -13,6 +13,7 @@ import com.company.alop.agreement.application.saga.ResourceTransferSagaCoordinat
 import com.company.alop.agreement.application.sale.SalePresaleService;
 import com.company.alop.agreement.application.service.AgreementExtensionsService;
 import com.company.alop.agreement.application.service.AgreementLifecycleService;
+import com.company.alop.agreement.infrastructure.client.HttpFinanceCloseReadinessAdapter;
 import com.company.alop.agreement.domain.repository.AgreementChangeRepository;
 import com.company.alop.agreement.domain.repository.AgreementItemRepository;
 import com.company.alop.agreement.domain.repository.AgreementPartyRepository;
@@ -78,10 +79,18 @@ public class AgreementServiceConfiguration {
       SnowflakeIdGenerator ids,
       JdbcOutboxStore outboxStore,
       ObjectProvider<InternalEventContext.Provider> internalContextProvider,
-      JdbcAuditLogWriter agreementAuditLogWriter) {
-    return new AgreementLifecycleService(
+      JdbcAuditLogWriter agreementAuditLogWriter,
+      @Value("${alop.agreement.finance-close-gate.enabled:false}") boolean financeGateEnabled,
+      @Value("${alop.finance.internal-base-url:}") String financeBaseUrl,
+      @Value("${alop.internal.auth-token:}") String internalAuthToken) {
+    AgreementLifecycleService svc = new AgreementLifecycleService(
         sqlSessionFactory, ids::nextId, Clock.systemUTC(), outboxStore,
         internalContextProvider.getIfAvailable(), agreementAuditLogWriter);
+    if (financeGateEnabled) {
+      svc.setFinanceCloseReadinessPort(
+          new HttpFinanceCloseReadinessAdapter(financeBaseUrl, internalAuthToken));
+    }
+    return svc;
   }
 
   @Bean

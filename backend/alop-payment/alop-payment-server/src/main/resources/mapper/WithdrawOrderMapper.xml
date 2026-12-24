@@ -50,6 +50,14 @@
     LIMIT #{limit}
   </select>
 
+  <select id="listUnknownWithdraws" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, withdraw_no, channel, merchant_mode, credential_ref, status, version
+    FROM withdraw_order
+    WHERE status = 'UNKNOWN'
+    ORDER BY updated_at ASC, id ASC
+    LIMIT #{limit}
+  </select>
+
   <insert id="insert">
     INSERT INTO withdraw_order (
       id, tenant_id, withdraw_no, applicant_user_id, source_type, source_id,

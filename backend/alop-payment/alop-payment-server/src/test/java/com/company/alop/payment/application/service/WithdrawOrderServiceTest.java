@@ -155,5 +155,16 @@ class WithdrawOrderServiceTest {
     BusinessException credErr = assertThrows(BusinessException.class, () ->
         service.approveAndDispatch(100L, noCred.id(), noCred.version(), 9001L, "wx-openid-5678"));
     assertEquals(503, credErr.error().httpStatus());
+
+    // 5. Scheduled UNKNOWN batch job resolves stale UNKNOWN rows cleanly without blind retry
+    WithdrawOrderService.WithdrawOrderView aliBatch = service.createWithdrawRequest(
+        100L, 5005L,
+        new WithdrawOrderService.CreateWithdrawCmd(
+            "WD-ALI-BATCH", "OWNER_SETTLEMENT", 902L, "ALIPAY_TRANSFER",
+            "TENANT_DIRECT", "secret://t100/alipay", new BigDecimal("800.00"), "CNY",
+            "王业主", "wang@example.com", null, null));
+    service.approveAndDispatch(100L, aliBatch.id(), aliBatch.version(), 9001L, "wang@example.com");
+    assertEquals(1, service.reconcileUnknownWithdrawsBatch(10));
+    assertEquals(0, service.reconcileUnknownWithdrawsBatch(10));
   }
 }

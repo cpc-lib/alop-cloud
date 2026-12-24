@@ -28,6 +28,9 @@ public interface WithdrawOrderMapper {
       @Param("status") String status,
       @Param("limit") int limit);
 
+  List<Map<String, Object>> listUnknownWithdraws(
+      @Param("limit") int limit);
+
   int insert(
       @Param("id") long id,
       @Param("tenantId") long tenantId,

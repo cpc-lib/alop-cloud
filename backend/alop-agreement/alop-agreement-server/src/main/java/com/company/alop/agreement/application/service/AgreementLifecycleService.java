@@ -5,6 +5,7 @@ import com.company.alop.framework.audit.AuditLogEntry;
 import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
+import com.company.alop.framework.common.error.ErrorDefinition;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
@@ -41,6 +42,11 @@ public class AgreementLifecycleService {
   private final JdbcOutboxStore outboxStore;
   private final InternalEventContext.Provider internalContextProvider;
   private final JdbcAuditLogWriter auditLogWriter;
+  private volatile FinanceCloseReadinessPort financeCloseReadinessPort;
+
+  public void setFinanceCloseReadinessPort(FinanceCloseReadinessPort financeCloseReadinessPort) {
+    this.financeCloseReadinessPort = financeCloseReadinessPort;
+  }
 
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(14);
 
@@ -235,6 +241,18 @@ public class AgreementLifecycleService {
 
   public void close(long tenantId, long agreementId, int expectedVersion, String closureReason)
       throws SQLException {
+    if (financeCloseReadinessPort != null) {
+      FinanceCloseReadinessPort.CloseReadinessResult gate =
+          financeCloseReadinessPort.checkCloseReadiness(tenantId, agreementId);
+      if (gate == null || !gate.ready()) {
+        String blockers = (gate == null || gate.blockers() == null || gate.blockers().isEmpty())
+            ? "FINANCE_GATE_BLOCKED"
+            : String.join(",", gate.blockers());
+        throw new BusinessException(new ErrorDefinition(
+            "AGREEMENT_CLOSE_BLOCKED_BY_FINANCE", 409, false,
+            "Agreement cannot enter CLOSED due to finance blockers: " + blockers));
+      }
+    }
     String reason = (closureReason == null || closureReason.isBlank()) ? "NORMAL_EXPIRY" : closureReason.trim();
     Instant now = clock.instant();
     LocalDateTime nowDt = toUtc(now);
