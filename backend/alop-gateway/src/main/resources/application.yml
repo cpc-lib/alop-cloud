@@ -59,7 +59,7 @@ spring:
             - id: alop-payment
               uri: lb://alop-payment
               predicates:
-                - Path=/api/admin/v1/payments/**,/api/admin/v1/refunds/**,/api/admin/v1/payment-merchants/**,/api/app/v1/payments/**,/api/callback/v1/**
+                - Path=/api/admin/v1/payments/**,/api/admin/v1/refunds/**,/api/admin/v1/withdraws/**,/api/admin/v1/payment-merchants/**,/api/app/v1/payments/**,/api/app/v1/withdraws/**,/api/callback/v1/**
             - id: alop-finance
               uri: lb://alop-finance
               predicates:
@@ -87,7 +87,7 @@ spring:
             - id: alop-operations
               uri: lb://alop-operations
               predicates:
-                - Path=/api/admin/v1/work-orders/**,/api/app/v1/work-orders/**
+                - Path=/api/admin/v1/work-orders/**,/api/app/v1/work-orders/**,/api/app/v1/technician/**
             - id: alop-search
               uri: lb://alop-search
               predicates:

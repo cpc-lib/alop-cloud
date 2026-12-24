@@ -48,10 +48,14 @@ spring:
               uri: http://alop-billing:48109
               predicates:
                 - Path=/api/admin/v1/bills/**,/api/admin/v1/billing/**,/api/admin/v1/utility-tariffs/**,/api/app/v1/bills/**
+            - id: alop-invoice-callback
+              uri: http://alop-invoice:48113
+              predicates:
+                - Path=/api/callback/v1/invoices/nuonuo
             - id: alop-payment
               uri: http://alop-payment:48111
               predicates:
-                - Path=/api/admin/v1/payments/**,/api/admin/v1/refunds/**,/api/admin/v1/payment-merchants/**,/api/app/v1/payments/**,/api/callback/v1/**
+                - Path=/api/admin/v1/payments/**,/api/admin/v1/refunds/**,/api/admin/v1/withdraws/**,/api/admin/v1/payment-merchants/**,/api/app/v1/payments/**,/api/app/v1/withdraws/**,/api/callback/v1/**
             - id: alop-finance
               uri: http://alop-finance:48112
               predicates:
@@ -79,7 +83,7 @@ spring:
             - id: alop-operations
               uri: http://alop-operations:48117
               predicates:
-                - Path=/api/admin/v1/work-orders/**,/api/app/v1/work-orders/**
+                - Path=/api/admin/v1/work-orders/**,/api/app/v1/work-orders/**,/api/app/v1/technician/**
             - id: alop-search
               uri: http://alop-search:48118
               predicates:
