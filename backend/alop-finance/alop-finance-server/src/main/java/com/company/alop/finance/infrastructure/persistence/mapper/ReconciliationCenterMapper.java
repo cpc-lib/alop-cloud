@@ -160,4 +160,23 @@ public interface ReconciliationCenterMapper {
   long countOpenExceptionsBySeverity(
       @Param("tenantId") long tenantId,
       @Param("severity") String severity);
+
+  List<Map<String, Object>> findCollectionAllocationMismatches(
+      @Param("tenantId") long tenantId,
+      @Param("startAt") LocalDateTime startAt,
+      @Param("endAt") LocalDateTime endAt);
+
+  List<Map<String, Object>> findInvoiceQuotaMismatches(
+      @Param("tenantId") long tenantId);
+
+  List<Map<String, Object>> findUnbalancedLedgerEntries(
+      @Param("tenantId") long tenantId,
+      @Param("postingDate") LocalDate postingDate);
+
+  long countOpenReceivablesByAgreement(
+      @Param("tenantId") long tenantId,
+      @Param("agreementId") long agreementId);
+
+  long countOpenCriticalExceptionsForTenant(
+      @Param("tenantId") long tenantId);
 }

@@ -10,7 +10,11 @@ import com.company.alop.finance.domain.service.FinanceDomainService;
 import com.company.alop.finance.infrastructure.integration.FinanceClientAdapter;
 import com.company.alop.finance.infrastructure.integration.OutboxFinanceEventPublisher;
 import com.company.alop.finance.infrastructure.persistence.repository.MybatisFinanceRepository;
+import com.company.alop.finance.infrastructure.reconciliation.AlipayOfficialStatementAdapter;
+import com.company.alop.finance.infrastructure.reconciliation.MinioRawStatementArchiveAdapter;
+import com.company.alop.finance.infrastructure.reconciliation.WechatOfficialStatementAdapter;
 import com.company.alop.framework.audit.JdbcAuditLogWriter;
+import java.util.List;
 import com.company.alop.framework.common.id.SnowflakeIdGenerator;
 import com.company.alop.framework.common.messaging.InternalEventContext;
 import com.company.alop.framework.outbox.JdbcOutboxStore;
@@ -74,8 +78,18 @@ public class FinanceServiceConfiguration {
 
   @Bean
   ReconciliationCenterService reconciliationCenterService(
-      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
-    return new ReconciliationCenterService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
+      SqlSessionFactory sqlSessionFactory,
+      SnowflakeIdGenerator ids,
+      @Value("${alop.finance.reconciliation.minio-endpoint:}") String minioEndpoint,
+      @Value("${alop.finance.reconciliation.minio-bucket:alop-reconciliation}") String minioBucket) {
+    return new ReconciliationCenterService(
+        sqlSessionFactory,
+        ids::nextId,
+        Clock.systemUTC(),
+        List.of(
+            WechatOfficialStatementAdapter.failClosedUnconfigured(),
+            AlipayOfficialStatementAdapter.failClosedUnconfigured()),
+        new MinioRawStatementArchiveAdapter(minioEndpoint, minioBucket));
   }
 
   @Bean

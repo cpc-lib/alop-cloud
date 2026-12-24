@@ -46,6 +46,15 @@ public class ReconciliationV1Controller {
 
   public record ResolveExceptionReq(String resolutionType, String resolutionReason) {}
 
+  public record FiveLayerCheckReq(LocalDate statementDate) {}
+
+  public record PullStatementReq(
+      String channel,
+      String merchantMode,
+      String merchantId,
+      String credentialRef,
+      LocalDate statementDate) {}
+
   @RequirePermission("reconciliation:handle")
   @GetMapping("/overview")
   public ResponseEntity<Map<String, Object>> overview(
@@ -121,6 +130,39 @@ public class ReconciliationV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.resolveException(
         actor.tenantId(), exceptionId, req.resolutionType(), req.resolutionReason(), actor.userId()));
+  }
+
+  @RequirePermission("reconciliation:handle")
+  @PostMapping("/five-layer/check")
+  public ResponseEntity<Map<String, Object>> runFiveLayerCheck(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody FiveLayerCheckReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.runFiveLayerCheck(actor.tenantId(), req.statementDate()));
+  }
+
+  @RequirePermission("reconciliation:handle")
+  @GetMapping("/agreements/{agreementId}/close-readiness")
+  public ResponseEntity<Map<String, Object>> checkAgreementCloseReadiness(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("agreementId") long agreementId,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.checkAgreementCloseReadiness(actor.tenantId(), agreementId));
+  }
+
+  @RequirePermission("reconciliation:handle")
+  @PostMapping("/statements/pull")
+  public ResponseEntity<Map<String, Object>> pullStatement(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody PullStatementReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.pullAndArchiveStatement(
+        actor.tenantId(),
+        req.channel(),
+        req.merchantMode(),
+        req.merchantId(),
+        req.credentialRef(),
+        req.statementDate()));
   }
 
   @FunctionalInterface

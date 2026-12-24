@@ -215,4 +215,76 @@
     FROM reconciliation_exception
     WHERE tenant_id = #{tenantId} AND status = 'OPEN' AND severity = #{severity}
   </select>
+
+  <!-- L3: Collection vs Posted Allocation zero-tolerance check -->
+  <select id="findCollectionAllocationMismatches" resultType="java.util.LinkedHashMap">
+    SELECT c.id AS collection_id,
+           c.collection_no AS collection_no,
+           c.amount AS collection_amount,
+           c.allocated_amount AS recorded_allocated_amount,
+           c.unallocated_amount AS recorded_unallocated_amount,
+           COALESCE(SUM(CASE WHEN a.status = 'POSTED' THEN a.allocation_amount ELSE 0 END), 0) AS actual_allocated_amount
+    FROM collection_record c
+    LEFT JOIN payment_allocation a
+      ON a.tenant_id = c.tenant_id AND a.collection_id = c.id
+    WHERE c.tenant_id = #{tenantId}
+      AND c.collection_date &gt;= #{startAt}
+      AND c.collection_date &lt; #{endAt}
+    GROUP BY c.id, c.collection_no, c.amount, c.allocated_amount, c.unallocated_amount
+    HAVING ABS(c.allocated_amount - COALESCE(SUM(CASE WHEN a.status = 'POSTED' THEN a.allocation_amount ELSE 0 END), 0)) &gt;= 0.01
+        OR ABS((c.allocated_amount + c.unallocated_amount) - c.amount) &gt;= 0.01
+  </select>
+
+  <!-- L4: Allocation vs Nuonuo invoice quota reservation check -->
+  <select id="findInvoiceQuotaMismatches" resultType="java.util.LinkedHashMap">
+    SELECT a.id AS allocation_id,
+           a.status AS allocation_status,
+           a.allocation_amount AS allocation_amount,
+           COALESCE(SUM(CASE WHEN q.status IN ('RESERVED', 'COMMITTED', 'ISSUED') THEN q.reserved_amount ELSE 0 END), 0) AS active_reserved_amount
+    FROM payment_allocation a
+    LEFT JOIN invoice_quota_reservation q
+      ON q.tenant_id = a.tenant_id AND q.allocation_id = a.id
+    WHERE a.tenant_id = #{tenantId}
+    GROUP BY a.id, a.status, a.allocation_amount
+    HAVING (a.status = 'POSTED' AND COALESCE(SUM(CASE WHEN q.status IN ('RESERVED', 'COMMITTED', 'ISSUED') THEN q.reserved_amount ELSE 0 END), 0) &gt; a.allocation_amount)
+        OR (a.status &lt;&gt; 'POSTED' AND COALESCE(SUM(CASE WHEN q.status IN ('RESERVED', 'COMMITTED', 'ISSUED') THEN q.reserved_amount ELSE 0 END), 0) &gt; 0)
+  </select>
+
+  <!-- L5: Double-entry ledger balance check SUM(DEBIT) == SUM(CREDIT) -->
+  <select id="findUnbalancedLedgerEntries" resultType="java.util.LinkedHashMap">
+    SELECT e.id AS entry_id,
+           e.entry_no AS entry_no,
+           e.posting_date AS posting_date,
+           COALESCE(SUM(CASE WHEN l.direction = 'DEBIT' THEN l.amount ELSE 0 END), 0) AS debit_total,
+           COALESCE(SUM(CASE WHEN l.direction = 'CREDIT' THEN l.amount ELSE 0 END), 0) AS credit_total
+    FROM accounting_entry e
+    LEFT JOIN accounting_line l
+      ON l.tenant_id = e.tenant_id AND l.entry_id = e.id
+    WHERE e.tenant_id = #{tenantId}
+    <if test="postingDate != null">
+      AND e.posting_date = #{postingDate}
+    </if>
+    GROUP BY e.id, e.entry_no, e.posting_date
+    HAVING ABS(
+      COALESCE(SUM(CASE WHEN l.direction = 'DEBIT' THEN l.amount ELSE 0 END), 0)
+      - COALESCE(SUM(CASE WHEN l.direction = 'CREDIT' THEN l.amount ELSE 0 END), 0)
+    ) &gt;= 0.01
+  </select>
+
+  <select id="countOpenReceivablesByAgreement" resultType="long">
+    SELECT COUNT(*)
+    FROM receivable
+    WHERE tenant_id = #{tenantId}
+      AND agreement_id = #{agreementId}
+      AND status NOT IN ('SETTLED', 'CANCELLED', 'WRITTEN_OFF')
+      AND outstanding_amount &gt;= 0.01
+  </select>
+
+  <select id="countOpenCriticalExceptionsForTenant" resultType="long">
+    SELECT COUNT(*)
+    FROM reconciliation_exception
+    WHERE tenant_id = #{tenantId}
+      AND status = 'OPEN'
+      AND severity = 'CRITICAL'
+  </select>
 </mapper>

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Drawer, Select, Space, Table, Tag, Input, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { ArrowsClockwise, PlayCircle, Scales, WarningCircle } from '@phosphor-icons/react';
+import { ArrowsClockwise, PlayCircle, Scales, ShieldCheck, WarningCircle } from '@phosphor-icons/react';
 import {
   reconciliationApi,
   type ReconciliationBatch,
@@ -64,6 +64,12 @@ export const ReconciliationCenter: React.FC = () => {
   const [resolutionType, setResolutionType] = useState('RECHECK_CHANNEL');
   const [resolutionReason, setResolutionReason] = useState('');
   const [resolving, setResolving] = useState(false);
+  const [fiveLayerResult, setFiveLayerResult] = useState<{
+    balanced: boolean;
+    l3CollectionAllocationMismatches: number;
+    l4InvoiceQuotaMismatches: number;
+    l5LedgerImbalances: number;
+  } | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -95,6 +101,24 @@ export const ReconciliationCenter: React.FC = () => {
       await loadAll();
     } catch (err) {
       message.error(err instanceof Error ? err.message : '执行对账批次失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleFiveLayerCheck = async () => {
+    setLoading(true);
+    try {
+      const res = await reconciliationApi.runFiveLayerCheck(statementDate);
+      setFiveLayerResult(res);
+      if (res.balanced) {
+        message.success('L3/L4/L5 五层校验全部平衡');
+      } else {
+        message.warning(`发现 ${res.totalExceptionsRecorded} 条 L3/L4/L5 差异，已写入异常池并阻塞合同关闭`);
+      }
+      await loadAll();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '五层校验失败');
     } finally {
       setLoading(false);
     }
@@ -293,12 +317,41 @@ export const ReconciliationCenter: React.FC = () => {
             >
               执行对账
             </Button>
+            <Button
+              size="small"
+              icon={<ShieldCheck size={14} />}
+              loading={loading}
+              onClick={() => void handleFiveLayerCheck()}
+            >
+              L3/L4/L5 五层校验
+            </Button>
           </PermissionGuard>
           <Button size="small" icon={<ArrowsClockwise size={14} />} loading={loading} onClick={() => void loadAll()}>
             刷新
           </Button>
         </Space>
       </div>
+
+      {fiveLayerResult && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 8,
+            background: fiveLayerResult.balanced ? '#f6ffed' : '#fff1f0',
+            border: `1px solid ${fiveLayerResult.balanced ? '#b7eb8f' : '#ffa39e'}`,
+            display: 'flex',
+            gap: 16,
+            fontSize: 12,
+          }}
+        >
+          <strong style={{ color: fiveLayerResult.balanced ? '#389e0d' : '#cf1322' }}>
+            {fiveLayerResult.balanced ? '五层核对平衡' : '五层核对存在 CRITICAL 异常'}
+          </strong>
+          <span>L3 收款↔核销差异：{fiveLayerResult.l3CollectionAllocationMismatches}</span>
+          <span>L4 核销↔诺诺额度差异：{fiveLayerResult.l4InvoiceQuotaMismatches}</span>
+          <span>L5 双分录不平：{fiveLayerResult.l5LedgerImbalances}</span>
+        </div>
+      )}
 
       {/* KPI Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12 }}>

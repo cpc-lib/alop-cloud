@@ -180,4 +180,38 @@ export const reconciliationApi = {
         body: JSON.stringify({ resolutionType, resolutionReason }),
       }
     ),
+  runFiveLayerCheck: (statementDate: string) =>
+    apiRequest<{
+      statementDate: string;
+      l3CollectionAllocationMismatches: number;
+      l4InvoiceQuotaMismatches: number;
+      l5LedgerImbalances: number;
+      balanced: boolean;
+      totalExceptionsRecorded: number;
+      exceptionNos: string[];
+    }>('/api/admin/v1/reconciliation/five-layer/check', {
+      method: 'POST',
+      body: JSON.stringify({ statementDate }),
+    }),
+  pullStatement: (payload: {
+    channel: string;
+    merchantMode: string;
+    merchantId: string;
+    credentialRef: string;
+    statementDate: string;
+  }) =>
+    apiRequest<{
+      statementId: number;
+      channel: string;
+      statementDate: string;
+      sha256Hex: string;
+      archiveBucket: string | null;
+      archiveObjectKey: string | null;
+      importedCount: number;
+      skippedCount: number;
+      status: string;
+    }>('/api/admin/v1/reconciliation/statements/pull', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

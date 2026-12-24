@@ -2,6 +2,8 @@ package com.company.alop.finance.application.service;
 
 import com.company.alop.finance.domain.policy.ReconciliationPolicy;
 import com.company.alop.finance.infrastructure.persistence.mapper.ReconciliationCenterMapper;
+import com.company.alop.finance.infrastructure.reconciliation.ChannelStatementDownloadPort;
+import com.company.alop.finance.infrastructure.reconciliation.RawStatementArchivePort;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
@@ -46,12 +48,46 @@ public class ReconciliationCenterService {
   private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final Map<String, ChannelStatementDownloadPort> statementAdapters;
+  private final RawStatementArchivePort rawStatementArchivePort;
 
   public ReconciliationCenterService(
       SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator, Clock clock) {
+    this(sqlSessionFactory, idGenerator, clock, Map.of(), null);
+  }
+
+  public ReconciliationCenterService(
+      SqlSessionFactory sqlSessionFactory,
+      LongSupplier idGenerator,
+      Clock clock,
+      List<ChannelStatementDownloadPort> adapters,
+      RawStatementArchivePort rawStatementArchivePort) {
+    this(sqlSessionFactory, idGenerator, clock, indexAdapters(adapters), rawStatementArchivePort);
+  }
+
+  private ReconciliationCenterService(
+      SqlSessionFactory sqlSessionFactory,
+      LongSupplier idGenerator,
+      Clock clock,
+      Map<String, ChannelStatementDownloadPort> statementAdapters,
+      RawStatementArchivePort rawStatementArchivePort) {
     this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.statementAdapters = statementAdapters == null ? Map.of() : statementAdapters;
+    this.rawStatementArchivePort = rawStatementArchivePort;
+  }
+
+  private static Map<String, ChannelStatementDownloadPort> indexAdapters(
+      List<ChannelStatementDownloadPort> adapters) {
+    if (adapters == null || adapters.isEmpty()) {
+      return Map.of();
+    }
+    Map<String, ChannelStatementDownloadPort> map = new HashMap<>();
+    for (ChannelStatementDownloadPort adapter : adapters) {
+      map.put(adapter.channel().toUpperCase(Locale.ROOT), adapter);
+    }
+    return map;
   }
 
   public record StatementItemInput(
@@ -122,6 +158,190 @@ public class ReconciliationCenterService {
       String resolutionReason,
       Long resolvedBy,
       LocalDateTime resolvedAt) {}
+
+  public record FiveLayerReconciliationReport(
+      LocalDate statementDate,
+      int l3CollectionAllocationMismatches,
+      int l4InvoiceQuotaMismatches,
+      int l5LedgerImbalances,
+      boolean balanced,
+      int totalExceptionsRecorded,
+      List<String> exceptionNos) {}
+
+  public record AgreementCloseReadiness(
+      long tenantId,
+      long agreementId,
+      boolean ready,
+      long openReceivableCount,
+      long openCriticalReconciliationCount,
+      List<String> blockers) {}
+
+  public record StatementPullResult(
+      long statementId,
+      String channel,
+      LocalDate statementDate,
+      String sourceRef,
+      String sha256Hex,
+      String archiveBucket,
+      String archiveObjectKey,
+      int importedCount,
+      int skippedCount,
+      String status) {}
+
+  /**
+   * Phase 2: Executes L3 (Collection vs Allocation), L4 (Allocation vs Nuonuo Invoice Quota),
+   * and L5 (Double-Entry Ledger SUM(DEBIT) == SUM(CREDIT)) zero-tolerance checks.
+   * Persists idempotent CRITICAL reconciliation exceptions for any discrepancy found.
+   */
+  public FiveLayerReconciliationReport runFiveLayerCheck(long tenantId, LocalDate statementDate) {
+    if (statementDate == null) {
+      throw new IllegalArgumentException("statementDate is required");
+    }
+    LocalDateTime startAt = statementDate.atStartOfDay();
+    LocalDateTime endAt = statementDate.plusDays(1).atStartOfDay();
+    List<String> recordedNos = new ArrayList<>();
+
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      boolean committed = false;
+      try {
+        ReconciliationCenterMapper mapper = session.getMapper(ReconciliationCenterMapper.class);
+
+        List<Map<String, Object>> l3 = mapper.findCollectionAllocationMismatches(tenantId, startAt, endAt);
+        for (Map<String, Object> row : l3) {
+          long collectionId = toLong(col(row, "collection_id"));
+          String exNo = "REX-L3-" + statementDate + "-" + collectionId;
+          ensureException(
+              mapper, tenantId, exNo, "L3_COLLECTION_ALLOCATION_MISMATCH", "CRITICAL",
+              "COLLECTION", collectionId,
+              null,
+              toJson(Map.of(
+                  "collectionId", String.valueOf(collectionId),
+                  "collectionNo", strOrEmpty(toStr(col(row, "collection_no"))),
+                  "collectionAmount", strOrEmpty(toStr(col(row, "collection_amount"))),
+                  "recordedAllocated", strOrEmpty(toStr(col(row, "recorded_allocated_amount"))),
+                  "actualAllocated", strOrEmpty(toStr(col(row, "actual_allocated_amount"))),
+                  "recordedUnallocated", strOrEmpty(toStr(col(row, "recorded_unallocated_amount"))))));
+          recordedNos.add(exNo);
+        }
+
+        List<Map<String, Object>> l4 = mapper.findInvoiceQuotaMismatches(tenantId);
+        for (Map<String, Object> row : l4) {
+          long allocId = toLong(col(row, "allocation_id"));
+          String exNo = "REX-L4-" + statementDate + "-" + allocId;
+          ensureException(
+              mapper, tenantId, exNo, "L4_INVOICE_QUOTA_MISMATCH", "CRITICAL",
+              "ALLOCATION", allocId,
+              null,
+              toJson(Map.of(
+                  "allocationId", String.valueOf(allocId),
+                  "allocationStatus", strOrEmpty(toStr(col(row, "allocation_status"))),
+                  "allocationAmount", strOrEmpty(toStr(col(row, "allocation_amount"))),
+                  "activeReservedAmount", strOrEmpty(toStr(col(row, "active_reserved_amount"))))));
+          recordedNos.add(exNo);
+        }
+
+        List<Map<String, Object>> l5 = mapper.findUnbalancedLedgerEntries(tenantId, statementDate);
+        for (Map<String, Object> row : l5) {
+          long entryId = toLong(col(row, "entry_id"));
+          String exNo = "REX-L5-" + statementDate + "-" + entryId;
+          ensureException(
+              mapper, tenantId, exNo, "L5_LEDGER_IMBALANCE", "CRITICAL",
+              "ACCOUNTING_ENTRY", entryId,
+              null,
+              toJson(Map.of(
+                  "entryId", String.valueOf(entryId),
+                  "entryNo", strOrEmpty(toStr(col(row, "entry_no"))),
+                  "debitTotal", strOrEmpty(toStr(col(row, "debit_total"))),
+                  "creditTotal", strOrEmpty(toStr(col(row, "credit_total"))))));
+          recordedNos.add(exNo);
+        }
+
+        session.commit();
+        committed = true;
+        boolean balanced = l3.isEmpty() && l4.isEmpty() && l5.isEmpty();
+        return new FiveLayerReconciliationReport(
+            statementDate, l3.size(), l4.size(), l5.size(), balanced, recordedNos.size(), recordedNos);
+      } finally {
+        if (!committed) {
+          session.rollback();
+        }
+      }
+    }
+  }
+
+  /**
+   * Agreement CLOSED gate check: blocks closing when the agreement still has open receivables
+   * or when the tenant has unresolved CRITICAL reconciliation exceptions.
+   */
+  public AgreementCloseReadiness checkAgreementCloseReadiness(long tenantId, long agreementId) {
+    if (agreementId <= 0) {
+      throw new IllegalArgumentException("agreementId must be positive");
+    }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      ReconciliationCenterMapper mapper = session.getMapper(ReconciliationCenterMapper.class);
+      long openReceivables = mapper.countOpenReceivablesByAgreement(tenantId, agreementId);
+      long openCritical = mapper.countOpenCriticalExceptionsForTenant(tenantId);
+      List<String> blockers = new ArrayList<>();
+      if (openReceivables > 0) {
+        blockers.add("OPEN_RECEIVABLES");
+      }
+      if (openCritical > 0) {
+        blockers.add("OPEN_CRITICAL_RECONCILIATION_EXCEPTIONS");
+      }
+      return new AgreementCloseReadiness(
+          tenantId, agreementId, blockers.isEmpty(), openReceivables, openCritical, blockers);
+    }
+  }
+
+  /**
+   * Phase 3: Downloads official channel statement using TENANT_DIRECT credential_ref isolation,
+   * archives raw CSV to MinIO with SHA-256 hash, and imports statement rows idempotently.
+   */
+  public StatementPullResult pullAndArchiveStatement(
+      long tenantId,
+      String channel,
+      String merchantMode,
+      String merchantId,
+      String credentialRef,
+      LocalDate statementDate) {
+    String normChannel = normalizeChannel(channel);
+    ChannelStatementDownloadPort adapter = statementAdapters.get(normChannel);
+    if (adapter == null) {
+      throw new BusinessException(new ErrorDefinition(
+          "STATEMENT_CHANNEL_NOT_SUPPORTED", 400, false,
+          "Unsupported statement download channel: " + normChannel));
+    }
+    ChannelStatementDownloadPort.ChannelCredentialBinding binding =
+        new ChannelStatementDownloadPort.ChannelCredentialBinding(
+            tenantId, normChannel,
+            normalizeUpperOrDefault(merchantMode, "TENANT_DIRECT"),
+            merchantId,
+            credentialRef);
+    ChannelStatementDownloadPort.DownloadedStatement downloaded = adapter.download(binding, statementDate);
+
+    String archiveBucket = null;
+    String archiveObjectKey = null;
+    if (rawStatementArchivePort != null) {
+      RawStatementArchivePort.ArchivedStatementFile archived = rawStatementArchivePort.archive(
+          tenantId, normChannel, statementDate, downloaded.rawCsvContent(), downloaded.sha256Hex());
+      archiveBucket = archived.bucket();
+      archiveObjectKey = archived.objectKey();
+    }
+
+    StatementImportResult imported = importChannelStatement(
+        tenantId, normChannel, statementDate, null, downloaded.items());
+    return new StatementPullResult(
+        imported.statementId(),
+        normChannel,
+        statementDate,
+        downloaded.sourceRef(),
+        downloaded.sha256Hex(),
+        archiveBucket,
+        archiveObjectKey,
+        imported.importedCount(),
+        imported.skippedCount(),
+        imported.status());
+  }
 
   public StatementImportResult importChannelStatement(
       long tenantId,
