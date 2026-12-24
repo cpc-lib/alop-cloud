@@ -188,6 +188,152 @@ public class ReconciliationCenterService {
       int skippedCount,
       String status) {}
 
+  public record PayoutSnapshot(
+      String withdrawNo,
+      String channel,
+      BigDecimal amount,
+      String status,
+      String providerBillNo) {}
+
+  public record PayoutReconciliationReport(
+      String channel,
+      LocalDate statementDate,
+      int matchedCount,
+      int mismatchCount,
+      int channelOnlyCount,
+      int localOnlyCount,
+      int unknownStaleCount,
+      boolean balanced,
+      List<String> exceptionNos) {}
+
+  /**
+   * T+1 payout reconciliation comparing channel_statement_item (trade_type in TRANSFER/PAYOUT/REFUND)
+   * against alop-payment withdraw_order snapshots (fetched via internal API — zero cross-DB read).
+   */
+  public PayoutReconciliationReport reconcilePayouts(
+      long tenantId,
+      String channel,
+      LocalDate statementDate,
+      List<PayoutSnapshot> localPayouts) {
+    String normChannel = normalizeChannel(channel);
+    if (statementDate == null) {
+      throw new IllegalArgumentException("statementDate is required");
+    }
+    List<PayoutSnapshot> safeLocal = localPayouts == null ? List.of() : localPayouts;
+    Map<String, PayoutSnapshot> localByNo = new HashMap<>();
+    for (PayoutSnapshot p : safeLocal) {
+      if (p != null && p.withdrawNo() != null && !p.withdrawNo().isBlank()) {
+        localByNo.put(p.withdrawNo().trim(), p);
+      }
+    }
+
+    int matched = 0;
+    int mismatch = 0;
+    int channelOnly = 0;
+    int localOnly = 0;
+    int unknownStale = 0;
+    Set<String> matchedLocalNos = new HashSet<>();
+    List<String> recordedNos = new ArrayList<>();
+
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      boolean committed = false;
+      try {
+        ReconciliationCenterMapper mapper = session.getMapper(ReconciliationCenterMapper.class);
+        Map<String, Object> statement = mapper.findChannelStatement(tenantId, normChannel, statementDate);
+        List<Map<String, Object>> chRows = statement == null
+            ? List.of()
+            : mapper.listChannelStatementItems(tenantId, toLong(col(statement, "id")));
+
+        for (Map<String, Object> ch : chRows) {
+          String tradeType = normalizeUpperOrDefault(toStr(col(ch, "trade_type")), "PAYMENT");
+          if (!"TRANSFER".equals(tradeType) && !"PAYOUT".equals(tradeType) && !"REFUND".equals(tradeType)) {
+            continue;
+          }
+          String tradeNo = toStr(col(ch, "channel_trade_no"));
+          String merchantOrderNo = toStr(col(ch, "merchant_order_no"));
+          BigDecimal chAmt = toMoney(col(ch, "amount"));
+
+          PayoutSnapshot local = merchantOrderNo != null ? localByNo.get(merchantOrderNo.trim()) : null;
+          if (local == null) {
+            channelOnly++;
+            String exNo = "REX-PAY-CH-" + statementDate + "-" + safeKey(tradeNo);
+            ensureException(
+                mapper, tenantId, exNo, "PAYOUT_CHANNEL_ONLY", "HIGH",
+                "WITHDRAW_ORDER", null,
+                toJson(Map.of(
+                    "channelTradeNo", strOrEmpty(tradeNo),
+                    "merchantOrderNo", strOrEmpty(merchantOrderNo),
+                    "amount", chAmt != null ? chAmt.toPlainString() : "")),
+                null);
+            recordedNos.add(exNo);
+            continue;
+          }
+
+          matchedLocalNos.add(local.withdrawNo().trim());
+          BigDecimal localAmt = local.amount() == null ? null : local.amount().setScale(2, RoundingMode.HALF_UP);
+          if (ReconciliationPolicy.isMismatch(chAmt, localAmt)) {
+            mismatch++;
+            String exNo = "REX-PAY-DIFF-" + statementDate + "-" + safeKey(local.withdrawNo());
+            ensureException(
+                mapper, tenantId, exNo, "PAYOUT_AMOUNT_MISMATCH", "CRITICAL",
+                "WITHDRAW_ORDER", null,
+                toJson(Map.of(
+                    "channelTradeNo", strOrEmpty(tradeNo),
+                    "amount", chAmt != null ? chAmt.toPlainString() : "")),
+                toJson(Map.of(
+                    "withdrawNo", local.withdrawNo(),
+                    "status", strOrEmpty(local.status()),
+                    "amount", localAmt != null ? localAmt.toPlainString() : "")));
+            recordedNos.add(exNo);
+          } else {
+            matched++;
+          }
+        }
+
+        for (PayoutSnapshot local : safeLocal) {
+          if (local == null || local.withdrawNo() == null) continue;
+          if ("UNKNOWN".equalsIgnoreCase(local.status())) {
+            unknownStale++;
+            String exNo = "REX-PAY-UNK-" + statementDate + "-" + safeKey(local.withdrawNo());
+            ensureException(
+                mapper, tenantId, exNo, "PAYOUT_UNKNOWN_STALE", "HIGH",
+                "WITHDRAW_ORDER", null,
+                null,
+                toJson(Map.of(
+                    "withdrawNo", local.withdrawNo(),
+                    "status", "UNKNOWN",
+                    "amount", local.amount() != null ? local.amount().toPlainString() : "")));
+            recordedNos.add(exNo);
+          } else if ("SUCCEEDED".equalsIgnoreCase(local.status())
+              && !matchedLocalNos.contains(local.withdrawNo().trim())) {
+            localOnly++;
+            String exNo = "REX-PAY-LC-" + statementDate + "-" + safeKey(local.withdrawNo());
+            ensureException(
+                mapper, tenantId, exNo, "PAYOUT_LOCAL_ONLY", "HIGH",
+                "WITHDRAW_ORDER", null,
+                null,
+                toJson(Map.of(
+                    "withdrawNo", local.withdrawNo(),
+                    "status", local.status(),
+                    "amount", local.amount() != null ? local.amount().toPlainString() : "")));
+            recordedNos.add(exNo);
+          }
+        }
+
+        session.commit();
+        committed = true;
+        boolean balanced = mismatch == 0 && channelOnly == 0 && localOnly == 0 && unknownStale == 0;
+        return new PayoutReconciliationReport(
+            normChannel, statementDate, matched, mismatch, channelOnly, localOnly,
+            unknownStale, balanced, recordedNos);
+      } finally {
+        if (!committed) {
+          session.rollback();
+        }
+      }
+    }
+  }
+
   /**
    * Phase 2: Executes L3 (Collection vs Allocation), L4 (Allocation vs Nuonuo Invoice Quota),
    * and L5 (Double-Entry Ledger SUM(DEBIT) == SUM(CREDIT)) zero-tolerance checks.

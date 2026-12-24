@@ -55,6 +55,11 @@ public class ReconciliationV1Controller {
       String credentialRef,
       LocalDate statementDate) {}
 
+  public record PayoutReconciliationReq(
+      String channel,
+      LocalDate statementDate,
+      List<ReconciliationCenterService.PayoutSnapshot> localPayouts) {}
+
   @RequirePermission("reconciliation:handle")
   @GetMapping("/overview")
   public ResponseEntity<Map<String, Object>> overview(
@@ -163,6 +168,16 @@ public class ReconciliationV1Controller {
         req.merchantId(),
         req.credentialRef(),
         req.statementDate()));
+  }
+
+  @RequirePermission("reconciliation:handle")
+  @PostMapping("/payouts/check")
+  public ResponseEntity<Map<String, Object>> reconcilePayouts(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody PayoutReconciliationReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.reconcilePayouts(
+        actor.tenantId(), req.channel(), req.statementDate(), req.localPayouts()));
   }
 
   @FunctionalInterface
