@@ -82,6 +82,25 @@ export const apOwnerApi = {
       method: 'POST',
       body: JSON.stringify({ version }),
     }),
+  createWithdrawFromPaymentRequest: (
+    requestId: number,
+    payload: {
+      applicantUserId: number;
+      sourceType: 'TECHNICIAN_COMMISSION' | 'OWNER_SETTLEMENT';
+      channel: 'WECHAT_TRANSFER' | 'ALIPAY_TRANSFER' | 'BANK_FALLBACK';
+      merchantMode?: 'TENANT_DIRECT' | 'PLATFORM_MANAGED';
+      credentialRef?: string;
+      amount: number;
+      currency?: string;
+      payeeName: string;
+      payeeAccount: string;
+      payeeBankName?: string;
+    }
+  ) =>
+    apiRequest(`/api/admin/v1/ap/payment-requests/${requestId}/create-withdraw`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export interface ReconciliationOverview {

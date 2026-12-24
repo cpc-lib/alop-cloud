@@ -41,6 +41,16 @@ export const ApOwnerConsole: React.FC = () => {
   const [ownerId, setOwnerId] = useState('1');
   const [batchId, setBatchId] = useState('1');
 
+  // AP -> alop-payment withdraw_order bridge
+  const [wdRequestId, setWdRequestId] = useState('77');
+  const [wdApplicantId, setWdApplicantId] = useState('9001');
+  const [wdSourceType, setWdSourceType] = useState<'TECHNICIAN_COMMISSION' | 'OWNER_SETTLEMENT'>('TECHNICIAN_COMMISSION');
+  const [wdChannel, setWdChannel] = useState<'WECHAT_TRANSFER' | 'ALIPAY_TRANSFER' | 'BANK_FALLBACK'>('WECHAT_TRANSFER');
+  const [wdAmount, setWdAmount] = useState('320');
+  const [wdPayeeName, setWdPayeeName] = useState('李师傅');
+  const [wdPayeeAccount, setWdPayeeAccount] = useState('');
+  const [wdCredentialRef, setWdCredentialRef] = useState('secret://tenant/100/wechat');
+
   const [suppliers, setSuppliers] = useState<GenericRow[]>([]);
   const [payables, setPayables] = useState<GenericRow[]>([]);
   const [owners, setOwners] = useState<GenericRow[]>([]);
@@ -339,6 +349,105 @@ export const ApOwnerConsole: React.FC = () => {
             },
           ]}
         />
+      </div>
+
+      <div className="alop-panel">
+        <div className="alop-panel-head">
+          <div>
+            <h2 className="alop-page-h2">应付转真实提现单（`alop-ap` → `alop-payment.withdraw_order`）</h2>
+            <p className="alop-panel-subtitle">
+              严禁跨库直写；按 `TENANT_DIRECT` `credential_ref` 隔离将外部师傅工费或业主结算推送至出款审批队列，并接入 T+1 五层对账中心。
+            </p>
+          </div>
+          <Tag color="purple">Real Payout Bridge</Tag>
+        </div>
+        <div className="alop-form-stack">
+          <div className="alop-form-row-3">
+            <div className="alop-inline-field">
+              <label htmlFor="ap-wd-req-id">付款申请单 ID</label>
+              <input id="ap-wd-req-id" value={wdRequestId} onChange={(e) => setWdRequestId(e.target.value)} />
+            </div>
+            <div className="alop-inline-field">
+              <label htmlFor="ap-wd-app-id">收款用户 ID</label>
+              <input id="ap-wd-app-id" value={wdApplicantId} onChange={(e) => setWdApplicantId(e.target.value)} />
+            </div>
+            <div className="alop-inline-field">
+              <label htmlFor="ap-wd-amt">出款金额 (CNY)</label>
+              <input id="ap-wd-amt" value={wdAmount} onChange={(e) => setWdAmount(e.target.value)} />
+            </div>
+          </div>
+          <div className="alop-form-row-3">
+            <div className="alop-inline-field">
+              <label htmlFor="ap-wd-src">资金来源</label>
+              <select
+                id="ap-wd-src"
+                value={wdSourceType}
+                onChange={(e) => setWdSourceType(e.target.value as 'TECHNICIAN_COMMISSION' | 'OWNER_SETTLEMENT')}
+              >
+                <option value="TECHNICIAN_COMMISSION">外部师傅佣金</option>
+                <option value="OWNER_SETTLEMENT">业主收益结算</option>
+              </select>
+            </div>
+            <div className="alop-inline-field">
+              <label htmlFor="ap-wd-ch">真实出款通道</label>
+              <select
+                id="ap-wd-ch"
+                value={wdChannel}
+                onChange={(e) => setWdChannel(e.target.value as 'WECHAT_TRANSFER' | 'ALIPAY_TRANSFER' | 'BANK_FALLBACK')}
+              >
+                <option value="WECHAT_TRANSFER">微信 V3 商家转账</option>
+                <option value="ALIPAY_TRANSFER">支付宝单笔转账</option>
+                <option value="BANK_FALLBACK">银行卡对公/对私降级</option>
+              </select>
+            </div>
+            <div className="alop-inline-field">
+              <label htmlFor="ap-wd-cred">租户 credential_ref</label>
+              <input id="ap-wd-cred" value={wdCredentialRef} onChange={(e) => setWdCredentialRef(e.target.value)} />
+            </div>
+          </div>
+          <div className="alop-form-row-2">
+            <div className="alop-inline-field">
+              <label htmlFor="ap-wd-name">实名收款人姓名</label>
+              <input id="ap-wd-name" value={wdPayeeName} onChange={(e) => setWdPayeeName(e.target.value)} />
+            </div>
+            <div className="alop-inline-field">
+              <label htmlFor="ap-wd-acct">收款账号 / OpenID / 银行卡号</label>
+              <input
+                id="ap-wd-acct"
+                value={wdPayeeAccount}
+                onChange={(e) => setWdPayeeAccount(e.target.value)}
+                placeholder="脱敏留痕，严禁明文入日志"
+              />
+            </div>
+          </div>
+          <div className="alop-btn-row">
+            <PermissionGuard code="ap:payout:execute">
+              <button
+                type="button"
+                className="alop-action-primary"
+                disabled={busy}
+                onClick={() =>
+                  run(`生成出款单 AP-WD-${wdRequestId}`, () =>
+                    apOwnerApi.createWithdrawFromPaymentRequest(Number(wdRequestId), {
+                      applicantUserId: Number(wdApplicantId),
+                      sourceType: wdSourceType,
+                      channel: wdChannel,
+                      merchantMode: 'TENANT_DIRECT',
+                      credentialRef: wdCredentialRef.trim() || undefined,
+                      amount: Number(wdAmount),
+                      currency: 'CNY',
+                      payeeName: wdPayeeName.trim(),
+                      payeeAccount: wdPayeeAccount.trim(),
+                    })
+                  )
+                }
+              >
+                <CheckCircle size={15} aria-hidden="true" />
+                <span>生成真实提现单 (withdraw_order)</span>
+              </button>
+            </PermissionGuard>
+          </div>
+        </div>
       </div>
 
       <PayloadInspector result={result} />
