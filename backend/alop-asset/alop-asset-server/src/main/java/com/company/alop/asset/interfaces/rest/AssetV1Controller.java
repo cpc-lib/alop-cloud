@@ -17,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -44,7 +45,15 @@ public class AssetV1Controller {
                                String ownershipType, String operationMode, Long managementTeamId) {}
   public record CreateResourceReq(long assetId, Long spaceId, String resourceCode, String resourceName,
                                   String resourceType, BigDecimal area, Integer capacity,
-                                  boolean rentable, boolean sellable) {}
+                                  boolean rentable, boolean sellable,
+                                  String cityCode, String cityName,
+                                  BigDecimal monthlyRent, String orientation, Integer distanceMeters,
+                                  String nearbyLandmark, String districtName,
+                                  BigDecimal longitude, BigDecimal latitude, String highlights) {}
+  public record UpdateListingProfileReq(String cityCode, String cityName,
+                                        BigDecimal monthlyRent, String orientation, Integer distanceMeters,
+                                        String nearbyLandmark, String districtName,
+                                        BigDecimal longitude, BigDecimal latitude, String highlights) {}
   public record CreateSpaceReq(Long parentSpaceId, String spaceCode, String spaceName, String spaceType) {}
   public record CreateConflictGroupReq(String groupCode, String groupType, String name) {}
   public record ScheduleRenovationReq(String renovationNo, long resourceUnitId, Instant startTime, Instant endTime, String reason) {}
@@ -79,9 +88,30 @@ public class AssetV1Controller {
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateResourceReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    AssetHierarchyService.ListingProfileCmd profile = new AssetHierarchyService.ListingProfileCmd(
+        req.cityCode(), req.cityName(),
+        req.monthlyRent(), req.orientation(), req.distanceMeters(),
+        req.nearbyLandmark(), req.districtName(),
+        req.longitude(), req.latitude(), req.highlights());
     return execute(traceId, () -> service.createResourceUnit(
         actor.tenantId(), req.assetId(), req.spaceId(), req.resourceCode(), req.resourceName(),
-        req.resourceType(), req.area(), req.capacity(), req.rentable(), req.sellable()));
+        req.resourceType(), req.area(), req.capacity(), req.rentable(), req.sellable(),
+        profile.hasAnyValue() ? profile : null));
+  }
+
+  @RequirePermission("asset:edit")
+  @PutMapping("/resources/{resourceId}/listing-profile")
+  public ResponseEntity<Map<String, Object>> updateListingProfile(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("resourceId") long resourceId,
+      @RequestBody UpdateListingProfileReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    AssetHierarchyService.ListingProfileCmd profile = new AssetHierarchyService.ListingProfileCmd(
+        req.cityCode(), req.cityName(),
+        req.monthlyRent(), req.orientation(), req.distanceMeters(),
+        req.nearbyLandmark(), req.districtName(),
+        req.longitude(), req.latitude(), req.highlights());
+    return execute(traceId, () -> service.upsertListingProfile(actor.tenantId(), resourceId, profile));
   }
 
   @RequirePermission("asset:view")

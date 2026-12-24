@@ -4,13 +4,9 @@ import com.company.alop.asset.infrastructure.persistence.mapper.AssetMapper;
 import com.company.alop.framework.common.tenant.TenantContext;
 import com.company.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -50,42 +46,66 @@ public class AppResourceV1Controller {
   public ResponseEntity<Map<String, Object>> listResources(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "resourceType", required = false) String resourceType,
+      @RequestParam(value = "city", required = false) String city,
+      @RequestParam(value = "cityCode", required = false) String cityCode,
       @RequestParam(value = "areaMin", required = false) BigDecimal areaMin,
       @RequestParam(value = "areaMax", required = false) BigDecimal areaMax,
+      @RequestParam(value = "priceMin", required = false) BigDecimal priceMin,
+      @RequestParam(value = "priceMax", required = false) BigDecimal priceMax,
+      @RequestParam(value = "orientation", required = false) String orientation,
+      @RequestParam(value = "minDistanceMeters", required = false) Integer minDistanceMeters,
+      @RequestParam(value = "maxDistanceMeters", required = false) Integer maxDistanceMeters,
+      @RequestParam(value = "userLat", required = false) Double userLat,
+      @RequestParam(value = "userLng", required = false) Double userLng,
+      @RequestParam(value = "locationAddress", required = false) String locationAddress,
+      @RequestParam(value = "sortBy", required = false) String sortBy,
       @RequestParam(value = "keyword", required = false) String keyword,
       @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
       @RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    String tid = normalizeTraceId(traceId);
+    String tid = ResourceCatalogSupport.normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
     int safePage = Math.max(1, pageNo);
     int safeSize = Math.min(100, Math.max(1, pageSize));
-    int offset = (safePage - 1) * safeSize;
     String normType = (resourceType != null && !resourceType.isBlank()) ? resourceType.trim() : null;
+    ResourceCatalogSupport.CityFilter cityFilter = ResourceCatalogSupport.parseCityFilter(city, cityCode);
     String keywordPattern = (keyword != null && !keyword.isBlank()) ? "%" + keyword.trim() + "%" : null;
+    List<String> orientations = ResourceCatalogSupport.parseOrientations(orientation);
+    String normSort = ResourceCatalogSupport.normalizeSort(sortBy);
+    boolean useGeo = userLat != null && userLng != null;
+    Integer sqlMinDist = useGeo ? null : minDistanceMeters;
+    Integer sqlMaxDist = useGeo ? null : maxDistanceMeters;
+    int queryLimit = useGeo ? 500 : safeSize;
+    int queryOffset = useGeo ? 0 : (safePage - 1) * safeSize;
 
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(AssetMapper.class)
-          .listAppResources(tenantId, normType, areaMin, areaMax, keywordPattern, safeSize, offset);
-      List<Map<String, Object>> items = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
-        Map<String, Object> item = new LinkedHashMap<>();
-        item.put("resourceUnitId", toLong(col(r, "id")));
-        item.put("assetId", toLong(col(r, "asset_id")));
-        item.put("spaceId", col(r, "space_id"));
-        item.put("resourceCode", toStr(col(r, "resource_code")));
-        item.put("resourceName", toStr(col(r, "resource_name")));
-        item.put("resourceType", toStr(col(r, "resource_type")));
-        item.put("area", toDecimal(col(r, "area")));
-        item.put("capacity", col(r, "capacity"));
-        item.put("physicalStatus", toStr(col(r, "physical_status")));
-        item.put("saleStatus", toStr(col(r, "sale_status")));
-        items.add(item);
-      }
+      List<Map<String, Object>> rows = session.getMapper(AssetMapper.class).listAppResources(
+          tenantId, normType, cityFilter.cityCode(), cityFilter.cityName(),
+          areaMin, areaMax, priceMin, priceMax,
+          orientations, sqlMinDist, sqlMaxDist, keywordPattern, normSort, queryLimit, queryOffset);
+      List<Map<String, Object>> items = ResourceCatalogSupport.mapAndFilterListings(
+          rows, userLat, userLng, locationAddress, minDistanceMeters, maxDistanceMeters, normSort, safePage, safeSize);
       return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "ASSET_UNAVAILABLE", "message", "App resource query unavailable", "traceId", tid));
+    }
+  }
+
+  @GetMapping("/cities")
+  public ResponseEntity<Map<String, Object>> listCities(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = ResourceCatalogSupport.normalizeTraceId(traceId);
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      List<Map<String, Object>> rows = session.getMapper(AssetMapper.class)
+          .listAppResourceCities(actor.tenantId());
+      return ResponseEntity.ok(Map.of(
+          "code", "0", "message", "success", "traceId", tid,
+          "data", ResourceCatalogSupport.toCityList(rows)));
+    } catch (RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(Map.of("code", "ASSET_UNAVAILABLE", "message", "App resource cities unavailable", "traceId", tid));
     }
   }
 
@@ -94,7 +114,7 @@ public class AppResourceV1Controller {
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("resourceId") long resourceId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    String tid = normalizeTraceId(traceId);
+    String tid = ResourceCatalogSupport.normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       Map<String, Object> r = session.getMapper(AssetMapper.class).findAppResourceUnit(tenantId, resourceId);
@@ -102,53 +122,12 @@ public class AppResourceV1Controller {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(Map.of("code", "RESOURCE_NOT_FOUND", "message", "Resource not found", "traceId", tid));
       }
-      Map<String, Object> detail = new LinkedHashMap<>();
-      detail.put("resourceUnitId", toLong(col(r, "id")));
-      detail.put("assetId", toLong(col(r, "asset_id")));
-      detail.put("spaceId", col(r, "space_id"));
-      detail.put("resourceCode", toStr(col(r, "resource_code")));
-      detail.put("resourceName", toStr(col(r, "resource_name")));
-      detail.put("resourceType", toStr(col(r, "resource_type")));
-      detail.put("area", toDecimal(col(r, "area")));
-      detail.put("capacity", col(r, "capacity"));
-      detail.put("rentable", toInt(col(r, "rentable")) == 1);
-      detail.put("sellable", toInt(col(r, "sellable")) == 1);
-      detail.put("physicalStatus", toStr(col(r, "physical_status")));
-      detail.put("saleStatus", toStr(col(r, "sale_status")));
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", detail));
+      return ResponseEntity.ok(Map.of(
+          "code", "0", "message", "success", "traceId", tid,
+          "data", ResourceCatalogSupport.toListingMap(r, true)));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(Map.of("code", "ASSET_UNAVAILABLE", "message", "App resource detail unavailable", "traceId", tid));
     }
-  }
-
-  private static String normalizeTraceId(String traceId) {
-    return (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
-  }
-
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    if (val instanceof Boolean b) return b ? 1 : 0;
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
   }
 }

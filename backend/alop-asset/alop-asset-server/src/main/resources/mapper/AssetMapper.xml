@@ -84,10 +84,14 @@
   </select>
 
   <select id="findAppResourceUnit" resultType="java.util.LinkedHashMap">
-    SELECT id, asset_id, space_id, resource_code, resource_name, resource_type,
-           area, capacity, rentable, sellable, physical_status, sale_status
-    FROM resource_unit
-    WHERE tenant_id = #{tenantId} AND id = #{resourceUnitId} AND deleted = 0
+    SELECT r.id, r.asset_id, r.space_id, r.resource_code, r.resource_name, r.resource_type,
+           r.area, r.capacity, r.rentable, r.sellable, r.physical_status, r.sale_status,
+           p.city_code, p.city_name, p.monthly_rent, p.orientation, p.distance_meters,
+           p.nearby_landmark, p.district_name, p.longitude, p.latitude, p.highlights
+    FROM resource_unit r
+    LEFT JOIN resource_listing_profile p
+      ON p.tenant_id = r.tenant_id AND p.resource_unit_id = r.id
+    WHERE r.tenant_id = #{tenantId} AND r.id = #{resourceUnitId} AND r.deleted = 0
   </select>
 
   <select id="findResourceUnitSaleStatus" resultType="java.util.LinkedHashMap">
@@ -98,11 +102,27 @@
 
   <select id="listAppResources" resultType="java.util.LinkedHashMap">
     SELECT r.id, r.asset_id, r.space_id, r.resource_code, r.resource_name, r.resource_type,
-           r.area, r.capacity, r.physical_status, r.sale_status
+           r.area, r.capacity, r.rentable, r.sellable, r.physical_status, r.sale_status,
+           p.city_code, p.city_name, p.monthly_rent, p.orientation, p.distance_meters,
+           p.nearby_landmark, p.district_name, p.longitude, p.latitude, p.highlights
     FROM resource_unit r
+    LEFT JOIN resource_listing_profile p
+      ON p.tenant_id = r.tenant_id AND p.resource_unit_id = r.id
     WHERE r.tenant_id = #{tenantId} AND r.deleted = 0 AND r.rentable = 1
     <if test="resourceType != null and resourceType != ''">
       AND r.resource_type = #{resourceType}
+    </if>
+    <if test="(cityCode != null and cityCode != '') or (cityName != null and cityName != '')">
+      AND (
+        1 = 0
+        <if test="cityCode != null and cityCode != ''">
+          OR UPPER(p.city_code) = #{cityCode}
+        </if>
+        <if test="cityName != null and cityName != ''">
+          OR p.city_name = #{cityName}
+          OR p.city_name = CONCAT(#{cityName}, '市')
+        </if>
+      )
     </if>
     <if test="areaMin != null">
       AND r.area &gt;= #{areaMin}
@@ -110,12 +130,96 @@
     <if test="areaMax != null">
       AND r.area &lt;= #{areaMax}
     </if>
-    <if test="keywordPattern != null and keywordPattern != ''">
-      AND (r.resource_name LIKE #{keywordPattern} OR r.resource_code LIKE #{keywordPattern})
+    <if test="priceMin != null">
+      AND p.monthly_rent &gt;= #{priceMin}
     </if>
-    ORDER BY r.id DESC
+    <if test="priceMax != null">
+      AND p.monthly_rent &lt;= #{priceMax}
+    </if>
+    <if test="orientations != null and !orientations.isEmpty()">
+      AND p.orientation IN
+      <foreach collection="orientations" item="ori" open="(" separator="," close=")">
+        #{ori}
+      </foreach>
+    </if>
+    <if test="minDistanceMeters != null">
+      AND p.distance_meters IS NOT NULL AND p.distance_meters &gt;= #{minDistanceMeters}
+    </if>
+    <if test="maxDistanceMeters != null">
+      AND p.distance_meters IS NOT NULL AND p.distance_meters &lt;= #{maxDistanceMeters}
+    </if>
+    <if test="keywordPattern != null and keywordPattern != ''">
+      AND (
+        r.resource_name LIKE #{keywordPattern}
+        OR r.resource_code LIKE #{keywordPattern}
+        OR p.city_name LIKE #{keywordPattern}
+        OR p.district_name LIKE #{keywordPattern}
+        OR p.nearby_landmark LIKE #{keywordPattern}
+      )
+    </if>
+    <choose>
+      <when test="sortBy == 'PRICE_ASC'">
+        ORDER BY CASE WHEN p.monthly_rent IS NULL THEN 1 ELSE 0 END ASC, p.monthly_rent ASC, r.id DESC
+      </when>
+      <when test="sortBy == 'PRICE_DESC'">
+        ORDER BY CASE WHEN p.monthly_rent IS NULL THEN 1 ELSE 0 END ASC, p.monthly_rent DESC, r.id DESC
+      </when>
+      <when test="sortBy == 'DISTANCE_ASC'">
+        ORDER BY CASE WHEN p.distance_meters IS NULL THEN 1 ELSE 0 END ASC, p.distance_meters ASC, r.id DESC
+      </when>
+      <when test="sortBy == 'AREA_DESC'">
+        ORDER BY CASE WHEN r.area IS NULL THEN 1 ELSE 0 END ASC, r.area DESC, r.id DESC
+      </when>
+      <otherwise>
+        ORDER BY r.id DESC
+      </otherwise>
+    </choose>
     LIMIT #{limit} OFFSET #{offset}
   </select>
+
+  <select id="listAppResourceCities" resultType="java.util.LinkedHashMap">
+    SELECT p.city_code, p.city_name, COUNT(*) AS listing_count
+    FROM resource_unit r
+    INNER JOIN resource_listing_profile p
+      ON p.tenant_id = r.tenant_id AND p.resource_unit_id = r.id
+    WHERE r.tenant_id = #{tenantId} AND r.deleted = 0 AND r.rentable = 1
+      AND ((p.city_code IS NOT NULL AND p.city_code &lt;&gt; '') OR (p.city_name IS NOT NULL AND p.city_name &lt;&gt; ''))
+    GROUP BY p.city_code, p.city_name
+    ORDER BY listing_count DESC, p.city_code ASC
+  </select>
+
+  <select id="findListingProfile" resultType="java.util.LinkedHashMap">
+    SELECT resource_unit_id, tenant_id, city_code, city_name, monthly_rent, orientation,
+           distance_meters, nearby_landmark, district_name, longitude, latitude, highlights
+    FROM resource_listing_profile
+    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+  </select>
+
+  <insert id="insertListingProfile">
+    INSERT INTO resource_listing_profile (
+      resource_unit_id, tenant_id, city_code, city_name, monthly_rent, orientation, distance_meters,
+      nearby_landmark, district_name, longitude, latitude, highlights, updated_at
+    ) VALUES (
+      #{resourceUnitId}, #{tenantId}, #{cityCode}, #{cityName}, #{monthlyRent}, #{orientation}, #{distanceMeters},
+      #{nearbyLandmark}, #{districtName}, #{longitude}, #{latitude}, #{highlights}, #{now}
+    )
+  </insert>
+
+  <update id="updateListingProfile">
+    UPDATE resource_listing_profile
+    SET city_code = #{cityCode},
+        city_name = #{cityName},
+        monthly_rent = #{monthlyRent},
+        orientation = #{orientation},
+        distance_meters = #{distanceMeters},
+        nearby_landmark = #{nearbyLandmark},
+        district_name = #{districtName},
+        longitude = #{longitude},
+        latitude = #{latitude},
+        highlights = #{highlights},
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+  </update>
 
   <insert id="insertConflictGroup">
     INSERT INTO resource_conflict_group (id, tenant_id, group_code, group_type, name, status)

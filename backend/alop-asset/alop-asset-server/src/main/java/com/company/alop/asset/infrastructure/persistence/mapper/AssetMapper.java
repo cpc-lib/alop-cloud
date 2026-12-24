@@ -87,11 +87,55 @@ public interface AssetMapper {
   List<Map<String, Object>> listAppResources(
       @Param("tenantId") long tenantId,
       @Param("resourceType") String resourceType,
+      @Param("cityCode") String cityCode,
+      @Param("cityName") String cityName,
       @Param("areaMin") BigDecimal areaMin,
       @Param("areaMax") BigDecimal areaMax,
+      @Param("priceMin") BigDecimal priceMin,
+      @Param("priceMax") BigDecimal priceMax,
+      @Param("orientations") List<String> orientations,
+      @Param("minDistanceMeters") Integer minDistanceMeters,
+      @Param("maxDistanceMeters") Integer maxDistanceMeters,
       @Param("keywordPattern") String keywordPattern,
+      @Param("sortBy") String sortBy,
       @Param("limit") int limit,
       @Param("offset") int offset);
+
+  List<Map<String, Object>> listAppResourceCities(@Param("tenantId") long tenantId);
+
+  Map<String, Object> findListingProfile(
+      @Param("tenantId") long tenantId,
+      @Param("resourceUnitId") long resourceUnitId);
+
+  int insertListingProfile(
+      @Param("resourceUnitId") long resourceUnitId,
+      @Param("tenantId") long tenantId,
+      @Param("cityCode") String cityCode,
+      @Param("cityName") String cityName,
+      @Param("monthlyRent") BigDecimal monthlyRent,
+      @Param("orientation") String orientation,
+      @Param("distanceMeters") Integer distanceMeters,
+      @Param("nearbyLandmark") String nearbyLandmark,
+      @Param("districtName") String districtName,
+      @Param("longitude") BigDecimal longitude,
+      @Param("latitude") BigDecimal latitude,
+      @Param("highlights") String highlights,
+      @Param("now") LocalDateTime now);
+
+  int updateListingProfile(
+      @Param("resourceUnitId") long resourceUnitId,
+      @Param("tenantId") long tenantId,
+      @Param("cityCode") String cityCode,
+      @Param("cityName") String cityName,
+      @Param("monthlyRent") BigDecimal monthlyRent,
+      @Param("orientation") String orientation,
+      @Param("distanceMeters") Integer distanceMeters,
+      @Param("nearbyLandmark") String nearbyLandmark,
+      @Param("districtName") String districtName,
+      @Param("longitude") BigDecimal longitude,
+      @Param("latitude") BigDecimal latitude,
+      @Param("highlights") String highlights,
+      @Param("now") LocalDateTime now);
 
   int insertConflictGroup(
       @Param("id") long id,

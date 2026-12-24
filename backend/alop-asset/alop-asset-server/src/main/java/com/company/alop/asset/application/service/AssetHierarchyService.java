@@ -66,6 +66,66 @@ public class AssetHierarchyService {
   public static final ErrorDefinition OFFERING_NOT_AVAILABLE =
       new ErrorDefinition("OFFERING_NOT_AVAILABLE", 409, false, "Offering is unavailable or invalid for requested window");
 
+  public static final ErrorDefinition INVALID_LISTING_PROFILE =
+      new ErrorDefinition("INVALID_LISTING_PROFILE", 400, false, "Invalid listing price, orientation, or distance");
+
+  public static final Set<String> ALLOWED_ORIENTATIONS = Set.of(
+      "SOUTH", "NORTH_SOUTH", "EAST", "WEST", "NORTH", "SOUTHEAST", "SOUTHWEST", "NORTHEAST", "NORTHWEST");
+
+  private static final java.util.Map<String, String> CITY_CODE_TO_NAME = java.util.Map.ofEntries(
+      java.util.Map.entry("SHANGHAI", "上海"),
+      java.util.Map.entry("BEIJING", "北京"),
+      java.util.Map.entry("SHENZHEN", "深圳"),
+      java.util.Map.entry("HANGZHOU", "杭州"),
+      java.util.Map.entry("GUANGZHOU", "广州"),
+      java.util.Map.entry("CHENGDU", "成都"),
+      java.util.Map.entry("NANJING", "南京"),
+      java.util.Map.entry("SUZHOU", "苏州"),
+      java.util.Map.entry("WUHAN", "武汉"),
+      java.util.Map.entry("XIAN", "西安"),
+      java.util.Map.entry("CHONGQING", "重庆"),
+      java.util.Map.entry("TIANJIN", "天津"));
+
+  private static final java.util.Map<String, String> CITY_NAME_TO_CODE = java.util.Map.ofEntries(
+      java.util.Map.entry("上海", "SHANGHAI"),
+      java.util.Map.entry("北京", "BEIJING"),
+      java.util.Map.entry("深圳", "SHENZHEN"),
+      java.util.Map.entry("杭州", "HANGZHOU"),
+      java.util.Map.entry("广州", "GUANGZHOU"),
+      java.util.Map.entry("成都", "CHENGDU"),
+      java.util.Map.entry("南京", "NANJING"),
+      java.util.Map.entry("苏州", "SUZHOU"),
+      java.util.Map.entry("武汉", "WUHAN"),
+      java.util.Map.entry("西安", "XIAN"),
+      java.util.Map.entry("重庆", "CHONGQING"),
+      java.util.Map.entry("天津", "TIANJIN"));
+
+  public record ListingProfileCmd(
+      String cityCode, String cityName,
+      BigDecimal monthlyRent, String orientation, Integer distanceMeters,
+      String nearbyLandmark, String districtName,
+      BigDecimal longitude, BigDecimal latitude, String highlights) {
+    public ListingProfileCmd(
+        BigDecimal monthlyRent, String orientation, Integer distanceMeters,
+        String nearbyLandmark, String districtName,
+        BigDecimal longitude, BigDecimal latitude, String highlights) {
+      this(null, null, monthlyRent, orientation, distanceMeters, nearbyLandmark, districtName, longitude, latitude, highlights);
+    }
+
+    public boolean hasAnyValue() {
+      return (cityCode != null && !cityCode.isBlank())
+          || (cityName != null && !cityName.isBlank())
+          || monthlyRent != null
+          || (orientation != null && !orientation.isBlank())
+          || distanceMeters != null
+          || (nearbyLandmark != null && !nearbyLandmark.isBlank())
+          || (districtName != null && !districtName.isBlank())
+          || longitude != null
+          || latitude != null
+          || (highlights != null && !highlights.isBlank());
+    }
+  }
+
   public record AvailabilityResult(boolean available, String reason, Set<Long> checkedResourceIds) {
   }
 
@@ -118,6 +178,15 @@ public class AssetHierarchyService {
   public JdbcAssetRepository.ResourceUnitRecord createResourceUnit(
       long tenantId, long assetId, Long spaceId, String resourceCode, String resourceName,
       String resourceType, BigDecimal area, Integer capacity, boolean rentable, boolean sellable) throws SQLException {
+    return createResourceUnit(
+        tenantId, assetId, spaceId, resourceCode, resourceName,
+        resourceType, area, capacity, rentable, sellable, null);
+  }
+
+  public JdbcAssetRepository.ResourceUnitRecord createResourceUnit(
+      long tenantId, long assetId, Long spaceId, String resourceCode, String resourceName,
+      String resourceType, BigDecimal area, Integer capacity, boolean rentable, boolean sellable,
+      ListingProfileCmd profile) throws SQLException {
     repository.findAsset(tenantId, assetId)
         .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
     if (spaceId != null) {
@@ -125,12 +194,81 @@ public class AssetHierarchyService {
           .filter(s -> s.assetId() == assetId)
           .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
     }
+    JdbcAssetRepository.ListingProfileRecord validatedProfile = null;
+    long newUnitId = idGenerator.getAsLong();
+    if (profile != null && profile.hasAnyValue()) {
+      validatedProfile = validateListingProfile(tenantId, newUnitId, profile);
+    }
     JdbcAssetRepository.ResourceUnitRecord unit = new JdbcAssetRepository.ResourceUnitRecord(
-        idGenerator.getAsLong(), tenantId, assetId, spaceId, resourceCode.trim(), resourceName.trim(),
+        newUnitId, tenantId, assetId, spaceId, resourceCode.trim(), resourceName.trim(),
         resourceType.trim(), area, capacity, rentable, sellable, "AVAILABLE",
         sellable ? "FOR_SALE" : "NOT_FOR_SALE", 0);
-    repository.insertResourceUnit(unit, clock.instant());
+    Instant now = clock.instant();
+    repository.insertResourceUnit(unit, now);
+    if (validatedProfile != null) {
+      repository.upsertListingProfile(validatedProfile, now);
+    }
     return unit;
+  }
+
+  public JdbcAssetRepository.ListingProfileRecord upsertListingProfile(
+      long tenantId, long resourceUnitId, ListingProfileCmd profile) throws SQLException {
+    repository.findResourceUnit(tenantId, resourceUnitId)
+        .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
+    JdbcAssetRepository.ListingProfileRecord record = validateListingProfile(tenantId, resourceUnitId, profile);
+    repository.upsertListingProfile(record, clock.instant());
+    return record;
+  }
+
+  private static JdbcAssetRepository.ListingProfileRecord validateListingProfile(
+      long tenantId, long resourceUnitId, ListingProfileCmd profile) {
+    if (profile == null) {
+      throw new BusinessException(INVALID_LISTING_PROFILE);
+    }
+    if (profile.monthlyRent() != null && profile.monthlyRent().compareTo(BigDecimal.ZERO) < 0) {
+      throw new BusinessException(INVALID_LISTING_PROFILE);
+    }
+    if (profile.distanceMeters() != null && profile.distanceMeters() < 0) {
+      throw new BusinessException(INVALID_LISTING_PROFILE);
+    }
+    String normOrientation = null;
+    if (profile.orientation() != null && !profile.orientation().isBlank()) {
+      normOrientation = profile.orientation().trim().toUpperCase(java.util.Locale.ROOT);
+      if (!ALLOWED_ORIENTATIONS.contains(normOrientation)) {
+        throw new BusinessException(INVALID_LISTING_PROFILE);
+      }
+    }
+    String rawCityCode = trimToNull(profile.cityCode());
+    String normCityCode = rawCityCode != null ? rawCityCode.toUpperCase(java.util.Locale.ROOT) : null;
+    String normCityName = normalizeCityName(profile.cityName());
+    if (normCityName == null && normCityCode != null) {
+      normCityName = CITY_CODE_TO_NAME.getOrDefault(normCityCode, normCityCode);
+    }
+    if (normCityCode == null && normCityName != null) {
+      normCityCode = CITY_NAME_TO_CODE.getOrDefault(normCityName, normCityName.toUpperCase(java.util.Locale.ROOT));
+    }
+    String landmark = trimToNull(profile.nearbyLandmark());
+    String district = trimToNull(profile.districtName());
+    String highlights = trimToNull(profile.highlights());
+    return new JdbcAssetRepository.ListingProfileRecord(
+        resourceUnitId, tenantId, normCityCode, normCityName, profile.monthlyRent(), normOrientation,
+        profile.distanceMeters(), landmark, district,
+        profile.longitude(), profile.latitude(), highlights);
+  }
+
+  private static String normalizeCityName(String value) {
+    String t = trimToNull(value);
+    if (t == null) return null;
+    if (t.length() > 1 && t.endsWith("市")) {
+      return t.substring(0, t.length() - 1);
+    }
+    return t;
+  }
+
+  private static String trimToNull(String value) {
+    if (value == null) return null;
+    String t = value.trim();
+    return t.isEmpty() ? null : t;
   }
 
   public long createConflictGroup(long tenantId, String groupCode, String groupType, String name) throws SQLException {

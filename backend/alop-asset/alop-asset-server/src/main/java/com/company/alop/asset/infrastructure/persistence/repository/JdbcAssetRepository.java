@@ -67,6 +67,13 @@ public class JdbcAssetRepository {
       String physicalStatus, String saleStatus, int version) {
   }
 
+  public record ListingProfileRecord(
+      long resourceUnitId, long tenantId, String cityCode, String cityName,
+      BigDecimal monthlyRent, String orientation, Integer distanceMeters,
+      String nearbyLandmark, String districtName,
+      BigDecimal longitude, BigDecimal latitude, String highlights) {
+  }
+
   public record OfferingRecord(
       long id, long tenantId, long resourceUnitId, String offeringType, String currency,
       BigDecimal basePrice, BigDecimal guidancePrice, BigDecimal minimumPrice,
@@ -151,6 +158,26 @@ public class JdbcAssetRepository {
           unit.resourceCode(), unit.resourceName(), unit.resourceType(),
           unit.area(), unit.capacity(), unit.rentable() ? 1 : 0, unit.sellable() ? 1 : 0,
           unit.physicalStatus(), unit.saleStatus(), unit.version(), toUtc(now));
+    }
+  }
+
+  public void upsertListingProfile(ListingProfileRecord profile, Instant now) throws SQLException {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      AssetMapper mapper = session.getMapper(AssetMapper.class);
+      Map<String, Object> existing = mapper.findListingProfile(profile.tenantId(), profile.resourceUnitId());
+      if (existing == null) {
+        mapper.insertListingProfile(
+            profile.resourceUnitId(), profile.tenantId(), profile.cityCode(), profile.cityName(),
+            profile.monthlyRent(), profile.orientation(),
+            profile.distanceMeters(), profile.nearbyLandmark(), profile.districtName(),
+            profile.longitude(), profile.latitude(), profile.highlights(), toUtc(now));
+      } else {
+        mapper.updateListingProfile(
+            profile.resourceUnitId(), profile.tenantId(), profile.cityCode(), profile.cityName(),
+            profile.monthlyRent(), profile.orientation(),
+            profile.distanceMeters(), profile.nearbyLandmark(), profile.districtName(),
+            profile.longitude(), profile.latitude(), profile.highlights(), toUtc(now));
+      }
     }
   }
 

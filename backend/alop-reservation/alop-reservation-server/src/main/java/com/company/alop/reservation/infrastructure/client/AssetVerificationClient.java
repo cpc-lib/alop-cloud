@@ -2,6 +2,7 @@ package com.company.alop.reservation.infrastructure.client;
 
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.ErrorDefinition;
+import com.company.alop.framework.observability.TraceHeaderPropagator;
 import com.company.alop.reservation.application.service.ReservationService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -73,12 +74,13 @@ public interface AssetVerificationClient {
           reqItems.add(m);
         }
         String body = MAPPER.writeValueAsString(Map.of("tenantId", tenantId, "items", reqItems));
-        HttpRequest req = HttpRequest.newBuilder(URI.create(endpointUrl))
+        HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(endpointUrl))
             .timeout(Duration.ofMillis(2000))
             .header("Content-Type", "application/json")
             .header("X-Internal-Token", internalAuthToken)
-            .POST(HttpRequest.BodyPublishers.ofString(body))
-            .build();
+            .POST(HttpRequest.BodyPublishers.ofString(body));
+        TraceHeaderPropagator.injectCurrentTrace(reqBuilder);
+        HttpRequest req = reqBuilder.build();
         HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
         if (resp.statusCode() != 200) {
           if (resp.statusCode() >= 400 && resp.statusCode() < 500) {

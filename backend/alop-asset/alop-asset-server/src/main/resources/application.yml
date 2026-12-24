@@ -1,9 +1,32 @@
 spring:
   application:
     name: alop-asset
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    hikari:
+      minimum-idle: ${ALOP_DB_POOL_MIN_IDLE:10}
+      maximum-pool-size: ${ALOP_DB_POOL_MAX_SIZE:50}
+      connection-timeout: ${ALOP_DB_POOL_CONNECTION_TIMEOUT_MS:3000}
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      leak-detection-threshold: 10000
 server:
   port: 48105
+  tomcat:
+    accept-count: 1000
+    max-connections: 10000
+    connection-timeout: 5s
+    keep-alive-timeout: 30s
+    max-keep-alive-requests: 1000
+  compression:
+    enabled: true
+    min-response-size: 1024
+    mime-types: application/json,text/plain,text/html,text/css,application/javascript
 alop:
+  app:
+    public-catalog-tenant-id: ${ALOP_APP_PUBLIC_CATALOG_TENANT_ID:0}
   messaging:
     internal:
       service-name: alop-asset
@@ -13,6 +36,10 @@ alop:
       issuer: ${ALOP_JWT_ISSUER:}
       audience: ${ALOP_JWT_AUDIENCE:}
       ssl-bundle: ${ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE:}
+      public-paths:
+        - /api/app/v1/public/resources
+        - /api/app/v1/public/resources/detail
+        - /api/app/v1/public/resources/cities
 management:
   server:
     port: ${ALOP_MANAGEMENT_PORT:48090}
