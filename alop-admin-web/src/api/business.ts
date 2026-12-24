@@ -20,6 +20,20 @@ export const assetApi = {
     return apiRequest(`/api/app/v1/resources?${query.toString()}`, { method: 'GET' });
   },
   listResourceCities: () => apiRequest('/api/app/v1/resources/cities', { method: 'GET' }),
+  listCertificates: (assetId: number | string, resourceUnitId?: number | string) =>
+    apiRequest(
+      `/api/admin/v1/assets/${assetId}/certificates${resourceUnitId ? `?resourceUnitId=${encodeURIComponent(String(resourceUnitId))}` : ''}`,
+      { method: 'GET' }
+    ),
+  addCertificate: (assetId: number | string, payload: Record<string, unknown>) =>
+    apiRequest(`/api/admin/v1/assets/${assetId}/certificates`, { method: 'POST', body: JSON.stringify(payload) }),
+  listOwnershipUnits: (assetId: number | string, resourceUnitId?: number | string) =>
+    apiRequest(
+      `/api/admin/v1/assets/${assetId}/ownership-units${resourceUnitId ? `?resourceUnitId=${encodeURIComponent(String(resourceUnitId))}` : ''}`,
+      { method: 'GET' }
+    ),
+  addOwnershipUnit: (assetId: number | string, payload: Record<string, unknown>) =>
+    apiRequest(`/api/admin/v1/assets/${assetId}/ownership-units`, { method: 'POST', body: JSON.stringify(payload) }),
   checkAvailability: (resourceId: number | string, startTime: string, endTime: string) =>
     apiRequest(`/api/admin/v1/resources/${resourceId}/availability?startTime=${encodeURIComponent(startTime)}&endTime=${encodeURIComponent(endTime)}`, { method: 'GET' }),
 };

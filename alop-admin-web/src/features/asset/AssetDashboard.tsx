@@ -44,6 +44,40 @@ interface CityStatItem {
   listingCount: number;
 }
 
+interface AssetCertificateRow {
+  id: number | string;
+  certType: string;
+  certNo: string;
+  ownerUnitName?: string | null;
+  expireDate?: string | null;
+  encumbranceStatus: string;
+  status: string;
+  version?: number;
+}
+
+interface AssetOwnershipRow {
+  id: number | string;
+  ownerRefType: string;
+  ownerUnitName: string;
+  ownerCreditCode?: string | null;
+  ownershipRatio: number | string;
+  isPrimary: boolean;
+}
+
+const CERT_TYPE_LABEL: Record<string, string> = {
+  REAL_ESTATE: '不动产权证',
+  LAND: '土地使用证',
+  FIRE_SAFETY: '消防合格证',
+  LEASE_FILING: '租赁备案证',
+  OTHER: '其他证照',
+};
+
+const ENCUMBRANCE_META: Record<string, { label: string; color: string }> = {
+  CLEAR: { label: '无抵押', color: 'green' },
+  MORTGAGED: { label: '已抵押', color: 'orange' },
+  SEALED: { label: '查封冻结', color: 'red' },
+};
+
 interface AssetDashboardProps {
   onNavigateCrm?: () => void;
 }
@@ -144,6 +178,16 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
   const [editHighlights, setEditHighlights] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
 
+  // Certificates & Ownership Units state inside detail drawer
+  const [certificates, setCertificates] = useState<AssetCertificateRow[]>([]);
+  const [ownershipUnits, setOwnershipUnits] = useState<AssetOwnershipRow[]>([]);
+  const [newCertType, setNewCertType] = useState('REAL_ESTATE');
+  const [newCertNo, setNewCertNo] = useState('');
+  const [newCertExpire, setNewCertExpire] = useState('');
+  const [newOwnerName, setNewOwnerName] = useState('');
+  const [newOwnerRatio, setNewOwnerRatio] = useState('100');
+  const [savingGov, setSavingGov] = useState(false);
+
   const { setAssetDraft, setAssetActive, setResourceUnit } = useLeasingFlowStore();
 
   const handlePublishCityChange = (nextCode: string) => {
@@ -157,6 +201,16 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
     }
   };
 
+  const loadGovernance = useCallback(async (unit: RentableResourceRow) => {
+    const aId = unit.assetId ?? unit.resourceUnitId;
+    const [certs, owners] = await Promise.all([
+      assetApi.listCertificates(aId, unit.resourceUnitId).catch(() => []),
+      assetApi.listOwnershipUnits(aId, unit.resourceUnitId).catch(() => []),
+    ]);
+    setCertificates(Array.isArray(certs) ? (certs as AssetCertificateRow[]) : []);
+    setOwnershipUnits(Array.isArray(owners) ? (owners as AssetOwnershipRow[]) : []);
+  }, []);
+
   const openUnitDetail = (unit: RentableResourceRow) => {
     setSelectedUnit(unit);
     setEditCityCode(unit.cityCode || 'SHANGHAI');
@@ -168,6 +222,57 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
     setEditLongitude(unit.longitude != null ? String(unit.longitude) : '');
     setEditLatitude(unit.latitude != null ? String(unit.latitude) : '');
     setEditHighlights(Array.isArray(unit.highlights) ? unit.highlights.join(',') : '');
+    void loadGovernance(unit);
+  };
+
+  const handleAddCertificate = async () => {
+    if (!selectedUnit || !newCertNo.trim()) {
+      message.warning('请输入证书编号');
+      return;
+    }
+    setSavingGov(true);
+    try {
+      await assetApi.addCertificate(selectedUnit.assetId ?? selectedUnit.resourceUnitId, {
+        resourceUnitId: selectedUnit.resourceUnitId,
+        certType: newCertType,
+        certNo: newCertNo.trim(),
+        expireDate: newCertExpire.trim() || null,
+        encumbranceStatus: 'CLEAR',
+      });
+      setNewCertNo('');
+      setNewCertExpire('');
+      message.success('房源证书已登记');
+      await loadGovernance(selectedUnit);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '登记证书失败');
+    } finally {
+      setSavingGov(false);
+    }
+  };
+
+  const handleAddOwnershipUnit = async () => {
+    if (!selectedUnit || !newOwnerName.trim()) {
+      message.warning('请输入归属单位名称');
+      return;
+    }
+    setSavingGov(true);
+    try {
+      await assetApi.addOwnershipUnit(selectedUnit.assetId ?? selectedUnit.resourceUnitId, {
+        resourceUnitId: selectedUnit.resourceUnitId,
+        ownerRefType: 'ORG_UNIT',
+        ownerUnitName: newOwnerName.trim(),
+        ownershipRatio: Number(newOwnerRatio) || 100,
+        isPrimary: ownershipUnits.length === 0,
+      });
+      setNewOwnerName('');
+      setNewOwnerRatio('100');
+      message.success('归属单位已绑定');
+      await loadGovernance(selectedUnit);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '绑定归属单位失败');
+    } finally {
+      setSavingGov(false);
+    }
   };
 
   const loadLiveOverview = useCallback(async () => {
@@ -1212,6 +1317,152 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
                 </button>
               </div>
             </PermissionGuard>
+
+            <div
+              style={{
+                padding: '14px 16px',
+                borderRadius: 10,
+                background: 'var(--alop-surface-subtle)',
+                border: '1px solid var(--alop-border)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--alop-ink)' }}>
+                房源归属单位与证书台账
+              </div>
+
+              {ownershipUnits.length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>暂未绑定归属单位</div>
+              ) : (
+                ownershipUnits.map((o) => (
+                  <div
+                    key={String(o.id)}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      fontSize: 12.5,
+                      padding: '6px 10px',
+                      borderRadius: 6,
+                      background: 'var(--alop-surface)',
+                      border: '1px solid var(--alop-border)',
+                    }}
+                  >
+                    <span>
+                      {o.ownerUnitName}
+                      {o.isPrimary && <Tag color="blue" style={{ marginLeft: 6 }}>主归属</Tag>}
+                    </span>
+                    <span className="alop-mono" style={{ fontWeight: 600 }}>
+                      {Number(o.ownershipRatio).toFixed(0)}%
+                    </span>
+                  </div>
+                ))
+              )}
+
+              <PermissionGuard code="asset:edit">
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    className="alop-input"
+                    style={{ flex: 1 }}
+                    placeholder="归属单位名称"
+                    value={newOwnerName}
+                    onChange={(e) => setNewOwnerName(e.target.value)}
+                  />
+                  <input
+                    className="alop-input"
+                    style={{ width: 72 }}
+                    placeholder="占比%"
+                    value={newOwnerRatio}
+                    onChange={(e) => setNewOwnerRatio(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="alop-btn-ghost"
+                    disabled={savingGov}
+                    onClick={handleAddOwnershipUnit}
+                  >
+                    绑定
+                  </button>
+                </div>
+              </PermissionGuard>
+
+              <div style={{ height: 1, background: 'var(--alop-border)', margin: '2px 0' }} />
+
+              {certificates.length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>暂未登记房源证书</div>
+              ) : (
+                certificates.map((c) => {
+                  const enc = ENCUMBRANCE_META[c.encumbranceStatus] || { label: c.encumbranceStatus, color: 'default' };
+                  return (
+                    <div
+                      key={String(c.id)}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        fontSize: 12,
+                        padding: '6px 10px',
+                        borderRadius: 6,
+                        background: 'var(--alop-surface)',
+                        border: '1px solid var(--alop-border)',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600 }}>{CERT_TYPE_LABEL[c.certType] || c.certType}</div>
+                        <div className="alop-mono" style={{ color: 'var(--alop-ink-muted)', fontSize: 11.5 }}>
+                          {c.certNo}
+                          {c.expireDate ? ` · 有效期至 ${c.expireDate}` : ''}
+                        </div>
+                      </div>
+                      <Tag color={enc.color} style={{ margin: 0 }}>{enc.label}</Tag>
+                    </div>
+                  );
+                })
+              )}
+
+              <PermissionGuard code="asset:edit">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <select
+                      value={newCertType}
+                      onChange={(e) => setNewCertType(e.target.value)}
+                      style={{ width: 120 }}
+                    >
+                      {Object.entries(CERT_TYPE_LABEL).map(([k, lbl]) => (
+                        <option key={k} value={k}>{lbl}</option>
+                      ))}
+                    </select>
+                    <input
+                      className="alop-input"
+                      style={{ flex: 1 }}
+                      placeholder="证书编号"
+                      value={newCertNo}
+                      onChange={(e) => setNewCertNo(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      className="alop-input"
+                      type="date"
+                      style={{ flex: 1 }}
+                      value={newCertExpire}
+                      onChange={(e) => setNewCertExpire(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="alop-btn-ghost"
+                      disabled={savingGov}
+                      onClick={handleAddCertificate}
+                    >
+                      登记证书
+                    </button>
+                  </div>
+                </div>
+              </PermissionGuard>
+            </div>
 
             <button
               type="button"

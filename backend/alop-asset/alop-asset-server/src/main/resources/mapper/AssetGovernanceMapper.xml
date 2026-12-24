@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.asset.infrastructure.persistence.mapper.AssetGovernanceMapper">
+
+  <insert id="insertCertificate">
+    INSERT INTO asset_certificate (
+      id, tenant_id, asset_id, resource_unit_id, cert_type, cert_no, owner_unit_name,
+      issuing_authority, cert_area, usage_type, issued_date, expire_date,
+      encumbrance_status, status, file_id, remark, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{assetId}, #{resourceUnitId}, #{certType}, #{certNo}, #{ownerUnitName},
+      #{issuingAuthority}, #{certArea}, #{usageType}, #{issuedDate}, #{expireDate},
+      #{encumbranceStatus}, #{status}, #{fileId}, #{remark}, 0, #{now}, #{now}
+    )
+  </insert>
+
+  <select id="listCertificates" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, asset_id, resource_unit_id, cert_type, cert_no, owner_unit_name,
+           issuing_authority, cert_area, usage_type, issued_date, expire_date,
+           encumbrance_status, status, file_id, remark, version
+    FROM asset_certificate
+    WHERE tenant_id = #{tenantId}
+      AND asset_id = #{assetId}
+      AND status &lt;&gt; 'ARCHIVED'
+    <if test="resourceUnitId != null">
+      AND (resource_unit_id IS NULL OR resource_unit_id = #{resourceUnitId})
+    </if>
+    ORDER BY id DESC
+  </select>
+
+  <select id="listExpiringCertificates" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, asset_id, resource_unit_id, cert_type, cert_no, owner_unit_name,
+           issuing_authority, cert_area, usage_type, issued_date, expire_date,
+           encumbrance_status, status, file_id, remark, version
+    FROM asset_certificate
+    WHERE tenant_id = #{tenantId}
+      AND status = 'ACTIVE'
+      AND expire_date IS NOT NULL
+      AND expire_date &lt;= #{deadlineDate}
+    ORDER BY expire_date ASC, id ASC
+  </select>
+
+  <update id="updateCertificateEncumbrance">
+    UPDATE asset_certificate
+    SET encumbrance_status = #{encumbranceStatus},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{certId}
+      AND status &lt;&gt; 'ARCHIVED'
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="archiveCertificate">
+    UPDATE asset_certificate
+    SET status = 'ARCHIVED',
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{certId}
+      AND status &lt;&gt; 'ARCHIVED'
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="countSealedCertificates" resultType="int">
+    SELECT COUNT(*)
+    FROM asset_certificate
+    WHERE tenant_id = #{tenantId}
+      AND asset_id = #{assetId}
+      AND status = 'ACTIVE'
+      AND encumbrance_status = 'SEALED'
+    <if test="resourceUnitId != null">
+      AND (resource_unit_id IS NULL OR resource_unit_id = #{resourceUnitId})
+    </if>
+  </select>
+
+  <insert id="insertOwnershipUnit">
+    INSERT INTO asset_ownership_unit (
+      id, tenant_id, asset_id, resource_unit_id, owner_ref_type, owner_ref_id,
+      owner_unit_name, owner_credit_code, ownership_ratio, is_primary,
+      effective_from, effective_to, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{assetId}, #{resourceUnitId}, #{ownerRefType}, #{ownerRefId},
+      #{ownerUnitName}, #{ownerCreditCode}, #{ownershipRatio}, #{isPrimary},
+      #{effectiveFrom}, #{effectiveTo}, #{status}, 0, #{now}, #{now}
+    )
+  </insert>
+
+  <select id="listOwnershipUnits" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, asset_id, resource_unit_id, owner_ref_type, owner_ref_id,
+           owner_unit_name, owner_credit_code, ownership_ratio, is_primary,
+           effective_from, effective_to, status, version
+    FROM asset_ownership_unit
+    WHERE tenant_id = #{tenantId}
+      AND asset_id = #{assetId}
+      AND status = 'ACTIVE'
+    <if test="resourceUnitId != null">
+      AND (resource_unit_id IS NULL OR resource_unit_id = #{resourceUnitId})
+    </if>
+    ORDER BY is_primary DESC, ownership_ratio DESC, id DESC
+  </select>
+
+  <update id="deactivateOwnershipUnit">
+    UPDATE asset_ownership_unit
+    SET status = 'INACTIVE',
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{ownershipId}
+      AND status = 'ACTIVE'
+      AND version = #{expectedVersion}
+  </update>
+
+</mapper>

@@ -1,5 +1,6 @@
 package com.company.alop.asset.infrastructure.config;
 
+import com.company.alop.asset.application.service.AssetGovernanceService;
 import com.company.alop.asset.application.service.AssetHierarchyService;
 import com.company.alop.asset.application.service.UtilityParkingService;
 import com.company.alop.asset.infrastructure.persistence.repository.JdbcAssetRepository;
@@ -48,5 +49,10 @@ public class AssetServiceConfiguration {
   @Bean
   UtilityParkingService utilityParkingService(SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
     return new UtilityParkingService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
+  }
+
+  @Bean
+  AssetGovernanceService assetGovernanceService(SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
+    return new AssetGovernanceService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
   }
 }
