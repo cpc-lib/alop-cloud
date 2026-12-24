@@ -39,6 +39,7 @@ const livingGroup = [
   { label: '我的看房预约', sub: '线下带看日程', icon: '/static/icons/calendar.png', url: '/pages/viewing/list' },
   { label: '我的预订记录', sub: '已锁定房源', icon: '/static/icons/key.png', url: '/pages/reservation/list' },
   { label: '物业报修工单', sub: '设施维修与服务', icon: '/static/icons/wrench.png', url: '/pages/workorder/list' },
+  { label: '师傅接单工作台', sub: '抢单池、打卡与完工', icon: '/static/icons/wrench.png', url: '/pages/workorder/technician' },
   { label: '我的购房进度', sub: '认购与交付进展', icon: '/static/icons/home.png', url: '/pages/sales/list' },
   { label: '交接单查询', sub: '入住与退租查验', icon: '/static/icons/shield.png', url: '/pages/handover/detail' }
 ]

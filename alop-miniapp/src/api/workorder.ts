@@ -50,3 +50,65 @@ export const confirmWorkOrderQuote = (workOrderId: string | number, version: num
     method: 'POST',
     data: { version },
   })
+
+export interface TechnicianPoolItem {
+  dispatchId: number
+  workOrderId: number
+  assigneeType: string
+  status: string
+  respondDeadlineAt: string | null
+  warrantyDays: number
+  version: number
+}
+
+export interface TechnicianDispatchItem {
+  id: number
+  workOrderId: number
+  dispatchMode: string
+  assigneeType: string
+  assigneeId: number | null
+  status: string
+  acceptedAt: string | null
+  arrivedAt: string | null
+  completedAt: string | null
+  checkinLat: number | null
+  checkinLng: number | null
+  beforeFileIds: string | null
+  afterFileIds: string | null
+  warrantyDays: number
+  version: number
+}
+
+export const technicianApi = {
+  listPool: () =>
+    request<{ items: TechnicianPoolItem[] }>({
+      url: '/api/app/v1/technician/dispatches/pool',
+      method: 'GET',
+    }),
+  listMine: () =>
+    request<{ items: TechnicianDispatchItem[] }>({
+      url: '/api/app/v1/technician/dispatches/mine',
+      method: 'GET',
+    }),
+  claim: (dispatchId: number, version: number, assigneeType = 'EXTERNAL_FREELANCER') =>
+    request<TechnicianDispatchItem>({
+      url: `/api/app/v1/technician/dispatches/${dispatchId}/claim`,
+      method: 'POST',
+      data: { version, assigneeType },
+    }),
+  checkin: (
+    dispatchId: number,
+    payload: { version: number; checkinLat: number; checkinLng: number; beforeFileIds: string },
+  ) =>
+    request<TechnicianDispatchItem>({
+      url: `/api/app/v1/technician/dispatches/${dispatchId}/checkin`,
+      method: 'POST',
+      data: payload,
+    }),
+  complete: (dispatchId: number, payload: { version: number; afterFileIds: string }) =>
+    request<{ dispatch: TechnicianDispatchItem; externalSettlementRequired: boolean }>({
+      url: `/api/app/v1/technician/dispatches/${dispatchId}/complete`,
+      method: 'POST',
+      data: payload,
+    }),
+}

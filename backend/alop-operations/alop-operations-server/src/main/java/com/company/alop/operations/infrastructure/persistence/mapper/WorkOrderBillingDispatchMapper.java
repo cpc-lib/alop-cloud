@@ -75,6 +75,11 @@ public interface WorkOrderBillingDispatchMapper {
       @Param("tenantId") long tenantId,
       @Param("limit") int limit);
 
+  List<Map<String, Object>> listDispatchesByAssignee(
+      @Param("tenantId") long tenantId,
+      @Param("assigneeId") long assigneeId,
+      @Param("limit") int limit);
+
   int claimPoolDispatch(
       @Param("tenantId") long tenantId,
       @Param("dispatchId") long dispatchId,

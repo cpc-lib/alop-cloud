@@ -241,6 +241,30 @@ public class WorkOrderBillingDispatchService {
     }
   }
 
+  public List<DispatchView> listDispatchesByAssignee(long tenantId, long assigneeId, int limit) {
+    int safeLimit = Math.max(1, Math.min(limit, 100));
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      List<Map<String, Object>> rows = session.getMapper(WorkOrderBillingDispatchMapper.class)
+          .listDispatchesByAssignee(tenantId, assigneeId, safeLimit);
+      List<DispatchView> list = new ArrayList<>(rows.size());
+      for (Map<String, Object> r : rows) {
+        list.add(toDispatchView(r));
+      }
+      return list;
+    }
+  }
+
+  public DispatchView getDispatch(long tenantId, long dispatchId) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      Map<String, Object> row = session.getMapper(WorkOrderBillingDispatchMapper.class)
+          .findDispatchById(tenantId, dispatchId);
+      if (row == null) {
+        throw new BusinessException(NOT_FOUND);
+      }
+      return toDispatchView(row);
+    }
+  }
+
   public List<PoolSummaryView> listOpenPoolSummaries(long tenantId, int limit) {
     int safeLimit = Math.max(1, Math.min(limit, 100));
     try (SqlSession session = sqlSessionFactory.openSession(true)) {

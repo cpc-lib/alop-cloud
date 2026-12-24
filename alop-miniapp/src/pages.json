@@ -144,6 +144,12 @@
       }
     },
     {
+      "path": "pages/workorder/technician",
+      "style": {
+        "navigationBarTitleText": "师傅接单工作台"
+      }
+    },
+    {
       "path": "pages/notification/list",
       "style": {
         "navigationBarTitleText": "消息",
