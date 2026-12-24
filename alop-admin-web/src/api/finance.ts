@@ -215,3 +215,41 @@ export const reconciliationApi = {
       body: JSON.stringify(payload),
     }),
 };
+
+export interface WithdrawAdminItem {
+  id: number;
+  withdrawNo: string;
+  applicantUserId: number;
+  sourceType: string;
+  sourceId: number;
+  channel: string;
+  merchantMode: string;
+  credentialRef: string | null;
+  amount: number;
+  currency: string;
+  payeeName: string | null;
+  payeeAccountMasked: string | null;
+  payeeBankName: string | null;
+  status: string;
+  providerBillNo: string | null;
+  failReason: string | null;
+  version: number;
+  createdAt: string;
+}
+
+export const withdrawAdminApi = {
+  list: (status?: string) => {
+    const suffix = status ? `?status=${encodeURIComponent(status)}` : '';
+    return apiRequest<{ items: WithdrawAdminItem[] }>(`/api/admin/v1/withdraws${suffix}`, { method: 'GET' });
+  },
+  dispatch: (withdrawId: number, version: number, rawPayeeAccount?: string) =>
+    apiRequest<WithdrawAdminItem>(`/api/admin/v1/withdraws/${withdrawId}/dispatch`, {
+      method: 'POST',
+      body: JSON.stringify({ version, rawPayeeAccount: rawPayeeAccount || undefined }),
+    }),
+  reconcileUnknown: (withdrawId: number, version: number) =>
+    apiRequest<WithdrawAdminItem>(`/api/admin/v1/withdraws/${withdrawId}/reconcile-unknown`, {
+      method: 'POST',
+      body: JSON.stringify({ version }),
+    }),
+};

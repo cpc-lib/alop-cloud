@@ -11,6 +11,7 @@ import {
 import { paymentApi } from '@/api/finance';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
+import { WithdrawApprovalPanel } from '@/features/payment/WithdrawApprovalPanel';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 const CHANNELS = [
@@ -278,6 +279,8 @@ export const PaymentRefundConsole: React.FC = () => {
           </Descriptions>
         </div>
       </div>
+
+      <WithdrawApprovalPanel />
 
       <PayloadInspector result={result} />
     </section>

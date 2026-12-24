@@ -1,0 +1,61 @@
+# ALOP Cloud 真实进度台账（PROGRESS）
+
+> 更新时间：2026-12-24  
+> 当前主干：`main`（冻结基线 `spec/alop-v7.0/` 零改动，`git diff --exit-code -- spec/alop-v7.0/` 退出码 `0`）
+
+---
+
+## 1. 测试与构建基线
+
+| 校验项 | 命令 | 结果 |
+| --- | --- | --- |
+| **全仓 85 模块后端单元测试** | `mvn -f backend/pom.xml test -B` | **956 / 956 PASS**（`FAIL=0`、`ERR=0`、`SKIP=0`） |
+| **MySQL 8.4 + RabbitMQ 3.13 + Redis 7 集成测试** | `python scripts/verify_rabbit_mysql_docker.py` | **12 类 IT / 47 / 47 PASS**（一次性容器自动清理） |
+| **`alop-gateway` 路由与安全测试** | `mvn -f backend/pom.xml package -pl "alop-gateway" -am -B` | **40 / 40 PASS** |
+| **管理端构建与别名校验** | `npm --prefix alop-admin-web run build` | **PASS**（零跨目录相对导入） |
+| **App 端构建（H5 + 微信小程序）** | `npm --prefix alop-miniapp run build:h5` / `build:mp-weixin` | **PASS**（零跨目录相对导入） |
+| **本地 Elasticsearch 8.15.3** | `http://127.0.0.1:49200`（别名 `alop_listing_read` → `alop_listing_v1`） | **`healthy`**（已验证文档索引与查询） |
+
+---
+
+## 2. 本轮已交付核心能力
+
+1. **搜索与公开房源浏览（`alop-asset` + `alop-search` + `alop-miniapp`）**
+   - 免登录房源浏览、多城市筛选、定位与距离区间检索（`1000m–2000m`）、Outbox + MQ + Elasticsearch `external_gte` 逻辑下架一致性。
+   - 房源证书与归属单位台账（`V102__asset_certificate_and_ownership.sql`）。
+   - 房源数据大屏 Phase 1（ES 单次 `aggs` 聚合 + `echarts` 五图联动与全屏深/浅模式）。
+2. **多租户收款与诺诺电子发票（`alop-payment` + `alop-invoice`）**
+   - `TENANT_DIRECT` 租户独立直连商户回调隔离（fail-closed，禁止跨租户/平台秘钥回退）。
+   - 诺诺开放平台多租户电票适配（`ISV_OAUTH` + `TENANT_DIRECT`、超时返回 `UNKNOWN`、回调验签路由）。
+3. **五层零容差对账中心 Phase 1–3（`alop-finance` + `alop-admin-web`）**
+   - L1/L2 零容差（`>= 0.01` RMB 判 `AMOUNT_MISMATCH` / `CRITICAL`）、`23:55–00:05` 跨日缓冲（`PENDING_NEXT_DAY`）、必填备注处置审计。
+   - L3（收款 ↔ 核销）、L4（核销 ↔ 诺诺额度）、L5（双分录 `SUM(DEBIT) == SUM(CREDIT)`）、合同 `CLOSED` 内部门禁。
+   - 微信/支付宝官方账单下载适配器（`TENANT_DIRECT` `credential_ref` 隔离）与 MinIO 原始账单 SHA-256 归档。
+   - T+1 `withdraw_order` 出款单零容差对账与滞留 `UNKNOWN` 告警。
+4. **报修工单免费/付费与外部接单（`alop-operations` + `alop-admin-web` + `alop-miniapp`）**
+   - `work_order_charge`（`FREE` / `PAID`、材料/人工费、报价确认后转 `BILLED`）与 `work_order_dispatch`（定向派单 / 脱敏抢单池、乐观锁 CAS 防并发抢单、GPS 到场打卡、维修前后附件与 30 天质保）。
+   - App 端用户工单详情（费用判定、确认报价并去支付、前后照片查看）与外部师傅接单工作台（`pages/workorder/technician`）。
+5. **合规退押金与真实 `withdraw_order` 出款链路（`alop-payment` + `alop-ap` + `alop-miniapp` + `alop-admin-web`）**
+   - 严守无支付牌照红线（不做储值资金池）：原路退押金/多收款 + 超期实名银行卡降级。
+   - `WechatV3TransferBillAdapter`（`/v3/fund-app/mch-transfer/transfer-bills`、`WAIT_USER_CONFIRM`）与 `AlipayUniTransferAdapter`（`alipay.fund.trans.uni.transfer`），无真实证书时保持 fail-closed `503`。
+   - `UNKNOWN` 禁止盲目重试与 `reconcileUnknown` 查单恢复；大额（`>= ¥5,000`）与 `BANK_FALLBACK` 自动进入 `PENDING_REVIEW` 双人复核。
+   - `alop-ap` → `alop-payment` 内部 HTTP 桥接（无跨库读写）；管理端「提现 / 退押金审批工作台」闭环复核与查单操作。
+
+---
+
+## 3. 本地 Compose 全链路网关健康状态
+
+`alop-local-e2e` 环境已拉起并验证通过（`alop-gateway` `48080`）：
+- `alop-payment`（`48111`）：`healthy`（已建 `withdraw_order`）
+- `alop-finance`（`48112`）：`healthy`（已修复 `financeInternalController` 同名 Bean 冲突，23 张表就绪）
+- `alop-operations`（`48117`）：`healthy`（17 张表就绪，含 `work_order_charge`、`work_order_dispatch`）
+- `alop-search`（`48118`）+ `elasticsearch`（`49200`）：`healthy`
+- 网关路由实测：`/api/app/v1/public/resources/cities` → `200`；`/api/app/v1/withdraws/me`、`/api/admin/v1/withdraws`、`/api/admin/v1/reconciliation/overview`、`/api/app/v1/technician/dispatches/pool`、`/api/app/v1/work-orders/me`、`/api/admin/v1/search/listings/dashboard` → 均正确转发并受 JWT 保护（`401`），零 `404`。
+
+---
+
+## 4. 生产上线前外部必做门禁
+
+1. 通过 SealedSecrets / External Secrets Operator 替换全部占位秘钥，并接入真实微信 V3 商户证书、支付宝私钥、诺诺 OAuth 凭据与 MinIO 存储端点。
+2. 使用微信开发者工具对 `alop-miniapp/dist/build/mp-weixin` 完成真机联调。
+3. 在目标 K8s 集群执行部署、mTLS 证书轮换、全链路压测与告警联动演练。
