@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.company.alop.operations.infrastructure.persistence.mapper.WorkOrderBillingDispatchMapper">
+
+  <select id="findChargeByWorkOrder" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, work_order_id, charge_mode, payer_type, responsibility_reason,
+           material_fee, labor_fee, total_amount, vendor_settle_amount, currency,
+           payment_status, bill_id, ap_payable_id, user_confirmed_at, version, updated_at
+    FROM work_order_charge
+    WHERE tenant_id = #{tenantId} AND work_order_id = #{workOrderId}
+  </select>
+
+  <insert id="insertCharge">
+    INSERT INTO work_order_charge (
+      id, tenant_id, work_order_id, charge_mode, payer_type, responsibility_reason,
+      material_fee, labor_fee, total_amount, vendor_settle_amount, currency,
+      payment_status, version, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{workOrderId}, #{chargeMode}, #{payerType}, #{responsibilityReason},
+      #{materialFee}, #{laborFee}, #{totalAmount}, #{vendorSettleAmount}, #{currency},
+      #{paymentStatus}, 0, #{updatedAt}
+    )
+  </insert>
+
+  <update id="updateCharge">
+    UPDATE work_order_charge
+    SET charge_mode = #{chargeMode},
+        payer_type = #{payerType},
+        responsibility_reason = #{responsibilityReason},
+        material_fee = #{materialFee},
+        labor_fee = #{laborFee},
+        total_amount = #{totalAmount},
+        vendor_settle_amount = #{vendorSettleAmount},
+        payment_status = #{paymentStatus},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND work_order_id = #{workOrderId}
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="confirmChargeQuote">
+    UPDATE work_order_charge
+    SET payment_status = 'BILLED',
+        user_confirmed_at = #{confirmedAt},
+        version = version + 1,
+        updated_at = #{confirmedAt}
+    WHERE tenant_id = #{tenantId}
+      AND work_order_id = #{workOrderId}
+      AND version = #{expectedVersion}
+      AND charge_mode = 'PAID'
+      AND payment_status IN ('QUOTED', 'PENDING_QUOTE')
+  </update>
+
+  <insert id="insertDispatch">
+    INSERT INTO work_order_dispatch (
+      id, tenant_id, work_order_id, dispatch_mode, assignee_type, assignee_id, supplier_id,
+      status, respond_deadline_at, accepted_at, warranty_days, version, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{workOrderId}, #{dispatchMode}, #{assigneeType}, #{assigneeId}, #{supplierId},
+      #{status}, #{respondDeadlineAt}, #{acceptedAt}, #{warrantyDays}, 0, #{updatedAt}
+    )
+  </insert>
+
+  <select id="findDispatchById" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, work_order_id, dispatch_mode, assignee_type, assignee_id, supplier_id,
+           status, respond_deadline_at, accepted_at, arrived_at, completed_at,
+           checkin_lat, checkin_lng, before_file_ids, after_file_ids, warranty_days, version, updated_at
+    FROM work_order_dispatch
+    WHERE tenant_id = #{tenantId} AND id = #{dispatchId}
+  </select>
+
+  <select id="listDispatchesByWorkOrder" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, work_order_id, dispatch_mode, assignee_type, assignee_id, supplier_id,
+           status, respond_deadline_at, accepted_at, arrived_at, completed_at,
+           checkin_lat, checkin_lng, before_file_ids, after_file_ids, warranty_days, version, updated_at
+    FROM work_order_dispatch
+    WHERE tenant_id = #{tenantId} AND work_order_id = #{workOrderId}
+    ORDER BY id DESC
+  </select>
+
+  <select id="listOpenPoolDispatches" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, work_order_id, dispatch_mode, assignee_type, status,
+           respond_deadline_at, warranty_days, version, updated_at
+    FROM work_order_dispatch
+    WHERE tenant_id = #{tenantId}
+      AND dispatch_mode = 'POOL'
+      AND status = 'OFFERED'
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <update id="claimPoolDispatch">
+    UPDATE work_order_dispatch
+    SET assignee_type = #{assigneeType},
+        assignee_id = #{assigneeId},
+        supplier_id = #{supplierId},
+        status = 'ACCEPTED',
+        accepted_at = #{acceptedAt},
+        version = version + 1,
+        updated_at = #{acceptedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{dispatchId}
+      AND dispatch_mode = 'POOL'
+      AND status = 'OFFERED'
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="checkinDispatch">
+    UPDATE work_order_dispatch
+    SET status = 'ARRIVED',
+        checkin_lat = #{checkinLat},
+        checkin_lng = #{checkinLng},
+        before_file_ids = #{beforeFileIds},
+        arrived_at = #{arrivedAt},
+        version = version + 1,
+        updated_at = #{arrivedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{dispatchId}
+      AND status = 'ACCEPTED'
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="completeDispatch">
+    UPDATE work_order_dispatch
+    SET status = 'COMPLETED',
+        after_file_ids = #{afterFileIds},
+        completed_at = #{completedAt},
+        version = version + 1,
+        updated_at = #{completedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{dispatchId}
+      AND status IN ('ACCEPTED', 'ARRIVED')
+      AND version = #{expectedVersion}
+  </update>
+</mapper>

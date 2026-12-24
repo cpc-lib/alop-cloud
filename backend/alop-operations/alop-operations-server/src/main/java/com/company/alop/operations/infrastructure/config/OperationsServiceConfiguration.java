@@ -6,6 +6,7 @@ import com.company.alop.framework.outbox.JdbcOutboxStore;
 import com.company.alop.operations.application.command.OperationsCommandHandler;
 import com.company.alop.operations.application.query.OperationsQueryHandler;
 import com.company.alop.operations.application.service.OperationsWorkOrderService;
+import com.company.alop.operations.application.service.WorkOrderBillingDispatchService;
 import com.company.alop.operations.domain.service.OperationsDomainService;
 import com.company.alop.operations.infrastructure.integration.OperationsClientAdapter;
 import com.company.alop.operations.infrastructure.integration.OutboxOperationsEventPublisher;
@@ -28,6 +29,12 @@ public class OperationsServiceConfiguration {
       SqlSessionFactory sqlSessionFactory, @Value("${alop.operations.worker-id:29}") long workerId) {
     SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
     return new OperationsWorkOrderService(sqlSessionFactory, ids::nextId);
+  }
+
+  @Bean
+  WorkOrderBillingDispatchService workOrderBillingDispatchService(
+      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator operationsIdGenerator) {
+    return new WorkOrderBillingDispatchService(sqlSessionFactory, operationsIdGenerator::nextId, Clock.systemUTC());
   }
 
   @Bean

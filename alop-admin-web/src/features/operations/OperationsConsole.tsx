@@ -9,6 +9,7 @@ import {
 import { operationsApi } from '@/api/operations';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
+import { WorkOrderBillingDispatchPanel } from '@/features/operations/WorkOrderBillingDispatchPanel';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 interface SearchHit {
@@ -269,6 +270,8 @@ export const OperationsConsole: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <WorkOrderBillingDispatchPanel />
 
       <PayloadInspector result={result} />
     </section>

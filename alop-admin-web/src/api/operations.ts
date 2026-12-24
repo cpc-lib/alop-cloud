@@ -21,6 +21,58 @@ export const operationsApi = {
     apiRequest(`/api/admin/v1/search?q=${encodeURIComponent(q)}${docType ? `&docType=${encodeURIComponent(docType)}` : ''}`, { method: 'GET' }),
 };
 
+export interface WorkOrderCharge {
+  id: number;
+  workOrderId: number;
+  chargeMode: 'FREE' | 'PAID';
+  payerType: 'TENANT' | 'OWNER' | 'PLATFORM';
+  responsibilityReason: string | null;
+  materialFee: number;
+  laborFee: number;
+  totalAmount: number;
+  vendorSettleAmount: number;
+  currency: string;
+  paymentStatus: string;
+  version: number;
+}
+
+export interface WorkOrderPoolItem {
+  dispatchId: number;
+  workOrderId: number;
+  assigneeType: string;
+  status: string;
+  respondDeadlineAt: string | null;
+  warrantyDays: number;
+  version: number;
+}
+
+export const workOrderBillingDispatchApi = {
+  upsertCharge: (workOrderId: number, payload: Record<string, unknown>) =>
+    apiRequest<WorkOrderCharge>(`/api/admin/v1/work-orders/${workOrderId}/charge`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getCharge: (workOrderId: number) =>
+    apiRequest<WorkOrderCharge>(`/api/admin/v1/work-orders/${workOrderId}/charge`, { method: 'GET' }),
+  confirmQuote: (workOrderId: number, version: number) =>
+    apiRequest<WorkOrderCharge>(`/api/admin/v1/work-orders/${workOrderId}/charge/confirm-quote`, {
+      method: 'POST',
+      body: JSON.stringify({ version }),
+    }),
+  createDispatch: (workOrderId: number, payload: Record<string, unknown>) =>
+    apiRequest(`/api/admin/v1/work-orders/${workOrderId}/dispatches`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listPool: () =>
+    apiRequest<{ items: WorkOrderPoolItem[] }>('/api/admin/v1/work-orders/dispatch-pool', { method: 'GET' }),
+  claimPool: (dispatchId: number, payload: { version: number; assigneeType: string; assigneeId: number; supplierId?: number }) =>
+    apiRequest(`/api/admin/v1/work-orders/dispatches/${dispatchId}/claim`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+};
+
 const PLATFORM_API_BASE = (
   (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_PLATFORM_API_BASE || ''
 )
