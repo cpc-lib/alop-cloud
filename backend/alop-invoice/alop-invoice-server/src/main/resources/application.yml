@@ -31,6 +31,8 @@ alop:
       issuer: ${ALOP_JWT_ISSUER:}
       audience: ${ALOP_JWT_AUDIENCE:}
       ssl-bundle: ${ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE:}
+      public-paths:
+        - /api/callback/v1/invoices/nuonuo
 management:
   server:
     port: ${ALOP_MANAGEMENT_PORT:48090}

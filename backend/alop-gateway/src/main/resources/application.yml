@@ -52,6 +52,10 @@ spring:
               uri: lb://alop-billing
               predicates:
                 - Path=/api/admin/v1/bills/**,/api/admin/v1/billing/**,/api/admin/v1/utility-tariffs/**,/api/app/v1/bills/**
+            - id: alop-invoice-callback
+              uri: lb://alop-invoice
+              predicates:
+                - Path=/api/callback/v1/invoices/nuonuo
             - id: alop-payment
               uri: lb://alop-payment
               predicates:
@@ -150,6 +154,7 @@ alop:
         - /api/callback/v1/payments/alipay
         - /api/callback/v1/refunds/wechat
         - /api/callback/v1/refunds/alipay
+        - /api/callback/v1/invoices/nuonuo
         - /callbacks/notification/sms/aliyun
         - /callbacks/notification/email/aliyun
     tenant:
