@@ -17,22 +17,34 @@ onLoad(async (query) => {
 </script>
 
 <template>
-  <view class="page">
-    <view v-if="errorMessage" class="error">{{ errorMessage }}</view>
-    <view v-if="detail" class="card">
-      <view class="title">{{ detail.workOrderNo }} · {{ detail.status }}</view>
-      <view class="row">工单类型: {{ detail.workOrderType }}</view>
-      <view class="row">优先级: {{ detail.priority }}</view>
-      <view class="row">房源 ID: {{ detail.resourceUnitId ?? '-' }}</view>
-      <view class="row">问题描述: {{ detail.description || '-' }}</view>
+  <view class="m-page">
+    <view v-if="errorMessage" class="m-error">{{ errorMessage }}</view>
+
+    <view v-if="detail" class="m-card">
+      <view class="m-card-top">
+        <text class="m-card-title">{{ detail.workOrderNo }}</text>
+        <text class="m-badge">{{ detail.status }}</text>
+      </view>
+      <view class="m-kv-list">
+        <view class="m-kv-row">
+          <text class="m-kv-label">工单类型</text>
+          <text class="m-kv-val">{{ detail.workOrderType }}</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">紧急程度</text>
+          <text class="m-kv-val">{{ detail.priority }}</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">关联房源 ID</text>
+          <text class="m-kv-val">{{ detail.resourceUnitId ?? '-' }}</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">问题描述</text>
+          <text class="m-kv-val">{{ detail.description || '-' }}</text>
+        </view>
+      </view>
     </view>
+
+    <view v-else-if="!errorMessage" class="m-empty">正在加载工单详情...</view>
   </view>
 </template>
-
-<style scoped>
-.page { padding: 24rpx; }
-.card { background: #fff; border: 1px solid #eee; border-radius: 12rpx; padding: 22rpx; }
-.title { font-size: 32rpx; font-weight: 600; margin-bottom: 12rpx; }
-.row { font-size: 26rpx; color: #333; line-height: 1.7; }
-.error { color: #cf1322; font-size: 24rpx; }
-</style>

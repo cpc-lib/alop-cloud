@@ -1,2 +1,14 @@
-<template><view class="alop-page"><slot /></view></template>
-<style scoped>.alop-page{padding:24rpx;box-sizing:border-box;}</style>
+<script setup lang="ts">
+defineProps<{
+  title?: string
+}>()
+</script>
+
+<template>
+  <view class="m-page">
+    <view v-if="title" class="m-head-row">
+      <text class="m-page-title">{{ title }}</text>
+    </view>
+    <slot />
+  </view>
+</template>

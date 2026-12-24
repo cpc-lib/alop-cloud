@@ -32,30 +32,52 @@ onLoad((query) => {
 </script>
 
 <template>
-  <view class="page">
-    <view class="search">
-      <input v-model="quotationId" class="input" placeholder="输入报价单 ID" />
-      <button class="btn" @click="loadQuotation">查询报价</button>
+  <view class="m-page">
+    <view class="m-card search-row">
+      <input v-model="quotationId" class="m-input" style="flex: 1" placeholder="输入报价单 ID" />
+      <button class="m-btn-sm" style="height: 84rpx; line-height: 84rpx" @click="loadQuotation">查询报价</button>
     </view>
-    <view v-if="errorMessage" class="error">{{ errorMessage }}</view>
-    <view v-if="detail" class="card">
-      <view class="title">{{ detail.quotationNo }} · {{ detail.status }}</view>
-      <view class="row">当前版本号: {{ detail.currentVersionNo }} (版本ID: {{ detail.quotationVersionId ?? '-' }})</view>
-      <view class="row">币种: {{ detail.currency || 'CNY' }}</view>
-      <view class="row">总金额: ¥{{ detail.totalAmount ?? '-' }} · 保证金: ¥{{ detail.depositAmount ?? '-' }}</view>
-      <button class="btn primary" @click="goReserve">按此报价去预订</button>
+
+    <view v-if="errorMessage" class="m-error">{{ errorMessage }}</view>
+
+    <view v-if="detail" class="m-card">
+      <view class="m-card-top">
+        <text class="m-card-title">{{ detail.quotationNo }}</text>
+        <text class="m-badge">{{ detail.status }}</text>
+      </view>
+
+      <view class="m-kv-list">
+        <view class="m-kv-row">
+          <text class="m-kv-label">当前版本号</text>
+          <text class="m-kv-val">v{{ detail.currentVersionNo }} (ID: {{ detail.quotationVersionId ?? '-' }})</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">计价币种</text>
+          <text class="m-kv-val">{{ detail.currency || 'CNY' }}</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">方案总金额</text>
+          <text class="m-amount">¥{{ detail.totalAmount ?? '-' }}</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">保证金</text>
+          <text class="m-kv-val">¥{{ detail.depositAmount ?? '-' }}</text>
+        </view>
+      </view>
+
+      <view class="m-actions">
+        <button class="m-btn-primary" @click="goReserve">按此报价去预订锁房</button>
+      </view>
     </view>
+    <view v-else-if="!errorMessage" class="m-empty">输入报价单编号即可查看方案明细</view>
   </view>
 </template>
 
 <style scoped>
-.page { padding: 24rpx; }
-.search { display: flex; gap: 12rpx; margin-bottom: 20rpx; }
-.input { flex: 1; border: 1px solid #d9d9d9; border-radius: 10rpx; padding: 14rpx; background: #fff; font-size: 26rpx; }
-.btn { background: #1677ff; color: #fff; border-radius: 10rpx; font-size: 26rpx; }
-.primary { margin-top: 20rpx; }
-.card { background: #fff; border: 1px solid #eee; border-radius: 12rpx; padding: 20rpx; }
-.title { font-size: 32rpx; font-weight: 600; margin-bottom: 12rpx; }
-.row { font-size: 26rpx; color: #333; line-height: 1.7; }
-.error { color: #cf1322; font-size: 24rpx; margin-bottom: 12rpx; }
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  padding: 20rpx;
+}
 </style>

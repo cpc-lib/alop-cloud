@@ -3,6 +3,14 @@ import { ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { getBill } from '@/api/billing'
 
+const STATUS_LABEL: Record<string, string> = {
+  ISSUED: '待支付',
+  PARTIALLY_PAID: '部分已付',
+  OVERDUE: '已逾期',
+  PAID: '已支付',
+  CLOSED: '已结清'
+}
+
 const billId = ref('')
 const detail = ref<any>(null)
 const errorMessage = ref('')
@@ -30,23 +38,78 @@ onLoad((query) => {
 </script>
 
 <template>
-  <view class="page">
-    <view v-if="errorMessage" class="error">{{ errorMessage }}</view>
-    <view v-if="detail" class="card">
-      <view class="title">{{ detail.billNo }} · {{ detail.status }}</view>
-      <view class="row">关联合同 ID: {{ detail.agreementId ?? '-' }}</view>
-      <view class="row">应付金额: ¥{{ detail.payableAmount ?? '-' }} {{ detail.currency || 'CNY' }}</view>
-      <view class="row">到期日期: {{ detail.dueDate || '-' }}</view>
-      <button class="btn" @click="goPay">前往收银台支付</button>
-    </view>
+  <view class="m-page">
+    <view v-if="errorMessage" class="m-error">{{ errorMessage }}</view>
+
+    <template v-if="detail">
+      <view class="amount-hero">
+        <view class="hero-top">
+          <text class="hero-label">本期应付总额 ({{ detail.currency || 'CNY' }})</text>
+          <text class="hero-pill">{{ STATUS_LABEL[detail.status] || detail.status }}</text>
+        </view>
+        <view class="hero-num">¥{{ detail.payableAmount ?? '-' }}</view>
+        <view class="hero-no">账单编号 {{ detail.billNo }}</view>
+      </view>
+
+      <view class="m-card">
+        <view class="m-kv-list">
+          <view class="m-kv-row">
+            <text class="m-kv-label">账单编号</text>
+            <text class="m-kv-val">{{ detail.billNo }}</text>
+          </view>
+          <view class="m-kv-row">
+            <text class="m-kv-label">关联合同 ID</text>
+            <text class="m-kv-val">{{ detail.agreementId ? `#${detail.agreementId}` : '-' }}</text>
+          </view>
+          <view class="m-kv-row">
+            <text class="m-kv-label">最晚到期日</text>
+            <text class="m-kv-val">{{ detail.dueDate || '-' }}</text>
+          </view>
+        </view>
+      </view>
+
+      <view v-if="detail.status !== 'PAID' && detail.status !== 'CLOSED'" class="m-actions">
+        <button class="m-btn-primary" @click="goPay">前往收银台支付</button>
+      </view>
+    </template>
+
+    <view v-else-if="!errorMessage" class="m-empty">正在加载账单详情...</view>
   </view>
 </template>
 
 <style scoped>
-.page { padding: 24rpx; }
-.card { background: #fff; border: 1px solid #eee; border-radius: 12rpx; padding: 22rpx; }
-.title { font-size: 32rpx; font-weight: 600; margin-bottom: 12rpx; }
-.row { font-size: 26rpx; color: #333; line-height: 1.7; }
-.btn { margin-top: 20rpx; background: #1677ff; color: #fff; border-radius: 10rpx; font-size: 28rpx; }
-.error { color: #cf1322; font-size: 24rpx; margin-bottom: 12rpx; }
+.amount-hero {
+  background: linear-gradient(135deg, #0f766e 0%, #0369a1 100%);
+  color: #ffffff;
+  border-radius: 20rpx;
+  padding: 28rpx 26rpx;
+  margin-bottom: 18rpx;
+}
+.hero-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.hero-label {
+  font-size: 23rpx;
+  color: rgba(255, 255, 255, 0.85);
+}
+.hero-pill {
+  font-size: 20rpx;
+  font-weight: 600;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+.hero-num {
+  font-size: 52rpx;
+  font-weight: 700;
+  margin: 14rpx 0 8rpx;
+  font-variant-numeric: tabular-nums;
+}
+.hero-no {
+  font-size: 22rpx;
+  color: rgba(255, 255, 255, 0.8);
+}
 </style>

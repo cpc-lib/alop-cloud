@@ -85,7 +85,10 @@ export async function apiRequest<T>(
     clearSession();
     throw new Error('UNAUTHORIZED');
   }
-  const envelope = (await res.json()) as ApiEnvelope<T>;
+  const rawText = await res.text();
+  // Preserve 64-bit Snowflake IDs (>=16 digits, beyond JS Number.MAX_SAFE_INTEGER) as exact strings.
+  const safeJson = rawText.replace(/([:\[,]\s*)(-?\d{16,})(?=\s*[,}\]])/g, '$1"$2"');
+  const envelope = JSON.parse(safeJson) as ApiEnvelope<T>;
   if (!res.ok || String(envelope.code) !== '0') {
     throw new Error(envelope.message || `HTTP_${res.status}`);
   }

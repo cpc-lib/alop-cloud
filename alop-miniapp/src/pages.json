@@ -1,27 +1,31 @@
 {
   "pages": [
     {
-      "path": "pages/login/index",
-      "style": {
-        "navigationBarTitleText": "登录"
-      }
-    },
-    {
       "path": "pages/home/index",
       "style": {
-        "navigationBarTitleText": "首页"
+        "navigationBarTitleText": "首页",
+        "navigationStyle": "custom"
       }
     },
     {
       "path": "pages/resource/list",
       "style": {
-        "navigationBarTitleText": "房源"
+        "navigationBarTitleText": "精选房源",
+        "navigationStyle": "custom"
       }
     },
     {
       "path": "pages/resource/detail",
       "style": {
-        "navigationBarTitleText": "房源详情"
+        "navigationBarTitleText": "房源详情",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/login/index",
+      "style": {
+        "navigationBarTitleText": "登录",
+        "navigationStyle": "custom"
       }
     },
     {
@@ -45,7 +49,7 @@
     {
       "path": "pages/reservation/create",
       "style": {
-        "navigationBarTitleText": "预订"
+        "navigationBarTitleText": "房源预订"
       }
     },
     {
@@ -75,13 +79,13 @@
     {
       "path": "pages/handover/detail",
       "style": {
-        "navigationBarTitleText": "交接"
+        "navigationBarTitleText": "交接单"
       }
     },
     {
       "path": "pages/bill/list",
       "style": {
-        "navigationBarTitleText": "账单"
+        "navigationBarTitleText": "账单缴费"
       }
     },
     {
@@ -91,9 +95,16 @@
       }
     },
     {
+      "path": "pages/wallet/index",
+      "style": {
+        "navigationBarTitleText": "我的钱包",
+        "navigationStyle": "custom"
+      }
+    },
+    {
       "path": "pages/payment/cashier",
       "style": {
-        "navigationBarTitleText": "收银台"
+        "navigationBarTitleText": "安全收银台"
       }
     },
     {
@@ -105,25 +116,25 @@
     {
       "path": "pages/invoice/list",
       "style": {
-        "navigationBarTitleText": "发票"
+        "navigationBarTitleText": "电子发票"
       }
     },
     {
       "path": "pages/invoice/apply",
       "style": {
-        "navigationBarTitleText": "申请发票"
+        "navigationBarTitleText": "申请开票"
       }
     },
     {
       "path": "pages/workorder/list",
       "style": {
-        "navigationBarTitleText": "工单"
+        "navigationBarTitleText": "物业报修"
       }
     },
     {
       "path": "pages/workorder/create",
       "style": {
-        "navigationBarTitleText": "报修"
+        "navigationBarTitleText": "发起报修"
       }
     },
     {
@@ -135,13 +146,15 @@
     {
       "path": "pages/notification/list",
       "style": {
-        "navigationBarTitleText": "消息"
+        "navigationBarTitleText": "消息",
+        "navigationStyle": "custom"
       }
     },
     {
       "path": "pages/mine/index",
       "style": {
-        "navigationBarTitleText": "我的"
+        "navigationBarTitleText": "我的",
+        "navigationStyle": "custom"
       }
     },
     {
@@ -159,27 +172,39 @@
   ],
   "globalStyle": {
     "navigationBarTextStyle": "black",
-    "navigationBarTitleText": "ALOP",
-    "navigationBarBackgroundColor": "#FFFFFF",
-    "backgroundColor": "#F6F7F9"
+    "navigationBarTitleText": "ALOP Living",
+    "navigationBarBackgroundColor": "#F6F7F6",
+    "backgroundColor": "#F6F7F6"
   },
   "tabBar": {
+    "color": "#8A9691",
+    "selectedColor": "#0E6F64",
+    "backgroundColor": "#FFFFFF",
+    "borderStyle": "white",
     "list": [
       {
         "pagePath": "pages/home/index",
-        "text": "首页"
+        "text": "首页",
+        "iconPath": "static/tabs/home.png",
+        "selectedIconPath": "static/tabs/home-active.png"
       },
       {
         "pagePath": "pages/resource/list",
-        "text": "房源"
+        "text": "找房",
+        "iconPath": "static/tabs/building.png",
+        "selectedIconPath": "static/tabs/building-active.png"
       },
       {
         "pagePath": "pages/notification/list",
-        "text": "消息"
+        "text": "消息",
+        "iconPath": "static/tabs/bell.png",
+        "selectedIconPath": "static/tabs/bell-active.png"
       },
       {
         "pagePath": "pages/mine/index",
-        "text": "我的"
+        "text": "我的",
+        "iconPath": "static/tabs/user.png",
+        "selectedIconPath": "static/tabs/user-active.png"
       }
     ]
   }

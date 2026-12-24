@@ -3,6 +3,21 @@ import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { listWorkOrders } from '@/api/workorder'
 
+const TYPE_LABEL: Record<string, string> = {
+  REPAIR: '设施报修',
+  MAINTENANCE: '维修保养',
+  INSPECTION: '巡检核验',
+  SERVICE: '综合服务',
+  CLEANING: '保洁服务'
+}
+
+const PRIORITY_LABEL: Record<string, string> = {
+  LOW: '低优先级',
+  MEDIUM: '普通',
+  HIGH: '加急',
+  URGENT: '紧急'
+}
+
 const items = ref<any[]>([])
 const errorMessage = ref('')
 
@@ -30,29 +45,35 @@ onShow(() => {
 </script>
 
 <template>
-  <view class="page">
-    <view class="header">
-      <view class="title">我的报修工单</view>
-      <button class="btn" @click="goCreate">发起报修</button>
+  <view class="m-page">
+    <view class="m-head-row">
+      <view>
+        <view class="m-page-title">我的物业工单</view>
+        <view class="m-page-sub">查看报修响应进度与服务记录</view>
+      </view>
+      <button class="m-btn-sm" @click="goCreate">发起报修</button>
     </view>
-    <view v-if="errorMessage" class="error">{{ errorMessage }}</view>
-    <view v-if="items.length === 0" class="empty">暂无工单</view>
-    <view v-for="w in items" :key="w.workOrderId" class="card" @click="goDetail(w.workOrderId)">
-      <view class="card-title">{{ w.workOrderNo }} · {{ w.status }}</view>
-      <view class="meta">类型: {{ w.workOrderType }} · 优先级: {{ w.priority }}</view>
-      <view class="meta">{{ w.description || '-' }}</view>
+
+    <view v-if="errorMessage" class="m-error">{{ errorMessage }}</view>
+    <view v-if="items.length === 0" class="m-empty">暂无工单记录，如需设施维护请点击「发起报修」</view>
+
+    <view v-for="w in items" :key="w.workOrderId" class="m-card" @click="goDetail(w.workOrderId)">
+      <view class="m-card-top">
+        <text class="m-card-title">{{ w.workOrderNo }}</text>
+        <text
+          class="m-badge"
+          :class="{
+            'm-badge-danger': w.priority === 'HIGH' || w.priority === 'URGENT',
+            'm-badge-info': w.priority === 'MEDIUM'
+          }"
+        >
+          {{ w.status }}
+        </text>
+      </view>
+      <view class="m-meta">
+        {{ TYPE_LABEL[w.workOrderType] || w.workOrderType }} · {{ PRIORITY_LABEL[w.priority] || w.priority }}
+      </view>
+      <view class="m-meta" style="color: var(--m-ink)">{{ w.description || '-' }}</view>
     </view>
   </view>
 </template>
-
-<style scoped>
-.page { padding: 24rpx; }
-.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20rpx; }
-.title { font-size: 34rpx; font-weight: 600; }
-.btn { background: #1677ff; color: #fff; font-size: 24rpx; border-radius: 8rpx; padding: 8rpx 20rpx; }
-.card { background: #fff; border: 1px solid #eee; border-radius: 12rpx; padding: 18rpx; margin-bottom: 12rpx; }
-.card-title { font-size: 28rpx; font-weight: 600; }
-.meta { font-size: 24rpx; color: #666; margin-top: 6rpx; }
-.empty { color: #999; font-size: 26rpx; text-align: center; padding: 40rpx 0; }
-.error { color: #cf1322; font-size: 24rpx; margin-bottom: 12rpx; }
-</style>

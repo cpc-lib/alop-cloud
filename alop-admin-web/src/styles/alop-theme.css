@@ -1,0 +1,1559 @@
+/* ALOP Cloud Commercial Real Estate SaaS Design System
+ * Generated & refined via ui-ux-pro-max (Minimalism & Swiss Style, Density 8/10)
+ * Palette: Trust Teal (#0F766E) + Cobalt Accent (#0369A1) + Architectural Stone (#F4F7F6)
+ * Dark Sidebar: Deep Slate-Teal (#0D1716) | Typography: IBM Plex Sans + PingFang SC + JetBrains Mono
+ * Shape Lock: Cards 12px, Controls 8px, Badges 6px | WCAG AA >= 4.5:1 in Light & Dark modes
+ */
+
+:root {
+  /* W3C / ui-ux-pro-max semantic bridges */
+  --color-primary: #0f766e;
+  --color-on-primary: #ffffff;
+  --color-secondary: #14b8a6;
+  --color-on-secondary: #0f172a;
+  --color-accent: #0369a1;
+  --color-on-accent: #ffffff;
+  --color-destructive: #dc2626;
+  --color-ring: #0f766e;
+
+  /* Dense dashboard spacing scale (Density 8/10) */
+  --space-xs: 2px;
+  --space-sm: 4px;
+  --space-md: 8px;
+  --space-lg: 12px;
+  --space-xl: 16px;
+  --space-2xl: 24px;
+  --space-3xl: 32px;
+
+  /* ALOP semantic surface & ink tokens */
+  --alop-bg: #f4f7f6;
+  --alop-surface: #ffffff;
+  --alop-surface-subtle: #f7faf9;
+  --alop-surface-hover: #edf3f1;
+  --alop-border: #e1e8e5;
+  --alop-border-strong: #c5d1cc;
+  --alop-ink: #0f1b19;
+  --alop-ink-secondary: #435551;
+  --alop-ink-muted: #5f726d;
+
+  /* Brand & semantic accents */
+  --alop-accent: #0f766e;
+  --alop-accent-hover: #115e59;
+  --alop-accent-soft: #e6f5f3;
+  --alop-accent-border: #99d5cc;
+  --alop-accent-ink: #0d5c56;
+
+  --alop-info: #0369a1;
+  --alop-info-soft: #e0f2fe;
+  --alop-info-border: #bae6fd;
+  --alop-info-ink: #075985;
+
+  --alop-warn: #b45309;
+  --alop-warn-soft: #fef3c7;
+  --alop-warn-border: #fcd34d;
+  --alop-warn-ink: #92400e;
+
+  --alop-danger: #dc2626;
+  --alop-danger-soft: #fef2f2;
+  --alop-danger-border: #fecaca;
+  --alop-danger-ink: #991b1b;
+
+  /* Navigation rail */
+  --alop-sidebar-bg: #0d1716;
+  --alop-sidebar-border: #192b28;
+  --alop-sidebar-ink: #e7f0ee;
+  --alop-sidebar-muted: #7f9a95;
+  --alop-sidebar-hover: rgba(255, 255, 255, 0.06);
+  --alop-sidebar-active: rgba(20, 184, 166, 0.18);
+  --alop-sidebar-active-border: rgba(45, 212, 191, 0.42);
+  --alop-sidebar-indicator: #2dd4bf;
+
+  /* Code & elevation */
+  --alop-code-bg: #0f1918;
+  --alop-code-ink: #d5e8e4;
+  --alop-shadow-sm: 0 1px 2px rgba(15, 27, 25, 0.04), 0 1px 3px rgba(15, 27, 25, 0.02);
+  --alop-shadow-md: 0 4px 12px -2px rgba(15, 27, 25, 0.06), 0 2px 4px -2px rgba(15, 27, 25, 0.03);
+  --alop-radius-card: 12px;
+  --alop-radius-control: 8px;
+  --alop-radius-badge: 6px;
+  --alop-font-sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --alop-font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+}
+
+[data-theme='dark'] {
+  --color-primary: #14b8a6;
+  --color-on-primary: #042f2e;
+  --color-accent: #38bdf8;
+  --color-destructive: #f87171;
+  --color-ring: #2dd4bf;
+
+  --alop-bg: #0a1110;
+  --alop-surface: #111b19;
+  --alop-surface-subtle: #172422;
+  --alop-surface-hover: #1e2f2c;
+  --alop-border: #223430;
+  --alop-border-strong: #334c47;
+  --alop-ink: #edf4f2;
+  --alop-ink-secondary: #a8bdb8;
+  --alop-ink-muted: #829993;
+
+  --alop-accent: #14b8a6;
+  --alop-accent-hover: #2dd4bf;
+  --alop-accent-soft: rgba(20, 184, 166, 0.16);
+  --alop-accent-border: rgba(45, 212, 191, 0.4);
+  --alop-accent-ink: #5eead4;
+
+  --alop-info: #38bdf8;
+  --alop-info-soft: rgba(56, 189, 248, 0.14);
+  --alop-info-border: rgba(56, 189, 248, 0.36);
+  --alop-info-ink: #7dd3fc;
+
+  --alop-warn: #fbbf24;
+  --alop-warn-soft: rgba(251, 191, 36, 0.14);
+  --alop-warn-border: rgba(251, 191, 36, 0.36);
+  --alop-warn-ink: #fde68a;
+
+  --alop-danger: #f87171;
+  --alop-danger-soft: rgba(248, 113, 113, 0.14);
+  --alop-danger-border: rgba(248, 113, 113, 0.36);
+  --alop-danger-ink: #fca5a5;
+
+  --alop-sidebar-bg: #070d0c;
+  --alop-sidebar-border: #162421;
+  --alop-code-bg: #070d0c;
+  --alop-code-ink: #cfe5e0;
+  --alop-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --alop-shadow-md: 0 6px 16px -4px rgba(0, 0, 0, 0.42);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  background: var(--alop-bg);
+  color: var(--alop-ink);
+  font-family: var(--alop-font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role='button']:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+/* ================= Split-Screen Architectural Login ================= */
+.alop-login-shell {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(400px, 520px) 1fr;
+  background: var(--alop-surface);
+}
+
+.alop-login-pane {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 36px 48px;
+  background: var(--alop-surface);
+  border-right: 1px solid var(--alop-border);
+}
+
+.alop-login-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.alop-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--alop-ink);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+
+.alop-brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--alop-radius-control);
+  background: linear-gradient(135deg, #0f766e 0%, #0369a1 100%);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(15, 118, 110, 0.28);
+}
+
+.alop-login-body {
+  width: 100%;
+  max-width: 380px;
+  margin: 24px auto;
+}
+
+.alop-login-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  margin-bottom: 12px;
+  border-radius: var(--alop-radius-badge);
+  background: var(--alop-accent-soft);
+  border: 1px solid var(--alop-accent-border);
+  color: var(--alop-accent-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.alop-login-heading {
+  margin: 0 0 8px;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  color: var(--alop-ink);
+}
+
+.alop-login-sub {
+  margin: 0 0 28px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--alop-ink-secondary);
+}
+
+.alop-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.alop-field label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--alop-ink);
+}
+
+.alop-field-hint {
+  font-size: 12px;
+  color: var(--alop-ink-muted);
+}
+
+.alop-input {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--alop-radius-control);
+  border: 1px solid var(--alop-border-strong);
+  background: var(--alop-surface);
+  color: var(--alop-ink);
+  font-size: 14px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.alop-input:focus {
+  border-color: var(--alop-accent);
+  box-shadow: 0 0 0 3px var(--alop-accent-soft);
+}
+
+.alop-error-banner {
+  padding: 10px 12px;
+  border-radius: var(--alop-radius-control);
+  background: var(--alop-danger-soft);
+  border: 1px solid var(--alop-danger-border);
+  color: var(--alop-danger-ink);
+  font-size: 13px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.alop-btn-primary {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: var(--alop-radius-control);
+  border: 1px solid var(--alop-accent);
+  background: var(--alop-accent);
+  color: var(--color-on-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
+}
+
+.alop-btn-primary:hover:not(:disabled) {
+  background: var(--alop-accent-hover);
+  border-color: var(--alop-accent-hover);
+}
+
+.alop-btn-primary:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.alop-btn-ghost {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--alop-radius-control);
+  border: 1px solid var(--alop-border);
+  background: var(--alop-surface);
+  color: var(--alop-ink);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.alop-btn-ghost:hover:not(:disabled) {
+  background: var(--alop-surface-hover);
+  border-color: var(--alop-border-strong);
+}
+
+.alop-btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.alop-login-visual {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  overflow: hidden;
+  background: #0d1716;
+}
+
+.alop-login-visual img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.alop-login-visual-overlay {
+  position: absolute;
+  inset: auto 32px 32px 32px;
+  max-width: 520px;
+  padding: 20px 24px;
+  border-radius: var(--alop-radius-card);
+  background: rgba(13, 23, 22, 0.78);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f0fdfa;
+}
+
+.alop-login-visual-title {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.alop-login-visual-desc {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: rgba(240, 253, 250, 0.84);
+}
+
+.alop-login-visual-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.alop-login-visual-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.alop-login-visual-stat strong {
+  font-family: var(--alop-font-mono);
+  font-size: 15px;
+  color: #5eead4;
+}
+
+.alop-login-visual-stat span {
+  font-size: 11.5px;
+  color: rgba(240, 253, 250, 0.78);
+}
+
+.alop-login-foot {
+  font-size: 12px;
+  color: var(--alop-ink-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* ================= Enterprise Sidebar Shell ================= */
+.alop-workspace-shell {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  background: var(--alop-bg);
+}
+
+.alop-sidebar {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  background: var(--alop-sidebar-bg);
+  border-right: 1px solid var(--alop-sidebar-border);
+  color: var(--alop-sidebar-ink);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 35;
+}
+
+.alop-sidebar-brand {
+  height: 58px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--alop-sidebar-border);
+  flex-shrink: 0;
+}
+
+.alop-sidebar-brand-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f4fbf9;
+}
+
+.alop-sidebar-brand-sub {
+  font-size: 11px;
+  color: var(--alop-sidebar-muted);
+  display: block;
+}
+
+.alop-sidebar-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 10px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  scrollbar-width: thin;
+}
+
+.alop-nav-group-title {
+  padding: 0 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--alop-sidebar-muted);
+}
+
+.alop-nav-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.alop-side-btn {
+  position: relative;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--alop-radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: #b7ccc7;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.alop-side-btn:hover {
+  background: var(--alop-sidebar-hover);
+  color: #ffffff;
+}
+
+.alop-side-btn.is-active {
+  background: var(--alop-sidebar-active);
+  border-color: var(--alop-sidebar-active-border);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.alop-side-btn.is-active::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--alop-sidebar-indicator);
+}
+
+.alop-sidebar-foot {
+  padding: 12px 16px;
+  border-top: 1px solid var(--alop-sidebar-border);
+  font-size: 11.5px;
+  font-family: var(--alop-font-mono);
+  color: var(--alop-sidebar-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.alop-content-column {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.alop-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  height: 58px;
+  padding: 0 24px;
+  background: var(--alop-surface);
+  border-bottom: 1px solid var(--alop-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.alop-topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.alop-topbar-crumb {
+  font-size: 12.5px;
+  color: var(--alop-ink-muted);
+}
+
+.alop-topbar-page {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--alop-ink);
+  letter-spacing: -0.01em;
+}
+
+.alop-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.alop-tenant-select {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--alop-radius-control);
+  border: 1px solid var(--alop-border-strong);
+  background: var(--alop-surface-subtle);
+  color: var(--alop-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  outline: none;
+  cursor: pointer;
+}
+
+.alop-main {
+  width: 100%;
+  max-width: 1420px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ================= Slim Single-Row Pipeline Ribbon ================= */
+.alop-ribbon {
+  background: var(--alop-surface);
+  border: 1px solid var(--alop-border);
+  border-radius: var(--alop-radius-card);
+  padding: 12px 16px;
+  box-shadow: var(--alop-shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.alop-ribbon-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.alop-ribbon-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--alop-ink);
+}
+
+.alop-ribbon-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--alop-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.alop-pct-badge {
+  font-family: var(--alop-font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--alop-radius-badge);
+  background: var(--alop-accent-soft);
+  color: var(--alop-accent-ink);
+  border: 1px solid var(--alop-accent-border);
+}
+
+.alop-pct-badge.is-done {
+  background: var(--alop-accent);
+  color: var(--color-on-primary);
+  border-color: var(--alop-accent);
+}
+
+.alop-ribbon-steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.alop-ribbon-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--alop-radius-control);
+  border: 1px solid var(--alop-border);
+  background: var(--alop-surface-subtle);
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.alop-ribbon-step:hover {
+  border-color: var(--alop-accent);
+}
+
+.alop-ribbon-step.is-active {
+  background: var(--alop-accent-soft);
+  border-color: var(--alop-accent);
+}
+
+.alop-ribbon-step.is-done {
+  background: var(--alop-surface);
+  border-color: var(--alop-accent-border);
+}
+
+.alop-ribbon-step.is-error {
+  background: var(--alop-danger-soft);
+  border-color: var(--alop-danger-border);
+}
+
+.alop-ribbon-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-family: var(--alop-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--alop-surface);
+  border: 1px solid var(--alop-border-strong);
+  color: var(--alop-ink-muted);
+}
+
+.alop-ribbon-step.is-done .alop-ribbon-dot,
+.alop-ribbon-step.is-active .alop-ribbon-dot {
+  background: var(--alop-accent);
+  border-color: var(--alop-accent);
+  color: var(--color-on-primary);
+}
+
+.alop-ribbon-step.is-error .alop-ribbon-dot {
+  background: var(--alop-danger);
+  border-color: var(--alop-danger);
+  color: #ffffff;
+}
+
+.alop-ribbon-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.alop-ribbon-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--alop-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.alop-ribbon-sub {
+  font-size: 11px;
+  color: var(--alop-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ================= Unified Console Header ================= */
+.alop-console-head {
+  background: var(--alop-surface);
+  border: 1px solid var(--alop-border);
+  border-radius: var(--alop-radius-card);
+  padding: 16px 20px;
+  box-shadow: var(--alop-shadow-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.alop-console-head-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.alop-console-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--alop-accent-soft);
+  border: 1px solid var(--alop-accent-border);
+  color: var(--alop-accent-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.alop-console-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.alop-console-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--alop-ink);
+}
+
+.alop-console-code {
+  font-family: var(--alop-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--alop-radius-badge);
+  background: var(--alop-surface-subtle);
+  border: 1px solid var(--alop-border);
+  color: var(--alop-ink-muted);
+}
+
+.alop-console-desc {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--alop-ink-secondary);
+  line-height: 1.45;
+}
+
+.alop-console-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ================= Clean Unified Metric Strip ================= */
+.alop-metrics-bar {
+  background: var(--alop-surface);
+  border: 1px solid var(--alop-border);
+  border-radius: var(--alop-radius-card);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  box-shadow: var(--alop-shadow-sm);
+  overflow: hidden;
+}
+
+.alop-metric-cell {
+  position: relative;
+  padding: 16px 20px;
+  border-right: 1px solid var(--alop-border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.alop-metric-cell::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: transparent;
+  transition: background-color 0.2s ease;
+}
+
+.alop-metric-cell:hover::before {
+  background: var(--alop-accent);
+}
+
+.alop-metric-cell:last-child {
+  border-right: none;
+}
+
+.alop-metric-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--alop-ink-secondary);
+}
+
+.alop-metric-value {
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  color: var(--alop-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.alop-metric-note {
+  font-size: 11.5px;
+  color: var(--alop-ink-muted);
+}
+
+/* ================= Swiss Distribution Bar Chart ================= */
+.alop-dist-panel {
+  background: var(--alop-surface);
+  border: 1px solid var(--alop-border);
+  border-radius: var(--alop-radius-card);
+  padding: 14px 20px;
+  box-shadow: var(--alop-shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.alop-dist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.alop-dist-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--alop-ink);
+}
+
+.alop-dist-sub {
+  font-size: 12px;
+  color: var(--alop-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.alop-dist-bar {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--alop-surface-hover);
+  overflow: hidden;
+  display: flex;
+  gap: 2px;
+}
+
+.alop-dist-seg {
+  height: 100%;
+  transition: width 0.28s ease;
+}
+
+.alop-dist-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.alop-dist-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--alop-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.alop-dist-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+/* ================= Callout / Domain Guardrail Banners ================= */
+.alop-callout {
+  padding: 11px 14px;
+  border-radius: var(--alop-radius-control);
+  border: 1px solid var(--alop-border);
+  background: var(--alop-surface-subtle);
+  color: var(--alop-ink-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.alop-callout svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.alop-callout-info {
+  background: var(--alop-info-soft);
+  border-color: var(--alop-info-border);
+  color: var(--alop-info-ink);
+}
+
+.alop-callout-warn {
+  background: var(--alop-warn-soft);
+  border-color: var(--alop-warn-border);
+  color: var(--alop-warn-ink);
+}
+
+.alop-callout-danger {
+  background: var(--alop-danger-soft);
+  border-color: var(--alop-danger-border);
+  color: var(--alop-danger-ink);
+}
+
+.alop-callout-success {
+  background: var(--alop-accent-soft);
+  border-color: var(--alop-accent-border);
+  color: var(--alop-accent-ink);
+}
+
+/* ================= Primary Surface & Toolbar ================= */
+.alop-panel {
+  background: var(--alop-surface);
+  border: 1px solid var(--alop-border);
+  border-radius: var(--alop-radius-card);
+  padding: 18px 20px;
+  box-shadow: var(--alop-shadow-sm);
+}
+
+.alop-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.alop-panel-subtitle {
+  font-size: 12px;
+  color: var(--alop-ink-muted);
+  margin: 2px 0 0;
+}
+
+.alop-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.alop-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.alop-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.alop-page-h2 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--alop-ink);
+  letter-spacing: -0.01em;
+}
+
+.alop-search-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.alop-search-box svg {
+  position: absolute;
+  left: 10px;
+  color: var(--alop-ink-muted);
+  pointer-events: none;
+}
+
+.alop-search-box input {
+  height: 34px;
+  width: 220px;
+  padding: 0 10px 0 32px !important;
+  border-radius: var(--alop-radius-control);
+  border: 1px solid var(--alop-border-strong);
+  background: var(--alop-surface-subtle);
+  color: var(--alop-ink);
+  font-size: 13px;
+}
+
+/* ================= Property Card Gallery View ================= */
+.alop-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.alop-prop-card {
+  background: var(--alop-surface);
+  border: 1px solid var(--alop-border);
+  border-radius: var(--alop-radius-card);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.alop-prop-card:hover {
+  border-color: var(--alop-accent);
+  box-shadow: var(--alop-shadow-md);
+}
+
+.alop-prop-photo {
+  width: 100%;
+  height: 156px;
+  object-fit: cover;
+  display: block;
+  background: #dce5e3;
+}
+
+.alop-prop-body {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.alop-prop-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.alop-prop-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--alop-ink);
+  line-height: 1.3;
+}
+
+.alop-prop-meta {
+  font-size: 12px;
+  color: var(--alop-ink-muted);
+  font-family: var(--alop-font-mono);
+}
+
+.alop-prop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 1px solid var(--alop-border);
+  font-size: 12.5px;
+  color: var(--alop-ink-secondary);
+}
+
+/* ================= Grids & Layouts ================= */
+.alop-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.alop-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.alop-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.alop-chip {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--alop-radius-badge);
+  border: 1px solid var(--alop-border-strong);
+  background: var(--alop-surface-subtle);
+  color: var(--alop-ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.alop-chip.is-active {
+  background: var(--alop-accent-soft);
+  border-color: var(--alop-accent);
+  color: var(--alop-accent-ink);
+}
+
+/* ================= Structured Result & Payload Inspector ================= */
+.alop-result-box {
+  margin-top: 14px;
+  border: 1px solid var(--alop-border);
+  border-radius: var(--alop-radius-control);
+  background: var(--alop-surface-subtle);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.alop-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.alop-result-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--alop-ink);
+}
+
+.alop-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.alop-kv-item {
+  background: var(--alop-surface);
+  border: 1px solid var(--alop-border);
+  border-radius: var(--alop-radius-badge);
+  padding: 8px 10px;
+  min-width: 0;
+}
+
+.alop-kv-k {
+  display: block;
+  font-size: 11px;
+  color: var(--alop-ink-muted);
+}
+
+.alop-kv-v {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--alop-ink);
+  font-family: var(--alop-font-mono);
+  word-break: break-all;
+}
+
+/* ================= Section Form Controls ================= */
+.alop-main > section:not(.alop-custom-view) {
+  background: var(--alop-surface);
+  border: 1px solid var(--alop-border);
+  border-radius: var(--alop-radius-card);
+  padding: 20px 22px !important;
+  box-shadow: var(--alop-shadow-sm);
+}
+
+.alop-main section h3 {
+  margin: 0 0 14px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--alop-ink);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.alop-main section input:not([type='checkbox']):not([type='radio']),
+.alop-main section textarea {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: var(--alop-radius-control);
+  border: 1px solid var(--alop-border-strong);
+  background: var(--alop-surface);
+  color: var(--alop-ink);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.alop-main section textarea {
+  height: auto;
+  padding: 8px 11px;
+  min-height: 76px;
+  resize: vertical;
+}
+
+.alop-main section input:focus,
+.alop-main section textarea:focus,
+.alop-main section select:focus {
+  border-color: var(--alop-accent);
+  box-shadow: 0 0 0 3px var(--alop-accent-soft);
+}
+
+.alop-main section select {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--alop-radius-control);
+  border: 1px solid var(--alop-border-strong);
+  background: var(--alop-surface);
+  color: var(--alop-ink);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  cursor: pointer;
+}
+
+.alop-main section button:not([class*='ant-']) {
+  height: 34px;
+  padding: 0 13px;
+  border-radius: var(--alop-radius-control);
+  border: 1px solid var(--alop-border-strong);
+  background: var(--alop-surface);
+  color: var(--alop-ink);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.alop-main section button:not([class*='ant-']):hover:not(:disabled) {
+  background: var(--alop-surface-hover);
+  border-color: var(--alop-accent);
+  color: var(--alop-accent-ink);
+}
+
+.alop-main section button:not([class*='ant-']):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.alop-main section button.alop-action-primary {
+  background: var(--alop-accent);
+  border-color: var(--alop-accent);
+  color: var(--color-on-primary);
+}
+
+.alop-main section button.alop-action-primary:hover:not(:disabled) {
+  background: var(--alop-accent-hover);
+  border-color: var(--alop-accent-hover);
+  color: var(--color-on-primary);
+}
+
+.alop-main section button.alop-action-info {
+  background: var(--alop-info);
+  border-color: var(--alop-info);
+  color: #ffffff;
+}
+
+.alop-main section button.alop-action-info:hover:not(:disabled) {
+  opacity: 0.92;
+  color: #ffffff;
+}
+
+.alop-main section button.alop-action-danger {
+  background: var(--alop-danger-soft);
+  border-color: var(--alop-danger-border);
+  color: var(--alop-danger-ink);
+}
+
+.alop-main section button.alop-action-danger:hover:not(:disabled) {
+  background: var(--alop-danger);
+  border-color: var(--alop-danger);
+  color: #ffffff;
+}
+
+.alop-main section pre,
+.alop-debug-pre {
+  margin: 8px 0 0;
+  padding: 12px 14px !important;
+  border-radius: var(--alop-radius-control);
+  background: var(--alop-code-bg) !important;
+  color: var(--alop-code-ink);
+  border: 1px solid var(--alop-border);
+  font-family: var(--alop-font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-x: auto;
+  max-height: 240px;
+}
+
+.alop-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.alop-form-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.alop-form-row-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.alop-inline-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.alop-inline-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--alop-ink-secondary);
+}
+
+.alop-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.alop-btn-row .alop-btn-primary,
+.alop-btn-row .alop-btn-ghost {
+  height: 36px;
+}
+
+.alop-mono {
+  font-family: var(--alop-font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.alop-data-summary {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.alop-summary-cell {
+  background: var(--alop-surface-subtle);
+  border: 1px solid var(--alop-border);
+  border-radius: var(--alop-radius-control);
+  padding: 10px 12px;
+}
+
+.alop-summary-key {
+  font-size: 11px;
+  color: var(--alop-ink-muted);
+  display: block;
+}
+
+.alop-summary-val {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--alop-ink);
+  margin-top: 3px;
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ================= Responsive ================= */
+@media (max-width: 1120px) {
+  .alop-metrics-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .alop-metric-cell {
+    border-bottom: 1px solid var(--alop-border);
+  }
+
+  .alop-ribbon-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .alop-gallery-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .alop-split-grid,
+  .alop-two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .alop-form-row-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .alop-login-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .alop-login-visual {
+    order: -1;
+    position: relative;
+    height: 220px;
+  }
+
+  .alop-login-visual-overlay {
+    display: none;
+  }
+
+  .alop-login-pane {
+    padding: 24px 20px;
+    border-right: none;
+  }
+
+  .alop-workspace-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .alop-sidebar {
+    position: relative;
+    height: auto;
+  }
+
+  .alop-sidebar-scroll {
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .alop-nav-group-title {
+    display: none;
+  }
+
+  .alop-nav-group-items {
+    flex-direction: row;
+  }
+
+  .alop-gallery-grid,
+  .alop-form-row-2,
+  .alop-form-row-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .alop-main {
+    padding: 14px 12px 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

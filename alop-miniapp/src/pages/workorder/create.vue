@@ -2,6 +2,18 @@
 import { ref } from 'vue'
 import { createWorkOrder } from '@/api/workorder'
 
+const WO_TYPES = [
+  { code: 'REPAIR', label: '设施报修' },
+  { code: 'INSPECTION', label: '巡检核验' },
+  { code: 'SERVICE', label: '物业服务' }
+]
+
+const PRIORITIES = [
+  { code: 'LOW', label: '低' },
+  { code: 'MEDIUM', label: '中' },
+  { code: 'HIGH', label: '高（加急）' }
+]
+
 const workOrderType = ref('REPAIR')
 const resourceUnitId = ref('')
 const priority = ref('MEDIUM')
@@ -35,25 +47,60 @@ async function submit() {
 </script>
 
 <template>
-  <view class="page">
-    <view class="title">发起工单报修</view>
-    <view class="form">
-      <input v-model="workOrderType" class="input" placeholder="工单类型 REPAIR / INSPECTION / SERVICE" />
-      <input v-model="resourceUnitId" class="input" placeholder="房源 ID（可选）" />
-      <input v-model="priority" class="input" placeholder="优先级 LOW / MEDIUM / HIGH" />
-      <textarea v-model="description" class="textarea" placeholder="请输入故障或需求描述" />
-      <view v-if="errorMessage" class="error">{{ errorMessage }}</view>
-      <button class="btn" :disabled="loading" @click="submit">{{ loading ? '提交中...' : '提交工单' }}</button>
+  <view class="m-page">
+    <view class="m-head-row">
+      <view>
+        <view class="m-page-title">发起工单报修</view>
+        <view class="m-page-sub">提交后物业管家与工程团队将尽快响应处理</view>
+      </view>
+    </view>
+
+    <view class="m-card m-form">
+      <view class="m-field">
+        <text class="m-label">服务类型</text>
+        <view class="m-chip-row">
+          <view
+            v-for="t in WO_TYPES"
+            :key="t.code"
+            class="m-chip"
+            :class="{ 'is-active': workOrderType === t.code }"
+            @click="workOrderType = t.code"
+          >
+            {{ t.label }}
+          </view>
+        </view>
+      </view>
+
+      <view class="m-field">
+        <text class="m-label">紧急程度</text>
+        <view class="m-chip-row">
+          <view
+            v-for="p in PRIORITIES"
+            :key="p.code"
+            class="m-chip"
+            :class="{ 'is-active': priority === p.code }"
+            @click="priority = p.code"
+          >
+            {{ p.label }}
+          </view>
+        </view>
+      </view>
+
+      <view class="m-field">
+        <text class="m-label">关联房源 ID（可选）</text>
+        <input v-model="resourceUnitId" class="m-input" placeholder="如针对特定单元可填写 ID" />
+      </view>
+
+      <view class="m-field">
+        <text class="m-label">故障或服务需求描述</text>
+        <textarea v-model="description" class="m-textarea" placeholder="请详细描述现场位置、设备故障现象及方便上门时段" />
+      </view>
+
+      <view v-if="errorMessage" class="m-error" style="margin-bottom: 0">{{ errorMessage }}</view>
+
+      <button class="m-btn-primary" :disabled="loading" @click="submit">
+        {{ loading ? '提交派单中...' : '提交工单' }}
+      </button>
     </view>
   </view>
 </template>
-
-<style scoped>
-.page { padding: 24rpx; }
-.title { font-size: 34rpx; font-weight: 600; margin-bottom: 20rpx; }
-.form { display: flex; flex-direction: column; gap: 14rpx; }
-.input { border: 1px solid #d9d9d9; border-radius: 10rpx; padding: 14rpx; background: #fff; font-size: 26rpx; }
-.textarea { border: 1px solid #d9d9d9; border-radius: 10rpx; padding: 14rpx; background: #fff; font-size: 26rpx; width: 100%; min-height: 160rpx; box-sizing: border-box; }
-.btn { background: #1677ff; color: #fff; border-radius: 10rpx; font-size: 28rpx; }
-.error { color: #cf1322; font-size: 24rpx; }
-</style>

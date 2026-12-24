@@ -26,28 +26,35 @@ onShow(() => {
 </script>
 
 <template>
-  <view class="page">
-    <view class="header">
-      <view class="title">我的电子发票</view>
-      <button class="btn" @click="goApply">申请开票</button>
+  <view class="m-page">
+    <view class="m-head-row">
+      <view>
+        <view class="m-page-title">我的电子发票</view>
+        <view class="m-page-sub">基于有效已核销款项开具的蓝字/红字发票记录</view>
+      </view>
+      <button class="m-btn-sm" @click="goApply">申请开票</button>
     </view>
-    <view v-if="errorMessage" class="error">{{ errorMessage }}</view>
-    <view v-if="items.length === 0" class="empty">暂无发票记录</view>
-    <view v-for="inv in items" :key="inv.invoiceId" class="card">
-      <view class="card-title">{{ inv.invoiceNo }} · {{ inv.status }}</view>
-      <view class="meta">类型: {{ inv.invoiceType }} ({{ inv.blueOrRed }}) · 金额: ¥{{ inv.amount }} · 税额: ¥{{ inv.taxAmount }}</view>
+
+    <view v-if="errorMessage" class="m-error">{{ errorMessage }}</view>
+    <view v-if="items.length === 0" class="m-empty">暂无发票记录，可点击右上角发起开票申请</view>
+
+    <view v-for="inv in items" :key="inv.invoiceId" class="m-card">
+      <view class="m-card-top">
+        <text class="m-card-title">{{ inv.invoiceNo }}</text>
+        <text class="m-badge" :class="{ 'm-badge-danger': inv.blueOrRed === 'RED' }">
+          {{ inv.blueOrRed === 'RED' ? '红票' : '蓝票' }} · {{ inv.status }}
+        </text>
+      </view>
+      <view class="m-kv-list">
+        <view class="m-kv-row">
+          <text class="m-kv-label">发票种类</text>
+          <text class="m-kv-val">{{ inv.invoiceType === 'VAT_SPECIAL' ? '增值税专票' : '增值税普票' }}</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">开票金额 / 税额</text>
+          <text class="m-amount">¥{{ inv.amount }} <text style="font-size: 22rpx; font-weight: 500; color: var(--m-ink-muted)">(税 ¥{{ inv.taxAmount }})</text></text>
+        </view>
+      </view>
     </view>
   </view>
 </template>
-
-<style scoped>
-.page { padding: 24rpx; }
-.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20rpx; }
-.title { font-size: 34rpx; font-weight: 600; }
-.btn { background: #1677ff; color: #fff; font-size: 24rpx; border-radius: 8rpx; padding: 8rpx 20rpx; }
-.card { background: #fff; border: 1px solid #eee; border-radius: 12rpx; padding: 18rpx; margin-bottom: 12rpx; }
-.card-title { font-size: 28rpx; font-weight: 600; }
-.meta { font-size: 24rpx; color: #666; margin-top: 6rpx; }
-.empty { color: #999; font-size: 26rpx; text-align: center; padding: 40rpx 0; }
-.error { color: #cf1322; font-size: 24rpx; margin-bottom: 12rpx; }
-</style>

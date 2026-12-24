@@ -3,6 +3,16 @@ import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { listAgreements } from '@/api/agreement'
 
+const STATUS_LABEL: Record<string, string> = {
+  DRAFT: '草稿待审',
+  APPROVING: '审批中',
+  SIGNED: '已签署',
+  EFFECTIVE: '生效履约中',
+  EXPIRED: '已到期',
+  TERMINATED: '已解约',
+  CLOSED: '已结清关闭'
+}
+
 const items = ref<any[]>([])
 const errorMessage = ref('')
 
@@ -26,24 +36,45 @@ onShow(() => {
 </script>
 
 <template>
-  <view class="page">
-    <view class="title">我的合同</view>
-    <view v-if="errorMessage" class="error">{{ errorMessage }}</view>
-    <view v-if="items.length === 0" class="empty">暂无合同记录</view>
-    <view v-for="a in items" :key="a.agreementId" class="card" @click="goDetail(a.agreementId)">
-      <view class="card-title">{{ a.agreementNo }} · {{ a.status }}</view>
-      <view class="meta">类型: {{ a.agreementType }} · 金额: ¥{{ a.totalAmount ?? '-' }} {{ a.currency || 'CNY' }}</view>
-      <view class="meta">租期: {{ a.startTime }} ~ {{ a.endTime }}</view>
+  <view class="m-page">
+    <view class="m-head-row">
+      <view>
+        <view class="m-page-title">我的租赁合同</view>
+        <view class="m-page-sub">点击任意合同查看履约进度、电子签署或交接单</view>
+      </view>
+      <text class="m-badge">{{ items.length }} 份</text>
+    </view>
+
+    <view v-if="errorMessage" class="m-error">{{ errorMessage }}</view>
+    <view v-if="items.length === 0" class="m-empty">暂无合同记录</view>
+
+    <view v-for="a in items" :key="a.agreementId" class="m-card" @click="goDetail(a.agreementId)">
+      <view class="m-card-top">
+        <text class="m-card-title">{{ a.agreementNo }}</text>
+        <text
+          class="m-badge"
+          :class="{
+            'm-badge-danger': a.status === 'TERMINATED',
+            'm-badge-info': a.status === 'DRAFT' || a.status === 'APPROVING'
+          }"
+        >
+          {{ STATUS_LABEL[a.status] || a.status }}
+        </text>
+      </view>
+      <view class="m-kv-list">
+        <view class="m-kv-row">
+          <text class="m-kv-label">合同类型</text>
+          <text class="m-kv-val">{{ a.agreementType === 'LEASE' ? '租赁合同' : a.agreementType }}</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">合同总额</text>
+          <text class="m-amount">¥{{ a.totalAmount ?? '-' }}</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">租期起止</text>
+          <text class="m-kv-val">{{ a.startTime }} ~ {{ a.endTime }}</text>
+        </view>
+      </view>
     </view>
   </view>
 </template>
-
-<style scoped>
-.page { padding: 24rpx; }
-.title { font-size: 34rpx; font-weight: 600; margin-bottom: 20rpx; }
-.card { background: #fff; border: 1px solid #eee; border-radius: 12rpx; padding: 18rpx; margin-bottom: 12rpx; }
-.card-title { font-size: 28rpx; font-weight: 600; }
-.meta { font-size: 24rpx; color: #666; margin-top: 6rpx; }
-.empty { color: #999; font-size: 26rpx; text-align: center; padding: 40rpx 0; }
-.error { color: #cf1322; font-size: 24rpx; margin-bottom: 12rpx; }
-</style>

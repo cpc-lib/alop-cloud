@@ -45,24 +45,39 @@ async function handleSign() {
 </script>
 
 <template>
-  <view class="page">
-    <view class="title">电子合同签署</view>
-    <view class="card">
-      <view class="row">合同编号: {{ detail?.agreementNo || `#${agreementId}` }}</view>
-      <view class="row">当前状态: {{ detail?.status || '-' }}</view>
-      <input v-model="version" class="input" placeholder="乐观锁版本号 version" />
-      <view v-if="errorMessage" class="error">{{ errorMessage }}</view>
-      <button class="btn" :disabled="loading" @click="handleSign">{{ loading ? '签署中...' : '确认签署' }}</button>
+  <view class="m-page">
+    <view class="m-head-row">
+      <view>
+        <view class="m-page-title">电子合同签署</view>
+        <view class="m-page-sub">签署完成后将冻结合同不可变快照并正式占档</view>
+      </view>
+    </view>
+
+    <view class="m-callout m-callout-warn">
+      电子签署一经完成，核心条款将进入不可变快照保护；后续调整须通过正式变更协议办理。
+    </view>
+
+    <view class="m-card m-form">
+      <view class="m-kv-list">
+        <view class="m-kv-row">
+          <text class="m-kv-label">合同编号</text>
+          <text class="m-kv-val">{{ detail?.agreementNo || `#${agreementId}` }}</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">当前状态</text>
+          <text class="m-badge">{{ detail?.status || '-' }}</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">合同版本</text>
+          <text class="m-kv-val">v{{ version }}</text>
+        </view>
+      </view>
+
+      <view v-if="errorMessage" class="m-error" style="margin-bottom: 0">{{ errorMessage }}</view>
+
+      <button class="m-btn-primary" :disabled="loading" @click="handleSign">
+        {{ loading ? '电子签章处理中...' : '确认电子签署' }}
+      </button>
     </view>
   </view>
 </template>
-
-<style scoped>
-.page { padding: 24rpx; }
-.title { font-size: 34rpx; font-weight: 600; margin-bottom: 18rpx; }
-.card { background: #fff; border: 1px solid #eee; border-radius: 12rpx; padding: 22rpx; display: flex; flex-direction: column; gap: 14rpx; }
-.row { font-size: 26rpx; color: #333; }
-.input { border: 1px solid #d9d9d9; border-radius: 10rpx; padding: 14rpx; font-size: 26rpx; }
-.btn { background: #1677ff; color: #fff; border-radius: 10rpx; font-size: 28rpx; }
-.error { color: #cf1322; font-size: 24rpx; }
-</style>

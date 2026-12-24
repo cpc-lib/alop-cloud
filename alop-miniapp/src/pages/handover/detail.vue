@@ -27,28 +27,43 @@ onLoad((query) => {
 </script>
 
 <template>
-  <view class="page">
-    <view class="search">
-      <input v-model="handoverId" class="input" placeholder="输入交接单 ID" />
-      <button class="btn" @click="loadDetail">查询</button>
+  <view class="m-page">
+    <view class="m-card search-row">
+      <input v-model="handoverId" class="m-input" style="flex: 1" placeholder="输入交接单 ID" />
+      <button class="m-btn-sm" style="height: 84rpx; line-height: 84rpx" @click="loadDetail">查询</button>
     </view>
-    <view v-if="errorMessage" class="error">{{ errorMessage }}</view>
-    <view v-if="detail" class="card">
-      <view class="title">{{ detail.handoverNo }} · {{ detail.status }}</view>
-      <view class="row">关联合同 ID: {{ detail.agreementId }}</view>
-      <view class="row">交接类型: {{ detail.handoverType }}</view>
-      <view class="row">签字文件 ID: {{ detail.signedFileId ?? '-' }}</view>
+
+    <view v-if="errorMessage" class="m-error">{{ errorMessage }}</view>
+
+    <view v-if="detail" class="m-card">
+      <view class="m-card-top">
+        <text class="m-card-title">{{ detail.handoverNo }}</text>
+        <text class="m-badge">{{ detail.status }}</text>
+      </view>
+      <view class="m-kv-list">
+        <view class="m-kv-row">
+          <text class="m-kv-label">关联合同 ID</text>
+          <text class="m-kv-val">#{{ detail.agreementId }}</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">交接类型</text>
+          <text class="m-kv-val">{{ detail.handoverType === 'MOVE_IN' ? '入住交房' : detail.handoverType === 'MOVE_OUT' ? '退租收房' : detail.handoverType }}</text>
+        </view>
+        <view class="m-kv-row">
+          <text class="m-kv-label">签字文件凭证</text>
+          <text class="m-kv-val">{{ detail.signedFileId ?? '待归档' }}</text>
+        </view>
+      </view>
     </view>
+    <view v-else-if="!errorMessage" class="m-empty">输入交接单 ID 查看入驻/退租查验记录</view>
   </view>
 </template>
 
 <style scoped>
-.page { padding: 24rpx; }
-.search { display: flex; gap: 12rpx; margin-bottom: 20rpx; }
-.input { flex: 1; border: 1px solid #d9d9d9; border-radius: 10rpx; padding: 14rpx; background: #fff; font-size: 26rpx; }
-.btn { background: #1677ff; color: #fff; border-radius: 10rpx; font-size: 26rpx; }
-.card { background: #fff; border: 1px solid #eee; border-radius: 12rpx; padding: 20rpx; }
-.title { font-size: 32rpx; font-weight: 600; margin-bottom: 10rpx; }
-.row { font-size: 26rpx; color: #333; line-height: 1.7; }
-.error { color: #cf1322; font-size: 24rpx; }
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  padding: 20rpx;
+}
 </style>
