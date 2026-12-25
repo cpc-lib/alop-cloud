@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ConfigProvider, theme } from 'antd';
+import React, { Suspense, useEffect, useState } from 'react';
+import { ConfigProvider, Spin, theme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import {
   Bell,
@@ -22,22 +22,49 @@ import {
 import { fetchCurrentUser, logout, switchTenant, type LoginResponse, type MembershipView } from '@/api/auth';
 import { getAuthToken, getSelectedTenantId, setSession } from '@/api/client';
 import { LifecycleProgressBar, type LifecycleStepItem } from '@/components/LifecycleProgressBar';
-import { AgreementConsole } from '@/features/agreement/AgreementConsole';
-import { ApOwnerConsole } from '@/features/ap/ApOwnerConsole';
-import { AssetDashboard } from '@/features/asset/AssetDashboard';
-import { CrmReservationConsole } from '@/features/crm/CrmReservationConsole';
-import { ListingDataDashboard } from '@/features/dashboard/ListingDataDashboard';
-import { FinanceConsole } from '@/features/finance/FinanceConsole';
 import { LoginPage } from '@/features/iam/LoginPage';
-import { RbacConsole } from '@/features/iam/RbacConsole';
-import { InvoiceTaxConsole } from '@/features/invoice/InvoiceTaxConsole';
-import { NotificationTenantConsole } from '@/features/notification/NotificationTenantConsole';
-import { OperationsConsole } from '@/features/operations/OperationsConsole';
-import { OrganizationConsole } from '@/features/organization/OrganizationConsole';
-import { PaymentRefundConsole } from '@/features/payment/PaymentRefundConsole';
-import { SalesPresaleConsole } from '@/features/sales/SalesPresaleConsole';
 import { PermissionProvider } from '@/permissions/PermissionProvider';
 import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
+
+const AgreementConsole = React.lazy(() =>
+  import('@/features/agreement/AgreementConsole').then((m) => ({ default: m.AgreementConsole })),
+);
+const ApOwnerConsole = React.lazy(() =>
+  import('@/features/ap/ApOwnerConsole').then((m) => ({ default: m.ApOwnerConsole })),
+);
+const AssetDashboard = React.lazy(() =>
+  import('@/features/asset/AssetDashboard').then((m) => ({ default: m.AssetDashboard })),
+);
+const CrmReservationConsole = React.lazy(() =>
+  import('@/features/crm/CrmReservationConsole').then((m) => ({ default: m.CrmReservationConsole })),
+);
+const ListingDataDashboard = React.lazy(() =>
+  import('@/features/dashboard/ListingDataDashboard').then((m) => ({ default: m.ListingDataDashboard })),
+);
+const FinanceConsole = React.lazy(() =>
+  import('@/features/finance/FinanceConsole').then((m) => ({ default: m.FinanceConsole })),
+);
+const RbacConsole = React.lazy(() =>
+  import('@/features/iam/RbacConsole').then((m) => ({ default: m.RbacConsole })),
+);
+const InvoiceTaxConsole = React.lazy(() =>
+  import('@/features/invoice/InvoiceTaxConsole').then((m) => ({ default: m.InvoiceTaxConsole })),
+);
+const NotificationTenantConsole = React.lazy(() =>
+  import('@/features/notification/NotificationTenantConsole').then((m) => ({ default: m.NotificationTenantConsole })),
+);
+const OperationsConsole = React.lazy(() =>
+  import('@/features/operations/OperationsConsole').then((m) => ({ default: m.OperationsConsole })),
+);
+const OrganizationConsole = React.lazy(() =>
+  import('@/features/organization/OrganizationConsole').then((m) => ({ default: m.OrganizationConsole })),
+);
+const PaymentRefundConsole = React.lazy(() =>
+  import('@/features/payment/PaymentRefundConsole').then((m) => ({ default: m.PaymentRefundConsole })),
+);
+const SalesPresaleConsole = React.lazy(() =>
+  import('@/features/sales/SalesPresaleConsole').then((m) => ({ default: m.SalesPresaleConsole })),
+);
 
 type TabKey =
   | 'dashboard'
@@ -327,19 +354,27 @@ export const App: React.FC = () => {
                   steps={leasingOverviewSteps}
                 />
               )}
-              {tab === 'dashboard' && <ListingDataDashboard />}
-              {tab === 'asset' && <AssetDashboard onNavigateCrm={() => setTab('crm')} />}
-              {tab === 'crm' && <CrmReservationConsole onNavigateAgreement={() => setTab('agreement')} />}
-              {tab === 'agreement' && <AgreementConsole />}
-              {tab === 'sales' && <SalesPresaleConsole />}
-              {tab === 'finance' && <FinanceConsole />}
-              {tab === 'payment' && <PaymentRefundConsole />}
-              {tab === 'invoice' && <InvoiceTaxConsole />}
-              {tab === 'ap' && <ApOwnerConsole />}
-              {tab === 'notification' && <NotificationTenantConsole />}
-              {tab === 'org' && <OrganizationConsole />}
-              {tab === 'rbac' && <RbacConsole />}
-              {tab === 'ops' && <OperationsConsole />}
+              <Suspense
+                fallback={
+                  <div style={{ display: 'flex', justifyContent: 'center', padding: 64 }}>
+                    <Spin tip="模块加载中..." />
+                  </div>
+                }
+              >
+                {tab === 'dashboard' && <ListingDataDashboard />}
+                {tab === 'asset' && <AssetDashboard onNavigateCrm={() => setTab('crm')} />}
+                {tab === 'crm' && <CrmReservationConsole onNavigateAgreement={() => setTab('agreement')} />}
+                {tab === 'agreement' && <AgreementConsole />}
+                {tab === 'sales' && <SalesPresaleConsole />}
+                {tab === 'finance' && <FinanceConsole />}
+                {tab === 'payment' && <PaymentRefundConsole />}
+                {tab === 'invoice' && <InvoiceTaxConsole />}
+                {tab === 'ap' && <ApOwnerConsole />}
+                {tab === 'notification' && <NotificationTenantConsole />}
+                {tab === 'org' && <OrganizationConsole />}
+                {tab === 'rbac' && <RbacConsole />}
+                {tab === 'ops' && <OperationsConsole />}
+              </Suspense>
             </main>
           </div>
         </div>
