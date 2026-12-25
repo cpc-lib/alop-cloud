@@ -287,4 +287,28 @@
       AND status = 'OPEN'
       AND severity = 'CRITICAL'
   </select>
+
+  <!-- Cursor-based keyset pagination for large statement days (prevents OOM on 100k+ rows) -->
+  <select id="listChannelStatementItemsAfterId" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, statement_id, channel_trade_no, merchant_order_no,
+           trade_type, amount, currency, status, occurred_at
+    FROM channel_statement_item
+    WHERE tenant_id = #{tenantId}
+      AND statement_id = #{statementId}
+      AND id &gt; #{afterId}
+    ORDER BY id ASC
+    LIMIT #{limit}
+  </select>
+
+  <select id="listCollectionsAfterId" resultType="java.util.LinkedHashMap">
+    SELECT id, tenant_id, collection_no, customer_id, collection_type,
+           source_type, source_id, currency, amount, collection_date, status
+    FROM collection_record
+    WHERE tenant_id = #{tenantId}
+      AND collection_date &gt;= #{startAt}
+      AND collection_date &lt; #{endAt}
+      AND id &gt; #{afterId}
+    ORDER BY id ASC
+    LIMIT #{limit}
+  </select>
 </mapper>

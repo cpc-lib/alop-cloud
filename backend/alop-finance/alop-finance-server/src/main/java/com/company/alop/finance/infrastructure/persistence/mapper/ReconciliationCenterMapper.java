@@ -179,4 +179,17 @@ public interface ReconciliationCenterMapper {
 
   long countOpenCriticalExceptionsForTenant(
       @Param("tenantId") long tenantId);
+
+  List<Map<String, Object>> listChannelStatementItemsAfterId(
+      @Param("tenantId") long tenantId,
+      @Param("statementId") long statementId,
+      @Param("afterId") long afterId,
+      @Param("limit") int limit);
+
+  List<Map<String, Object>> listCollectionsAfterId(
+      @Param("tenantId") long tenantId,
+      @Param("startAt") LocalDateTime startAt,
+      @Param("endAt") LocalDateTime endAt,
+      @Param("afterId") long afterId,
+      @Param("limit") int limit);
 }
