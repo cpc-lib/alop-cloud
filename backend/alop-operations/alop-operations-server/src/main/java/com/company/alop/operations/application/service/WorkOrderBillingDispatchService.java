@@ -3,7 +3,11 @@ package com.company.alop.operations.application.service;
 import com.company.alop.framework.common.error.BusinessException;
 import com.company.alop.framework.common.error.CommonErrors;
 import com.company.alop.framework.common.error.ErrorDefinition;
+import com.company.alop.framework.common.messaging.InternalEventContext;
+import com.company.alop.framework.outbox.JdbcOutboxStore;
+import com.company.alop.framework.outbox.OutboxEvent;
 import com.company.alop.operations.infrastructure.persistence.mapper.WorkOrderBillingDispatchMapper;
+import java.sql.SQLException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
@@ -37,12 +41,25 @@ public class WorkOrderBillingDispatchService {
   private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcOutboxStore outboxStore;
+  private final InternalEventContext.Provider internalContextProvider;
 
   public WorkOrderBillingDispatchService(
       SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator, Clock clock) {
+    this(sqlSessionFactory, idGenerator, clock, null, null);
+  }
+
+  public WorkOrderBillingDispatchService(
+      SqlSessionFactory sqlSessionFactory,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider) {
     this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
   }
 
   public record ChargeView(
@@ -155,9 +172,21 @@ public class WorkOrderBillingDispatchService {
           }
         }
         Map<String, Object> updated = mapper.findChargeByWorkOrder(tenantId, workOrderId);
+        ChargeView view = toChargeView(updated);
+        enqueueEventIfConfigured(
+            session,
+            tenantId,
+            "WorkOrderCharge",
+            Long.toString(view.id()),
+            view.version(),
+            "operations.work_order.bill_requested.v1",
+            "{\"workOrderId\":" + workOrderId
+                + ",\"totalAmount\":\"" + view.totalAmount().toPlainString()
+                + "\",\"currency\":\"" + view.currency()
+                + "\",\"payerType\":\"" + view.payerType() + "\"}");
         session.commit();
         committed = true;
-        return toChargeView(updated);
+        return view;
       } finally {
         if (!committed) {
           session.rollback();
@@ -179,9 +208,21 @@ public class WorkOrderBillingDispatchService {
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
         Map<String, Object> updated = mapper.findChargeByWorkOrder(tenantId, workOrderId);
+        ChargeView view = toChargeView(updated);
+        enqueueEventIfConfigured(
+            session,
+            tenantId,
+            "WorkOrderCharge",
+            Long.toString(view.id()),
+            view.version(),
+            "operations.work_order.bill_requested.v1",
+            "{\"workOrderId\":" + workOrderId
+                + ",\"totalAmount\":\"" + view.totalAmount().toPlainString()
+                + "\",\"currency\":\"" + view.currency()
+                + "\",\"payerType\":\"" + view.payerType() + "\"}");
         session.commit();
         committed = true;
-        return toChargeView(updated);
+        return view;
       } finally {
         if (!committed) {
           session.rollback();
@@ -367,6 +408,20 @@ public class WorkOrderBillingDispatchService {
         boolean externalSettlementRequired =
             "VENDOR_COMPANY".equals(updated.assigneeType())
                 || "EXTERNAL_FREELANCER".equals(updated.assigneeType());
+        if (externalSettlementRequired) {
+          enqueueEventIfConfigured(
+              session,
+              tenantId,
+              "WorkOrderDispatch",
+              Long.toString(updated.id()),
+              updated.version(),
+              "operations.work_order.ap_payable_requested.v1",
+              "{\"workOrderId\":" + updated.workOrderId()
+                  + ",\"dispatchId\":" + updated.id()
+                  + ",\"assigneeType\":\"" + updated.assigneeType()
+                  + "\",\"assigneeId\":" + (updated.assigneeId() == null ? "null" : updated.assigneeId())
+                  + ",\"supplierId\":" + (updated.supplierId() == null ? "null" : updated.supplierId()) + "}");
+        }
         session.commit();
         committed = true;
         return new CompleteDispatchResult(updated, externalSettlementRequired);
@@ -375,6 +430,32 @@ public class WorkOrderBillingDispatchService {
           session.rollback();
         }
       }
+    }
+  }
+
+  private void enqueueEventIfConfigured(
+      SqlSession session,
+      long tenantId,
+      String aggregateType,
+      String aggregateId,
+      long aggregateVersion,
+      String eventType,
+      String dataJson) {
+    if (outboxStore == null || internalContextProvider == null) {
+      return;
+    }
+    try {
+      String eventId = "evt-" + idGenerator.getAsLong();
+      String payload = "{\"eventId\":\"" + eventId
+          + "\",\"eventType\":\"" + eventType
+          + "\",\"eventVersion\":\"1.0\",\"tenantId\":" + tenantId
+          + ",\"data\":" + dataJson + "}";
+      OutboxEvent evt = new OutboxEvent(
+          idGenerator.getAsLong(), tenantId, eventId, aggregateType,
+          aggregateId, aggregateVersion, eventType, "1.0", payload);
+      outboxStore.enqueue(session.getConnection(), internalContextProvider.context(), "alop-operations", evt);
+    } catch (SQLException ex) {
+      throw new IllegalStateException("Failed to enqueue outbox event " + eventType, ex);
     }
   }
 

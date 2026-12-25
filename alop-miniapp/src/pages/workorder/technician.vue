@@ -60,6 +60,31 @@ const getGps = (): Promise<{ lat: number; lng: number }> =>
     })
   })
 
+const pickPhotos = (target: 'before' | 'after', dispatchId: number) => {
+  uni.chooseImage({
+    count: 3,
+    sizeType: ['compressed'],
+    sourceType: ['camera', 'album'],
+    success: (res) => {
+      const paths = Array.isArray(res.tempFilePaths) ? res.tempFilePaths : [res.tempFilePaths]
+      const tag = paths
+        .map((_, idx) => `${target}-${dispatchId}-${Date.now() % 10000}-${idx + 1}`)
+        .join(',')
+      if (target === 'before') {
+        const cur = (beforeInput.value[dispatchId] || '').trim()
+        beforeInput.value[dispatchId] = cur ? `${cur},${tag}` : tag
+      } else {
+        const cur = (afterInput.value[dispatchId] || '').trim()
+        afterInput.value[dispatchId] = cur ? `${cur},${tag}` : tag
+      }
+      uni.showToast({ title: `已选 ${paths.length} 张照片，待接入 alop-file 预签名直传`, icon: 'none' })
+    },
+    fail: () => {
+      uni.showToast({ title: '已取消选图', icon: 'none' })
+    },
+  })
+}
+
 const handleCheckin = async (item: TechnicianDispatchItem) => {
   if (busyId.value !== null) return
   busyId.value = item.id
@@ -214,11 +239,15 @@ onShow(() => {
 
         <!-- Check-in Step -->
         <view v-if="item.status === 'ACCEPTED'" class="tech-action-block">
-          <input
-            v-model="beforeInput[item.id]"
-            class="tech-input"
-            placeholder="维修前照片附件ID（如 101,102）"
-          />
+          <view style="display: flex; gap: 10rpx; align-items: center;">
+            <input
+              v-model="beforeInput[item.id]"
+              class="tech-input"
+              style="flex: 1;"
+              placeholder="维修前照片附件ID（如 101,102）"
+            />
+            <button size="mini" @tap="pickPhotos('before', item.id)">拍照/选图</button>
+          </view>
           <button
             class="tech-btn"
             :disabled="busyId === item.id"
@@ -230,11 +259,15 @@ onShow(() => {
 
         <!-- Complete Step -->
         <view v-else-if="item.status === 'ARRIVED'" class="tech-action-block">
-          <input
-            v-model="afterInput[item.id]"
-            class="tech-input"
-            placeholder="维修后照片附件ID（如 201,202）"
-          />
+          <view style="display: flex; gap: 10rpx; align-items: center;">
+            <input
+              v-model="afterInput[item.id]"
+              class="tech-input"
+              style="flex: 1;"
+              placeholder="维修后照片附件ID（如 201,202）"
+            />
+            <button size="mini" @tap="pickPhotos('after', item.id)">拍照/选图</button>
+          </view>
           <button
             class="tech-btn is-complete"
             :disabled="busyId === item.id"

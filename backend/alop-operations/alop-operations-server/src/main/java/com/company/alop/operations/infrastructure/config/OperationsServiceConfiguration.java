@@ -33,8 +33,16 @@ public class OperationsServiceConfiguration {
 
   @Bean
   WorkOrderBillingDispatchService workOrderBillingDispatchService(
-      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator operationsIdGenerator) {
-    return new WorkOrderBillingDispatchService(sqlSessionFactory, operationsIdGenerator::nextId, Clock.systemUTC());
+      SqlSessionFactory sqlSessionFactory,
+      SnowflakeIdGenerator operationsIdGenerator,
+      JdbcOutboxStore operationsOutboxStore,
+      ObjectProvider<InternalEventContext.Provider> contextProvider) {
+    return new WorkOrderBillingDispatchService(
+        sqlSessionFactory,
+        operationsIdGenerator::nextId,
+        Clock.systemUTC(),
+        operationsOutboxStore,
+        contextProvider.getIfAvailable());
   }
 
   @Bean
