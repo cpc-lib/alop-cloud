@@ -1,0 +1,99 @@
+# Scheduled jobs for ALOP Cloud P0 finance, reconciliation, and certificate governance.
+# All tokens/credentials are injected via secretKeyRef (zero plaintext secrets).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: alop-reconciliation-daily
+  namespace: alop-cloud
+spec:
+  schedule: "30 9 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: trigger
+              image: curlimages/curl:8.10.1
+              env:
+                - name: ALOP_INTERNAL_AUTH_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: alop-runtime-secrets
+                      key: ALOP_INTERNAL_AUTH_TOKEN
+              command:
+                - sh
+                - -c
+                - |
+                  YESTERDAY=$(date -u -d "yesterday" +%F 2>/dev/null || date -u +%F)
+                  echo "Triggering T+1 reconciliation check for ${YESTERDAY}"
+                  curl -fsS -X POST "http://alop-finance:48112/internal/finance/v1/reconciliation/daily-trigger?statementDate=${YESTERDAY}" \
+                    -H "X-Internal-Auth-Token: ${ALOP_INTERNAL_AUTH_TOKEN}" || exit 1
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: alop-five-layer-check-daily
+  namespace: alop-cloud
+spec:
+  schedule: "0 10 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: trigger
+              image: curlimages/curl:8.10.1
+              env:
+                - name: ALOP_INTERNAL_AUTH_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: alop-runtime-secrets
+                      key: ALOP_INTERNAL_AUTH_TOKEN
+              command:
+                - sh
+                - -c
+                - |
+                  YESTERDAY=$(date -u -d "yesterday" +%F 2>/dev/null || date -u +%F)
+                  echo "Triggering L3/L4/L5 five-layer check for ${YESTERDAY}"
+                  curl -fsS -X POST "http://alop-finance:48112/internal/finance/v1/reconciliation/five-layer-trigger?statementDate=${YESTERDAY}" \
+                    -H "X-Internal-Auth-Token: ${ALOP_INTERNAL_AUTH_TOKEN}" || exit 1
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: alop-cert-expiry-scan-daily
+  namespace: alop-cloud
+spec:
+  schedule: "0 8 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: scan
+              image: curlimages/curl:8.10.1
+              env:
+                - name: ALOP_INTERNAL_AUTH_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: alop-runtime-secrets
+                      key: ALOP_INTERNAL_AUTH_TOKEN
+              command:
+                - sh
+                - -c
+                - |
+                  echo "Scanning TENANT_DIRECT merchant certificate expiry (<30d alert)"
+                  curl -fsS -X GET "http://alop-payment:48111/internal/payment/v1/merchants/cert-expiry-scan?warnDays=30" \
+                    -H "X-Internal-Auth-Token: ${ALOP_INTERNAL_AUTH_TOKEN}" || exit 1

@@ -12,6 +12,12 @@ spring:
       idle-timeout: 600000
       max-lifetime: 1800000
       leak-detection-threshold: 10000
+  flyway:
+    enabled: ${ALOP_FLYWAY_ENABLED:false}
+    locations: classpath:db/migration,classpath:db/extensions
+    baseline-on-migrate: true
+    validate-on-migrate: true
+    out-of-order: false
 server:
   port: 48117
   tomcat:

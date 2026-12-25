@@ -51,3 +51,47 @@ spec:
             severity: warning
           annotations:
             summary: "ALOP service JVM heap usage exceeds 85%"
+    - name: alop.finance.reconciliation
+      rules:
+        - alert: AlopReconciliationCriticalOpen
+          expr: sum by (tenant_id) (alop_reconciliation_exceptions_open{severity="CRITICAL",status="OPEN",namespace="alop-cloud"}) > 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "CRITICAL reconciliation exception detected (zero-tolerance mismatch)"
+            description: "Investigate in Reconciliation Center; agreement CLOSED gate is automatically blocked until resolved."
+        - alert: AlopWithdrawUnknownStale
+          expr: max by (tenant_id, channel) (alop_withdraw_unknown_max_age_seconds{namespace="alop-cloud"}) > 900
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "withdraw_order stuck in UNKNOWN for more than 15 minutes"
+            description: "Do NOT blindly retry payout submission. Trigger reconcileUnknown status query via payment provider."
+        - alert: AlopReconciliationBatchMissing
+          expr: (time() - max(alop_reconciliation_last_success_timestamp_seconds{namespace="alop-cloud"})) > 97200
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Daily T+1 reconciliation batch has not completed by 12:00"
+            description: "Check alop-finance CronJob logs and channel statement adapter availability."
+        - alert: AlopRabbitMqDlqNotEmpty
+          expr: sum by (queue) (rabbitmq_queue_messages{queue=~".*dlq.*|.*dead.*",namespace="alop-cloud"}) > 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "RabbitMQ dead-letter queue backlog detected"
+            description: "Inspect DLQ messages and consumer health before replaying."
+    - name: alop.security.certificates
+      rules:
+        - alert: AlopTenantDirectCertExpiringSoon
+          expr: ((alop_tenant_cert_expiry_timestamp_seconds{namespace="alop-cloud"} - time()) / 86400) < 30
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "TENANT_DIRECT merchant certificate expires in < 30 days"
+            description: "Rotate credential_ref in Vault / External Secrets Operator before expiry to avoid payment/statement outages."

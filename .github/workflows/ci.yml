@@ -28,6 +28,9 @@ jobs:
       - name: Clean backend unit test suite (85 modules)
         run: mvn -f backend/pom.xml clean test -B
 
+      - name: Clean package all 22 executable Fat JARs (prevent incremental JDT pollution)
+        run: mvn -f backend/pom.xml clean package -DskipTests -B
+
   frontend-builds:
     runs-on: ubuntu-latest
     steps:
