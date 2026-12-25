@@ -62,6 +62,22 @@ services:
       timeout: 5s
       retries: 30
 
+  rustfs:
+    image: rustfs/rustfs:latest
+    command: /data
+    environment:
+      RUSTFS_ACCESS_KEY: ${ALOP_LOCAL_RUSTFS_ACCESS_KEY:-rustfsadmin}
+      RUSTFS_SECRET_KEY: ${ALOP_LOCAL_RUSTFS_SECRET_KEY:-rustfsadmin123}
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "49000:9000"
+      - "49001:9001"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 9000"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   alop-tenant:
     image: eclipse-temurin:21-jre-alpine
     depends_on:

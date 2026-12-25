@@ -1,7 +1,26 @@
 # ALOP Cloud 真实进度台账（PROGRESS）
 
-> 更新时间：2026-12-24  
+> 更新时间：2026-12-25  
 > 当前主干：`main`（冻结基线 `spec/alop-v7.0/` 零改动，`git diff --exit-code -- spec/alop-v7.0/` 退出码 `0`）
+
+---
+
+## 0. 最新架构治理与 P0/P1/P2 收口（已完成并推送）
+
+- **P0 生产就绪（4/4）**：
+  - Flyway 扩展 DDL 自动迁移路径（`alop-payment`/`alop-operations`/`alop-asset`/`alop-invoice`），修复 `alop-payment` 重复 `V100` → `V101__withdraw_order.sql`
+  - 空库烟雾测试 [verify_empty_db_extensions_smoke.py](file:///d:/release/alop-cloud/scripts/verify_empty_db_extensions_smoke.py)（21 服务版本唯一 + 9/9 空库迁移成功）
+  - CI 工作流 [ci.yml](file:///d:/release/alop-cloud/.github/workflows/ci.yml)（强制 `mvn clean test` + `mvn clean package` + 双前端构建）
+  - K8s [cronjobs.yaml](file:///d:/release/alop-cloud/deployment/k8s/cronjobs.yaml)、5 条核心 Prometheus 告警（[prometheus-alerts.yaml](file:///d:/release/alop-cloud/deployment/k8s/prometheus-alerts.yaml)）与 External Secrets / Vault 模板（[external-secrets.example.yaml](file:///d:/release/alop-cloud/deployment/k8s/external-secrets.example.yaml)）
+- **P1 资金安全与解耦（4/4）**：
+  - `alop-agreement` 强制接入 fail-closed `close-readiness` 门禁 + `alop-payment` `UNKNOWN` 提现单定时查单任务（`544ba39`）
+  - `SensitiveAccountCrypto` AES-256-GCM 随机 IV 信封加密工具（`a284cca`）
+  - 对账游标分页查询（`listChannelStatementItemsAfterId` / `listCollectionsAfterId`）与 `alop-operations` 事务型 Outbox 事件（`7febd19`）
+- **P2 性能与体验（3/3）**：
+  - `alop-admin-web` `React.lazy` + Vite `manualChunks` 拆包，入口主包 **`2,483.33 kB` → `20.04 kB`（-99.2%）**（`0184ab2`）
+  - App 端师傅工作台接入 `uni.chooseImage` 拍照/选图（`7febd19`）
+  - 一键幂等演示种子脚本 [seed_local_demo_data.py](file:///d:/release/alop-cloud/scripts/seed_local_demo_data.py)（已写入租户 `100` 演示数据）
+- **对象存储迁移**：全仓 **MinIO → RustFS**（S3 兼容，`430b900`），本地 Compose 端口 `49000` / `49001`。
 
 ---
 
