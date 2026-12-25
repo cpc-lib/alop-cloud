@@ -11,7 +11,7 @@ import com.company.alop.finance.infrastructure.integration.FinanceClientAdapter;
 import com.company.alop.finance.infrastructure.integration.OutboxFinanceEventPublisher;
 import com.company.alop.finance.infrastructure.persistence.repository.MybatisFinanceRepository;
 import com.company.alop.finance.infrastructure.reconciliation.AlipayOfficialStatementAdapter;
-import com.company.alop.finance.infrastructure.reconciliation.MinioRawStatementArchiveAdapter;
+import com.company.alop.finance.infrastructure.reconciliation.RustfsRawStatementArchiveAdapter;
 import com.company.alop.finance.infrastructure.reconciliation.WechatOfficialStatementAdapter;
 import com.company.alop.framework.audit.JdbcAuditLogWriter;
 import java.util.List;
@@ -80,8 +80,8 @@ public class FinanceServiceConfiguration {
   ReconciliationCenterService reconciliationCenterService(
       SqlSessionFactory sqlSessionFactory,
       SnowflakeIdGenerator ids,
-      @Value("${alop.finance.reconciliation.minio-endpoint:}") String minioEndpoint,
-      @Value("${alop.finance.reconciliation.minio-bucket:alop-reconciliation}") String minioBucket) {
+      @Value("${alop.finance.reconciliation.rustfs-endpoint:}") String rustfsEndpoint,
+      @Value("${alop.finance.reconciliation.rustfs-bucket:alop-reconciliation}") String rustfsBucket) {
     return new ReconciliationCenterService(
         sqlSessionFactory,
         ids::nextId,
@@ -89,7 +89,7 @@ public class FinanceServiceConfiguration {
         List.of(
             WechatOfficialStatementAdapter.failClosedUnconfigured(),
             AlipayOfficialStatementAdapter.failClosedUnconfigured()),
-        new MinioRawStatementArchiveAdapter(minioEndpoint, minioBucket));
+        new RustfsRawStatementArchiveAdapter(rustfsEndpoint, rustfsBucket));
   }
 
   @Bean

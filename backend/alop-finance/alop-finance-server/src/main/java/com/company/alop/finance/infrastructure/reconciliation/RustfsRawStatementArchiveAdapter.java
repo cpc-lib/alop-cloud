@@ -13,27 +13,27 @@ import java.time.LocalDate;
 import java.util.Objects;
 
 /**
- * Archives raw official statement CSV files into MinIO/S3-compatible object storage
+ * Archives raw official statement CSV files into RustFS (S3-compatible object storage)
  * under tenant-isolated deterministic object keys with SHA-256 verification header.
  */
-public class MinioRawStatementArchiveAdapter implements RawStatementArchivePort {
+public class RustfsRawStatementArchiveAdapter implements RawStatementArchivePort {
 
   private static final ErrorDefinition ARCHIVE_NOT_CONFIGURED =
-      new ErrorDefinition("MINIO_ARCHIVE_NOT_CONFIGURED", 503, false,
-          "MinIO endpoint or bucket is not configured for statement archiving");
+      new ErrorDefinition("RUSTFS_ARCHIVE_NOT_CONFIGURED", 503, false,
+          "RustFS endpoint or bucket is not configured for statement archiving");
   private static final ErrorDefinition ARCHIVE_FAILED =
-      new ErrorDefinition("MINIO_ARCHIVE_FAILED", 503, true,
-          "Failed to archive raw statement file to MinIO");
+      new ErrorDefinition("RUSTFS_ARCHIVE_FAILED", 503, true,
+          "Failed to archive raw statement file to RustFS");
 
   private final String endpoint;
   private final String bucket;
   private final HttpClient httpClient;
 
-  public MinioRawStatementArchiveAdapter(String endpoint, String bucket) {
+  public RustfsRawStatementArchiveAdapter(String endpoint, String bucket) {
     this(endpoint, bucket, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
   }
 
-  public MinioRawStatementArchiveAdapter(String endpoint, String bucket, HttpClient httpClient) {
+  public RustfsRawStatementArchiveAdapter(String endpoint, String bucket, HttpClient httpClient) {
     this.endpoint = endpoint == null ? "" : endpoint.trim().replaceAll("/+$", "");
     this.bucket = bucket == null ? "" : bucket.trim();
     this.httpClient = Objects.requireNonNull(httpClient, "httpClient must not be null");
@@ -69,7 +69,7 @@ public class MinioRawStatementArchiveAdapter implements RawStatementArchivePort 
       if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
         throw new BusinessException(ARCHIVE_FAILED);
       }
-      return new ArchivedStatementFile(bucket, objectKey, sha256Hex, bytes.length, "MINIO");
+      return new ArchivedStatementFile(bucket, objectKey, sha256Hex, bytes.length, "RUSTFS");
     } catch (IOException | InterruptedException ex) {
       if (ex instanceof InterruptedException) {
         Thread.currentThread().interrupt();

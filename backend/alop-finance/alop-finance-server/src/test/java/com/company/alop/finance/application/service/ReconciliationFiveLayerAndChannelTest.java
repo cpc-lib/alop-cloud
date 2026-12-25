@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.company.alop.finance.infrastructure.persistence.mapper.ReconciliationCenterMapper;
 import com.company.alop.finance.infrastructure.reconciliation.AlipayOfficialStatementAdapter;
 import com.company.alop.finance.infrastructure.reconciliation.ChannelStatementDownloadPort;
-import com.company.alop.finance.infrastructure.reconciliation.MinioRawStatementArchiveAdapter;
+import com.company.alop.finance.infrastructure.reconciliation.RustfsRawStatementArchiveAdapter;
 import com.company.alop.finance.infrastructure.reconciliation.RawStatementArchivePort;
 import com.company.alop.finance.infrastructure.reconciliation.WechatOfficialStatementAdapter;
 import com.company.alop.framework.common.error.BusinessException;
@@ -111,17 +111,17 @@ class ReconciliationFiveLayerAndChannelTest {
         "2026121922001,COL-ALI-1,PAYMENT,2026-12-19 11:20:00,2500.00,TRADE_SUCCESS");
 
     AtomicReference<String> archivedKey = new AtomicReference<>();
-    RawStatementArchivePort fakeMinio = (tenantId, channel, statementDate, raw, sha256) -> {
-      String key = MinioRawStatementArchiveAdapter.buildObjectKey(tenantId, channel, statementDate, sha256);
+    RawStatementArchivePort fakeRustfs = (tenantId, channel, statementDate, raw, sha256) -> {
+      String key = RustfsRawStatementArchiveAdapter.buildObjectKey(tenantId, channel, statementDate, sha256);
       archivedKey.set(key);
-      return new RawStatementArchivePort.ArchivedStatementFile("alop-recon", key, sha256, raw.length(), "MINIO");
+      return new RawStatementArchivePort.ArchivedStatementFile("alop-recon", key, sha256, raw.length(), "RUSTFS");
     };
 
     ChannelStatementDownloadPort wechat = new WechatOfficialStatementAdapter((b, d) -> sampleWxCsv);
     ChannelStatementDownloadPort alipay = new AlipayOfficialStatementAdapter((b, d) -> sampleAliCsv);
 
     ReconciliationCenterService service = new ReconciliationCenterService(
-        factory, new AtomicLong(8000L)::incrementAndGet, Clock.systemUTC(), List.of(wechat, alipay), fakeMinio);
+        factory, new AtomicLong(8000L)::incrementAndGet, Clock.systemUTC(), List.of(wechat, alipay), fakeRustfs);
 
     LocalDate date = LocalDate.of(2026, 12, 19);
 

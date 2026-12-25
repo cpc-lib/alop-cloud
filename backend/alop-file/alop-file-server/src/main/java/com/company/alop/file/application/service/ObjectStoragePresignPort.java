@@ -5,7 +5,7 @@ import com.company.alop.framework.common.error.ErrorDefinition;
 import java.time.Instant;
 
 /**
- * Anticorruption port for S3/MinIO presigned PUT/GET URL generation.
+ * Anticorruption port for RustFS/S3 presigned PUT/GET URL generation.
  * Defaults to fail-closed {@link #unconfigured()} returning {@code 501 STORAGE_PROVIDER_NOT_CONFIGURED}.
  */
 public interface ObjectStoragePresignPort {
@@ -14,7 +14,7 @@ public interface ObjectStoragePresignPort {
       "STORAGE_PROVIDER_NOT_CONFIGURED",
       501,
       false,
-      "Object storage provider (MinIO/S3) is not configured");
+      "Object storage provider (RustFS/S3) is not configured");
 
   record PresignedUrl(String method, String url, Instant expiresAt) {
   }

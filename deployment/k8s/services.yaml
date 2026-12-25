@@ -2279,17 +2279,17 @@ spec:
               key: SPRING_DATASOURCE_PASSWORD
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_file?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
-        - name: ALOP_MINIO_ACCESS_KEY
+        - name: ALOP_RUSTFS_ACCESS_KEY
           valueFrom:
             secretKeyRef:
               name: alop-runtime-secrets
-              key: ALOP_MINIO_ACCESS_KEY
+              key: ALOP_RUSTFS_ACCESS_KEY
               optional: true
-        - name: ALOP_MINIO_SECRET_KEY
+        - name: ALOP_RUSTFS_SECRET_KEY
           valueFrom:
             secretKeyRef:
               name: alop-runtime-secrets
-              key: ALOP_MINIO_SECRET_KEY
+              key: ALOP_RUSTFS_SECRET_KEY
               optional: true
         - name: ALOP_MTLS_STORE_PASSWORD
           valueFrom:

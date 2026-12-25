@@ -21,7 +21,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Pure-JDK AWS Signature Version 4 ({@code AWS4-HMAC-SHA256}) presigned URL generator
- * compatible with MinIO, AWS S3, and S3-compatible object stores (path-style addressing).
+ * compatible with RustFS, AWS S3, and S3-compatible object stores (path-style addressing).
  * Fails closed with {@code 501} when endpoint/accessKey/secretKey are blank or {@code CHANGE_ME}.
  */
 public final class S3SigV4PresignAdapter implements ObjectStoragePresignPort {

@@ -181,7 +181,7 @@ export const ReconciliationCenter: React.FC = () => {
         credentialRef: pullCredentialRef.trim(),
         statementDate,
       });
-      message.success(`官方账单拉取归档成功（新增 ${res.importedCount} 条，MinIO Key: ${res.archiveObjectKey || '未启用归档'}）`);
+      message.success(`官方账单拉取归档成功（新增 ${res.importedCount} 条，RustFS Key: ${res.archiveObjectKey || '未启用归档'}）`);
       setPullDrawerOpen(false);
       await loadAll();
     } catch (err) {
@@ -622,7 +622,7 @@ export const ReconciliationCenter: React.FC = () => {
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ fontSize: 12, color: '#64748b', lineHeight: 1.5 }}>
-            按 <strong>TENANT_DIRECT</strong> 商户 <code>credential_ref</code> 隔离拉取官方 CSV 并附带 SHA-256 哈希归档至 MinIO。若尚未接入真实商户证书，后端将 fail-closed 返回 503。
+            按 <strong>TENANT_DIRECT</strong> 商户 <code>credential_ref</code> 隔离拉取官方 CSV 并附带 SHA-256 哈希归档至 RustFS。若尚未接入真实商户证书，后端将 fail-closed 返回 503。
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <label style={{ fontSize: 12, fontWeight: 600 }}>租户商户号（merchantId）</label>
@@ -635,7 +635,7 @@ export const ReconciliationCenter: React.FC = () => {
           <Space style={{ justifyContent: 'flex-end' }}>
             <Button onClick={() => setPullDrawerOpen(false)}>取消</Button>
             <Button type="primary" loading={pulling} onClick={() => void handlePullStatement()}>
-              拉取并归档至 MinIO
+              拉取并归档至 RustFS
             </Button>
           </Space>
         </div>
