@@ -21,6 +21,14 @@
   - App 端师傅工作台接入 `uni.chooseImage` 拍照/选图（`7febd19`）
   - 一键幂等演示种子脚本 [seed_local_demo_data.py](file:///d:/release/alop-cloud/scripts/seed_local_demo_data.py)（已写入租户 `100` 演示数据）
 - **对象存储迁移**：全仓 **MinIO → RustFS**（S3 兼容，`430b900`），本地 Compose 端口 `49000` / `49001`。
+- **管理端 E2E 稳定性与交互收口（已完成并推送）**：
+  - `WithdrawOrderService.approveAndDispatch` 遇 fail-closed `503`/本地校验异常时自动回滚至原状态（`f94354a7`）
+  - 全站 15 个控制台/面板统一收口 `<AntApp>` + `AntApp.useApp()`，消除 React 19 下静态 `message.*` 不弹出问题（`f94354a7`、`c34ff2f7`）
+  - 全局 `401` 事件拦截（`alop:unauthorized`）自动跳回登录页与 `handleLogout()` 异常加固（`54d1c2c4`）
+  - 新增 `LazyChunkErrorBoundary`，旧标签页点击失效懒加载模块时提示一键刷新（`87d52334`）
+  - `seed_local_demo_data.py` 补齐 `reconciliation:handle`、`payment:refund:approve` 与 8 条 `ap:*`/`owner:*` 权限（`f94354a7`、`4fe1884c`）
+  - 新增 K8s 新手指南 [K8S-BEGINNER-GUIDE.md](file:///d:/release/alop-cloud/docs/operations/K8S-BEGINNER-GUIDE.md) 并通过 `9/11` 核心清单客户端 `dry-run` 校验（`c34ff2f7`）
+  - `docker-compose.local.yml` 接入 `alop-ap`（`48114`）与 `alop-owner-settlement`（`48115`），网关全链路联调通过（`64033c58`）
 
 ---
 
@@ -49,7 +57,7 @@
 3. **五层零容差对账中心 Phase 1–3（`alop-finance` + `alop-admin-web`）**
    - L1/L2 零容差（`>= 0.01` RMB 判 `AMOUNT_MISMATCH` / `CRITICAL`）、`23:55–00:05` 跨日缓冲（`PENDING_NEXT_DAY`）、必填备注处置审计。
    - L3（收款 ↔ 核销）、L4（核销 ↔ 诺诺额度）、L5（双分录 `SUM(DEBIT) == SUM(CREDIT)`）、合同 `CLOSED` 内部门禁。
-   - 微信/支付宝官方账单下载适配器（`TENANT_DIRECT` `credential_ref` 隔离）与 MinIO 原始账单 SHA-256 归档。
+   - 微信/支付宝官方账单下载适配器（`TENANT_DIRECT` `credential_ref` 隔离）与 RustFS（S3 兼容）原始账单 SHA-256 归档。
    - T+1 `withdraw_order` 出款单零容差对账与滞留 `UNKNOWN` 告警。
 4. **报修工单免费/付费与外部接单（`alop-operations` + `alop-admin-web` + `alop-miniapp`）**
    - `work_order_charge`（`FREE` / `PAID`、材料/人工费、报价确认后转 `BILLED`）与 `work_order_dispatch`（定向派单 / 脱敏抢单池、乐观锁 CAS 防并发抢单、GPS 到场打卡、维修前后附件与 30 天质保）。
@@ -65,16 +73,20 @@
 ## 3. 本地 Compose 全链路网关健康状态
 
 `alop-local-e2e` 环境已拉起并验证通过（`alop-gateway` `48080`）：
-- `alop-payment`（`48111`）：`healthy`（已建 `withdraw_order`）
+- `alop-payment`（`48111`）：`healthy`（已建 `withdraw_order`，503 回滚已实测）
 - `alop-finance`（`48112`）：`healthy`（已修复 `financeInternalController` 同名 Bean 冲突，23 张表就绪）
+- `alop-ap`（`48114`）：`healthy`（`/api/admin/v1/suppliers`、`payables` → `200`；`create-withdraw` 未配内部令牌时 fail-closed `503`）
+- `alop-owner-settlement`（`48115`）：`healthy`（`/api/admin/v1/property-owners` → `200`）
 - `alop-operations`（`48117`）：`healthy`（17 张表就绪，含 `work_order_charge`、`work_order_dispatch`）
 - `alop-search`（`48118`）+ `elasticsearch`（`49200`）：`healthy`
+- `rustfs`（`49000` / `49001`）：`healthy`
+- `alop-admin-web`（`5173`）+ `alop-miniapp-h5`（`5174`）：`healthy`（浏览器 E2E 实测通过）
 - 网关路由实测：`/api/app/v1/public/resources/cities` → `200`；`/api/app/v1/withdraws/me`、`/api/admin/v1/withdraws`、`/api/admin/v1/reconciliation/overview`、`/api/app/v1/technician/dispatches/pool`、`/api/app/v1/work-orders/me`、`/api/admin/v1/search/listings/dashboard` → 均正确转发并受 JWT 保护（`401`），零 `404`。
 
 ---
 
 ## 4. 生产上线前外部必做门禁
 
-1. 通过 SealedSecrets / External Secrets Operator 替换全部占位秘钥，并接入真实微信 V3 商户证书、支付宝私钥、诺诺 OAuth 凭据与 MinIO 存储端点。
+1. 通过 SealedSecrets / External Secrets Operator 替换全部占位秘钥，并接入真实微信 V3 商户证书、支付宝私钥、诺诺 OAuth 凭据与 RustFS 存储端点。
 2. 使用微信开发者工具对 `alop-miniapp/dist/build/mp-weixin` 完成真机联调。
 3. 在目标 K8s 集群执行部署、mTLS 证书轮换、全链路压测与告警联动演练。
