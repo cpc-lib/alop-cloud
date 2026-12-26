@@ -1,0 +1,433 @@
+"""
+Idempotent local demo data seeder for ALOP Cloud (alop-local-e2e).
+Populates realistic business records across all active MySQL schemas and
+indexes published listings into Elasticsearch (alop_listing_read) so every
+admin console (5173) and user portal (5174) screen renders rich live data.
+
+All IDs use deterministic 980xxx / 990xxx demo ranges with INSERT IGNORE.
+Never modifies spec/alop-v7.0/ and contains zero real secrets or PII.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+MYSQL_CONTAINER = "alop-local-e2e-mysql-1"
+MYSQL_USER = "root"
+MYSQL_PASS = "root123456"
+ES_URL = "http://127.0.0.1:49200"
+ES_INDEX = "alop_listing_read"
+
+DEMO_SQL = r"""
+SET NAMES utf8mb4;
+
+-- =====================================================================
+-- 1. alop_asset: certificates & ownership units
+-- =====================================================================
+USE alop_asset;
+
+INSERT IGNORE INTO asset_certificate
+  (id, tenant_id, asset_id, resource_unit_id, cert_type, cert_no, owner_unit_name,
+   issuing_authority, cert_area, usage_type, issued_date, expire_date,
+   encumbrance_status, status, file_id, remark, version, created_at, updated_at)
+VALUES
+  (980101, 100, 101, NULL, 'REAL_ESTATE', '沪(2024)静安不动产权第008812号',
+   '上海云杉资产管理有限公司', '上海市静安区自然资源局', 2680.50, '公寓/商办综合',
+   '2024-03-15', '2074-03-14', 'CLEAR', 'ACTIVE', NULL, '上海总部主楼不动产权证（演示）', 0, NOW(), NOW()),
+  (980102, 100, 201, NULL, 'REAL_ESTATE', '京(2023)朝阳不动产权第015429号',
+   '北京云杉置业有限公司', '北京市规划和自然资源委员会', 1920.00, '商业办公',
+   '2023-06-01', '2027-02-15', 'CLEAR', 'ACTIVE', NULL, '即将到期年检提醒（演示）', 0, NOW(), NOW()),
+  (980103, 100, 301, 9201, 'FIRE_SAFETY', '深消验(2025)第0398号',
+   '深圳湾创投物业有限公司', '深圳市消防救援支队', 860.00, '长租公寓',
+   '2025-01-10', '2027-01-25', 'MORTGAGED', 'ACTIVE', NULL, '抵押融资备案（演示）', 0, NOW(), NOW());
+
+INSERT IGNORE INTO asset_ownership_unit
+  (id, tenant_id, asset_id, resource_unit_id, owner_ref_type, owner_ref_id,
+   owner_unit_name, owner_credit_code, ownership_ratio, is_primary,
+   effective_from, effective_to, status, version, created_at, updated_at)
+VALUES
+  (980201, 100, 101, NULL, 'ORG_UNIT', 1001,
+   '上海云杉资产管理有限公司', '91310106MA1DEMO001', 60.00, 1,
+   '2024-01-01', NULL, 'ACTIVE', 0, NOW(), NOW()),
+  (980202, 100, 101, NULL, 'PROPERTY_OWNER', 986001,
+   '云杉资管一号联合基金', '91310115MA1DEMO002', 40.00, 0,
+   '2024-01-01', NULL, 'ACTIVE', 0, NOW(), NOW()),
+  (980203, 100, 201, NULL, 'ORG_UNIT', 1002,
+   '北京云杉置业有限公司', '91110105MA0DEMO003', 100.00, 1,
+   '2023-06-01', NULL, 'ACTIVE', 0, NOW(), NOW());
+
+-- =====================================================================
+-- 2. alop_crm: customers, leads, opportunities
+-- =====================================================================
+USE alop_crm;
+
+INSERT IGNORE INTO customer
+  (id, tenant_id, customer_no, customer_type, customer_name, phone_ciphertext, phone_hash,
+   email, company_name, source, customer_level, credit_level, owner_user_id, owner_team_id,
+   status, version, created_at, updated_at)
+VALUES
+  (1001, 100, 'CUS-DEMO-1001', 'PERSON', 'Alice Operations', 'ENC::138****8001', 'hash_alice_1001',
+   'alice@demo.local', NULL, 'MINIAPP', 'VIP', 'A', 1001, 1, 'ACTIVE', 0, NOW(), NOW()),
+  (981002, 100, 'CUS-DEMO-1002', 'ENTERPRISE', '星河科技有限公司', 'ENC::139****6620', 'hash_ent_1002',
+   'admin@xinghe-demo.local', '星河科技有限公司', 'REFERRAL', 'VIP', 'AA', 1001, 1, 'ACTIVE', 0, NOW(), NOW()),
+  (981003, 100, 'CUS-DEMO-1003', 'PERSON', '陈思远', 'ENC::137****3318', 'hash_per_1003',
+   'chen@demo.local', NULL, 'ONLINE_AD', 'NORMAL', 'A', 1001, 1, 'ACTIVE', 0, NOW(), NOW()),
+  (981004, 100, 'CUS-DEMO-1004', 'ENTERPRISE', '青禾文化传媒', 'ENC::136****9087', 'hash_ent_1004',
+   'ops@qinghe-demo.local', '青禾文化传媒工作室', 'BROKER', 'IMPORTANT', 'A', 1001, 1, 'ACTIVE', 0, NOW(), NOW());
+
+INSERT IGNORE INTO crm_lead
+  (id, tenant_id, lead_no, source, name, phone_ciphertext, phone_hash, email, company,
+   requirement, owner_user_id, owner_team_id, status, first_contact_due_at, version, created_at, updated_at)
+VALUES
+  (981101, 100, 'LD-DEMO-001', 'MINIAPP', '林佳琪', 'ENC::135****1102', 'hash_ld_1',
+   'lin@demo.local', NULL, '意向静安 Loft 一居室，预算 5000-6000/月', 1001, 1, 'NEW', DATE_ADD(NOW(), INTERVAL 4 HOUR), 0, NOW(), NOW()),
+  (981102, 100, 'LD-DEMO-002', 'REFERRAL', '周明辉', 'ENC::139****2203', 'hash_ld_2',
+   'zhou@demo.local', '远景智能', '需要 150㎡ 精装办公空间，要求近地铁', 1001, 1, 'CONTACTED', DATE_ADD(NOW(), INTERVAL 2 HOUR), 0, NOW(), NOW()),
+  (981103, 100, 'LD-DEMO-003', 'ONLINE_AD', '王语嫣', 'ENC::138****4405', 'hash_ld_3',
+   'wang@demo.local', '悦享咖啡', '寻找 80㎡ 临街商铺，计划 2 个月内开业', 1001, 1, 'QUALIFIED', NOW(), 0, NOW(), NOW()),
+  (981104, 100, 'LD-DEMO-004', 'BROKER', '张伟', 'ENC::136****7788', 'hash_ld_4',
+   'zhang@demo.local', '云图设计', '望京商圈独立办公室，租赁期 2 年', 1001, 1, 'CONVERTED', NOW(), 0, NOW(), NOW());
+
+INSERT IGNORE INTO opportunity
+  (id, tenant_id, opportunity_no, customer_id, opportunity_type, budget_min, budget_max,
+   required_area_min, required_area_max, expected_start, expected_end, preferred_region,
+   owner_user_id, stage, stage_enter_at, version)
+VALUES
+  (981201, 100, 'OPP-DEMO-001', 981002, 'LEASE', 18000.00, 26000.00, 140.00, 200.00,
+   '2027-01-15 00:00:00', '2029-01-14 23:59:59', '上海静安/黄浦', 1001, 'NEGOTIATION', NOW(), 0),
+  (981202, 100, 'OPP-DEMO-002', 981003, 'LEASE', 4800.00, 6200.00, 50.00, 70.00,
+   '2027-01-01 00:00:00', '2027-12-31 23:59:59', '上海静安', 1001, 'VIEWING', NOW(), 0),
+  (981203, 100, 'OPP-DEMO-003', 981004, 'LEASE', 12000.00, 16000.00, 80.00, 110.00,
+   '2027-02-01 00:00:00', '2029-01-31 23:59:59', '北京朝阳', 1001, 'DISCOVERY', NOW(), 0);
+
+-- =====================================================================
+-- 3. alop_billing: bills & bill_items for Alice (userId=1001)
+-- =====================================================================
+USE alop_billing;
+
+INSERT IGNORE INTO bill
+  (id, tenant_id, bill_no, agreement_id, customer_id, period_start, period_end,
+   original_amount, adjustment_amount, payable_amount, due_date, status, issued_at, version)
+VALUES
+  (982001, 100, 'BILL-DEMO-202612-01', 988001, 1001, '2026-12-01 00:00:00', '2026-12-31 23:59:59',
+   5520.00, 0.00, 5520.00, '2026-12-31', 'UNPAID', '2026-12-01 09:00:00', 0),
+  (982002, 100, 'BILL-DEMO-202611-02', 988001, 1001, '2026-11-01 00:00:00', '2026-11-30 23:59:59',
+   300.00, 0.00, 300.00, '2026-12-10', 'OVERDUE', '2026-12-01 09:30:00', 0),
+  (982003, 100, 'BILL-DEMO-202611-01', 988001, 1001, '2026-11-01 00:00:00', '2026-11-30 23:59:59',
+   5520.00, 0.00, 5520.00, '2026-11-30', 'PAID', '2026-11-01 09:00:00', 1),
+  (982004, 100, 'BILL-DEMO-202610-01', 988001, 1001, '2026-10-01 00:00:00', '2026-10-31 23:59:59',
+   5520.00, 0.00, 5520.00, '2026-10-31', 'PAID', '2026-10-01 09:00:00', 1);
+
+INSERT IGNORE INTO bill_item
+  (id, tenant_id, bill_id, charge_type, description, quantity, unit_price,
+   original_amount, discount_amount, final_amount, source_rule_id, source_meter_reading_id,
+   source_tariff_plan_id, usage_quantity, usage_unit, calculation_trace)
+VALUES
+  (982101, 100, 982001, 'RENT', '云杉公寓 A802 12月租金', 1.00, 5200.00, 5200.00, 0.00, 5200.00, 0, 0, 0, 1.00, 'MONTH', JSON_OBJECT('rule', 'MONTHLY_RENT')),
+  (982102, 100, 982001, 'PROPERTY_FEE', '12月物业管理费', 1.00, 320.00, 320.00, 0.00, 320.00, 0, 0, 0, 1.00, 'MONTH', JSON_OBJECT('rule', 'PROPERTY_FLAT')),
+  (982103, 100, 982002, 'REPAIR', '卫生间龙头更换维修费（材料+人工）', 1.00, 300.00, 300.00, 0.00, 300.00, 0, 0, 0, 1.00, 'ORDER', JSON_OBJECT('workOrderNo', 'WO-DEMO-QUOTED-01')),
+  (982104, 100, 982003, 'RENT', '云杉公寓 A802 11月租金', 1.00, 5200.00, 5200.00, 0.00, 5200.00, 0, 0, 0, 1.00, 'MONTH', JSON_OBJECT('rule', 'MONTHLY_RENT')),
+  (982105, 100, 982003, 'PROPERTY_FEE', '11月物业管理费', 1.00, 320.00, 320.00, 0.00, 320.00, 0, 0, 0, 1.00, 'MONTH', JSON_OBJECT('rule', 'PROPERTY_FLAT'));
+
+-- =====================================================================
+-- 4. alop_finance: receivables linked to Alice's bills
+-- =====================================================================
+USE alop_finance;
+
+INSERT IGNORE INTO receivable
+  (id, tenant_id, receivable_no, customer_id, agreement_id, bill_id, charge_type, due_date,
+   original_amount, adjustment_amount, receivable_amount, allocated_amount, outstanding_amount,
+   status, version, created_at, updated_at)
+VALUES
+  (983001, 100, 'AR-DEMO-202612-01', 1001, 988001, 982001, 'RENT', '2026-12-31',
+   5520.00, 0.00, 5520.00, 0.00, 5520.00, 'OPEN', 0, NOW(), NOW()),
+  (983002, 100, 'AR-DEMO-202611-02', 1001, 988001, 982002, 'REPAIR', '2026-12-10',
+   300.00, 0.00, 300.00, 0.00, 300.00, 'OVERDUE', 0, NOW(), NOW()),
+  (983003, 100, 'AR-DEMO-202611-01', 1001, 988001, 982003, 'RENT', '2026-11-30',
+   5520.00, 0.00, 5520.00, 5520.00, 0.00, 'SETTLED', 1, NOW(), NOW());
+
+-- =====================================================================
+-- 5. alop_payment: payment_order & withdraw_order for Alice
+-- =====================================================================
+USE alop_payment;
+
+INSERT IGNORE INTO payment_order
+  (id, tenant_id, payment_no, customer_id, payment_scene, channel, currency, amount,
+   subject, description, intent_hash, status, paid_at, last_status_source, idempotency_key,
+   version, created_by, created_at, updated_at)
+VALUES
+  (984001, 100, 'PAY-DEMO-202611-01', 1001, 'BILL_PAYMENT', 'WECHAT', 'CNY', 5520.00,
+   '云杉公寓 A802 11月租金及物业费', '微信支付已核销', 'hash_pay_demo_01', 'SUCCEEDED',
+   '2026-11-25 14:22:00', 'CALLBACK', 'idem-pay-demo-01', 1, 1001, NOW(), NOW()),
+  (984002, 100, 'PAY-DEMO-202612-01', 1001, 'BILL_PAYMENT', 'ALIPAY', 'CNY', 5520.00,
+   '云杉公寓 A802 12月租金及物业费', '待用户支付', 'hash_pay_demo_02', 'PAYING',
+   NULL, 'CREATE', 'idem-pay-demo-02', 0, 1001, NOW(), NOW());
+
+INSERT IGNORE INTO withdraw_order
+  (id, tenant_id, withdraw_no, applicant_user_id, source_type, source_id, channel,
+   merchant_mode, credential_ref, amount, currency, payee_name, payee_account_masked,
+   payee_bank_name, original_payment_no, status, reviewed_by, reviewed_at, finished_at,
+   version, created_at, updated_at)
+VALUES
+  (984101, 100, 'WD-DEMO-ALICE-01', 1001, 'DEPOSIT_REFUND', 988001, 'WECHAT_TRANSFER',
+   'TENANT_DIRECT', 'vault://tenant-100/wechat', 2000.00, 'CNY', 'Alice Operations', '****8001',
+   NULL, 'PAY-DEMO-202611-01', 'PENDING_REVIEW', NULL, NULL, NULL, 0, NOW(), NOW()),
+  (984102, 100, 'WD-DEMO-ALICE-02', 1001, 'OVERPAYMENT_REFUND', 982003, 'ALIPAY_TRANSFER',
+   'TENANT_DIRECT', 'vault://tenant-100/alipay', 320.00, 'CNY', 'Alice Operations', '****3210',
+   NULL, 'PAY-DEMO-202611-01', 'SUCCEEDED', 1001, NOW(), NOW(), 2, NOW(), NOW());
+
+-- =====================================================================
+-- 6. alop_operations: work orders, charges & dispatches for Alice
+-- =====================================================================
+USE alop_operations;
+
+INSERT IGNORE INTO operation_work_order
+  (id, tenant_id, work_order_no, work_order_type, resource_unit_id, customer_id, agreement_id,
+   priority, status, assignee_id, sla_due_at, description, version, created_at, updated_at)
+VALUES
+  (985001, 100, 'WO-DEMO-QUOTED-01', 'REPAIR', 9001, 1001, 988001,
+   'HIGH', 'IN_PROGRESS', 2001, DATE_ADD(NOW(), INTERVAL 12 HOUR),
+   '主卧卫生间龙头漏水，需更换陶瓷阀芯及软管（已报价待确认）', 0, NOW(), NOW()),
+  (985002, 100, 'WO-DEMO-FREE-02', 'REPAIR', 9001, 1001, 988001,
+   'MEDIUM', 'OPEN', NULL, DATE_ADD(NOW(), INTERVAL 24 HOUR),
+   '客厅阳台推拉门轨道松动（房屋质保期内免费维修）', 0, NOW(), NOW()),
+  (985003, 100, 'WO-DEMO-DONE-03', 'MAINTENANCE', 9001, 1001, 988001,
+   'LOW', 'COMPLETED', 2001, DATE_SUB(NOW(), INTERVAL 2 DAY),
+   '季度空调滤网深度清洗与制冷巡检', 1, DATE_SUB(NOW(), INTERVAL 3 DAY), NOW()),
+  (985004, 100, 'WO-DEMO-OPEN-04', 'INSPECTION', 9002, 1001, 988001,
+   'MEDIUM', 'OPEN', NULL, DATE_ADD(NOW(), INTERVAL 48 HOUR),
+   '走廊感应吸顶灯偶发闪烁，建议安排电工排查', 0, NOW(), NOW());
+
+INSERT IGNORE INTO work_order_charge
+  (id, tenant_id, work_order_id, charge_mode, payer_type, responsibility_reason,
+   material_fee, labor_fee, total_amount, vendor_settle_amount, currency, payment_status,
+   bill_id, ap_payable_id, user_confirmed_at, version, updated_at)
+VALUES
+  (985101, 100, 985001, 'PAID', 'TENANT', '租客日常使用损耗（陶瓷阀芯+软管更换）',
+   120.00, 180.00, 300.00, 150.00, 'CNY', 'UNPAID', 982002, NULL, NULL, 0, NOW()),
+  (985102, 100, 985002, 'FREE', 'PROPERTY', '建筑结构与质保期内免费维护',
+   0.00, 0.00, 0.00, 80.00, 'CNY', 'NOT_REQUIRED', NULL, NULL, NOW(), 0, NOW()),
+  (985103, 100, 985003, 'FREE', 'PROPERTY', '年度预防性保养计划',
+   0.00, 0.00, 0.00, 120.00, 'CNY', 'NOT_REQUIRED', NULL, NULL, NOW(), 0, NOW());
+
+INSERT IGNORE INTO work_order_dispatch
+  (id, tenant_id, work_order_id, dispatch_mode, assignee_type, assignee_id, supplier_id,
+   status, respond_deadline_at, accepted_at, arrived_at, completed_at, warranty_days, version, updated_at)
+VALUES
+  (985201, 100, 985001, 'ASSIGNED', 'EXTERNAL_FREELANCER', 2001, 987001,
+   'ARRIVED', DATE_ADD(NOW(), INTERVAL 6 HOUR), DATE_SUB(NOW(), INTERVAL 2 HOUR), NOW(), NULL, 90, 0, NOW()),
+  (985202, 100, 985002, 'POOL', 'EXTERNAL_FREELANCER', NULL, NULL,
+   'POOL_OPEN', DATE_ADD(NOW(), INTERVAL 18 HOUR), NULL, NULL, NULL, 30, 0, NOW()),
+  (985203, 100, 985003, 'ASSIGNED', 'EXTERNAL_FREELANCER', 2001, 987003,
+   'COMPLETED', DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_SUB(NOW(), INTERVAL 3 DAY), DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_SUB(NOW(), INTERVAL 2 DAY), 60, 1, NOW());
+
+-- =====================================================================
+-- 7. alop_ap: suppliers & payables
+-- =====================================================================
+USE alop_ap;
+
+INSERT IGNORE INTO supplier
+  (id, tenant_id, supplier_no, supplier_name, supplier_type, tax_no, bank_name,
+   bank_account_ciphertext, bank_account_hash, status, version, created_at, updated_at)
+VALUES
+  (987001, 100, 'SUP-DEMO-001', '华东精修维修队', 'MAINTENANCE', '91310104MA1SUP001', '招商银行上海静安支行',
+   'ENC::6214****1108', 'hash_sup_001', 'ACTIVE', 0, NOW(), NOW()),
+  (987002, 100, 'SUP-DEMO-002', '星辰保洁服务有限公司', 'CLEANING', '91310115MA1SUP002', '工商银行上海浦东支行',
+   'ENC::6222****4421', 'hash_sup_002', 'ACTIVE', 0, NOW(), NOW()),
+  (987003, 100, 'SUP-DEMO-003', '蓝天空调维保中心', 'HVAC', '91310106MA1SUP003', '建设银行上海南京西路支行',
+   'ENC::6217****8892', 'hash_sup_003', 'ACTIVE', 0, NOW(), NOW());
+
+INSERT IGNORE INTO payable
+  (id, tenant_id, payable_no, supplier_id, source_type, source_id, currency,
+   original_amount, adjustment_amount, payable_amount, paid_amount, outstanding_amount,
+   due_date, status, version, created_at, updated_at)
+VALUES
+  (987101, 100, 'AP-DEMO-202612-01', 987001, 'WORK_ORDER_DISPATCH', 985201, 'CNY',
+   150.00, 0.00, 150.00, 0.00, 150.00, '2026-12-31', 'OPEN', 0, NOW(), NOW()),
+  (987102, 100, 'AP-DEMO-202612-02', 987002, 'SERVICE_CONTRACT', 1002, 'CNY',
+   4800.00, 0.00, 4800.00, 0.00, 4800.00, '2027-01-05', 'APPROVED', 0, NOW(), NOW()),
+  (987103, 100, 'AP-DEMO-202611-01', 987003, 'WORK_ORDER_DISPATCH', 985203, 'CNY',
+   120.00, 0.00, 120.00, 120.00, 0.00, '2026-12-05', 'PAID', 1, NOW(), NOW());
+
+-- =====================================================================
+-- 8. alop_owner_settlement: owners, agreements & settlement batches
+-- =====================================================================
+USE alop_owner_settlement;
+
+INSERT IGNORE INTO property_owner
+  (id, tenant_id, owner_no, owner_type, owner_name, tax_no, status, version, created_at, updated_at)
+VALUES
+  (986001, 100, 'OWN-DEMO-001', 'ENTERPRISE', '云杉资管一号联合基金', '91310115MA1OWN001', 'ACTIVE', 0, NOW(), NOW()),
+  (986002, 100, 'OWN-DEMO-002', 'INDIVIDUAL', '李明', NULL, 'ACTIVE', 0, NOW(), NOW());
+
+INSERT IGNORE INTO owner_operating_agreement
+  (id, tenant_id, owner_id, asset_id, agreement_no, effective_from, effective_to, status, version, created_at, updated_at)
+VALUES
+  (986101, 100, 986001, 101, 'OOA-DEMO-101', '2024-01-01 00:00:00', '2028-12-31 23:59:59', 'ACTIVE', 0, NOW(), NOW()),
+  (986102, 100, 986002, 201, 'OOA-DEMO-201', '2023-06-01 00:00:00', '2027-05-31 23:59:59', 'ACTIVE', 0, NOW(), NOW());
+
+INSERT IGNORE INTO owner_settlement_batch
+  (id, tenant_id, batch_no, owner_id, period_start, period_end,
+   gross_eligible_amount, deduction_amount, payable_amount, currency, status, version, created_at, updated_at)
+VALUES
+  (986201, 100, 'OSB-DEMO-202611-01', 986001, '2026-11-01', '2026-11-30',
+   42000.00, 4200.00, 37800.00, 'CNY', 'APPROVED', 1, NOW(), NOW()),
+  (986202, 100, 'OSB-DEMO-202612-01', 986002, '2026-12-01', '2026-12-31',
+   21600.00, 2160.00, 19440.00, 'CNY', 'CALCULATED', 0, NOW(), NOW());
+
+INSERT IGNORE INTO owner_settlement_item
+  (id, tenant_id, batch_id, source_type, source_id, gross_amount, deduction_amount, settlement_amount, calculation_trace_json)
+VALUES
+  (986301, 100, 986201, 'RECEIVABLE', 983003, 42000.00, 4200.00, 37800.00, JSON_OBJECT('managementFeeRate', '10%')),
+  (986302, 100, 986202, 'RECEIVABLE', 983001, 21600.00, 2160.00, 19440.00, JSON_OBJECT('managementFeeRate', '10%'));
+
+-- =====================================================================
+-- 9. alop_notification: templates & deliveries
+-- =====================================================================
+USE alop_notification;
+
+INSERT IGNORE INTO notification_template
+  (id, tenant_id, template_code, channel, category, version_no, subject_template,
+   body_template, plain_text_template, status, created_at)
+VALUES
+  (988501, 100, 'BILL_DUE_REMIND', 'SMS', 'BILLING', 1, '账单即将到期提醒',
+   '您的账单 {{billNo}} 金额 ¥{{amount}} 将于 {{dueDate}} 到期，请及时缴纳。',
+   '您的账单即将到期，请及时缴纳。', 'ACTIVE', NOW()),
+  (988502, 100, 'WORK_ORDER_QUOTED', 'APP_PUSH', 'OPERATIONS', 1, '报修工单已出具报价',
+   '报修工单 {{workOrderNo}} 已完成定损报价，总金额 ¥{{amount}}，请前往 App 确认。',
+   '报修工单已出具报价，请前往 App 确认。', 'ACTIVE', NOW()),
+  (988503, 100, 'WITHDRAW_SUCCEEDED', 'EMAIL', 'PAYMENT', 1, '提现到账通知',
+   '您申请的提现单 {{withdrawNo}}（¥{{amount}}）已打款成功，请注意查收。',
+   '您的提现申请已打款成功。', 'ACTIVE', NOW());
+
+INSERT IGNORE INTO notification_delivery
+  (id, tenant_id, notification_message_id, channel, template_code, template_version,
+   recipient_type, recipient_address_ciphertext, recipient_address_hash, provider_code,
+   provider_message_id, provider_request_no, status, result_uncertain, retry_count,
+   sent_at, delivered_at, version, created_at, updated_at)
+VALUES
+  (988601, 100, 988701, 'SMS', 'BILL_DUE_REMIND', 1, 'CUSTOMER',
+   'ENC::138****8001', 'hash_alice_1001', 'LOCAL_MOCK', 'msg_demo_001', 'req_demo_001',
+   'DELIVERED', 0, 0, NOW(), NOW(), 0, NOW(), NOW()),
+  (988602, 100, 988702, 'APP_PUSH', 'WORK_ORDER_QUOTED', 1, 'CUSTOMER',
+   'ENC::uid:1001', 'hash_uid_1001', 'LOCAL_MOCK', 'msg_demo_002', 'req_demo_002',
+   'SENT', 0, 0, NOW(), NULL, 0, NOW(), NOW());
+
+-- =====================================================================
+-- 10. alop_search: full-text search documents (MySQL fallback index)
+-- =====================================================================
+USE alop_search;
+
+INSERT IGNORE INTO search_document
+  (id, tenant_id, doc_type, doc_id, title, keywords, status, source_event_id, source_version, updated_at)
+VALUES
+  (989001, 100, 'LISTING', 411142394910670848, 'Northgate Plaza A 精装联合办公单元 UNIT-985581',
+   'Northgate Plaza 办公 精装 近地铁 120平米', 'PUBLISHED', 'seed-es-1', 1, NOW()),
+  (989002, 100, 'LISTING', 9001, '云杉公寓 A802 朝南采光 Loft',
+   '云杉 公寓 Loft 上海 静安 朝南 5200 地铁300m', 'PUBLISHED', 'seed-es-2', 1, NOW()),
+  (989003, 100, 'LISTING', 9002, '中环商务中心 A座 12F 精装办公室',
+   '中环 商务 办公 上海 145平米 18800', 'PUBLISHED', 'seed-es-3', 1, NOW()),
+  (989004, 100, 'WORK_ORDER', 985001, 'WO-DEMO-QUOTED-01 主卧卫生间龙头漏水维修',
+   '报修 龙头 漏水 卫生间 待确认报价 300', 'OPEN', 'seed-wo-1', 1, NOW()),
+  (989005, 100, 'LISTING', 9103, '望京国际大厦 16F 整层办公空间',
+   '望京 北京 办公 168平米 21600', 'PUBLISHED', 'seed-es-5', 1, NOW());
+"""
+
+ES_LISTINGS = [
+    {"id": "100:9001", "tenantId": 100, "resourceUnitId": 9001, "assetId": 101, "resourceCode": "APT-A802", "title": "云杉公寓 · 静安精选 Loft", "resourceType": "APARTMENT_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 5200.0, "area": 58.5, "orientation": "SOUTH", "distanceMeters": 300, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9002", "tenantId": 100, "resourceUnitId": 9002, "assetId": 101, "resourceCode": "SUITE-B1201", "title": "中环商务中心 A座 · 12F 精装办公", "resourceType": "OFFICE_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 18800.0, "area": 145.0, "orientation": "SOUTHEAST", "distanceMeters": 480, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9003", "tenantId": 100, "resourceUnitId": 9003, "assetId": 101, "resourceCode": "SHOP-C103", "title": "梧桐里街区 · 1F 临街旺铺", "resourceType": "RETAIL_SHOP", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 14500.0, "area": 86.0, "orientation": "SOUTH", "distanceMeters": 620, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9004", "tenantId": 100, "resourceUnitId": 9004, "assetId": 101, "resourceCode": "PARK-P208", "title": "云杉 B2 充电桩专属车位", "resourceType": "PARKING_SPACE", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 680.0, "area": 15.0, "orientation": "NORTH", "distanceMeters": 150, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9005", "tenantId": 100, "resourceUnitId": 9005, "assetId": 101, "resourceCode": "APT-D405", "title": "静安青年公寓 · 阳光开间", "resourceType": "APARTMENT_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 3400.0, "area": 36.0, "orientation": "EAST", "distanceMeters": 420, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9006", "tenantId": 100, "resourceUnitId": 9006, "assetId": 101, "resourceCode": "APT-E1602", "title": "云杉华府 · 南北通透两居", "resourceType": "APARTMENT_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 8600.0, "area": 96.0, "orientation": "NORTH_SOUTH", "distanceMeters": 850, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9007", "tenantId": 100, "resourceUnitId": 9007, "assetId": 101, "resourceCode": "APT-F1108", "title": "苏河湾公寓 · 景观一居", "resourceType": "APARTMENT_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 6400.0, "area": 66.0, "orientation": "SOUTHEAST", "distanceMeters": 380, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9008", "tenantId": 100, "resourceUnitId": 9008, "assetId": 101, "resourceCode": "APT-G903", "title": "云杉公馆 · 地铁口两居", "resourceType": "APARTMENT_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 7600.0, "area": 82.0, "orientation": "SOUTH", "distanceMeters": 520, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9101", "tenantId": 100, "resourceUnitId": 9101, "assetId": 201, "resourceCode": "BJ-GM1806", "title": "国贸云杉公寓 · CBD 一居", "resourceType": "APARTMENT_UNIT", "cityCode": "BEIJING", "cityName": "北京", "monthlyRent": 6800.0, "area": 64.0, "orientation": "SOUTH", "distanceMeters": 320, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9102", "tenantId": 100, "resourceUnitId": 9102, "assetId": 201, "resourceCode": "BJ-SJ601", "title": "双井公寓 · 温馨精装一居", "resourceType": "APARTMENT_UNIT", "cityCode": "BEIJING", "cityName": "北京", "monthlyRent": 5900.0, "area": 56.0, "orientation": "SOUTH", "distanceMeters": 380, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9103", "tenantId": 100, "resourceUnitId": 9103, "assetId": 201, "resourceCode": "BJ-WJ902", "title": "望京国际大厦 · 16F 办公", "resourceType": "OFFICE_UNIT", "cityCode": "BEIJING", "cityName": "北京", "monthlyRent": 21600.0, "area": 168.0, "orientation": "SOUTHEAST", "distanceMeters": 460, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9201", "tenantId": 100, "resourceUnitId": 9201, "assetId": 301, "resourceCode": "SZ-NS1205", "title": "南山科技园 · 精装公寓", "resourceType": "APARTMENT_UNIT", "cityCode": "SHENZHEN", "cityName": "深圳", "monthlyRent": 5600.0, "area": 52.0, "orientation": "SOUTH", "distanceMeters": 280, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9202", "tenantId": 100, "resourceUnitId": 9202, "assetId": 301, "resourceCode": "SZ-FT2201", "title": "福田中心 · 南北通透两居", "resourceType": "APARTMENT_UNIT", "cityCode": "SHENZHEN", "cityName": "深圳", "monthlyRent": 9400.0, "area": 89.0, "orientation": "NORTH_SOUTH", "distanceMeters": 350, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9301", "tenantId": 100, "resourceUnitId": 9301, "assetId": 401, "resourceCode": "HZ-QJ1508", "title": "钱江新城 · 轻奢一居", "resourceType": "APARTMENT_UNIT", "cityCode": "HANGZHOU", "cityName": "杭州", "monthlyRent": 4900.0, "area": 62.0, "orientation": "SOUTH", "distanceMeters": 360, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9302", "tenantId": 100, "resourceUnitId": 9302, "assetId": 401, "resourceCode": "HZ-WL806", "title": "未来科技城 · 创客 Loft", "resourceType": "APARTMENT_UNIT", "cityCode": "HANGZHOU", "cityName": "杭州", "monthlyRent": 3800.0, "area": 48.0, "orientation": "SOUTHEAST", "distanceMeters": 420, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9401", "tenantId": 100, "resourceUnitId": 9401, "assetId": 501, "resourceCode": "CD-JR1002", "title": "金融城 · 品质套二公寓", "resourceType": "APARTMENT_UNIT", "cityCode": "CHENGDU", "cityName": "成都", "monthlyRent": 3600.0, "area": 84.0, "orientation": "SOUTH", "distanceMeters": 310, "status": "PUBLISHED", "sourceVersion": 1},
+]
+
+
+def es_req(method: str, path: str, body: dict | None = None) -> tuple[int, str]:
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(
+        f"{ES_URL}{path}",
+        data=data,
+        method=method,
+        headers={"Content-Type": "application/json"} if data else {},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", errors="replace")
+
+
+def seed_mysql() -> None:
+    print("[SEED] Executing idempotent demo SQL in MySQL...")
+    proc = subprocess.run(
+        [
+            "docker", "exec", "-i", MYSQL_CONTAINER,
+            "mysql", f"-u{MYSQL_USER}", f"-p{MYSQL_PASS}", "--default-character-set=utf8mb4",
+        ],
+        input=DEMO_SQL.encode("utf-8"),
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        print(proc.stderr.decode("utf-8", errors="replace"), file=sys.stderr)
+        raise SystemExit(proc.returncode)
+    print("[SEED] MySQL demo data inserted successfully across 10 schemas.")
+
+
+def seed_elasticsearch() -> None:
+    print(f"[SEED] Creating/updating Elasticsearch index '{ES_INDEX}'...")
+    mapping = {
+        "mappings": {
+            "properties": {
+                "tenantId": {"type": "long"},
+                "resourceUnitId": {"type": "long"},
+                "assetId": {"type": "long"},
+                "resourceCode": {"type": "keyword"},
+                "title": {"type": "text"},
+                "resourceType": {"type": "keyword"},
+                "cityCode": {"type": "keyword"},
+                "cityName": {"type": "keyword"},
+                "monthlyRent": {"type": "double"},
+                "area": {"type": "double"},
+                "orientation": {"type": "keyword"},
+                "distanceMeters": {"type": "integer"},
+                "status": {"type": "keyword"},
+                "sourceVersion": {"type": "long"},
+            }
+        }
+    }
+    code, resp = es_req("PUT", f"/{ES_INDEX}", mapping)
+    if code not in (200, 201, 400):
+        raise SystemExit(f"ES create index failed: HTTP {code}: {resp}")
+    for doc in ES_LISTINGS:
+        doc_id = doc["id"]
+        c, r = es_req("PUT", f"/{ES_INDEX}/_doc/{doc_id}?version=1&version_type=external_gte", doc)
+        if c not in (200, 201, 409):
+            raise SystemExit(f"ES index doc {doc_id} failed: HTTP {c}: {r}")
+    es_req("POST", f"/{ES_INDEX}/_refresh")
+    print(f"[SEED] Indexed {len(ES_LISTINGS)} published listings into ES '{ES_INDEX}'.")
+
+
+def main() -> int:
+    seed_mysql()
+    seed_elasticsearch()
+    print("[DONE] All demo data seeded cleanly.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
