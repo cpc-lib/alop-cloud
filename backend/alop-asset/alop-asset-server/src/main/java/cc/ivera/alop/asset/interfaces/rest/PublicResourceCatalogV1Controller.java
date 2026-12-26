@@ -3,10 +3,10 @@ package cc.ivera.alop.asset.interfaces.rest;
 import cc.ivera.alop.asset.infrastructure.persistence.entity.AppResourceCityRowEntity;
 import cc.ivera.alop.asset.infrastructure.persistence.entity.ResourceUnitRowEntity;
 import cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetMapper;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSession;
@@ -54,7 +54,7 @@ public class PublicResourceCatalogV1Controller {
   }
 
   @GetMapping
-  public ResponseEntity<Map<String, Object>> listPublicResources(
+  public ResponseEntity<ApiEnvelope<Object>> listPublicResources(
       @RequestParam(value = "resourceType", required = false) String resourceType,
       @RequestParam(value = "city", required = false) String city,
       @RequestParam(value = "cityCode", required = false) String cityCode,
@@ -76,10 +76,8 @@ public class PublicResourceCatalogV1Controller {
     String tid = ResourceCatalogSupport.normalizeTraceId(traceId);
     if (publicCatalogTenantId <= 0) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of(
-              "code", "PUBLIC_CATALOG_NOT_CONFIGURED",
-              "message", "Public resource catalog is not configured",
-              "traceId", tid));
+          .body(ApiEnvelope.error("PUBLIC_CATALOG_NOT_CONFIGURED",
+              "Public resource catalog is not configured", tid));
     }
     int safePage = Math.max(1, pageNo);
     int safeSize = Math.min(100, Math.max(1, pageSize));
@@ -99,63 +97,55 @@ public class PublicResourceCatalogV1Controller {
           publicCatalogTenantId, normType, cityFilter.cityCode(), cityFilter.cityName(),
           areaMin, areaMax, priceMin, priceMax,
           orientations, sqlMinDist, sqlMaxDist, keywordPattern, normSort, queryLimit, queryOffset);
-      List<Map<String, Object>> items = ResourceCatalogSupport.mapAndFilterListings(
+      var items = ResourceCatalogSupport.mapAndFilterListings(
           rows, userLat, userLng, locationAddress, minDistanceMeters, maxDistanceMeters, normSort, safePage, safeSize);
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
+      return ResponseEntity.ok(ApiEnvelope.ok(items, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "ASSET_UNAVAILABLE", "message", "Public resource catalog unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("ASSET_UNAVAILABLE", "Public resource catalog unavailable", tid));
     }
   }
 
   @GetMapping("/cities")
-  public ResponseEntity<Map<String, Object>> listPublicCities(
+  public ResponseEntity<ApiEnvelope<Object>> listPublicCities(
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = ResourceCatalogSupport.normalizeTraceId(traceId);
     if (publicCatalogTenantId <= 0) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of(
-              "code", "PUBLIC_CATALOG_NOT_CONFIGURED",
-              "message", "Public resource catalog is not configured",
-              "traceId", tid));
+          .body(ApiEnvelope.error("PUBLIC_CATALOG_NOT_CONFIGURED",
+              "Public resource catalog is not configured", tid));
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       List<AppResourceCityRowEntity> rows = session.getMapper(AssetMapper.class)
           .listAppResourceCities(publicCatalogTenantId);
-      return ResponseEntity.ok(Map.of(
-          "code", "0", "message", "success", "traceId", tid,
-          "data", ResourceCatalogSupport.toCityList(rows)));
+      return ResponseEntity.ok(ApiEnvelope.ok(ResourceCatalogSupport.toCityList(rows), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "ASSET_UNAVAILABLE", "message", "Public resource cities unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("ASSET_UNAVAILABLE", "Public resource cities unavailable", tid));
     }
   }
 
   @GetMapping("/detail")
-  public ResponseEntity<Map<String, Object>> getPublicResourceDetail(
+  public ResponseEntity<ApiEnvelope<Object>> getPublicResourceDetail(
       @RequestParam("id") long resourceId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = ResourceCatalogSupport.normalizeTraceId(traceId);
     if (publicCatalogTenantId <= 0) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of(
-              "code", "PUBLIC_CATALOG_NOT_CONFIGURED",
-              "message", "Public resource catalog is not configured",
-              "traceId", tid));
+          .body(ApiEnvelope.error("PUBLIC_CATALOG_NOT_CONFIGURED",
+              "Public resource catalog is not configured", tid));
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       ResourceUnitRowEntity r = session.getMapper(AssetMapper.class)
           .findAppResourceUnit(publicCatalogTenantId, resourceId);
       if (r == null || !Boolean.TRUE.equals(r.getRentable())) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "RESOURCE_NOT_FOUND", "message", "Resource not found", "traceId", tid));
+            .body(ApiEnvelope.error("RESOURCE_NOT_FOUND", "Resource not found", tid));
       }
-      return ResponseEntity.ok(Map.of(
-          "code", "0", "message", "success", "traceId", tid,
-          "data", ResourceCatalogSupport.toListingMap(r, true)));
+      return ResponseEntity.ok(ApiEnvelope.ok(ResourceCatalogSupport.toListingMap(r, true), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "ASSET_UNAVAILABLE", "message", "Public resource detail unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("ASSET_UNAVAILABLE", "Public resource detail unavailable", tid));
     }
   }
 }

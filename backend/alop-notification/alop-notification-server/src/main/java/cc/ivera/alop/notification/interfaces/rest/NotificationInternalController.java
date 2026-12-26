@@ -1,10 +1,9 @@
 package cc.ivera.alop.notification.interfaces.rest;
 
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.notification.application.service.NotificationDispatchService;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -30,8 +29,10 @@ public class NotificationInternalController {
   public record InternalNotificationReq(
       String businessType, long businessId, String ruleCode, String triggerKey, Long explicitRecipientRefId) {}
 
+  public record InternalNotificationResponse(long messageId, String dedupKey, String status) {}
+
   @PostMapping
-  public ResponseEntity<Map<String, Object>> sendInternal(
+  public ResponseEntity<ApiEnvelope<InternalNotificationResponse>> sendInternal(
       @RequestAttribute("alop.tenantContext") TenantContext actor,
       @RequestBody InternalNotificationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -43,13 +44,10 @@ public class NotificationInternalController {
           actor.tenantId(), msgNo, "TRANSACTIONAL", req.businessType(), req.businessId(),
           req.ruleCode(), req.triggerKey(),
           req.explicitRecipientRefId() != null ? "EXPLICIT" : "CUSTOMER", dedupKey);
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
-      body.put("data", Map.of("messageId", id, "dedupKey", dedupKey, "status", "PENDING"));
-      return ResponseEntity.ok(body);
+      return ResponseEntity.ok(ApiEnvelope.ok(new InternalNotificationResponse(id, dedupKey, "PENDING"), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "NOTIFICATION_UNAVAILABLE", "message", "Notification dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("NOTIFICATION_UNAVAILABLE", "Notification dependency unavailable", tid));
     }
   }
 }

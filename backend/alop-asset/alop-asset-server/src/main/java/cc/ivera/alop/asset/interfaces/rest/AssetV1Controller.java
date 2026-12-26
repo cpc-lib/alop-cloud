@@ -1,15 +1,15 @@
 package cc.ivera.alop.asset.interfaces.rest;
 
 import cc.ivera.alop.asset.application.service.AssetHierarchyService;
+import cc.ivera.alop.asset.infrastructure.persistence.repository.JdbcAssetRepository;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -58,9 +58,13 @@ public class AssetV1Controller {
   public record CreateConflictGroupReq(String groupCode, String groupType, String name) {}
   public record ScheduleRenovationReq(String renovationNo, long resourceUnitId, Instant startTime, Instant endTime, String reason) {}
 
+  public record AssetSubmittedResponse(long assetId, String status) {}
+  public record ConflictGroupCreatedResponse(long groupId) {}
+  public record RenovationScheduledResponse(long renovationId) {}
+
   @RequirePermission("asset:edit")
   @PostMapping("/assets")
-  public ResponseEntity<Map<String, Object>> createAsset(
+  public ResponseEntity<ApiEnvelope<JdbcAssetRepository.AssetRecord>> createAsset(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateAssetReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -71,20 +75,20 @@ public class AssetV1Controller {
 
   @RequirePermission("asset:approve")
   @PostMapping("/assets/{assetId}/submit")
-  public ResponseEntity<Map<String, Object>> submitAsset(
+  public ResponseEntity<ApiEnvelope<AssetSubmittedResponse>> submitAsset(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("assetId") long assetId,
       @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.submitAsset(actor.tenantId(), assetId, version, actor.userId());
-      return Map.of("assetId", assetId, "status", "ACTIVE");
+      return new AssetSubmittedResponse(assetId, "ACTIVE");
     });
   }
 
   @RequirePermission("asset:edit")
   @PostMapping("/resources")
-  public ResponseEntity<Map<String, Object>> createResource(
+  public ResponseEntity<ApiEnvelope<JdbcAssetRepository.ResourceUnitRecord>> createResource(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateResourceReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -101,7 +105,7 @@ public class AssetV1Controller {
 
   @RequirePermission("asset:edit")
   @PutMapping("/resources/{resourceId}/listing-profile")
-  public ResponseEntity<Map<String, Object>> updateListingProfile(
+  public ResponseEntity<ApiEnvelope<JdbcAssetRepository.ListingProfileRecord>> updateListingProfile(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("resourceId") long resourceId,
       @RequestBody UpdateListingProfileReq req,
@@ -116,7 +120,7 @@ public class AssetV1Controller {
 
   @RequirePermission("asset:edit")
   @PostMapping("/resources/{resourceId}/offline")
-  public ResponseEntity<Map<String, Object>> offlineListing(
+  public ResponseEntity<ApiEnvelope<JdbcAssetRepository.ListingProfileRecord>> offlineListing(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("resourceId") long resourceId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -125,7 +129,7 @@ public class AssetV1Controller {
 
   @RequirePermission("asset:view")
   @GetMapping("/resources/{resourceId}/availability")
-  public ResponseEntity<Map<String, Object>> checkAvailability(
+  public ResponseEntity<ApiEnvelope<AssetHierarchyService.AvailabilityResult>> checkAvailability(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("resourceId") long resourceId,
       @RequestParam(value = "startTime", required = false) Instant startTime,
@@ -138,7 +142,7 @@ public class AssetV1Controller {
 
   @RequirePermission("parking:view")
   @GetMapping("/parking-spaces/{resourceId}/availability")
-  public ResponseEntity<Map<String, Object>> checkParkingSpaceAvailability(
+  public ResponseEntity<ApiEnvelope<AssetHierarchyService.AvailabilityResult>> checkParkingSpaceAvailability(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("resourceId") long resourceId,
       @RequestParam(value = "startTime", required = false) Instant startTime,
@@ -151,7 +155,7 @@ public class AssetV1Controller {
 
   @RequirePermission("asset:edit")
   @PostMapping("/assets/{assetId}/spaces")
-  public ResponseEntity<Map<String, Object>> createSpace(
+  public ResponseEntity<ApiEnvelope<JdbcAssetRepository.SpaceRecord>> createSpace(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("assetId") long assetId,
       @RequestBody CreateSpaceReq req,
@@ -162,21 +166,21 @@ public class AssetV1Controller {
 
   @RequirePermission("asset:edit")
   @PostMapping("/conflict-groups")
-  public ResponseEntity<Map<String, Object>> createConflictGroup(
+  public ResponseEntity<ApiEnvelope<ConflictGroupCreatedResponse>> createConflictGroup(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateConflictGroupReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("groupId",
+    return execute(traceId, () -> new ConflictGroupCreatedResponse(
         service.createConflictGroup(actor.tenantId(), req.groupCode(), req.groupType(), req.name())));
   }
 
   @RequirePermission("asset:edit")
   @PostMapping("/renovations")
-  public ResponseEntity<Map<String, Object>> scheduleRenovation(
+  public ResponseEntity<ApiEnvelope<RenovationScheduledResponse>> scheduleRenovation(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody ScheduleRenovationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("renovationId",
+    return execute(traceId, () -> new RenovationScheduledResponse(
         service.scheduleRenovation(actor.tenantId(), req.renovationNo(), req.resourceUnitId(),
             req.startTime(), req.endTime(), req.reason())));
   }
@@ -186,24 +190,17 @@ public class AssetV1Controller {
     T run() throws SQLException;
   }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) {
-        body.put("data", data);
-      }
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "ASSET_UNAVAILABLE", "message", "Asset dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("ASSET_UNAVAILABLE", "Asset dependency unavailable", tid));
     }
   }
 }

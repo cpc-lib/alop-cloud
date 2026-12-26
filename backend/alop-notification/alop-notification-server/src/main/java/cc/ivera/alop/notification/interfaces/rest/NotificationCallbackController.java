@@ -99,8 +99,24 @@ public class NotificationCallbackController {
     this.replayGuard = Objects.requireNonNull(replayGuard, "replayGuard must not be null");
   }
 
+  public record CallbackPayload(String providerMessageId, String status) {}
+  public record CallbackResponse(
+      Boolean updated, String status, String channel, String providerCode, String code, String message) {
+    static CallbackResponse error(String code, String message) {
+      return new CallbackResponse(null, null, null, null, code, message);
+    }
+
+    static CallbackResponse fromMap(Map<String, Object> result) {
+      Boolean updated = result != null && result.get("updated") instanceof Boolean b ? b : null;
+      String status = result != null && result.get("status") != null ? String.valueOf(result.get("status")) : null;
+      String channel = result != null && result.get("channel") != null ? String.valueOf(result.get("channel")) : null;
+      String providerCode = result != null && result.get("providerCode") != null ? String.valueOf(result.get("providerCode")) : null;
+      return new CallbackResponse(updated, status, channel, providerCode, null, null);
+    }
+  }
+
   @PostMapping("/sms/{providerCode}")
-  public ResponseEntity<Map<String, Object>> smsCallback(
+  public ResponseEntity<CallbackResponse> smsCallback(
       @PathVariable("providerCode") String providerCode,
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
       @RequestHeader(value = TIMESTAMP_HEADER, required = false) String timestamp,
@@ -110,17 +126,17 @@ public class NotificationCallbackController {
     return handle("SMS", providerCode, signature, timestamp, nonce, keyId, rawBody);
   }
 
-  ResponseEntity<Map<String, Object>> smsCallback(
+  ResponseEntity<CallbackResponse> smsCallback(
       String providerCode, String signature, String timestamp, String nonce, String rawBody) {
     return handle("SMS", providerCode, signature, timestamp, nonce, null, rawBody);
   }
 
-  ResponseEntity<Map<String, Object>> smsCallback(String providerCode, String signature, String rawBody) {
+  ResponseEntity<CallbackResponse> smsCallback(String providerCode, String signature, String rawBody) {
     return handle("SMS", providerCode, signature, null, null, null, rawBody);
   }
 
   @PostMapping("/email/{providerCode}")
-  public ResponseEntity<Map<String, Object>> emailCallback(
+  public ResponseEntity<CallbackResponse> emailCallback(
       @PathVariable("providerCode") String providerCode,
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
       @RequestHeader(value = TIMESTAMP_HEADER, required = false) String timestamp,
@@ -130,34 +146,34 @@ public class NotificationCallbackController {
     return handle("EMAIL", providerCode, signature, timestamp, nonce, keyId, rawBody);
   }
 
-  private ResponseEntity<Map<String, Object>> handle(
+  private ResponseEntity<CallbackResponse> handle(
       String channel, String providerCode, String signature, String timestamp, String nonce, String keyId, String rawBody) {
     if (!secretResolver.isConfigured()) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "CALLBACK_VERIFIER_NOT_CONFIGURED",
-              "message", "Notification callback HMAC verifier secret is not configured"));
+          .body(CallbackResponse.error("CALLBACK_VERIFIER_NOT_CONFIGURED",
+              "Notification callback HMAC verifier secret is not configured"));
     }
     if (rawBody == null || signature == null || signature.isBlank()) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INVALID_SIGNATURE", "message", "Missing callback signature"));
+          .body(CallbackResponse.error("INVALID_SIGNATURE", "Missing callback signature"));
     }
     String tsTrim = timestamp == null ? "" : timestamp.trim();
     String nonceTrim = nonce == null ? "" : nonce.trim();
     if (tsTrim.isEmpty() && (!nonceTrim.isEmpty() || requireTimestamp)) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "TIMESTAMP_REQUIRED", "message", "Callback timestamp header is required"));
+          .body(CallbackResponse.error("TIMESTAMP_REQUIRED", "Callback timestamp header is required"));
     }
     String signedPayload = rawBody;
     long nowSec = clock.instant().getEpochSecond();
     if (!tsTrim.isEmpty()) {
       if (!tsTrim.matches("[0-9]{1,18}")) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
-            .body(Map.of("code", "TIMESTAMP_EXPIRED", "message", "Invalid callback timestamp"));
+            .body(CallbackResponse.error("TIMESTAMP_EXPIRED", "Invalid callback timestamp"));
       }
       long tsSec = Long.parseLong(tsTrim);
       if (Math.abs(nowSec - tsSec) > toleranceSeconds) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
-            .body(Map.of("code", "TIMESTAMP_EXPIRED", "message", "Callback timestamp outside allowed window"));
+            .body(CallbackResponse.error("TIMESTAMP_EXPIRED", "Callback timestamp outside allowed window"));
       }
       signedPayload = nonceTrim.isEmpty()
           ? tsTrim + "." + rawBody
@@ -174,7 +190,7 @@ public class NotificationCallbackController {
     }
     if (!matched) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INVALID_SIGNATURE", "message", "Callback signature verification failed"));
+          .body(CallbackResponse.error("INVALID_SIGNATURE", "Callback signature verification failed"));
     }
     if (!nonceTrim.isEmpty()) {
       boolean acquired;
@@ -182,28 +198,29 @@ public class NotificationCallbackController {
         acquired = replayGuard.tryAcquire(nonceTrim, Duration.ofSeconds(toleranceSeconds));
       } catch (CallbackReplayStoreException ex) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-            .body(Map.of("code", "REPLAY_STORE_UNAVAILABLE", "message", "Callback replay guard unavailable"));
+            .body(CallbackResponse.error("REPLAY_STORE_UNAVAILABLE", "Callback replay guard unavailable"));
       }
       if (!acquired) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
-            .body(Map.of("code", "REPLAY_DETECTED", "message", "Duplicate callback nonce"));
+            .body(CallbackResponse.error("REPLAY_DETECTED", "Duplicate callback nonce"));
       }
     }
     try {
       Map<String, Object> payload = MAPPER.readValue(rawBody, new TypeReference<>() {});
       Object msgIdObj = payload != null ? payload.get("providerMessageId") : null;
       Object statusObj = payload != null ? payload.get("status") : null;
-      return ResponseEntity.ok(managementService.processProviderCallback(
+      Map<String, Object> result = managementService.processProviderCallback(
           channel,
           providerCode,
           msgIdObj != null ? String.valueOf(msgIdObj) : null,
-          statusObj != null ? String.valueOf(statusObj) : "DELIVERED"));
+          statusObj != null ? String.valueOf(statusObj) : "DELIVERED");
+      return ResponseEntity.ok(CallbackResponse.fromMap(result));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "NOTIFICATION_UNAVAILABLE", "message", "Notification callback error"));
+          .body(CallbackResponse.error("NOTIFICATION_UNAVAILABLE", "Notification callback error"));
     } catch (Exception ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_PAYLOAD", "message", "Malformed callback payload"));
+          .body(CallbackResponse.error("INVALID_PAYLOAD", "Malformed callback payload"));
     }
   }
 

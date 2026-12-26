@@ -3,13 +3,12 @@ package cc.ivera.alop.asset.interfaces.rest;
 import cc.ivera.alop.asset.application.service.UtilityParkingService;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -54,7 +53,7 @@ public class UtilityParkingV1Controller {
 
   @RequirePermission("utility:meter:manage")
   @PostMapping("/utility-meters")
-  public ResponseEntity<Map<String, Object>> registerMeter(
+  public ResponseEntity<ApiEnvelope<UtilityParkingService.MeterView>> registerMeter(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody RegisterMeterReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -65,7 +64,7 @@ public class UtilityParkingV1Controller {
 
   @RequirePermission("utility:meter:manage")
   @PostMapping("/utility-meters/{meterId}/bindings")
-  public ResponseEntity<Map<String, Object>> bindMeter(
+  public ResponseEntity<ApiEnvelope<UtilityParkingService.MeterBindingView>> bindMeter(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("meterId") long meterId,
       @RequestBody BindMeterReq req,
@@ -77,7 +76,7 @@ public class UtilityParkingV1Controller {
 
   @RequirePermission("utility:reading:submit")
   @PostMapping("/utility-meters/{meterId}/readings")
-  public ResponseEntity<Map<String, Object>> submitReading(
+  public ResponseEntity<ApiEnvelope<UtilityParkingService.MeterReadingView>> submitReading(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("meterId") long meterId,
       @RequestBody SubmitReadingReq req,
@@ -90,7 +89,7 @@ public class UtilityParkingV1Controller {
 
   @RequirePermission("utility:reading:verify")
   @PostMapping("/utility-readings/{readingId}/verify")
-  public ResponseEntity<Map<String, Object>> verifyReading(
+  public ResponseEntity<ApiEnvelope<UtilityParkingService.MeterReadingView>> verifyReading(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("readingId") long readingId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -99,7 +98,7 @@ public class UtilityParkingV1Controller {
 
   @RequirePermission("utility:reading:correct")
   @PostMapping("/utility-readings/{readingId}/correct")
-  public ResponseEntity<Map<String, Object>> correctReading(
+  public ResponseEntity<ApiEnvelope<UtilityParkingService.MeterReadingView>> correctReading(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("readingId") long readingId,
       @RequestBody CorrectReadingReq req,
@@ -111,7 +110,7 @@ public class UtilityParkingV1Controller {
 
   @RequirePermission("parking:manage")
   @PutMapping("/resources/{resourceId}/parking-profile")
-  public ResponseEntity<Map<String, Object>> upsertParkingProfile(
+  public ResponseEntity<ApiEnvelope<UtilityParkingService.ParkingProfileView>> upsertParkingProfile(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("resourceId") long resourceId,
       @RequestBody ParkingProfileReq req,
@@ -126,23 +125,20 @@ public class UtilityParkingV1Controller {
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "UTILITY_UNAVAILABLE", "message", "Utility parking dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("UTILITY_UNAVAILABLE", "Utility parking dependency unavailable", tid));
     }
   }
 }

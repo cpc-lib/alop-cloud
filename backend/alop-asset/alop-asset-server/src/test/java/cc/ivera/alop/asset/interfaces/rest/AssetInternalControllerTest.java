@@ -73,9 +73,7 @@ class AssetInternalControllerTest {
     // Valid request returns authoritative offering price and conflict peer
     var ok = controller.verifyReservationItems("internal-secret", req);
     assertEquals(HttpStatus.OK, ok.getStatusCode());
-    @SuppressWarnings("unchecked")
-    List<AssetHierarchyService.VerifiedReservationItem> items =
-        (List<AssetHierarchyService.VerifiedReservationItem>) ok.getBody().get("items");
+    List<AssetHierarchyService.VerifiedReservationItem> items = ok.getBody().items();
     assertEquals(new BigDecimal("8800.00"), items.get(0).authoritativePrice());
     assertEquals(Set.of(room.id()), items.get(0).conflictPeerResourceIds());
 

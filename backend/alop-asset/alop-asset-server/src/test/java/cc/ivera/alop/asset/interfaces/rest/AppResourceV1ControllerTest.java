@@ -3,6 +3,7 @@ package cc.ivera.alop.asset.interfaces.rest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Statement;
@@ -48,16 +49,16 @@ class AppResourceV1ControllerTest {
     AppResourceV1Controller controller = new AppResourceV1Controller(ds);
     TenantContext t10 = new TenantContext(10L, 100L, 501L);
 
-    ResponseEntity<Map<String, Object>> listResp = controller.listResources(
+    ResponseEntity<ApiEnvelope<Object>> listResp = controller.listResources(
         t10, null, "上海市", null, null, null,
         new BigDecimal("3000"), new BigDecimal("6000"),
         "SOUTH,NORTH_SOUTH", 200, 500,
         null, null, null, "PRICE_ASC",
         "Suite", 1, 20, "trace-res-1");
     assertEquals(HttpStatus.OK, listResp.getStatusCode());
-    assertEquals("0", listResp.getBody().get("code"));
+    assertEquals("0", listResp.getBody().code());
     @SuppressWarnings("unchecked")
-    List<Map<String, Object>> items = (List<Map<String, Object>>) listResp.getBody().get("data");
+    List<Map<String, Object>> items = (List<Map<String, Object>>) listResp.getBody().data();
     assertEquals(1, items.size());
     assertEquals("ROOM-101", items.get(0).get("resourceCode"));
     assertEquals("SHANGHAI", items.get(0).get("cityCode"));
@@ -66,28 +67,28 @@ class AppResourceV1ControllerTest {
     assertEquals(350, items.get(0).get("distanceMeters"));
 
     // Filter by Beijing city code
-    ResponseEntity<Map<String, Object>> bjResp = controller.listResources(
+    ResponseEntity<ApiEnvelope<Object>> bjResp = controller.listResources(
         t10, null, "北京", null, null, null, null, null, null, null, null,
         null, null, null, "DEFAULT", null, 1, 20, "trace-res-bj");
     assertEquals(HttpStatus.OK, bjResp.getStatusCode());
     @SuppressWarnings("unchecked")
-    List<Map<String, Object>> bjItems = (List<Map<String, Object>>) bjResp.getBody().get("data");
+    List<Map<String, Object>> bjItems = (List<Map<String, Object>>) bjResp.getBody().data();
     assertEquals(1, bjItems.size());
     assertEquals("ROOM-BJ1", bjItems.get(0).get("resourceCode"));
 
     // Cities aggregation scoped to tenant 10 (Shanghai=2, Beijing=1)
-    ResponseEntity<Map<String, Object>> citiesResp = controller.listCities(t10, "trace-cities-1");
+    ResponseEntity<ApiEnvelope<Object>> citiesResp = controller.listCities(t10, "trace-cities-1");
     assertEquals(HttpStatus.OK, citiesResp.getStatusCode());
     @SuppressWarnings("unchecked")
-    List<Map<String, Object>> cities = (List<Map<String, Object>>) citiesResp.getBody().get("data");
+    List<Map<String, Object>> cities = (List<Map<String, Object>>) citiesResp.getBody().data();
     assertEquals(2, cities.size());
     assertEquals("SHANGHAI", cities.get(0).get("cityCode"));
     assertEquals(2, cities.get(0).get("listingCount"));
     assertEquals("BEIJING", cities.get(1).get("cityCode"));
     assertEquals(1, cities.get(1).get("listingCount"));
 
-    ResponseEntity<Map<String, Object>> missResp = controller.getResource(t10, 702L, "trace-res-2");
+    ResponseEntity<ApiEnvelope<Object>> missResp = controller.getResource(t10, 702L, "trace-res-2");
     assertEquals(HttpStatus.NOT_FOUND, missResp.getStatusCode());
-    assertEquals("RESOURCE_NOT_FOUND", missResp.getBody().get("code"));
+    assertEquals("RESOURCE_NOT_FOUND", missResp.getBody().code());
   }
 }

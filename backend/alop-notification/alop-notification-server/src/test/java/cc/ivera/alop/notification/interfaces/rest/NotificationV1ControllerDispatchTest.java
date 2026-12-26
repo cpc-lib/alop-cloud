@@ -41,11 +41,11 @@ class NotificationV1ControllerDispatchTest {
     var smsRes = wired.dispatchSms(
         actor, new NotificationV1Controller.DispatchSmsReq("M1", "13800138000", "T1", Map.of()), "t3");
     assertEquals(HttpStatus.OK, smsRes.getStatusCode());
-    assertEquals("sms-1", ((SmsDeliveryPort.DeliveryOutcome) smsRes.getBody().get("data")).providerMessageId());
+    assertEquals("sms-1", smsRes.getBody().data().providerMessageId());
 
     var emailRes = wired.dispatchEmail(
         actor, new NotificationV1Controller.DispatchEmailReq("M2", "a@b.com", "hi", "<p>hi</p>"), "t4");
     assertEquals(HttpStatus.OK, emailRes.getStatusCode());
-    assertEquals("em-1", ((SmsDeliveryPort.DeliveryOutcome) emailRes.getBody().get("data")).providerMessageId());
+    assertEquals("em-1", emailRes.getBody().data().providerMessageId());
   }
 }

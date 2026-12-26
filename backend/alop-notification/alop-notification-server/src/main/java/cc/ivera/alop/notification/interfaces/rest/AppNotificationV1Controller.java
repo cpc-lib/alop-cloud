@@ -1,6 +1,7 @@
 package cc.ivera.alop.notification.interfaces.rest;
 
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationMessageRowEntity;
 import cc.ivera.alop.notification.infrastructure.persistence.mapper.NotificationMapper;
@@ -8,9 +9,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -49,8 +48,13 @@ public class AppNotificationV1Controller {
     this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
   }
 
+  public record CustomerNotificationItem(
+      long notificationId, String messageNo, String category, String businessType,
+      Long businessId, String ruleCode, String status, Instant createdAt) {}
+  public record MarkReadResponse(long notificationId, String status) {}
+
   @GetMapping("/me")
-  public ResponseEntity<Map<String, Object>> listMyNotifications(
+  public ResponseEntity<ApiEnvelope<List<CustomerNotificationItem>>> listMyNotifications(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "unreadOnly", required = false) Boolean unreadOnly,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -59,28 +63,27 @@ public class AppNotificationV1Controller {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       List<NotificationMessageRowEntity> rows = session.getMapper(NotificationMapper.class)
           .listMyMessages(tenantId, actor.userId(), unreadOnly);
-      List<Map<String, Object>> items = new ArrayList<>(rows.size());
+      List<CustomerNotificationItem> items = new ArrayList<>(rows.size());
       for (NotificationMessageRowEntity r : rows) {
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("notificationId", r.getId());
-        row.put("messageNo", r.getMessageNo());
-        row.put("category", r.getCategory());
-        row.put("businessType", r.getBusinessType());
-        row.put("businessId", r.getBusinessId());
-        row.put("ruleCode", r.getRuleCode());
-        row.put("status", r.getStatus());
-        row.put("createdAt", toInstant(r.getCreatedAt()));
-        items.add(row);
+        items.add(new CustomerNotificationItem(
+            r.getId(),
+            r.getMessageNo(),
+            r.getCategory(),
+            r.getBusinessType(),
+            r.getBusinessId(),
+            r.getRuleCode(),
+            r.getStatus(),
+            toInstant(r.getCreatedAt())));
       }
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
+      return ResponseEntity.ok(ApiEnvelope.ok(items, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "NOTIFICATION_UNAVAILABLE", "message", "App notifications unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("NOTIFICATION_UNAVAILABLE", "App notifications unavailable", tid));
     }
   }
 
   @PostMapping("/{notificationId}/read")
-  public ResponseEntity<Map<String, Object>> markRead(
+  public ResponseEntity<ApiEnvelope<MarkReadResponse>> markRead(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("notificationId") long notificationId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -92,13 +95,12 @@ public class AppNotificationV1Controller {
           .markMessageRead(tenantId, notificationId, actor.userId(), now, now);
       if (updated != 1) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "NOTIFICATION_NOT_FOUND", "message", "Notification not found", "traceId", tid));
+            .body(ApiEnvelope.error("NOTIFICATION_NOT_FOUND", "Notification not found", tid));
       }
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid,
-          "data", Map.of("notificationId", notificationId, "status", "READ")));
+      return ResponseEntity.ok(ApiEnvelope.ok(new MarkReadResponse(notificationId, "READ"), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "NOTIFICATION_UNAVAILABLE", "message", "App mark read unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("NOTIFICATION_UNAVAILABLE", "App mark read unavailable", tid));
     }
   }
 

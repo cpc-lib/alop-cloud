@@ -45,14 +45,14 @@ class NotificationCallbackControllerTest {
     String foreignSig = NotificationCallbackController.hmacSha256Hex(secret, foreignBody);
     var foreign = controller.smsCallback("ALI_SMS", foreignSig, foreignBody);
     assertEquals(HttpStatus.OK, foreign.getStatusCode());
-    assertEquals(false, foreign.getBody().get("updated"));
+    assertEquals(false, foreign.getBody().updated());
 
     // Terminal-state protection: late FAILED receipt must NOT overwrite DELIVERED
     String failedBody = "{\"providerMessageId\":\"pm-cb-1\",\"status\":\"FAILED\"}";
     String failedSig = NotificationCallbackController.hmacSha256Hex(secret, failedBody);
     var lateFailed = controller.smsCallback("ALI_SMS", failedSig, failedBody);
     assertEquals(HttpStatus.OK, lateFailed.getStatusCode());
-    assertEquals(false, lateFailed.getBody().get("updated"));
+    assertEquals(false, lateFailed.getBody().updated());
     try (Connection conn = ds.getConnection();
          Statement st = conn.createStatement();
          java.sql.ResultSet rs = st.executeQuery("SELECT status FROM notification_delivery WHERE id = 10")) {
@@ -75,7 +75,7 @@ class NotificationCallbackControllerTest {
     assertEquals(HttpStatus.OK, strict.smsCallback("ALI_SMS", tsSig, ts, "n-1", body).getStatusCode());
     var replay = strict.smsCallback("ALI_SMS", tsSig, ts, "n-1", body);
     assertEquals(HttpStatus.FORBIDDEN, replay.getStatusCode());
-    assertEquals("REPLAY_DETECTED", replay.getBody().get("code"));
+    assertEquals("REPLAY_DETECTED", replay.getBody().code());
 
     // Replay store outage fails closed with 503 so provider retries
     NotificationCallbackController outage = new NotificationCallbackController(
@@ -83,7 +83,7 @@ class NotificationCallbackControllerTest {
         (k, ttl) -> { throw new cc.ivera.alop.framework.security.CallbackReplayGuard.CallbackReplayStoreException("redis down"); });
     var storeErr = outage.smsCallback("ALI_SMS", tsSig, ts, "n-1", body);
     assertEquals(HttpStatus.SERVICE_UNAVAILABLE, storeErr.getStatusCode());
-    assertEquals("REPLAY_STORE_UNAVAILABLE", storeErr.getBody().get("code"));
+    assertEquals("REPLAY_STORE_UNAVAILABLE", storeErr.getBody().code());
 
     // keyId dual-secret rotation accepts k1 and rejects unknown k99
     NotificationCallbackController rotating = new NotificationCallbackController(

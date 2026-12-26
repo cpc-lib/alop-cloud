@@ -3,6 +3,7 @@ package cc.ivera.alop.notification.interfaces.rest;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.notification.application.service.EmailDeliveryPort;
@@ -10,7 +11,6 @@ import cc.ivera.alop.notification.application.service.NotificationDispatchServic
 import cc.ivera.alop.notification.application.service.NotificationManagementService;
 import cc.ivera.alop.notification.application.service.SmsDeliveryPort;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -86,20 +86,25 @@ public class NotificationV1Controller {
       Boolean marketingEmailEnabled, Boolean marketingSmsEnabled,
       Boolean transactionalEmailEnabled, Boolean transactionalSmsEnabled, String preferredChannel) {}
 
+  public record EnqueueResponse(long messageId) {}
+  public record RuleListResponse(List<NotificationManagementService.RuleView> items) {}
+  public record ProviderConfigListResponse(List<NotificationManagementService.ProviderConfigView> items) {}
+  public record DeliveryListResponse(List<NotificationManagementService.DeliveryView> items) {}
+
   @RequirePermission("notification:delivery:retry")
   @PostMapping("/notifications/enqueue")
-  public ResponseEntity<Map<String, Object>> enqueue(
+  public ResponseEntity<ApiEnvelope<EnqueueResponse>> enqueue(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody EnqueueNotificationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("messageId", service.enqueueIdempotent(
+    return execute(traceId, () -> new EnqueueResponse(service.enqueueIdempotent(
         actor.tenantId(), req.messageNo(), req.category(), req.businessType(), req.businessId(),
         req.ruleCode(), req.triggerKey(), req.recipientRefType(), req.dedupKey())));
   }
 
   @RequirePermission("notification:delivery:retry")
   @PostMapping("/notifications/dispatch-sms")
-  public ResponseEntity<Map<String, Object>> dispatchSms(
+  public ResponseEntity<ApiEnvelope<SmsDeliveryPort.DeliveryOutcome>> dispatchSms(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody DispatchSmsReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -118,7 +123,7 @@ public class NotificationV1Controller {
 
   @RequirePermission("notification:delivery:retry")
   @PostMapping("/notifications/dispatch-email")
-  public ResponseEntity<Map<String, Object>> dispatchEmail(
+  public ResponseEntity<ApiEnvelope<SmsDeliveryPort.DeliveryOutcome>> dispatchEmail(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody DispatchEmailReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -137,15 +142,15 @@ public class NotificationV1Controller {
 
   @RequirePermission("notification:rule:view")
   @GetMapping("/notification-rules")
-  public ResponseEntity<Map<String, Object>> listRules(
+  public ResponseEntity<ApiEnvelope<RuleListResponse>> listRules(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items", managementService.listRules(actor.tenantId())));
+    return execute(traceId, () -> new RuleListResponse(managementService.listRules(actor.tenantId())));
   }
 
   @RequirePermission("notification:rule:manage")
   @PostMapping("/notification-rules")
-  public ResponseEntity<Map<String, Object>> createRule(
+  public ResponseEntity<ApiEnvelope<NotificationManagementService.RuleView>> createRule(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody NotificationRuleReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -157,7 +162,7 @@ public class NotificationV1Controller {
 
   @RequirePermission("notification:template:manage")
   @PostMapping("/notification-templates")
-  public ResponseEntity<Map<String, Object>> createTemplate(
+  public ResponseEntity<ApiEnvelope<NotificationManagementService.TemplateView>> createTemplate(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody NotificationTemplateReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -168,7 +173,7 @@ public class NotificationV1Controller {
 
   @RequirePermission("notification:template:view")
   @PostMapping("/notification-templates/{templateCode}/preview")
-  public ResponseEntity<Map<String, Object>> previewTemplate(
+  public ResponseEntity<ApiEnvelope<Object>> previewTemplate(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("templateCode") String templateCode,
       @RequestBody TemplatePreviewReq req,
@@ -179,15 +184,15 @@ public class NotificationV1Controller {
 
   @RequirePermission("notification:provider:manage")
   @GetMapping("/notification-provider-configs")
-  public ResponseEntity<Map<String, Object>> listProviderConfigs(
+  public ResponseEntity<ApiEnvelope<ProviderConfigListResponse>> listProviderConfigs(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items", managementService.listProviderConfigs(actor.tenantId())));
+    return execute(traceId, () -> new ProviderConfigListResponse(managementService.listProviderConfigs(actor.tenantId())));
   }
 
   @RequirePermission("notification:provider:manage")
   @PostMapping("/notification-provider-configs")
-  public ResponseEntity<Map<String, Object>> createProviderConfig(
+  public ResponseEntity<ApiEnvelope<NotificationManagementService.ProviderConfigView>> createProviderConfig(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody ProviderConfigReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -198,20 +203,20 @@ public class NotificationV1Controller {
 
   @RequirePermission("notification:delivery:view")
   @GetMapping("/notification-deliveries")
-  public ResponseEntity<Map<String, Object>> listDeliveries(
+  public ResponseEntity<ApiEnvelope<DeliveryListResponse>> listDeliveries(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "status", required = false) String status,
       @RequestParam(value = "channel", required = false) String channel,
       @RequestParam(value = "businessType", required = false) String businessType,
       @RequestParam(value = "businessId", required = false) Long businessId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items", managementService.listDeliveries(
+    return execute(traceId, () -> new DeliveryListResponse(managementService.listDeliveries(
         actor.tenantId(), status, channel, businessType, businessId)));
   }
 
   @RequirePermission("notification:delivery:retry")
   @PostMapping("/notification-deliveries/{deliveryId}/retry")
-  public ResponseEntity<Map<String, Object>> retryDelivery(
+  public ResponseEntity<ApiEnvelope<NotificationManagementService.DeliveryView>> retryDelivery(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("deliveryId") long deliveryId,
       @RequestHeader("Idempotency-Key") String idempotencyKey,
@@ -221,7 +226,7 @@ public class NotificationV1Controller {
 
   @RequirePermission("notification:rule:view")
   @GetMapping("/notification-preferences/{subjectType}/{subjectId}")
-  public ResponseEntity<Map<String, Object>> getPreference(
+  public ResponseEntity<ApiEnvelope<NotificationManagementService.PreferenceView>> getPreference(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("subjectType") String subjectType,
       @PathVariable("subjectId") long subjectId,
@@ -231,7 +236,7 @@ public class NotificationV1Controller {
 
   @RequirePermission("notification:rule:manage")
   @PutMapping("/notification-preferences/{subjectType}/{subjectId}")
-  public ResponseEntity<Map<String, Object>> upsertPreference(
+  public ResponseEntity<ApiEnvelope<NotificationManagementService.PreferenceView>> upsertPreference(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("subjectType") String subjectType,
       @PathVariable("subjectId") long subjectId,
@@ -246,23 +251,20 @@ public class NotificationV1Controller {
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "NOTIFICATION_UNAVAILABLE", "message", "Notification dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("NOTIFICATION_UNAVAILABLE", "Notification dependency unavailable", tid));
     }
   }
 }

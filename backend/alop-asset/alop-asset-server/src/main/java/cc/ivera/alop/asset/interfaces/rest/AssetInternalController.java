@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -45,67 +44,77 @@ public class AssetInternalController {
 
   public record VerifySaleRequest(long tenantId, List<Long> resourceUnitIds) {}
 
+  public record VerifyItemsResponse<T>(List<T> items, String code, String message) {
+    static <T> VerifyItemsResponse<T> ok(List<T> items) {
+      return new VerifyItemsResponse<>(items, null, null);
+    }
+
+    static <T> VerifyItemsResponse<T> error(String code, String message) {
+      return new VerifyItemsResponse<>(null, code, message);
+    }
+  }
+
   @PostMapping("/sales/verify")
-  public ResponseEntity<Map<String, Object>> verifySaleItems(
+  public ResponseEntity<VerifyItemsResponse<AssetHierarchyService.SaleVerifyItemView>> verifySaleItems(
       @RequestHeader(value = INTERNAL_TOKEN_HEADER, required = false) String token,
       @RequestBody(required = false) VerifySaleRequest req) {
     if (internalAuthToken.isEmpty()) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "INTERNAL_AUTH_NOT_CONFIGURED",
-              "message", "Internal auth token is not configured"));
+          .body(VerifyItemsResponse.error("INTERNAL_AUTH_NOT_CONFIGURED",
+              "Internal auth token is not configured"));
     }
     if (token == null || !MessageDigest.isEqual(
         internalAuthToken.getBytes(StandardCharsets.UTF_8),
         token.trim().getBytes(StandardCharsets.UTF_8))) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INTERNAL_ACCESS_DENIED", "message", "Invalid internal auth token"));
+          .body(VerifyItemsResponse.error("INTERNAL_ACCESS_DENIED", "Invalid internal auth token"));
     }
     if (req == null || req.tenantId() <= 0 || req.resourceUnitIds() == null || req.resourceUnitIds().isEmpty()) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST", "message", "tenantId and non-empty resourceUnitIds are required"));
+          .body(VerifyItemsResponse.error("INVALID_REQUEST", "tenantId and non-empty resourceUnitIds are required"));
     }
     try {
       List<AssetHierarchyService.SaleVerifyItemView> verified =
           hierarchyService.verifySaleItems(req.tenantId(), req.resourceUnitIds());
-      return ResponseEntity.ok(Map.of("items", verified));
+      return ResponseEntity.ok(VerifyItemsResponse.ok(verified));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage()));
+          .body(VerifyItemsResponse.error(ex.error().code(), ex.getMessage()));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "ASSET_UNAVAILABLE", "message", "Asset sale verification unavailable"));
+          .body(VerifyItemsResponse.error("ASSET_UNAVAILABLE", "Asset sale verification unavailable"));
     }
   }
 
   @PostMapping("/reservations/verify")
-  public ResponseEntity<Map<String, Object>> verifyReservationItems(
+  public ResponseEntity<VerifyItemsResponse<AssetHierarchyService.VerifiedReservationItem>> verifyReservationItems(
       @RequestHeader(value = INTERNAL_TOKEN_HEADER, required = false) String token,
       @RequestBody(required = false) VerifyReservationRequest req) {
     if (internalAuthToken.isEmpty()) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "INTERNAL_AUTH_NOT_CONFIGURED",
-              "message", "Internal auth token is not configured"));
+          .body(VerifyItemsResponse.error("INTERNAL_AUTH_NOT_CONFIGURED",
+              "Internal auth token is not configured"));
     }
     if (token == null || !MessageDigest.isEqual(
         internalAuthToken.getBytes(StandardCharsets.UTF_8),
         token.trim().getBytes(StandardCharsets.UTF_8))) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INTERNAL_ACCESS_DENIED", "message", "Invalid internal auth token"));
+          .body(VerifyItemsResponse.error("INTERNAL_ACCESS_DENIED", "Invalid internal auth token"));
     }
     if (req == null || req.tenantId() <= 0 || req.items() == null || req.items().isEmpty()) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST", "message", "tenantId and non-empty items are required"));
+          .body(VerifyItemsResponse.error("INVALID_REQUEST", "tenantId and non-empty items are required"));
     }
     try {
       List<AssetHierarchyService.VerifiedReservationItem> verified =
           hierarchyService.verifyReservationItems(req.tenantId(), req.items());
-      return ResponseEntity.ok(Map.of("items", verified));
+      return ResponseEntity.ok(VerifyItemsResponse.ok(verified));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage()));
+          .body(VerifyItemsResponse.error(ex.error().code(), ex.getMessage()));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "ASSET_UNAVAILABLE", "message", "Asset verification unavailable"));
+          .body(VerifyItemsResponse.error("ASSET_UNAVAILABLE", "Asset verification unavailable"));
     }
   }
 }
