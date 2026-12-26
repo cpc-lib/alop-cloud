@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect, useState } from 'react';
-import { ConfigProvider, Spin, theme } from 'antd';
+import { App as AntApp, ConfigProvider, Spin, theme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import {
   Bell,
@@ -256,18 +256,21 @@ export const App: React.FC = () => {
   if (!token) {
     return (
       <ConfigProvider locale={zhCN} theme={antTheme}>
-        <LoginPage
-          onSuccess={handleLoginSuccess}
-          darkMode={darkMode}
-          onToggleTheme={() => setDarkMode((v) => !v)}
-        />
+        <AntApp>
+          <LoginPage
+            onSuccess={handleLoginSuccess}
+            darkMode={darkMode}
+            onToggleTheme={() => setDarkMode((v) => !v)}
+          />
+        </AntApp>
       </ConfigProvider>
     );
   }
 
   return (
     <ConfigProvider locale={zhCN} theme={antTheme}>
-      <PermissionProvider token={token} tenantId={activeTenantId}>
+      <AntApp>
+        <PermissionProvider token={token} tenantId={activeTenantId}>
         <div className="alop-workspace-shell">
           <aside className="alop-sidebar" aria-label="主业务导航">
             <div className="alop-sidebar-brand">
@@ -379,6 +382,7 @@ export const App: React.FC = () => {
           </div>
         </div>
       </PermissionProvider>
+      </AntApp>
     </ConfigProvider>
   );
 };

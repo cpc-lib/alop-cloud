@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button, Select, Space, Table, Tag, message } from 'antd';
+import { App as AntApp, Button, Popconfirm, Select, Space, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { ArrowsClockwise, Bank, MagnifyingGlass, PaperPlaneTilt, WarningCircle } from '@phosphor-icons/react';
 import { withdrawAdminApi, type WithdrawAdminItem } from '@/api/finance';
@@ -23,6 +23,7 @@ const SOURCE_LABEL: Record<string, string> = {
 };
 
 export const WithdrawApprovalPanel: React.FC = () => {
+  const { message } = AntApp.useApp();
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [items, setItems] = useState<WithdrawAdminItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -32,8 +33,9 @@ export const WithdrawApprovalPanel: React.FC = () => {
     try {
       const res = await withdrawAdminApi.list(statusFilter || undefined);
       setItems(res.items || []);
-    } catch {
-      // Service may be unauthenticated in pure frontend preview
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '加载提现审批列表失败');
+      setItems([]);
     } finally {
       setLoading(false);
     }
@@ -51,6 +53,7 @@ export const WithdrawApprovalPanel: React.FC = () => {
       await loadList();
     } catch (err) {
       message.error(err instanceof Error ? err.message : '出款审批提交失败');
+      await loadList();
     } finally {
       setLoading(false);
     }
@@ -64,6 +67,7 @@ export const WithdrawApprovalPanel: React.FC = () => {
       await loadList();
     } catch (err) {
       message.error(err instanceof Error ? err.message : '查单失败');
+      await loadList();
     } finally {
       setLoading(false);
     }
@@ -74,26 +78,27 @@ export const WithdrawApprovalPanel: React.FC = () => {
   const waitConfirmCount = items.filter((i) => i.status === 'WAIT_USER_CONFIRM').length;
 
   const columns: ColumnsType<WithdrawAdminItem> = [
-    { title: '出款单号', dataIndex: 'withdrawNo', key: 'withdrawNo', width: 170 },
+    { title: '出款单号', dataIndex: 'withdrawNo', key: 'withdrawNo', width: 138, ellipsis: true },
     {
       title: '资金来源',
       dataIndex: 'sourceType',
       key: 'sourceType',
-      width: 120,
+      width: 102,
       render: (v: string) => SOURCE_LABEL[v] || v,
     },
-    { title: '渠道', dataIndex: 'channel', key: 'channel', width: 140 },
+    { title: '渠道', dataIndex: 'channel', key: 'channel', width: 122, ellipsis: true },
     {
       title: '金额',
       dataIndex: 'amount',
       key: 'amount',
-      width: 110,
+      width: 92,
       render: (v: number) => <strong className="alop-mono">¥{Number(v).toFixed(2)}</strong>,
     },
     {
       title: '收款人 / 脱敏卡号',
       key: 'payee',
-      width: 190,
+      width: 152,
+      ellipsis: true,
       render: (_, r) => (
         <span>
           {r.payeeName || '原路退回'} {r.payeeAccountMasked ? `· ${r.payeeAccountMasked}` : ''}
@@ -104,24 +109,32 @@ export const WithdrawApprovalPanel: React.FC = () => {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      width: 145,
+      width: 132,
       render: (v: string) => <Tag color={STATUS_COLOR[v] || 'default'}>{v}</Tag>,
     },
     {
       title: '操作',
       key: 'actions',
-      width: 150,
+      width: 132,
+      fixed: 'right',
       render: (_, row) => (
         <PermissionGuard code="payment:refund:approve">
           {row.status === 'PENDING_REVIEW' || row.status === 'FROZEN' ? (
-            <Button
-              size="small"
-              type="primary"
-              icon={<PaperPlaneTilt size={13} />}
-              onClick={() => void handleDispatch(row)}
+            <Popconfirm
+              title="确认审批并发起真实出款？"
+              description={`出款单 ${row.withdrawNo} · ¥${Number(row.amount).toFixed(2)}（${row.payeeAccountMasked || '原路退回'}）`}
+              okText="确认出款"
+              cancelText="取消"
+              onConfirm={() => void handleDispatch(row)}
             >
-              审批出款
-            </Button>
+              <Button
+                size="small"
+                type="primary"
+                icon={<PaperPlaneTilt size={13} />}
+              >
+                审批出款
+              </Button>
+            </Popconfirm>
           ) : row.status === 'UNKNOWN' ? (
             <Button
               size="small"
@@ -145,10 +158,10 @@ export const WithdrawApprovalPanel: React.FC = () => {
         <div>
           <h2 className="alop-page-h2" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Bank size={18} weight="duotone" />
-            提现 / 退押金审批工作台（`withdraw_order`）
+            提现 / 退押金审批工作台（withdraw_order）
           </h2>
           <p className="alop-panel-subtitle">
-            按原租户 `TENANT_DIRECT` `credential_ref` 隔离出款；大额（≥ ¥5,000）与超期银行卡降级须双人复核，`UNKNOWN` 状态严禁盲目重试。
+            按原租户 TENANT_DIRECT credential_ref 隔离出款；大额（≥ ¥5,000）与超期银行卡降级须双人复核，UNKNOWN 状态严禁盲目重试。
           </p>
         </div>
         <Space>
@@ -207,7 +220,7 @@ export const WithdrawApprovalPanel: React.FC = () => {
         dataSource={items}
         loading={loading}
         pagination={{ pageSize: 6 }}
-        scroll={{ x: 960 }}
+        scroll={{ x: 'max-content' }}
       />
     </div>
   );

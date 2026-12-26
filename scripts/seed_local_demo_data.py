@@ -14,6 +14,18 @@ import sys
 CONTAINER = "alop-local-e2e-mysql-1"
 PASSWORD = "root123456"
 
+SQL_IAM = """
+INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code)
+VALUES
+  (4015, 'reconciliation:handle', 'Handle Reconciliation Center', 'finance'),
+  (4016, 'payment:refund:approve', 'Approve Refunds and Withdraws', 'payment');
+
+INSERT IGNORE INTO role_permission (role_id, permission_id)
+VALUES
+  (3001, 4015),
+  (3001, 4016);
+"""
+
 SQL_FINANCE = """
 INSERT IGNORE INTO collection_record
   (id, tenant_id, collection_no, customer_id, collection_type, source_type, source_id, currency, amount, allocated_amount, unallocated_amount, collection_date, status, version)
@@ -78,6 +90,7 @@ def exec_sql(db: str, sql: str) -> None:
 
 
 def main() -> None:
+    exec_sql("alop_iam", SQL_IAM)
     exec_sql("alop_finance", SQL_FINANCE)
     exec_sql("alop_payment", SQL_PAYMENT)
     exec_sql("alop_operations", SQL_OPERATIONS)

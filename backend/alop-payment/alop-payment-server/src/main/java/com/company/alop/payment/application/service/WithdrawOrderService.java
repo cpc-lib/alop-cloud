@@ -220,21 +220,39 @@ public class WithdrawOrderService {
       throw new BusinessException(CHANNEL_UNSUPPORTED);
     }
 
+    String previousStatus = order.status();
     // Advance to SUBMITTED via optimistic CAS first to prevent double-payout race
     transition(tenantId, withdrawId, expectedVersion, "SUBMITTED", null, null, reviewerId, now, null, now);
 
-    PayoutChannelPort.PayoutResult result = adapter.submit(new PayoutChannelPort.PayoutRequest(
-        tenantId,
-        order.withdrawNo(),
-        order.merchantMode(),
-        order.credentialRef(),
-        order.amount(),
-        order.currency(),
-        order.payeeName(),
-        rawPayeeAccount != null && !rawPayeeAccount.isBlank() ? rawPayeeAccount : order.payeeAccountMasked(),
-        order.payeeBankName(),
-        order.originalPaymentNo(),
-        order.sourceType() + "#" + order.sourceId()));
+    PayoutChannelPort.PayoutResult result;
+    try {
+      result = adapter.submit(new PayoutChannelPort.PayoutRequest(
+          tenantId,
+          order.withdrawNo(),
+          order.merchantMode(),
+          order.credentialRef(),
+          order.amount(),
+          order.currency(),
+          order.payeeName(),
+          rawPayeeAccount != null && !rawPayeeAccount.isBlank() ? rawPayeeAccount : order.payeeAccountMasked(),
+          order.payeeBankName(),
+          order.originalPaymentNo(),
+          order.sourceType() + "#" + order.sourceId()));
+    } catch (BusinessException ex) {
+      // Fail-closed 503 means provider/cert is not configured and no payout request left the service.
+      if (ex.error().httpStatus() == 503) {
+        transition(
+            tenantId, withdrawId, expectedVersion + 1, previousStatus,
+            null, ex.getMessage(), null, null, null, toUtc(clock.instant()));
+      }
+      throw ex;
+    } catch (IllegalArgumentException ex) {
+      // Local validation failure before any network call: safely revert out of SUBMITTED.
+      transition(
+          tenantId, withdrawId, expectedVersion + 1, previousStatus,
+          null, ex.getMessage(), null, null, null, toUtc(clock.instant()));
+      throw ex;
+    }
 
     String outcome = normalizeOutcome(result.outcome());
     LocalDateTime finishedAt = ("SUCCEEDED".equals(outcome) || "FAILED".equals(outcome)) ? toUtc(clock.instant()) : null;

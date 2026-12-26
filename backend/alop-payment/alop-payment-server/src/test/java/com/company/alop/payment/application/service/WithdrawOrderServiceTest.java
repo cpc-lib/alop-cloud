@@ -155,6 +155,11 @@ class WithdrawOrderServiceTest {
     BusinessException credErr = assertThrows(BusinessException.class, () ->
         service.approveAndDispatch(100L, noCred.id(), noCred.version(), 9001L, "wx-openid-5678"));
     assertEquals(503, credErr.error().httpStatus());
+    WithdrawOrderService.WithdrawOrderView afterNoCred = service.listAllWithdraws(100L, null, 20).stream()
+        .filter(w -> w.id() == noCred.id())
+        .findFirst()
+        .orElseThrow();
+    assertEquals("FROZEN", afterNoCred.status());
 
     // 5. Scheduled UNKNOWN batch job resolves stale UNKNOWN rows cleanly without blind retry
     WithdrawOrderService.WithdrawOrderView aliBatch = service.createWithdrawRequest(

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button, Drawer, Select, Space, Table, Tag, Input, message } from 'antd';
+import { App as AntApp, Button, Drawer, Select, Space, Table, Tag, Input } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { ArrowsClockwise, CloudArrowDown, PlayCircle, Scales, ShieldCheck, WarningCircle } from '@phosphor-icons/react';
 import {
@@ -45,6 +45,7 @@ const parsePayload = (raw: string | null): Record<string, string> => {
 };
 
 export const ReconciliationCenter: React.FC = () => {
+  const { message } = AntApp.useApp();
   const [channel, setChannel] = useState('WECHAT');
   const [statementDate, setStatementDate] = useState(() => {
     const d = new Date();
@@ -95,8 +96,11 @@ export const ReconciliationCenter: React.FC = () => {
       setOverview(ov);
       setBatches(bs.items || []);
       setExceptions(exs.items || []);
-    } catch {
-      // Service may be offline in pure frontend preview; keep empty graceful state.
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '加载对账中心数据失败');
+      setOverview(null);
+      setBatches([]);
+      setExceptions([]);
     } finally {
       setLoading(false);
     }
@@ -230,7 +234,13 @@ export const ReconciliationCenter: React.FC = () => {
   };
 
   const batchColumns: ColumnsType<ReconciliationBatch> = [
-    { title: '批次号', dataIndex: 'batchNo', key: 'batchNo', width: 220 },
+    {
+      title: '批次号',
+      dataIndex: 'batchNo',
+      key: 'batchNo',
+      width: 260,
+      render: (val: string) => <span className="alop-mono" style={{ whiteSpace: 'nowrap' }}>{val}</span>,
+    },
     { title: '渠道', dataIndex: 'channel', key: 'channel', width: 100 },
     { title: '账单日', dataIndex: 'statementDate', key: 'statementDate', width: 120 },
     {
@@ -470,7 +480,7 @@ export const ReconciliationCenter: React.FC = () => {
         <div style={{ padding: 12, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
           <div style={{ fontSize: 12, color: '#64748b' }}>匹配率</div>
           <div style={{ marginTop: 4, fontSize: 18, fontWeight: 700, color: '#0f766e' }}>
-            {(overview?.matchRatePercent ?? 100).toFixed(2)}%
+            {overview?.matchRatePercent != null ? `${overview.matchRatePercent.toFixed(2)}%` : '—'}
           </div>
           <div style={{ fontSize: 11, color: '#94a3b8' }}>匹配 {overview?.matchedCount ?? 0} 笔</div>
         </div>
@@ -517,7 +527,7 @@ export const ReconciliationCenter: React.FC = () => {
           dataSource={batches}
           loading={loading}
           pagination={{ pageSize: 5 }}
-          scroll={{ x: 960 }}
+          scroll={{ x: 'max-content' }}
         />
       </div>
 
