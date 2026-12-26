@@ -83,7 +83,7 @@ spring:
             - id: alop-operations
               uri: http://alop-operations:48117
               predicates:
-                - Path=/api/admin/v1/work-orders/**,/api/app/v1/work-orders/**,/api/app/v1/technician/**
+                - Path=/api/admin/v1/work-orders/**,/api/admin/v1/hr/leaves/**,/api/app/v1/work-orders/**,/api/app/v1/technician/**
             - id: alop-search
               uri: http://alop-search:48118
               predicates:

@@ -6,8 +6,10 @@ import { listAgreements } from '@/api/agreement'
 const STATUS_LABEL: Record<string, string> = {
   DRAFT: '草稿待审',
   APPROVING: '审批中',
+  PENDING_APPROVAL: '待审批',
   SIGNED: '已签署',
   EFFECTIVE: '生效履约中',
+  ACTIVE: '生效履约中',
   EXPIRED: '已到期',
   TERMINATED: '已解约',
   CLOSED: '已结清关闭'

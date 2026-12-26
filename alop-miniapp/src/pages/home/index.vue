@@ -39,10 +39,13 @@ const STATUS_LABEL: Record<string, string> = {
   CONVERTED: '已签约',
   DRAFT: '草稿',
   APPROVING: '审批中',
+  PENDING_APPROVAL: '待审批',
   SIGNED: '已签署',
   EFFECTIVE: '履约中',
+  ACTIVE: '履约中',
   CLOSED: '已结清',
   ISSUED: '待缴费',
+  UNPAID: '待支付',
   PARTIALLY_PAID: '部分已缴',
   OVERDUE: '已逾期',
   PAID: '已缴费'

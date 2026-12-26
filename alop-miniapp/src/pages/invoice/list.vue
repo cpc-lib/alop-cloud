@@ -3,6 +3,14 @@ import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { listInvoices } from '@/api/invoice'
 
+const STATUS_LABEL: Record<string, string> = {
+  ISSUED: '已开具',
+  PENDING: '开票中',
+  PROCESSING: '开票中',
+  FAILED: '开票失败',
+  RED_FLUSHED: '已红冲'
+}
+
 const items = ref<any[]>([])
 const errorMessage = ref('')
 
@@ -42,7 +50,7 @@ onShow(() => {
       <view class="m-card-top">
         <text class="m-card-title">{{ inv.invoiceNo }}</text>
         <text class="m-badge" :class="{ 'm-badge-danger': inv.blueOrRed === 'RED' }">
-          {{ inv.blueOrRed === 'RED' ? '红票' : '蓝票' }} · {{ inv.status }}
+          {{ inv.blueOrRed === 'RED' ? '红票' : '蓝票' }} · {{ STATUS_LABEL[inv.status] || inv.status }}
         </text>
       </view>
       <view class="m-kv-list">
