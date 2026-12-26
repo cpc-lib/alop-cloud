@@ -6,14 +6,13 @@ import cc.ivera.alop.payment.api.enums.PaymentChannel;
 import cc.ivera.alop.payment.domain.merchantconfig.TenantPaymentMerchant;
 import cc.ivera.alop.payment.domain.model.MerchantIdentity;
 import cc.ivera.alop.payment.domain.repository.TenantPaymentMerchantRepository;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.TenantPaymentMerchantRowEntity;
 import cc.ivera.alop.payment.infrastructure.persistence.mapper.PaymentDomainMapper;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -39,7 +38,7 @@ public final class MyBatisTenantPaymentMerchantRepository implements TenantPayme
   @Override
   public Optional<TenantPaymentMerchant> findByTenantAndId(long tenantId, long merchantConfigId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(PaymentDomainMapper.class)
+      TenantPaymentMerchantRowEntity row = session.getMapper(PaymentDomainMapper.class)
           .findMerchantByTenantAndId(tenantId, merchantConfigId);
       return Optional.ofNullable(row).map(this::mapRow);
     }
@@ -49,7 +48,7 @@ public final class MyBatisTenantPaymentMerchantRepository implements TenantPayme
   public Optional<TenantPaymentMerchant> findActiveMerchant(long tenantId, PaymentChannel channel, Instant now) {
     LocalDateTime ts = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(PaymentDomainMapper.class)
+      TenantPaymentMerchantRowEntity row = session.getMapper(PaymentDomainMapper.class)
           .findActiveMerchant(tenantId, channel.name(), ts);
       return Optional.ofNullable(row).map(this::mapRow);
     }
@@ -78,42 +77,18 @@ public final class MyBatisTenantPaymentMerchantRepository implements TenantPayme
     }
   }
 
-  private TenantPaymentMerchant mapRow(Map<String, Object> row) {
+  private TenantPaymentMerchant mapRow(TenantPaymentMerchantRowEntity row) {
+    Instant effectiveFrom = row.getEffectiveFrom() == null ? Instant.EPOCH : row.getEffectiveFrom().toInstant(ZoneOffset.UTC);
+    Instant effectiveTo = row.getEffectiveTo() == null ? null : row.getEffectiveTo().toInstant(ZoneOffset.UTC);
     return new TenantPaymentMerchant(
-        toLong(col(row, "id")),
-        toLong(col(row, "tenant_id")),
-        PaymentChannel.valueOf(toStr(col(row, "channel")).toUpperCase(Locale.ROOT)),
-        MerchantMode.valueOf(toStr(col(row, "merchant_mode")).toUpperCase(Locale.ROOT)),
-        new MerchantIdentity(toStr(col(row, "merchant_id")), toStr(col(row, "app_id"))),
-        toStr(col(row, "credential_ref")),
-        MerchantStatus.valueOf(toStr(col(row, "status")).toUpperCase(Locale.ROOT)),
-        toInstant(col(row, "effective_from")),
-        toNullableInstant(col(row, "effective_to")));
-  }
-
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    return row.containsKey(upper) ? row.get(upper) : row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static Instant toInstant(Object val) {
-    Instant instant = toNullableInstant(val);
-    return instant == null ? Instant.EPOCH : instant;
-  }
-
-  private static Instant toNullableInstant(Object val) {
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    if (val instanceof Timestamp ts) return ts.toLocalDateTime().toInstant(ZoneOffset.UTC);
-    if (val instanceof Instant instant) return instant;
-    return null;
+        row.getId(),
+        row.getTenantId(),
+        PaymentChannel.valueOf(row.getChannel().toUpperCase(Locale.ROOT)),
+        MerchantMode.valueOf(row.getMerchantMode().toUpperCase(Locale.ROOT)),
+        new MerchantIdentity(row.getMerchantId(), row.getAppId()),
+        row.getCredentialRef(),
+        MerchantStatus.valueOf(row.getStatus().toUpperCase(Locale.ROOT)),
+        effectiveFrom,
+        effectiveTo);
   }
 }

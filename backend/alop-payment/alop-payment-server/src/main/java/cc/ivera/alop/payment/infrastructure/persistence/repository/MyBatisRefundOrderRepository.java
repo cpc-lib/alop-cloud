@@ -5,15 +5,14 @@ import cc.ivera.alop.payment.domain.model.Money;
 import cc.ivera.alop.payment.domain.refund.RefundOrder;
 import cc.ivera.alop.payment.domain.refund.RefundTransaction;
 import cc.ivera.alop.payment.domain.repository.RefundOrderRepository;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.RefundOrderRowEntity;
 import cc.ivera.alop.payment.infrastructure.persistence.mapper.PaymentDomainMapper;
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -30,7 +29,7 @@ public final class MyBatisRefundOrderRepository implements RefundOrderRepository
   @Override
   public Optional<RefundOrder> findByTenantAndRefundNo(long tenantId, String refundNo) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(PaymentDomainMapper.class)
+      RefundOrderRowEntity row = session.getMapper(PaymentDomainMapper.class)
           .findRefundOrderByTenantAndNo(tenantId, refundNo);
       return Optional.ofNullable(row).map(this::mapRow);
     }
@@ -39,7 +38,7 @@ public final class MyBatisRefundOrderRepository implements RefundOrderRepository
   @Override
   public Optional<RefundOrder> findByRefundNoGlobally(String refundNo) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(PaymentDomainMapper.class)
+      RefundOrderRowEntity row = session.getMapper(PaymentDomainMapper.class)
           .findRefundOrderByNo(refundNo);
       return Optional.ofNullable(row).map(this::mapRow);
     }
@@ -119,54 +118,30 @@ public final class MyBatisRefundOrderRepository implements RefundOrderRepository
     }
   }
 
-  private RefundOrder mapRow(Map<String, Object> row) {
-    String currency = toStr(col(row, "currency"));
+  private RefundOrder mapRow(RefundOrderRowEntity row) {
+    String currency = row.getCurrency();
     if (currency == null || currency.isBlank()) {
       currency = "CNY";
     }
-    String reason = toStr(col(row, "reason"));
+    String reason = row.getReason();
     if (reason == null || reason.isBlank()) {
-      reason = toStr(col(row, "refund_no"));
+      reason = row.getRefundNo();
     }
-    String statusRaw = toStr(col(row, "status"));
+    String statusRaw = row.getStatus();
     RefundOrderStatus status = statusRaw == null || statusRaw.isBlank()
         ? RefundOrderStatus.DRAFT
         : ("SUCCEEDED".equalsIgnoreCase(statusRaw)
             ? RefundOrderStatus.SUCCESS
             : RefundOrderStatus.valueOf(statusRaw.toUpperCase(Locale.ROOT)));
+    Instant unknownSince = row.getUnknownSince() == null ? null : row.getUnknownSince().toInstant(ZoneOffset.UTC);
     return RefundOrder.rehydrate(
-        toLong(col(row, "tenant_id")),
-        toLong(col(row, "id")),
-        toLong(col(row, "payment_order_id")),
-        new Money(toDecimal(col(row, "refund_amount")), currency),
+        row.getTenantId(),
+        row.getId(),
+        row.getPaymentOrderId(),
+        new Money(row.getRefundAmount(), currency),
         reason,
         status,
-        toStr(col(row, "refund_reservation_id")),
-        toNullableInstant(col(row, "unknown_since")));
-  }
-
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    return row.containsKey(upper) ? row.get(upper) : row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    return val instanceof BigDecimal bd ? bd : new BigDecimal(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static Instant toNullableInstant(Object val) {
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    if (val instanceof Timestamp ts) return ts.toLocalDateTime().toInstant(ZoneOffset.UTC);
-    if (val instanceof Instant instant) return instant;
-    return null;
+        row.getRefundReservationId(),
+        unknownSince);
   }
 }

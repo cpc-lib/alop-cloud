@@ -5,16 +5,14 @@ import cc.ivera.alop.payment.api.enums.PaymentScene;
 import cc.ivera.alop.payment.domain.model.Money;
 import cc.ivera.alop.payment.domain.paymentorder.PaymentOrder;
 import cc.ivera.alop.payment.domain.repository.PaymentOrderRepository;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentOrderRowEntity;
 import cc.ivera.alop.payment.infrastructure.persistence.mapper.PaymentDomainMapper;
-import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -38,7 +36,7 @@ public final class MyBatisPaymentOrderRepository implements PaymentOrderReposito
   @Override
   public Optional<PaymentOrder> findByTenantAndPaymentNo(long tenantId, String paymentNo) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(PaymentDomainMapper.class)
+      PaymentOrderRowEntity row = session.getMapper(PaymentDomainMapper.class)
           .findPaymentOrderByTenantAndNo(tenantId, paymentNo);
       return Optional.ofNullable(row).map(this::mapRow);
     }
@@ -47,7 +45,7 @@ public final class MyBatisPaymentOrderRepository implements PaymentOrderReposito
   @Override
   public Optional<PaymentOrder> findByPaymentNoGlobally(String paymentNo) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(PaymentDomainMapper.class)
+      PaymentOrderRowEntity row = session.getMapper(PaymentDomainMapper.class)
           .findPaymentOrderByNo(paymentNo);
       return Optional.ofNullable(row).map(this::mapRow);
     }
@@ -56,7 +54,7 @@ public final class MyBatisPaymentOrderRepository implements PaymentOrderReposito
   @Override
   public Optional<PaymentOrder> findById(long tenantId, long paymentOrderId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(PaymentDomainMapper.class)
+      PaymentOrderRowEntity row = session.getMapper(PaymentDomainMapper.class)
           .findPaymentOrderById(tenantId, paymentOrderId);
       return Optional.ofNullable(row).map(this::mapRow);
     }
@@ -113,28 +111,22 @@ public final class MyBatisPaymentOrderRepository implements PaymentOrderReposito
     }
   }
 
-  private PaymentOrder mapRow(Map<String, Object> row) {
-    long id = toLong(col(row, "id"));
-    long tenantId = toLong(col(row, "tenant_id"));
-    String paymentNo = toStr(col(row, "payment_no"));
-    long customerId = toLong(col(row, "customer_id"));
-    String sceneRaw = toStr(col(row, "payment_scene"));
+  private PaymentOrder mapRow(PaymentOrderRowEntity row) {
+    String sceneRaw = row.getPaymentScene();
     PaymentScene scene = sceneRaw == null || sceneRaw.isBlank()
         ? PaymentScene.RECEIVABLE_PAYMENT
         : PaymentScene.valueOf(sceneRaw.toUpperCase(Locale.ROOT));
-    BigDecimal amount = toDecimal(col(row, "amount"));
-    String currency = toStr(col(row, "currency"));
-    Instant expireAt = toNullableInstant(col(row, "expire_at"));
-    if (expireAt == null) {
-      expireAt = clock.instant().plusSeconds(1800);
-    }
-    String statusRaw = toStr(col(row, "status"));
+    Instant expireAt = row.getExpireAt() == null
+        ? clock.instant().plusSeconds(1800)
+        : row.getExpireAt().toInstant(ZoneOffset.UTC);
+    String statusRaw = row.getStatus();
     PaymentOrderStatus status = statusRaw == null || statusRaw.isBlank()
         ? PaymentOrderStatus.CREATED
         : parseStatus(statusRaw);
-    Instant paidAt = toNullableInstant(col(row, "paid_at"));
+    Instant paidAt = row.getPaidAt() == null ? null : row.getPaidAt().toInstant(ZoneOffset.UTC);
     return PaymentOrder.rehydrate(
-        id, tenantId, paymentNo, customerId, scene, new Money(amount, currency), expireAt, status, paidAt);
+        row.getId(), row.getTenantId(), row.getPaymentNo(), row.getCustomerId(),
+        scene, new Money(row.getAmount(), row.getCurrency()), expireAt, status, paidAt);
   }
 
   private static PaymentOrderStatus parseStatus(String raw) {
@@ -146,30 +138,5 @@ public final class MyBatisPaymentOrderRepository implements PaymentOrderReposito
       return PaymentOrderStatus.PAYING;
     }
     return PaymentOrderStatus.valueOf(normalized);
-  }
-
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    return row.containsKey(upper) ? row.get(upper) : row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    return val instanceof BigDecimal bd ? bd : new BigDecimal(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static Instant toNullableInstant(Object val) {
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    if (val instanceof Timestamp ts) return ts.toLocalDateTime().toInstant(ZoneOffset.UTC);
-    if (val instanceof Instant instant) return instant;
-    return null;
   }
 }

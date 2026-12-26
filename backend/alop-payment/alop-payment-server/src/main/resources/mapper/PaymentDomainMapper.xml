@@ -3,6 +3,88 @@
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.payment.infrastructure.persistence.mapper.PaymentDomainMapper">
 
+  <resultMap id="PaymentOrderRowResultMap"
+             type="cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentOrderRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="payment_no" property="paymentNo"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="payment_scene" property="paymentScene"/>
+    <result column="channel" property="channel"/>
+    <result column="currency" property="currency"/>
+    <result column="amount" property="amount"/>
+    <result column="status" property="status"/>
+    <result column="expire_at" property="expireAt"/>
+    <result column="paid_at" property="paidAt"/>
+    <result column="closed_at" property="closedAt"/>
+    <result column="active_attempt_id" property="activeAttemptId"/>
+    <result column="paid_transaction_id" property="paidTransactionId"/>
+    <result column="idempotency_key" property="idempotencyKey"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="PaymentTransactionRowResultMap"
+             type="cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentTransactionRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="payment_order_id" property="paymentOrderId"/>
+    <result column="attempt_id" property="attemptId"/>
+    <result column="channel" property="channel"/>
+    <result column="provider_merchant_id" property="providerMerchantId"/>
+    <result column="provider_app_id" property="providerAppId"/>
+    <result column="channel_trade_no" property="channelTradeNo"/>
+    <result column="transaction_type" property="transactionType"/>
+    <result column="amount" property="amount"/>
+    <result column="currency" property="currency"/>
+    <result column="status" property="status"/>
+    <result column="occurred_at" property="occurredAt"/>
+    <result column="raw_payload_hash" property="rawPayloadHash"/>
+    <result column="last_status_source" property="lastStatusSource"/>
+  </resultMap>
+
+  <resultMap id="RefundOrderRowResultMap"
+             type="cc.ivera.alop.payment.infrastructure.persistence.entity.RefundOrderRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="refund_no" property="refundNo"/>
+    <result column="payment_order_id" property="paymentOrderId"/>
+    <result column="original_transaction_id" property="originalTransactionId"/>
+    <result column="refund_amount" property="refundAmount"/>
+    <result column="reason" property="reason"/>
+    <result column="refund_reservation_id" property="refundReservationId"/>
+    <result column="status" property="status"/>
+    <result column="provider_refund_no" property="providerRefundNo"/>
+    <result column="unknown_since" property="unknownSince"/>
+    <result column="succeeded_at" property="succeededAt"/>
+    <result column="failed_at" property="failedAt"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+    <result column="currency" property="currency"/>
+  </resultMap>
+
+  <resultMap id="TenantPaymentMerchantRowResultMap"
+             type="cc.ivera.alop.payment.infrastructure.persistence.entity.TenantPaymentMerchantRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="channel" property="channel"/>
+    <result column="merchant_mode" property="merchantMode"/>
+    <result column="merchant_id" property="merchantId"/>
+    <result column="app_id" property="appId"/>
+    <result column="credential_ref" property="credentialRef"/>
+    <result column="certificate_ref" property="certificateRef"/>
+    <result column="status" property="status"/>
+    <result column="priority" property="priority"/>
+    <result column="effective_from" property="effectiveFrom"/>
+    <result column="effective_to" property="effectiveTo"/>
+    <result column="created_by" property="createdBy"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
   <sql id="paymentOrderColumns">
     id, tenant_id, payment_no, customer_id, payment_scene, channel, currency, amount,
     status, expire_at, paid_at, closed_at, active_attempt_id, paid_transaction_id,
@@ -40,25 +122,25 @@
     )
   </insert>
 
-  <select id="findPaymentOrderByTenantAndNo" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentOrderByTenantAndNo" resultMap="PaymentOrderRowResultMap">
     SELECT <include refid="paymentOrderColumns"/>
     FROM payment_order
     WHERE tenant_id = #{tenantId} AND payment_no = #{paymentNo}
   </select>
 
-  <select id="findPaymentOrderByNo" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentOrderByNo" resultMap="PaymentOrderRowResultMap">
     SELECT <include refid="paymentOrderColumns"/>
     FROM payment_order
     WHERE payment_no = #{paymentNo}
   </select>
 
-  <select id="findPaymentOrderById" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentOrderById" resultMap="PaymentOrderRowResultMap">
     SELECT <include refid="paymentOrderColumns"/>
     FROM payment_order
     WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>
 
-  <select id="listUnknownPaymentOrders" resultType="java.util.LinkedHashMap">
+  <select id="listUnknownPaymentOrders" resultMap="PaymentOrderRowResultMap">
     SELECT DISTINCT po.id, po.tenant_id, po.payment_no, po.customer_id, po.payment_scene,
            po.channel, po.currency, po.amount, po.status, po.expire_at, po.paid_at,
            po.closed_at, po.active_attempt_id, po.paid_transaction_id,
@@ -98,14 +180,14 @@
     )
   </insert>
 
-  <select id="findPaymentTransactionByTrade" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentTransactionByTrade" resultMap="PaymentTransactionRowResultMap">
     SELECT <include refid="paymentTransactionColumns"/>
     FROM payment_transaction
     WHERE channel = #{channel} AND channel_trade_no = #{channelTradeNo}
     LIMIT 1
   </select>
 
-  <select id="listPaymentTransactionsByOrder" resultType="java.util.LinkedHashMap">
+  <select id="listPaymentTransactionsByOrder" resultMap="PaymentTransactionRowResultMap">
     SELECT <include refid="paymentTransactionColumns"/>
     FROM payment_transaction
     WHERE tenant_id = #{tenantId} AND payment_order_id = #{paymentOrderId}
@@ -136,7 +218,7 @@
     )
   </insert>
 
-  <select id="findRefundOrderByTenantAndNo" resultType="java.util.LinkedHashMap">
+  <select id="findRefundOrderByTenantAndNo" resultMap="RefundOrderRowResultMap">
     SELECT <include refid="refundOrderColumns"/>
     FROM refund_order ro
     LEFT JOIN payment_order po
@@ -144,7 +226,7 @@
     WHERE ro.tenant_id = #{tenantId} AND ro.refund_no = #{refundNo}
   </select>
 
-  <select id="findRefundOrderByNo" resultType="java.util.LinkedHashMap">
+  <select id="findRefundOrderByNo" resultMap="RefundOrderRowResultMap">
     SELECT <include refid="refundOrderColumns"/>
     FROM refund_order ro
     LEFT JOIN payment_order po
@@ -160,7 +242,7 @@
       AND status IN ('DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'PROCESSING', 'UNKNOWN', 'SUCCESS', 'SUCCEEDED')
   </select>
 
-  <select id="listUnknownRefundOrders" resultType="java.util.LinkedHashMap">
+  <select id="listUnknownRefundOrders" resultMap="RefundOrderRowResultMap">
     SELECT <include refid="refundOrderColumns"/>
     FROM refund_order ro
     LEFT JOIN payment_order po
@@ -207,20 +289,20 @@
 
   <!-- TenantPaymentMerchant -->
 
-  <select id="listMerchantsByTenant" resultType="java.util.LinkedHashMap">
+  <select id="listMerchantsByTenant" resultMap="TenantPaymentMerchantRowResultMap">
     SELECT <include refid="merchantColumns"/>
     FROM tenant_payment_merchant
     WHERE tenant_id = #{tenantId}
     ORDER BY priority ASC, id ASC
   </select>
 
-  <select id="findMerchantByTenantAndId" resultType="java.util.LinkedHashMap">
+  <select id="findMerchantByTenantAndId" resultMap="TenantPaymentMerchantRowResultMap">
     SELECT <include refid="merchantColumns"/>
     FROM tenant_payment_merchant
     WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>
 
-  <select id="findActiveMerchant" resultType="java.util.LinkedHashMap">
+  <select id="findActiveMerchant" resultMap="TenantPaymentMerchantRowResultMap">
     SELECT <include refid="merchantColumns"/>
     FROM tenant_payment_merchant
     WHERE tenant_id = #{tenantId}

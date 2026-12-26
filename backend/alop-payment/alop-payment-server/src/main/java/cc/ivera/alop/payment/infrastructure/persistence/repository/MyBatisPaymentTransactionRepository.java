@@ -6,15 +6,13 @@ import cc.ivera.alop.payment.api.enums.StatusSource;
 import cc.ivera.alop.payment.domain.model.Money;
 import cc.ivera.alop.payment.domain.paymenttransaction.PaymentTransaction;
 import cc.ivera.alop.payment.domain.repository.PaymentTransactionRepository;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentTransactionRowEntity;
 import cc.ivera.alop.payment.infrastructure.persistence.mapper.PaymentDomainMapper;
-import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -31,7 +29,7 @@ public final class MyBatisPaymentTransactionRepository implements PaymentTransac
   @Override
   public Optional<PaymentTransaction> findByProviderTradeNo(PaymentChannel channel, String channelTradeNo) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(PaymentDomainMapper.class)
+      PaymentTransactionRowEntity row = session.getMapper(PaymentDomainMapper.class)
           .findPaymentTransactionByTrade(channel.name(), channelTradeNo);
       return Optional.ofNullable(row).map(this::mapRow);
     }
@@ -77,58 +75,33 @@ public final class MyBatisPaymentTransactionRepository implements PaymentTransac
     }
   }
 
-  private PaymentTransaction mapRow(Map<String, Object> row) {
-    Object attemptRaw = col(row, "attempt_id");
-    long attemptId = attemptRaw == null ? 1L : toLong(attemptRaw);
-    String merchantId = toStr(col(row, "provider_merchant_id"));
+  private PaymentTransaction mapRow(PaymentTransactionRowEntity row) {
+    long attemptId = row.getAttemptId() == null ? 1L : row.getAttemptId();
+    String merchantId = row.getProviderMerchantId();
     if (merchantId == null || merchantId.isBlank()) {
       merchantId = "merchant";
     }
-    String statusRaw = toStr(col(row, "status"));
+    String statusRaw = row.getStatus();
     PaymentTransactionStatus status = statusRaw == null || "SUCCEEDED".equalsIgnoreCase(statusRaw)
         ? PaymentTransactionStatus.SUCCESS
         : PaymentTransactionStatus.valueOf(statusRaw.toUpperCase(Locale.ROOT));
-    String sourceRaw = toStr(col(row, "last_status_source"));
+    String sourceRaw = row.getLastStatusSource();
     StatusSource source = sourceRaw == null || sourceRaw.isBlank()
         ? StatusSource.CALLBACK
         : StatusSource.valueOf(sourceRaw.toUpperCase(Locale.ROOT));
+    Instant occurredAt = row.getOccurredAt() == null ? Instant.EPOCH : row.getOccurredAt().toInstant(ZoneOffset.UTC);
     return new PaymentTransaction(
-        toLong(col(row, "id")),
-        toLong(col(row, "tenant_id")),
-        toLong(col(row, "payment_order_id")),
+        row.getId(),
+        row.getTenantId(),
+        row.getPaymentOrderId(),
         attemptId,
-        PaymentChannel.valueOf(toStr(col(row, "channel")).toUpperCase(Locale.ROOT)),
+        PaymentChannel.valueOf(row.getChannel().toUpperCase(Locale.ROOT)),
         merchantId,
-        toStr(col(row, "provider_app_id")),
-        toStr(col(row, "channel_trade_no")),
-        new Money(toDecimal(col(row, "amount")), toStr(col(row, "currency"))),
+        row.getProviderAppId(),
+        row.getChannelTradeNo(),
+        new Money(row.getAmount(), row.getCurrency()),
         status,
-        toInstant(col(row, "occurred_at")),
+        occurredAt,
         source);
-  }
-
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    return row.containsKey(upper) ? row.get(upper) : row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    return val instanceof BigDecimal bd ? bd : new BigDecimal(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static Instant toInstant(Object val) {
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    if (val instanceof Timestamp ts) return ts.toLocalDateTime().toInstant(ZoneOffset.UTC);
-    if (val instanceof Instant instant) return instant;
-    return Instant.EPOCH;
   }
 }
