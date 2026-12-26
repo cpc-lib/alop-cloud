@@ -1,5 +1,13 @@
 package cc.ivera.alop.finance.application.service;
 
+import cc.ivera.alop.finance.infrastructure.persistence.entity.CollectionRecordRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceQuotaReservationRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.PaymentAllocationRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ReceivableRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBatchRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.RefundReservationRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.RefundReservationTargetRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.mapper.FinanceMapper;
 import cc.ivera.alop.framework.audit.AuditLogEntry;
 import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
@@ -12,7 +20,6 @@ import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.sql.Date;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
@@ -22,7 +29,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -201,15 +207,15 @@ public class FinanceAllocationService {
       boolean committed = false;
       try {
         FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-        Map<String, Object> collection = mapper.findCollectionForAllocation(tenantId, collectionId);
-        Map<String, Object> receivable = mapper.findReceivableForAllocation(tenantId, receivableId);
+        CollectionRecordRowEntity collection = mapper.findCollectionForAllocation(tenantId, collectionId);
+        ReceivableRowEntity receivable = mapper.findReceivableForAllocation(tenantId, receivableId);
         if (collection == null || receivable == null) {
           throw new BusinessException(FINANCE_NOT_FOUND);
         }
-        if (toLong(col(collection, "customer_id")) != toLong(col(receivable, "customer_id"))) {
+        if (!Objects.equals(collection.getCustomerId(), receivable.getCustomerId())) {
           throw new BusinessException(CUSTOMER_MISMATCH);
         }
-        if (!Objects.equals(toStr(col(collection, "currency")), currency.trim().toUpperCase(Locale.ROOT))) {
+        if (!Objects.equals(collection.getCurrency(), currency.trim().toUpperCase(Locale.ROOT))) {
           throw new BusinessException(INVALID_MONEY);
         }
         if (mapper.allocateCollectionRecord(tenantId, collectionId, collectionVersion, amount) != 1) {
@@ -246,16 +252,16 @@ public class FinanceAllocationService {
       throws SQLException {
     String normStatus = (status != null && !status.isBlank()) ? status.trim() : null;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(FinanceMapper.class)
+      List<ReceivableRowEntity> rows = session.getMapper(FinanceMapper.class)
           .listReceivables(tenantId, customerId, agreementId, normStatus);
       List<ReceivableView> list = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
+      for (ReceivableRowEntity r : rows) {
         list.add(new ReceivableView(
-            toLong(col(r, "id")), toLong(col(r, "tenant_id")), toStr(col(r, "receivable_no")),
-            toLong(col(r, "customer_id")), toLong(col(r, "agreement_id")), toLong(col(r, "bill_id")),
-            toStr(col(r, "charge_type")), toLocalDate(col(r, "due_date")),
-            toDecimal(col(r, "receivable_amount")), toDecimal(col(r, "allocated_amount")),
-            toDecimal(col(r, "outstanding_amount")), toStr(col(r, "status")), toInt(col(r, "version"))));
+            r.getId(), r.getTenantId(), r.getReceivableNo(),
+            r.getCustomerId(), r.getAgreementId(), r.getBillId(),
+            r.getChargeType(), r.getDueDate(),
+            r.getReceivableAmount(), r.getAllocatedAmount(),
+            r.getOutstandingAmount(), r.getStatus(), r.getVersion() == null ? 0 : r.getVersion()));
       }
       return list;
     }
@@ -274,14 +280,14 @@ public class FinanceAllocationService {
       boolean committed = false;
       try {
         FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-        Map<String, Object> alloc = mapper.findPaymentAllocation(tenantId, allocationId);
+        PaymentAllocationRowEntity alloc = mapper.findPaymentAllocation(tenantId, allocationId);
         if (alloc == null) {
           throw new BusinessException(FINANCE_NOT_FOUND);
         }
-        long collectionId = toLong(col(alloc, "collection_id"));
-        long receivableId = toLong(col(alloc, "receivable_id"));
-        BigDecimal amt = toDecimal(col(alloc, "allocation_amount"));
-        String status = toStr(col(alloc, "status"));
+        long collectionId = alloc.getCollectionId();
+        long receivableId = alloc.getReceivableId();
+        BigDecimal amt = alloc.getAllocationAmount();
+        String status = alloc.getStatus();
         if (!"POSTED".equals(status)) {
           session.rollback();
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
@@ -292,12 +298,12 @@ public class FinanceAllocationService {
         }
         mapper.insertAllocationReversal(reversalId, tenantId, allocationId, amt, reason.trim(), operatorId, nowDt);
 
-        Map<String, Object> colRow = mapper.findCollectionForReversal(tenantId, collectionId);
+        CollectionRecordRowEntity colRow = mapper.findCollectionForReversal(tenantId, collectionId);
         if (colRow == null) {
           throw new BusinessException(FINANCE_NOT_FOUND);
         }
-        String currency = toStr(col(colRow, "currency"));
-        int colVer = toInt(col(colRow, "version"));
+        String currency = colRow.getCurrency();
+        int colVer = colRow.getVersion() == null ? 0 : colRow.getVersion();
         if (mapper.reverseCollectionRecord(tenantId, collectionId, colVer, amt) != 1) {
           session.rollback();
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
@@ -348,24 +354,24 @@ public class FinanceAllocationService {
       for (PaymentTargetItemCmd target : targets) {
         String type = target.businessType().trim().toUpperCase();
         if ("RECEIVABLE".equals(type)) {
-          Map<String, Object> r = mapper.findReceivableForQuote(tenantId, target.businessId(), customerId);
+          ReceivableRowEntity r = mapper.findReceivableForQuote(tenantId, target.businessId(), customerId);
           if (r == null) {
             throw new BusinessException(FINANCE_NOT_FOUND);
           }
-          BigDecimal outstanding = toDecimal(col(r, "outstanding_amount"));
+          BigDecimal outstanding = r.getOutstandingAmount();
           BigDecimal allowed = target.requestedAmount() != null
               ? outstanding.min(target.requestedAmount()).max(BigDecimal.ZERO) : outstanding;
-          quoted.add(new QuotedTargetView(type, target.businessId(), toStr(col(r, "receivable_no")),
-              toStr(col(r, "charge_type")), outstanding, allowed));
+          quoted.add(new QuotedTargetView(type, target.businessId(), r.getReceivableNo(),
+              r.getChargeType(), outstanding, allowed));
           total = total.add(allowed);
         } else if ("SECURITY_DEPOSIT".equals(type)) {
-          Map<String, Object> r = mapper.findDepositForQuote(tenantId, target.businessId(), customerId);
+          SecurityDepositRowEntity r = mapper.findDepositForQuote(tenantId, target.businessId(), customerId);
           if (r == null) {
             throw new BusinessException(FINANCE_NOT_FOUND);
           }
-          currency = toStr(col(r, "currency"));
-          BigDecimal remaining = toDecimal(col(r, "required_amount"))
-              .subtract(toDecimal(col(r, "received_amount"))).max(BigDecimal.ZERO);
+          currency = r.getCurrency();
+          BigDecimal remaining = r.getRequiredAmount()
+              .subtract(r.getReceivedAmount()).max(BigDecimal.ZERO);
           BigDecimal allowed = target.requestedAmount() != null
               ? remaining.min(target.requestedAmount()).max(BigDecimal.ZERO) : remaining;
           quoted.add(new QuotedTargetView(type, target.businessId(), "DEP-" + target.businessId(),
@@ -397,12 +403,12 @@ public class FinanceAllocationService {
 
     try (SqlSession readSession = sqlSessionFactory.openSession(true)) {
       FinanceMapper readMapper = readSession.getMapper(FinanceMapper.class);
-      Map<String, Object> existing = readMapper.findRefundReservationByRequestId(tenantId, normReqId);
+      RefundReservationRowEntity existing = readMapper.findRefundReservationByRequestId(tenantId, normReqId);
       if (existing != null) {
-        long resId = toLong(col(existing, "id"));
+        long resId = existing.getId();
         return new RefundReservationView(
-            toStr(col(existing, "reservation_no")), toDecimal(col(existing, "reserved_amount")),
-            toStr(col(existing, "currency")), toStr(col(existing, "status")),
+            existing.getReservationNo(), existing.getReservedAmount(),
+            existing.getCurrency(), existing.getStatus(),
             loadRefundTargets(readMapper, tenantId, resId));
       }
     }
@@ -469,15 +475,15 @@ public class FinanceAllocationService {
     LocalDateTime nowDt = toUtc(clock.instant());
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-      Map<String, Object> r = mapper.findRefundReservationByNo(tenantId, reservationNo);
+      RefundReservationRowEntity r = mapper.findRefundReservationByNo(tenantId, reservationNo);
       if (r == null) {
         throw new BusinessException(FINANCE_NOT_FOUND);
       }
-      long id = toLong(col(r, "id"));
-      BigDecimal reservedAmt = toDecimal(col(r, "reserved_amount"));
-      String currency = toStr(col(r, "currency"));
-      String status = toStr(col(r, "status"));
-      int version = toInt(col(r, "version"));
+      long id = r.getId();
+      BigDecimal reservedAmt = r.getReservedAmount();
+      String currency = r.getCurrency();
+      String status = r.getStatus();
+      int version = r.getVersion() == null ? 0 : r.getVersion();
       if (targetStatus.equals(status)) {
         return new RefundReservationView(reservationNo, reservedAmt, currency, status, loadRefundTargets(mapper, tenantId, id));
       }
@@ -506,9 +512,9 @@ public class FinanceAllocationService {
   private static List<RefundReservationTargetView> loadRefundTargets(
       FinanceMapper mapper, long tenantId, long resId) {
     List<RefundReservationTargetView> list = new ArrayList<>();
-    for (Map<String, Object> r : mapper.listRefundReservationTargets(tenantId, resId)) {
+    for (RefundReservationTargetRowEntity r : mapper.listRefundReservationTargets(tenantId, resId)) {
       list.add(new RefundReservationTargetView(
-          toStr(col(r, "target_type")), toLong(col(r, "target_id")), toDecimal(col(r, "reserved_amount"))));
+          r.getTargetType(), r.getTargetId(), r.getReservedAmount()));
     }
     return list;
   }
@@ -516,12 +522,12 @@ public class FinanceAllocationService {
   public InvoiceEligibilityView checkInvoiceEligibility(long tenantId, long allocationId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-      Map<String, Object> alloc = mapper.findPaymentAllocation(tenantId, allocationId);
+      PaymentAllocationRowEntity alloc = mapper.findPaymentAllocation(tenantId, allocationId);
       if (alloc == null) {
         throw new BusinessException(FINANCE_NOT_FOUND);
       }
-      BigDecimal allocated = toDecimal(col(alloc, "allocation_amount"));
-      String status = toStr(col(alloc, "status"));
+      BigDecimal allocated = alloc.getAllocationAmount();
+      String status = alloc.getStatus();
       BigDecimal reserved = mapper.sumInvoiceQuotaReserved(tenantId, allocationId);
       if (reserved == null) reserved = BigDecimal.ZERO;
       BigDecimal avail = "POSTED".equals(status) ? allocated.subtract(reserved).max(BigDecimal.ZERO) : BigDecimal.ZERO;
@@ -537,12 +543,12 @@ public class FinanceAllocationService {
     LocalDateTime nowDt = toUtc(clock.instant());
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-      Map<String, Object> existing = mapper.findInvoiceQuotaReservationByAppId(tenantId, invoiceApplicationId);
+      InvoiceQuotaReservationRowEntity existing = mapper.findInvoiceQuotaReservationByAppId(tenantId, invoiceApplicationId);
       if (existing != null) {
         return new InvoiceQuotaReservationView(
-            toLong(col(existing, "id")), toLong(col(existing, "allocation_id")),
-            toLong(col(existing, "invoice_application_id")),
-            toDecimal(col(existing, "reserved_amount")), toStr(col(existing, "status")));
+            existing.getId(), existing.getAllocationId(),
+            existing.getInvoiceApplicationId(),
+            existing.getReservedAmount(), existing.getStatus());
       }
       InvoiceEligibilityView elig = checkInvoiceEligibility(tenantId, allocationId);
       if (elig.availableAmount().compareTo(amount) < 0) {
@@ -563,12 +569,13 @@ public class FinanceAllocationService {
     LocalDateTime nowDt = toUtc(clock.instant());
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-      Map<String, Object> existing = mapper.findReconciliationBatch(tenantId, normalizedChannel, statementDate);
+      ReconciliationBatchRowEntity existing = mapper.findReconciliationBatch(tenantId, normalizedChannel, statementDate);
       if (existing != null) {
         return new ReconciliationBatchView(
-            toLong(col(existing, "id")), toStr(col(existing, "batch_no")), normalizedChannel, statementDate,
-            toStr(col(existing, "status")), toLong(col(existing, "matched_count")),
-            toLong(col(existing, "exception_count")));
+            existing.getId(), existing.getBatchNo(), normalizedChannel, statementDate,
+            existing.getStatus(),
+            existing.getMatchedCount() == null ? 0L : existing.getMatchedCount(),
+            existing.getExceptionCount() == null ? 0L : existing.getExceptionCount());
       }
       long batchId = idGenerator.getAsLong();
       String batchNo = "REC-" + normalizedChannel + "-" + statementDate + "-" + batchId;
@@ -589,8 +596,8 @@ public class FinanceAllocationService {
     record Candidate(long tenantId, long id, int version) {}
     List<Candidate> candidates = new ArrayList<>();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      for (Map<String, Object> r : session.getMapper(FinanceMapper.class).listOverdueReceivableCandidates(todayUtc, limit)) {
-        candidates.add(new Candidate(toLong(col(r, "tenant_id")), toLong(col(r, "id")), toInt(col(r, "version"))));
+      for (ReceivableRowEntity r : session.getMapper(FinanceMapper.class).listOverdueReceivableCandidates(todayUtc, limit)) {
+        candidates.add(new Candidate(r.getTenantId(), r.getId(), r.getVersion() == null ? 0 : r.getVersion()));
       }
     }
     int updated = 0;
@@ -608,43 +615,10 @@ public class FinanceAllocationService {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
-  }
-
   private static BigDecimal normalizeMoney(BigDecimal amount) {
     if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0 || amount.scale() > 2) {
       throw new BusinessException(INVALID_MONEY);
     }
     return amount.setScale(2, RoundingMode.HALF_UP);
-  }
-
-  private static LocalDate toLocalDate(Object val) {
-    if (val == null) return null;
-    if (val instanceof LocalDate ld) return ld;
-    if (val instanceof Date d) return d.toLocalDate();
-    if (val instanceof java.util.Date d) return d.toInstant().atZone(ZoneOffset.UTC).toLocalDate();
-    return LocalDate.parse(String.valueOf(val));
   }
 }

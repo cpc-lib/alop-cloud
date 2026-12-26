@@ -3,6 +3,140 @@
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.finance.infrastructure.persistence.mapper.FinanceMapper">
 
+  <resultMap id="CollectionRecordRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.CollectionRecordRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="collection_no" property="collectionNo"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="collection_type" property="collectionType"/>
+    <result column="source_type" property="sourceType"/>
+    <result column="source_id" property="sourceId"/>
+    <result column="currency" property="currency"/>
+    <result column="amount" property="amount"/>
+    <result column="allocated_amount" property="allocatedAmount"/>
+    <result column="unallocated_amount" property="unallocatedAmount"/>
+    <result column="collection_date" property="collectionDate"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="ReceivableRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.ReceivableRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="receivable_no" property="receivableNo"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="agreement_id" property="agreementId"/>
+    <result column="bill_id" property="billId"/>
+    <result column="charge_type" property="chargeType"/>
+    <result column="due_date" property="dueDate"/>
+    <result column="original_amount" property="originalAmount"/>
+    <result column="adjustment_amount" property="adjustmentAmount"/>
+    <result column="receivable_amount" property="receivableAmount"/>
+    <result column="allocated_amount" property="allocatedAmount"/>
+    <result column="outstanding_amount" property="outstandingAmount"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="PaymentAllocationRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.PaymentAllocationRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="collection_id" property="collectionId"/>
+    <result column="receivable_id" property="receivableId"/>
+    <result column="allocation_amount" property="allocationAmount"/>
+    <result column="allocation_type" property="allocationType"/>
+    <result column="operator_id" property="operatorId"/>
+    <result column="allocated_at" property="allocatedAt"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="SecurityDepositRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="agreement_id" property="agreementId"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="currency" property="currency"/>
+    <result column="required_amount" property="requiredAmount"/>
+    <result column="received_amount" property="receivedAmount"/>
+    <result column="deducted_amount" property="deductedAmount"/>
+    <result column="refunded_amount" property="refundedAmount"/>
+    <result column="reserved_refund_amount" property="reservedRefundAmount"/>
+    <result column="available_balance" property="availableBalance"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="SecurityDepositTxRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositTxRowEntity">
+    <id column="id" property="id"/>
+  </resultMap>
+
+  <resultMap id="RefundReservationRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.RefundReservationRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="reservation_no" property="reservationNo"/>
+    <result column="refund_request_id" property="refundRequestId"/>
+    <result column="payment_order_id" property="paymentOrderId"/>
+    <result column="original_payment_transaction_id" property="originalPaymentTransactionId"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="currency" property="currency"/>
+    <result column="requested_amount" property="requestedAmount"/>
+    <result column="reserved_amount" property="reservedAmount"/>
+    <result column="confirmed_amount" property="confirmedAmount"/>
+    <result column="status" property="status"/>
+    <result column="expire_at" property="expireAt"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="RefundReservationTargetRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.RefundReservationTargetRowEntity">
+    <result column="target_type" property="targetType"/>
+    <result column="target_id" property="targetId"/>
+    <result column="reserved_amount" property="reservedAmount"/>
+  </resultMap>
+
+  <resultMap id="InvoiceQuotaReservationRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceQuotaReservationRowEntity">
+    <id column="id" property="id"/>
+    <result column="allocation_id" property="allocationId"/>
+    <result column="invoice_application_id" property="invoiceApplicationId"/>
+    <result column="reserved_amount" property="reservedAmount"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="ReconciliationBatchRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBatchRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="batch_no" property="batchNo"/>
+    <result column="channel" property="channel"/>
+    <result column="statement_date" property="statementDate"/>
+    <result column="status" property="status"/>
+    <result column="total_channel_count" property="totalChannelCount"/>
+    <result column="total_local_count" property="totalLocalCount"/>
+    <result column="matched_count" property="matchedCount"/>
+    <result column="exception_count" property="exceptionCount"/>
+    <result column="started_at" property="startedAt"/>
+    <result column="finished_at" property="finishedAt"/>
+  </resultMap>
+
+  <resultMap id="UnidentifiedCollectionRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.UnidentifiedCollectionRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="source_type" property="sourceType"/>
+    <result column="source_id" property="sourceId"/>
+    <result column="payer_name_raw" property="payerNameRaw"/>
+    <result column="currency" property="currency"/>
+    <result column="amount" property="amount"/>
+    <result column="received_at" property="receivedAt"/>
+    <result column="status" property="status"/>
+    <result column="claimed_customer_id" property="claimedCustomerId"/>
+    <result column="claimed_agreement_id" property="claimedAgreementId"/>
+    <result column="resulting_collection_id" property="resultingCollectionId"/>
+    <result column="claimed_by" property="claimedBy"/>
+    <result column="claimed_at" property="claimedAt"/>
+    <result column="claim_reason" property="claimReason"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
   <insert id="insertEscrowBankInstruction">
     INSERT INTO escrow_bank_instruction (
       id, tenant_id, instruction_no, escrow_account_id,
@@ -62,13 +196,13 @@
       AND version = #{expectedVersion} AND unallocated_amount &gt;= #{amount}
   </update>
 
-  <select id="findCollectionForAllocation" resultType="java.util.LinkedHashMap">
+  <select id="findCollectionForAllocation" resultMap="CollectionRecordRowMap">
     SELECT customer_id, currency, unallocated_amount, version
     FROM collection_record
     WHERE tenant_id = #{tenantId} AND id = #{collectionId}
   </select>
 
-  <select id="findReceivableForAllocation" resultType="java.util.LinkedHashMap">
+  <select id="findReceivableForAllocation" resultMap="ReceivableRowMap">
     SELECT customer_id, outstanding_amount, version, status
     FROM receivable
     WHERE tenant_id = #{tenantId} AND id = #{receivableId}
@@ -117,7 +251,7 @@
     SELECT outstanding_amount FROM receivable WHERE tenant_id = #{tenantId} AND id = #{receivableId}
   </select>
 
-  <select id="listReceivables" resultType="java.util.LinkedHashMap">
+  <select id="listReceivables" resultMap="ReceivableRowMap">
     SELECT id, tenant_id, receivable_no, customer_id, agreement_id, bill_id, charge_type,
            due_date, receivable_amount, allocated_amount, outstanding_amount, status, version
     FROM receivable
@@ -134,7 +268,7 @@
     ORDER BY id DESC
   </select>
 
-  <select id="findPaymentAllocation" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentAllocation" resultMap="PaymentAllocationRowMap">
     SELECT collection_id, receivable_id, allocation_amount, status
     FROM payment_allocation
     WHERE tenant_id = #{tenantId} AND id = #{allocationId}
@@ -154,7 +288,7 @@
     )
   </insert>
 
-  <select id="findCollectionForReversal" resultType="java.util.LinkedHashMap">
+  <select id="findCollectionForReversal" resultMap="CollectionRecordRowMap">
     SELECT currency, version FROM collection_record
     WHERE tenant_id = #{tenantId} AND id = #{collectionId}
   </select>
@@ -184,31 +318,31 @@
       AND version = #{expectedVersion} AND allocated_amount &gt;= #{amount}
   </update>
 
-  <select id="findReceivableForQuote" resultType="java.util.LinkedHashMap">
+  <select id="findReceivableForQuote" resultMap="ReceivableRowMap">
     SELECT receivable_no, charge_type, outstanding_amount
     FROM receivable
     WHERE tenant_id = #{tenantId} AND id = #{receivableId} AND customer_id = #{customerId}
   </select>
 
-  <select id="findDepositForQuote" resultType="java.util.LinkedHashMap">
+  <select id="findDepositForQuote" resultMap="SecurityDepositRowMap">
     SELECT currency, required_amount, received_amount
     FROM security_deposit_account
     WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId} AND customer_id = #{customerId}
   </select>
 
-  <select id="findRefundReservationByRequestId" resultType="java.util.LinkedHashMap">
+  <select id="findRefundReservationByRequestId" resultMap="RefundReservationRowMap">
     SELECT id, reservation_no, reserved_amount, currency, status
     FROM refund_amount_reservation
     WHERE tenant_id = #{tenantId} AND refund_request_id = #{refundRequestId}
   </select>
 
-  <select id="findRefundReservationByNo" resultType="java.util.LinkedHashMap">
+  <select id="findRefundReservationByNo" resultMap="RefundReservationRowMap">
     SELECT id, reserved_amount, currency, status, version
     FROM refund_amount_reservation
     WHERE tenant_id = #{tenantId} AND reservation_no = #{reservationNo}
   </select>
 
-  <select id="listRefundReservationTargets" resultType="java.util.LinkedHashMap">
+  <select id="listRefundReservationTargets" resultMap="RefundReservationTargetRowMap">
     SELECT target_type, target_id, reserved_amount
     FROM refund_reservation_target
     WHERE tenant_id = #{tenantId} AND refund_reservation_id = #{refundReservationId}
@@ -271,7 +405,7 @@
       AND status IN ('RESERVED', 'COMMITTED')
   </select>
 
-  <select id="findInvoiceQuotaReservationByAppId" resultType="java.util.LinkedHashMap">
+  <select id="findInvoiceQuotaReservationByAppId" resultMap="InvoiceQuotaReservationRowMap">
     SELECT id, allocation_id, invoice_application_id, reserved_amount, status
     FROM invoice_quota_reservation
     WHERE tenant_id = #{tenantId} AND invoice_application_id = #{invoiceApplicationId}
@@ -287,7 +421,7 @@
     )
   </insert>
 
-  <select id="findReconciliationBatch" resultType="java.util.LinkedHashMap">
+  <select id="findReconciliationBatch" resultMap="ReconciliationBatchRowMap">
     SELECT id, batch_no, status, matched_count, exception_count
     FROM reconciliation_batch
     WHERE tenant_id = #{tenantId} AND channel = #{channel} AND statement_date = #{statementDate}
@@ -303,7 +437,7 @@
     )
   </insert>
 
-  <select id="listOverdueReceivableCandidates" resultType="java.util.LinkedHashMap">
+  <select id="listOverdueReceivableCandidates" resultMap="ReceivableRowMap">
     SELECT tenant_id, id, version
     FROM receivable
     WHERE status IN ('OPEN', 'PARTIALLY_SETTLED') AND outstanding_amount &gt; 0 AND due_date &lt; #{today}
@@ -321,21 +455,21 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="findSecurityDepositByAgreement" resultType="java.util.LinkedHashMap">
+  <select id="findSecurityDepositByAgreement" resultMap="SecurityDepositRowMap">
     SELECT id, tenant_id, agreement_id, customer_id, currency, required_amount, received_amount,
            deducted_amount, refunded_amount, reserved_refund_amount, available_balance, status, version
     FROM security_deposit_account
     WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
   </select>
 
-  <select id="findSecurityDepositById" resultType="java.util.LinkedHashMap">
+  <select id="findSecurityDepositById" resultMap="SecurityDepositRowMap">
     SELECT id, tenant_id, agreement_id, customer_id, currency, required_amount, received_amount,
            deducted_amount, refunded_amount, reserved_refund_amount, available_balance, status, version
     FROM security_deposit_account
     WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>
 
-  <select id="findSecurityDepositTransactionByIdempotencyKey" resultType="java.util.LinkedHashMap">
+  <select id="findSecurityDepositTransactionByIdempotencyKey" resultMap="SecurityDepositTxRowMap">
     SELECT id
     FROM security_deposit_transaction
     WHERE tenant_id = #{tenantId}
@@ -343,7 +477,7 @@
       AND idempotency_key = #{idempotencyKey}
   </select>
 
-  <select id="findReceivableForDepositDeduction" resultType="java.util.LinkedHashMap">
+  <select id="findReceivableForDepositDeduction" resultMap="ReceivableRowMap">
     SELECT customer_id, agreement_id, outstanding_amount, version
     FROM receivable
     WHERE tenant_id = #{tenantId} AND id = #{receivableId}
@@ -404,7 +538,7 @@
     )
   </insert>
 
-  <select id="listUnidentifiedCollections" resultType="java.util.LinkedHashMap">
+  <select id="listUnidentifiedCollections" resultMap="UnidentifiedCollectionRowMap">
     SELECT id, tenant_id, source_type, source_id, payer_name_raw, currency, amount, received_at,
            status, claimed_customer_id, resulting_collection_id, version
     FROM unidentified_collection
@@ -416,7 +550,7 @@
     LIMIT #{limit} OFFSET #{offset}
   </select>
 
-  <select id="findUnidentifiedCollection" resultType="java.util.LinkedHashMap">
+  <select id="findUnidentifiedCollection" resultMap="UnidentifiedCollectionRowMap">
     SELECT id, tenant_id, source_type, source_id, payer_name_raw, currency, amount, received_at,
            status, claimed_customer_id, resulting_collection_id, version
     FROM unidentified_collection
@@ -490,14 +624,14 @@
     WHERE tenant_id = #{tenantId} AND status NOT IN ('RESOLVED', 'CLOSED', 'IGNORED')
   </select>
 
-  <select id="findReceivableDetailById" resultType="java.util.LinkedHashMap">
+  <select id="findReceivableDetailById" resultMap="ReceivableRowMap">
     SELECT id, tenant_id, receivable_no, customer_id, agreement_id, bill_id, charge_type, due_date,
            original_amount, adjustment_amount, receivable_amount, allocated_amount, outstanding_amount,
            status, version, created_at, updated_at
     FROM receivable WHERE tenant_id = #{tenantId} AND id = #{receivableId}
   </select>
 
-  <select id="listReceivableDetailsByCustomer" resultType="java.util.LinkedHashMap">
+  <select id="listReceivableDetailsByCustomer" resultMap="ReceivableRowMap">
     SELECT id, tenant_id, receivable_no, customer_id, agreement_id, bill_id, charge_type, due_date,
            original_amount, adjustment_amount, receivable_amount, allocated_amount, outstanding_amount,
            status, version, created_at, updated_at
@@ -518,13 +652,13 @@
     WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{expectedVersion}
   </update>
 
-  <select id="findCollectionDetailById" resultType="java.util.LinkedHashMap">
+  <select id="findCollectionDetailById" resultMap="CollectionRecordRowMap">
     SELECT id, tenant_id, collection_no, customer_id, collection_type, source_type, source_id,
            currency, amount, allocated_amount, unallocated_amount, collection_date, status, version
     FROM collection_record WHERE tenant_id = #{tenantId} AND id = #{collectionId}
   </select>
 
-  <select id="listCollectionDetailsByCustomer" resultType="java.util.LinkedHashMap">
+  <select id="listCollectionDetailsByCustomer" resultMap="CollectionRecordRowMap">
     SELECT id, tenant_id, collection_no, customer_id, collection_type, source_type, source_id,
            currency, amount, allocated_amount, unallocated_amount, collection_date, status, version
     FROM collection_record WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
@@ -540,7 +674,7 @@
     WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{expectedVersion}
   </update>
 
-  <select id="findRefundReservationDetailByNo" resultType="java.util.LinkedHashMap">
+  <select id="findRefundReservationDetailByNo" resultMap="RefundReservationRowMap">
     SELECT id, tenant_id, reservation_no, refund_request_id, payment_order_id,
            original_payment_transaction_id, customer_id, currency, requested_amount,
            reserved_amount, confirmed_amount, status, expire_at, version
@@ -548,7 +682,7 @@
     WHERE tenant_id = #{tenantId} AND reservation_no = #{reservationNo}
   </select>
 
-  <select id="findRefundReservationDetailByRequestId" resultType="java.util.LinkedHashMap">
+  <select id="findRefundReservationDetailByRequestId" resultMap="RefundReservationRowMap">
     SELECT id, tenant_id, reservation_no, refund_request_id, payment_order_id,
            original_payment_transaction_id, customer_id, currency, requested_amount,
            reserved_amount, confirmed_amount, status, expire_at, version
@@ -579,7 +713,7 @@
     WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{expectedVersion}
   </update>
 
-  <select id="findUnidentifiedCollectionDetail" resultType="java.util.LinkedHashMap">
+  <select id="findUnidentifiedCollectionDetail" resultMap="UnidentifiedCollectionRowMap">
     SELECT id, tenant_id, source_type, source_id, payer_name_raw, currency, amount, received_at,
            status, claimed_customer_id, claimed_agreement_id, resulting_collection_id,
            claimed_by, claimed_at, claim_reason, version
@@ -610,7 +744,7 @@
     WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{expectedVersion}
   </update>
 
-  <select id="findReconciliationBatchById" resultType="java.util.LinkedHashMap">
+  <select id="findReconciliationBatchById" resultMap="ReconciliationBatchRowMap">
     SELECT id, tenant_id, batch_no, channel, statement_date, status,
            total_channel_count, total_local_count, matched_count, exception_count, started_at, finished_at
     FROM reconciliation_batch WHERE tenant_id = #{tenantId} AND id = #{batchId}
@@ -637,7 +771,7 @@
     )
   </insert>
 
-  <select id="findPaymentAllocationDetailById" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentAllocationDetailById" resultMap="PaymentAllocationRowMap">
     SELECT id, tenant_id, collection_id, receivable_id, allocation_amount, allocation_type,
            operator_id, allocated_at, status
     FROM payment_allocation

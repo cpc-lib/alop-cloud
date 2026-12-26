@@ -1,5 +1,7 @@
 package cc.ivera.alop.finance.application.service;
 
+import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.UnidentifiedCollectionRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.mapper.FinanceMapper;
 import cc.ivera.alop.framework.audit.AuditLogEntry;
 import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
@@ -11,15 +13,12 @@ import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import java.math.BigDecimal;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -105,7 +104,7 @@ public class FinanceEnterpriseService {
 
   public SecurityDepositAccountView getSecurityDepositByAgreement(long tenantId, long agreementId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(FinanceMapper.class)
+      SecurityDepositRowEntity r = session.getMapper(FinanceMapper.class)
           .findSecurityDepositByAgreement(tenantId, agreementId);
       if (r == null) {
         throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
@@ -122,7 +121,7 @@ public class FinanceEnterpriseService {
       boolean committed = false;
       try {
         FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-        Map<String, Object> acctRow = mapper.findSecurityDepositByAgreement(tenantId, agreementId);
+        SecurityDepositRowEntity acctRow = mapper.findSecurityDepositByAgreement(tenantId, agreementId);
         if (acctRow == null) {
           throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
         }
@@ -166,7 +165,7 @@ public class FinanceEnterpriseService {
               idGenerator.getAsLong(), tenantId, account.id(), "REFUND_SUCCESS", "AGREEMENT",
               agreementId, refundAmt, account.currency(), reason, null, actorUserId, nowDt);
         }
-        Map<String, Object> updated = mapper.findSecurityDepositById(tenantId, account.id());
+        SecurityDepositRowEntity updated = mapper.findSecurityDepositById(tenantId, account.id());
         if (updated == null) {
           throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
         }
@@ -208,7 +207,7 @@ public class FinanceEnterpriseService {
       boolean committed = false;
       try {
         FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-        Map<String, Object> acctRow = mapper.findSecurityDepositById(tenantId, depositAccountId);
+        SecurityDepositRowEntity acctRow = mapper.findSecurityDepositById(tenantId, depositAccountId);
         if (acctRow == null) {
           throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
         }
@@ -238,7 +237,7 @@ public class FinanceEnterpriseService {
                   + "\",\"sourceType\":\"" + sourceType + "\"}",
               reason, null, now));
         }
-        Map<String, Object> after = mapper.findSecurityDepositById(tenantId, depositAccountId);
+        SecurityDepositRowEntity after = mapper.findSecurityDepositById(tenantId, depositAccountId);
         if (after == null) {
           throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
         }
@@ -261,10 +260,10 @@ public class FinanceEnterpriseService {
     int offset = (safePage - 1) * safeSize;
     String normStatus = (status != null && !status.isBlank()) ? status.trim() : null;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(FinanceMapper.class)
+      List<UnidentifiedCollectionRowEntity> rows = session.getMapper(FinanceMapper.class)
           .listUnidentifiedCollections(tenantId, normStatus, safeSize, offset);
       List<UnidentifiedCollectionView> list = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
+      for (UnidentifiedCollectionRowEntity r : rows) {
         list.add(mapUnidentified(r));
       }
       return list;
@@ -280,7 +279,7 @@ public class FinanceEnterpriseService {
       boolean committed = false;
       try {
         FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-        Map<String, Object> existing = mapper.findUnidentifiedCollection(tenantId, id);
+        UnidentifiedCollectionRowEntity existing = mapper.findUnidentifiedCollection(tenantId, id);
         if (existing == null) {
           throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
         }
@@ -311,7 +310,7 @@ public class FinanceEnterpriseService {
             session.getConnection(), outboxStore, internalContextProvider, idGenerator,
             tenantId, colId, "UNIDENTIFIED_CLAIM", Long.toString(id),
             customerId, row.amount(), row.currency(), now);
-        Map<String, Object> after = mapper.findUnidentifiedCollection(tenantId, id);
+        UnidentifiedCollectionRowEntity after = mapper.findUnidentifiedCollection(tenantId, id);
         if (after == null) {
           throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
         }
@@ -335,7 +334,7 @@ public class FinanceEnterpriseService {
     LocalDateTime nowDt = toUtc(clock.instant());
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-      Map<String, Object> existing = mapper.findUnidentifiedCollection(tenantId, id);
+      UnidentifiedCollectionRowEntity existing = mapper.findUnidentifiedCollection(tenantId, id);
       if (existing == null) {
         throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
       }
@@ -352,7 +351,7 @@ public class FinanceEnterpriseService {
       if (mapper.refundUnidentifiedCollection(tenantId, id, expectedVersion, reason, nowDt) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      Map<String, Object> after = mapper.findUnidentifiedCollection(tenantId, id);
+      UnidentifiedCollectionRowEntity after = mapper.findUnidentifiedCollection(tenantId, id);
       if (after == null) {
         throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
       }
@@ -368,7 +367,7 @@ public class FinanceEnterpriseService {
       if (mapper.reopenUnidentifiedCollection(tenantId, id, expectedVersion, reason, nowDt) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      Map<String, Object> after = mapper.findUnidentifiedCollection(tenantId, id);
+      UnidentifiedCollectionRowEntity after = mapper.findUnidentifiedCollection(tenantId, id);
       if (after == null) {
         throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
       }
@@ -376,63 +375,29 @@ public class FinanceEnterpriseService {
     }
   }
 
-  private static SecurityDepositAccountView mapDeposit(Map<String, Object> r) {
+  private static SecurityDepositAccountView mapDeposit(SecurityDepositRowEntity r) {
     return new SecurityDepositAccountView(
-        toLong(col(r, "id")), toLong(col(r, "tenant_id")), toLong(col(r, "agreement_id")),
-        toLong(col(r, "customer_id")), toStr(col(r, "currency")),
-        toDecimal(col(r, "required_amount")), toDecimal(col(r, "received_amount")),
-        toDecimal(col(r, "deducted_amount")), toDecimal(col(r, "refunded_amount")),
-        toDecimal(col(r, "available_balance")), toStr(col(r, "status")), toInt(col(r, "version")));
+        r.getId(), r.getTenantId(), r.getAgreementId(),
+        r.getCustomerId(), r.getCurrency(),
+        r.getRequiredAmount(), r.getReceivedAmount(),
+        r.getDeductedAmount(), r.getRefundedAmount(),
+        r.getAvailableBalance(), r.getStatus(), r.getVersion() == null ? 0 : r.getVersion());
   }
 
-  private static UnidentifiedCollectionView mapUnidentified(Map<String, Object> r) {
+  private static UnidentifiedCollectionView mapUnidentified(UnidentifiedCollectionRowEntity r) {
     return new UnidentifiedCollectionView(
-        toLong(col(r, "id")), toLong(col(r, "tenant_id")), toStr(col(r, "source_type")),
-        toLong(col(r, "source_id")), toStr(col(r, "payer_name_raw")), toStr(col(r, "currency")),
-        toDecimal(col(r, "amount")), toInstant(col(r, "received_at")), toStr(col(r, "status")),
-        toLongObj(col(r, "claimed_customer_id")), toLongObj(col(r, "resulting_collection_id")),
-        toInt(col(r, "version")));
+        r.getId(), r.getTenantId(), r.getSourceType(),
+        r.getSourceId(), r.getPayerNameRaw(), r.getCurrency(),
+        r.getAmount(), toInstant(r.getReceivedAt()), r.getStatus(),
+        r.getClaimedCustomerId(), r.getResultingCollectionId(),
+        r.getVersion() == null ? 0 : r.getVersion());
   }
 
   private static LocalDateTime toUtc(Instant instant) {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static Long toLongObj(Object val) {
-    if (val == null) return null;
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
-  }
-
-  private static Instant toInstant(Object val) {
-    if (val == null) return null;
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    return Instant.parse(String.valueOf(val));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 }

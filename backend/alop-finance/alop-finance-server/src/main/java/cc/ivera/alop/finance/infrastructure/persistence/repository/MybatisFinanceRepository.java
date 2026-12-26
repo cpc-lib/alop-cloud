@@ -19,25 +19,29 @@ import cc.ivera.alop.finance.domain.securitydeposit.SecurityDepositAccount;
 import cc.ivera.alop.finance.domain.unidentifiedcollection.UnidentifiedCollection;
 import cc.ivera.alop.finance.infrastructure.persistence.converter.FinanceConverter;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.CollectionRecordEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.CollectionRecordRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.PaymentAllocationRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.ReceivableEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ReceivableRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBatchEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBatchRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.RefundAmountReservationEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.RefundReservationRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.RefundReservationTargetRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositAccountEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.UnidentifiedCollectionEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.UnidentifiedCollectionRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.mapper.FinanceMapper;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
@@ -95,7 +99,7 @@ public class MybatisFinanceRepository
   public List<Receivable> findReceivablesByCustomer(long tenantId, long customerId) {
     return read(m -> {
       List<Receivable> list = new ArrayList<>();
-      for (Map<String, Object> row : m.listReceivableDetailsByCustomer(tenantId, customerId)) {
+      for (ReceivableRowEntity row : m.listReceivableDetailsByCustomer(tenantId, customerId)) {
         list.add(FinanceConverter.toDomain(receivableEntity(row)));
       }
       return list;
@@ -105,7 +109,7 @@ public class MybatisFinanceRepository
   @Override
   public void save(Receivable receivable) {
     write(m -> {
-      Map<String, Object> existing = m.findReceivableDetailById(receivable.tenantId, receivable.id);
+      ReceivableRowEntity existing = m.findReceivableDetailById(receivable.tenantId, receivable.id);
       if (existing == null) {
         return m.insertReceivable(receivable.id, receivable.tenantId, receivable.receivableNo,
             receivable.customerId, receivable.agreementId, receivable.billId, receivable.chargeType,
@@ -132,7 +136,7 @@ public class MybatisFinanceRepository
   public List<CollectionRecord> findCollectionsByCustomer(long tenantId, long customerId) {
     return read(m -> {
       List<CollectionRecord> list = new ArrayList<>();
-      for (Map<String, Object> row : m.listCollectionDetailsByCustomer(tenantId, customerId)) {
+      for (CollectionRecordRowEntity row : m.listCollectionDetailsByCustomer(tenantId, customerId)) {
         list.add(FinanceConverter.toDomain(collectionEntity(row)));
       }
       return list;
@@ -142,7 +146,7 @@ public class MybatisFinanceRepository
   @Override
   public void save(CollectionRecord collection) {
     write(m -> {
-      Map<String, Object> existing = m.findCollectionDetailById(collection.tenantId, collection.id);
+      CollectionRecordRowEntity existing = m.findCollectionDetailById(collection.tenantId, collection.id);
       if (existing == null) {
         return m.insertCollectionRecord(collection.id, collection.tenantId, collection.collectionNo,
             collection.customerId, collection.collectionType, collection.sourceType,
@@ -162,20 +166,20 @@ public class MybatisFinanceRepository
   @Override
   public Optional<PaymentAllocation> findAllocation(long tenantId, long allocationId) {
     return read(m -> {
-      Map<String, Object> row = m.findPaymentAllocationDetailById(tenantId, allocationId);
+      PaymentAllocationRowEntity row = m.findPaymentAllocationDetailById(tenantId, allocationId);
       if (row == null) {
         return Optional.empty();
       }
       PaymentAllocation a = new PaymentAllocation();
-      a.id = toLong(col(row, "id"));
-      a.tenantId = toLong(col(row, "tenant_id"));
-      a.collectionId = toLong(col(row, "collection_id"));
-      a.receivableId = toLong(col(row, "receivable_id"));
-      a.allocationAmount = toDecimal(col(row, "allocation_amount"));
-      a.allocationType = toStr(col(row, "allocation_type"));
-      a.operatorId = toLongObj(col(row, "operator_id"));
-      a.allocatedAt = toInstant(col(row, "allocated_at"));
-      a.status = AllocationStatus.valueOf(toStr(col(row, "status")));
+      a.id = row.getId();
+      a.tenantId = row.getTenantId();
+      a.collectionId = row.getCollectionId();
+      a.receivableId = row.getReceivableId();
+      a.allocationAmount = row.getAllocationAmount();
+      a.allocationType = row.getAllocationType();
+      a.operatorId = row.getOperatorId();
+      a.allocatedAt = toInstant(row.getAllocatedAt());
+      a.status = AllocationStatus.valueOf(row.getStatus());
       return Optional.of(a);
     });
   }
@@ -202,7 +206,7 @@ public class MybatisFinanceRepository
   @Override
   public Optional<RefundAmountReservation> findByNo(long tenantId, String reservationNo) {
     return read(m -> {
-      Map<String, Object> row = m.findRefundReservationDetailByNo(tenantId, reservationNo);
+      RefundReservationRowEntity row = m.findRefundReservationDetailByNo(tenantId, reservationNo);
       return row == null ? Optional.empty() : Optional.of(refundReservation(m, row));
     });
   }
@@ -210,7 +214,7 @@ public class MybatisFinanceRepository
   @Override
   public Optional<RefundAmountReservation> findByRequestId(long tenantId, String refundRequestId) {
     return read(m -> {
-      Map<String, Object> row = m.findRefundReservationDetailByRequestId(tenantId, refundRequestId);
+      RefundReservationRowEntity row = m.findRefundReservationDetailByRequestId(tenantId, refundRequestId);
       return row == null ? Optional.empty() : Optional.of(refundReservation(m, row));
     });
   }
@@ -218,7 +222,7 @@ public class MybatisFinanceRepository
   @Override
   public void save(RefundAmountReservation reservation) {
     write(m -> {
-      Map<String, Object> existing = m.findRefundReservationDetailByNo(
+      RefundReservationRowEntity existing = m.findRefundReservationDetailByNo(
           reservation.tenantId, reservation.reservationNo);
       LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
       if (existing == null) {
@@ -275,7 +279,7 @@ public class MybatisFinanceRepository
   @Override
   public void save(UnidentifiedCollection collection) {
     write(m -> {
-      Map<String, Object> existing = m.findUnidentifiedCollectionDetail(collection.tenantId, collection.id);
+      UnidentifiedCollectionRowEntity existing = m.findUnidentifiedCollectionDetail(collection.tenantId, collection.id);
       LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
       if (existing == null) {
         return m.insertUnidentifiedCollection(collection.id, collection.tenantId,
@@ -303,7 +307,7 @@ public class MybatisFinanceRepository
   @Override
   public void save(ReconciliationBatch batch) {
     write(m -> {
-      Map<String, Object> existing = m.findReconciliationBatchById(batch.tenantId, batch.id);
+      ReconciliationBatchRowEntity existing = m.findReconciliationBatchById(batch.tenantId, batch.id);
       if (existing == null) {
         return m.insertReconciliationBatchState(batch.id, batch.tenantId, batch.batchNo, batch.channel,
             batch.statementDate, batch.status.name(), batch.totalChannelCount, batch.totalLocalCount,
@@ -319,149 +323,104 @@ public class MybatisFinanceRepository
     });
   }
 
-  private static RefundAmountReservation refundReservation(FinanceMapper mapper, Map<String, Object> row) {
+  private static RefundAmountReservation refundReservation(FinanceMapper mapper, RefundReservationRowEntity row) {
     RefundAmountReservationEntity e = new RefundAmountReservationEntity();
-    e.id = toLong(col(row, "id"));
-    e.tenantId = toLong(col(row, "tenant_id"));
-    e.reservationNo = toStr(col(row, "reservation_no"));
-    e.refundRequestId = toStr(col(row, "refund_request_id"));
-    e.paymentOrderId = toLong(col(row, "payment_order_id"));
-    e.originalPaymentTransactionId = toLong(col(row, "original_payment_transaction_id"));
-    e.customerId = toLong(col(row, "customer_id"));
-    e.currency = toStr(col(row, "currency"));
-    e.requestedAmount = toDecimal(col(row, "requested_amount"));
-    e.reservedAmount = toDecimal(col(row, "reserved_amount"));
-    e.confirmedAmount = toDecimal(col(row, "confirmed_amount"));
-    e.status = toStr(col(row, "status"));
-    e.expireAt = toInstant(col(row, "expire_at"));
-    e.version = toInt(col(row, "version"));
+    e.id = row.getId();
+    e.tenantId = row.getTenantId();
+    e.reservationNo = row.getReservationNo();
+    e.refundRequestId = row.getRefundRequestId();
+    e.paymentOrderId = row.getPaymentOrderId();
+    e.originalPaymentTransactionId = row.getOriginalPaymentTransactionId();
+    e.customerId = row.getCustomerId();
+    e.currency = row.getCurrency();
+    e.requestedAmount = row.getRequestedAmount();
+    e.reservedAmount = row.getReservedAmount();
+    e.confirmedAmount = row.getConfirmedAmount();
+    e.status = row.getStatus();
+    e.expireAt = toInstant(row.getExpireAt());
+    e.version = row.getVersion() == null ? 0 : row.getVersion();
     List<RefundReservationTarget> targets = new ArrayList<>();
-    for (Map<String, Object> t : mapper.listRefundReservationTargets(e.tenantId, e.id)) {
-      targets.add(new RefundReservationTarget(
-          toStr(col(t, "target_type")), toLong(col(t, "target_id")),
-          toDecimal(col(t, "reserved_amount"))));
+    for (RefundReservationTargetRowEntity t : mapper.listRefundReservationTargets(e.tenantId, e.id)) {
+      targets.add(new RefundReservationTarget(t.getTargetType(), t.getTargetId(), t.getReservedAmount()));
     }
     return FinanceConverter.toDomain(e, targets);
   }
 
-  private static ReceivableEntity receivableEntity(Map<String, Object> r) {
+  private static ReceivableEntity receivableEntity(ReceivableRowEntity r) {
     ReceivableEntity e = new ReceivableEntity();
-    e.id = toLong(col(r, "id")); e.tenantId = toLong(col(r, "tenant_id"));
-    e.receivableNo = toStr(col(r, "receivable_no")); e.customerId = toLong(col(r, "customer_id"));
-    e.agreementId = toLong(col(r, "agreement_id")); e.billId = toLong(col(r, "bill_id"));
-    e.chargeType = toStr(col(r, "charge_type")); e.dueDate = toLocalDate(col(r, "due_date"));
-    e.originalAmount = toDecimal(col(r, "original_amount"));
-    e.adjustmentAmount = toDecimal(col(r, "adjustment_amount"));
-    e.receivableAmount = toDecimal(col(r, "receivable_amount"));
-    e.allocatedAmount = toDecimal(col(r, "allocated_amount"));
-    e.outstandingAmount = toDecimal(col(r, "outstanding_amount"));
-    e.status = toStr(col(r, "status")); e.version = toInt(col(r, "version"));
-    e.createdAt = toInstant(col(r, "created_at")); e.updatedAt = toInstant(col(r, "updated_at"));
+    e.id = r.getId(); e.tenantId = r.getTenantId();
+    e.receivableNo = r.getReceivableNo(); e.customerId = r.getCustomerId();
+    e.agreementId = r.getAgreementId(); e.billId = r.getBillId();
+    e.chargeType = r.getChargeType(); e.dueDate = r.getDueDate();
+    e.originalAmount = r.getOriginalAmount();
+    e.adjustmentAmount = r.getAdjustmentAmount();
+    e.receivableAmount = r.getReceivableAmount();
+    e.allocatedAmount = r.getAllocatedAmount();
+    e.outstandingAmount = r.getOutstandingAmount();
+    e.status = r.getStatus(); e.version = r.getVersion() == null ? 0 : r.getVersion();
+    e.createdAt = toInstant(r.getCreatedAt()); e.updatedAt = toInstant(r.getUpdatedAt());
     return e;
   }
 
-  private static CollectionRecordEntity collectionEntity(Map<String, Object> r) {
+  private static CollectionRecordEntity collectionEntity(CollectionRecordRowEntity r) {
     CollectionRecordEntity e = new CollectionRecordEntity();
-    e.id = toLong(col(r, "id")); e.tenantId = toLong(col(r, "tenant_id"));
-    e.collectionNo = toStr(col(r, "collection_no")); e.customerId = toLong(col(r, "customer_id"));
-    e.collectionType = toStr(col(r, "collection_type")); e.sourceType = toStr(col(r, "source_type"));
-    e.sourceId = toLong(col(r, "source_id")); e.currency = toStr(col(r, "currency"));
-    e.amount = toDecimal(col(r, "amount")); e.allocatedAmount = toDecimal(col(r, "allocated_amount"));
-    e.unallocatedAmount = toDecimal(col(r, "unallocated_amount"));
-    e.collectionDate = toInstant(col(r, "collection_date")); e.status = toStr(col(r, "status"));
-    e.version = toInt(col(r, "version"));
+    e.id = r.getId(); e.tenantId = r.getTenantId();
+    e.collectionNo = r.getCollectionNo(); e.customerId = r.getCustomerId();
+    e.collectionType = r.getCollectionType(); e.sourceType = r.getSourceType();
+    e.sourceId = r.getSourceId(); e.currency = r.getCurrency();
+    e.amount = r.getAmount(); e.allocatedAmount = r.getAllocatedAmount();
+    e.unallocatedAmount = r.getUnallocatedAmount();
+    e.collectionDate = toInstant(r.getCollectionDate()); e.status = r.getStatus();
+    e.version = r.getVersion() == null ? 0 : r.getVersion();
     return e;
   }
 
-  private static SecurityDepositAccountEntity depositEntity(Map<String, Object> r) {
+  private static SecurityDepositAccountEntity depositEntity(SecurityDepositRowEntity r) {
     SecurityDepositAccountEntity e = new SecurityDepositAccountEntity();
-    e.id = toLong(col(r, "id")); e.tenantId = toLong(col(r, "tenant_id"));
-    e.agreementId = toLong(col(r, "agreement_id")); e.customerId = toLong(col(r, "customer_id"));
-    e.currency = toStr(col(r, "currency")); e.requiredAmount = toDecimal(col(r, "required_amount"));
-    e.receivedAmount = toDecimal(col(r, "received_amount"));
-    e.deductedAmount = toDecimal(col(r, "deducted_amount"));
-    e.refundedAmount = toDecimal(col(r, "refunded_amount"));
-    Object reserved = col(r, "reserved_refund_amount");
-    e.reservedRefundAmount = reserved == null ? BigDecimal.ZERO : toDecimal(reserved);
-    e.availableBalance = toDecimal(col(r, "available_balance"));
-    e.status = toStr(col(r, "status")); e.version = toInt(col(r, "version"));
+    e.id = r.getId(); e.tenantId = r.getTenantId();
+    e.agreementId = r.getAgreementId(); e.customerId = r.getCustomerId();
+    e.currency = r.getCurrency(); e.requiredAmount = r.getRequiredAmount();
+    e.receivedAmount = r.getReceivedAmount();
+    e.deductedAmount = r.getDeductedAmount();
+    e.refundedAmount = r.getRefundedAmount();
+    e.reservedRefundAmount = r.getReservedRefundAmount() == null ? BigDecimal.ZERO : r.getReservedRefundAmount();
+    e.availableBalance = r.getAvailableBalance();
+    e.status = r.getStatus(); e.version = r.getVersion() == null ? 0 : r.getVersion();
     return e;
   }
 
-  private static UnidentifiedCollectionEntity unidentifiedEntity(Map<String, Object> r) {
+  private static UnidentifiedCollectionEntity unidentifiedEntity(UnidentifiedCollectionRowEntity r) {
     UnidentifiedCollectionEntity e = new UnidentifiedCollectionEntity();
-    e.id = toLong(col(r, "id")); e.tenantId = toLong(col(r, "tenant_id"));
-    e.sourceType = toStr(col(r, "source_type")); e.sourceId = toLong(col(r, "source_id"));
-    e.payerNameRaw = toStr(col(r, "payer_name_raw")); e.currency = toStr(col(r, "currency"));
-    e.amount = toDecimal(col(r, "amount")); e.receivedAt = toInstant(col(r, "received_at"));
-    e.status = toStr(col(r, "status"));
-    e.claimedCustomerId = toLongObj(col(r, "claimed_customer_id"));
-    e.claimedAgreementId = toLongObj(col(r, "claimed_agreement_id"));
-    e.resultingCollectionId = toLongObj(col(r, "resulting_collection_id"));
-    e.claimedBy = toLongObj(col(r, "claimed_by"));
-    e.claimedAt = toInstant(col(r, "claimed_at"));
-    e.claimReason = toStr(col(r, "claim_reason"));
-    e.version = toInt(col(r, "version"));
+    e.id = r.getId(); e.tenantId = r.getTenantId();
+    e.sourceType = r.getSourceType(); e.sourceId = r.getSourceId();
+    e.payerNameRaw = r.getPayerNameRaw(); e.currency = r.getCurrency();
+    e.amount = r.getAmount(); e.receivedAt = toInstant(r.getReceivedAt());
+    e.status = r.getStatus();
+    e.claimedCustomerId = r.getClaimedCustomerId();
+    e.claimedAgreementId = r.getClaimedAgreementId();
+    e.resultingCollectionId = r.getResultingCollectionId();
+    e.claimedBy = r.getClaimedBy();
+    e.claimedAt = toInstant(r.getClaimedAt());
+    e.claimReason = r.getClaimReason();
+    e.version = r.getVersion() == null ? 0 : r.getVersion();
     return e;
   }
 
-  private static ReconciliationBatchEntity reconciliationEntity(Map<String, Object> r) {
+  private static ReconciliationBatchEntity reconciliationEntity(ReconciliationBatchRowEntity r) {
     ReconciliationBatchEntity e = new ReconciliationBatchEntity();
-    e.id = toLong(col(r, "id")); e.tenantId = toLong(col(r, "tenant_id"));
-    e.batchNo = toStr(col(r, "batch_no")); e.channel = toStr(col(r, "channel"));
-    e.statementDate = toLocalDate(col(r, "statement_date")); e.status = toStr(col(r, "status"));
-    e.totalChannelCount = toLong(col(r, "total_channel_count"));
-    e.totalLocalCount = toLong(col(r, "total_local_count"));
-    e.matchedCount = toLong(col(r, "matched_count"));
-    e.exceptionCount = toLong(col(r, "exception_count"));
-    e.startedAt = toInstant(col(r, "started_at")); e.finishedAt = toInstant(col(r, "finished_at"));
+    e.id = r.getId(); e.tenantId = r.getTenantId();
+    e.batchNo = r.getBatchNo(); e.channel = r.getChannel();
+    e.statementDate = r.getStatementDate(); e.status = r.getStatus();
+    e.totalChannelCount = r.getTotalChannelCount() == null ? 0L : r.getTotalChannelCount();
+    e.totalLocalCount = r.getTotalLocalCount() == null ? 0L : r.getTotalLocalCount();
+    e.matchedCount = r.getMatchedCount() == null ? 0L : r.getMatchedCount();
+    e.exceptionCount = r.getExceptionCount() == null ? 0L : r.getExceptionCount();
+    e.startedAt = toInstant(r.getStartedAt()); e.finishedAt = toInstant(r.getFinishedAt());
     return e;
   }
 
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static Long toLongObj(Object val) {
-    if (val == null) return null;
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
-  }
-
-  private static Instant toInstant(Object val) {
-    if (val == null) return null;
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    return Instant.parse(String.valueOf(val));
-  }
-
-  private static LocalDate toLocalDate(Object val) {
-    if (val == null) return null;
-    if (val instanceof LocalDate ld) return ld;
-    if (val instanceof java.sql.Date d) return d.toLocalDate();
-    if (val instanceof Timestamp ts) return ts.toInstant().atOffset(ZoneOffset.UTC).toLocalDate();
-    return LocalDate.parse(String.valueOf(val));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 
   private static LocalDateTime toLdt(Instant instant) {

@@ -1,10 +1,19 @@
 package cc.ivera.alop.finance.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.finance.infrastructure.persistence.entity.CollectionRecordRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceQuotaReservationRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.PaymentAllocationRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ReceivableRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBatchRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.RefundReservationRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.RefundReservationTargetRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositTxRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.UnidentifiedCollectionRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -67,11 +76,11 @@ public interface FinanceMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("amount") BigDecimal amount);
 
-  Map<String, Object> findCollectionForAllocation(
+  CollectionRecordRowEntity findCollectionForAllocation(
       @Param("tenantId") long tenantId,
       @Param("collectionId") long collectionId);
 
-  Map<String, Object> findReceivableForAllocation(
+  ReceivableRowEntity findReceivableForAllocation(
       @Param("tenantId") long tenantId,
       @Param("receivableId") long receivableId);
 
@@ -114,13 +123,13 @@ public interface FinanceMapper {
       @Param("tenantId") long tenantId,
       @Param("receivableId") long receivableId);
 
-  List<Map<String, Object>> listReceivables(
+  List<ReceivableRowEntity> listReceivables(
       @Param("tenantId") long tenantId,
       @Param("customerId") Long customerId,
       @Param("agreementId") Long agreementId,
       @Param("status") String status);
 
-  Map<String, Object> findPaymentAllocation(
+  PaymentAllocationRowEntity findPaymentAllocation(
       @Param("tenantId") long tenantId,
       @Param("allocationId") long allocationId);
 
@@ -137,7 +146,7 @@ public interface FinanceMapper {
       @Param("operatorId") long operatorId,
       @Param("reversedAt") LocalDateTime reversedAt);
 
-  Map<String, Object> findCollectionForReversal(
+  CollectionRecordRowEntity findCollectionForReversal(
       @Param("tenantId") long tenantId,
       @Param("collectionId") long collectionId);
 
@@ -158,25 +167,25 @@ public interface FinanceMapper {
       @Param("amount") BigDecimal amount,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findReceivableForQuote(
+  ReceivableRowEntity findReceivableForQuote(
       @Param("tenantId") long tenantId,
       @Param("receivableId") long receivableId,
       @Param("customerId") long customerId);
 
-  Map<String, Object> findDepositForQuote(
+  SecurityDepositRowEntity findDepositForQuote(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId,
       @Param("customerId") long customerId);
 
-  Map<String, Object> findRefundReservationByRequestId(
+  RefundReservationRowEntity findRefundReservationByRequestId(
       @Param("tenantId") long tenantId,
       @Param("refundRequestId") String refundRequestId);
 
-  Map<String, Object> findRefundReservationByNo(
+  RefundReservationRowEntity findRefundReservationByNo(
       @Param("tenantId") long tenantId,
       @Param("reservationNo") String reservationNo);
 
-  List<Map<String, Object>> listRefundReservationTargets(
+  List<RefundReservationTargetRowEntity> listRefundReservationTargets(
       @Param("tenantId") long tenantId,
       @Param("refundReservationId") long refundReservationId);
 
@@ -227,7 +236,7 @@ public interface FinanceMapper {
       @Param("tenantId") long tenantId,
       @Param("allocationId") long allocationId);
 
-  Map<String, Object> findInvoiceQuotaReservationByAppId(
+  InvoiceQuotaReservationRowEntity findInvoiceQuotaReservationByAppId(
       @Param("tenantId") long tenantId,
       @Param("invoiceApplicationId") long invoiceApplicationId);
 
@@ -239,7 +248,7 @@ public interface FinanceMapper {
       @Param("reservedAmount") BigDecimal reservedAmount,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findReconciliationBatch(
+  ReconciliationBatchRowEntity findReconciliationBatch(
       @Param("tenantId") long tenantId,
       @Param("channel") String channel,
       @Param("statementDate") LocalDate statementDate);
@@ -252,7 +261,7 @@ public interface FinanceMapper {
       @Param("statementDate") LocalDate statementDate,
       @Param("now") LocalDateTime now);
 
-  List<Map<String, Object>> listOverdueReceivableCandidates(
+  List<ReceivableRowEntity> listOverdueReceivableCandidates(
       @Param("today") LocalDate today,
       @Param("limit") int limit);
 
@@ -263,20 +272,20 @@ public interface FinanceMapper {
       @Param("today") LocalDate today,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findSecurityDepositByAgreement(
+  SecurityDepositRowEntity findSecurityDepositByAgreement(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId);
 
-  Map<String, Object> findSecurityDepositById(
+  SecurityDepositRowEntity findSecurityDepositById(
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 
-  Map<String, Object> findSecurityDepositTransactionByIdempotencyKey(
+  SecurityDepositTxRowEntity findSecurityDepositTransactionByIdempotencyKey(
       @Param("tenantId") long tenantId,
       @Param("depositAccountId") long depositAccountId,
       @Param("idempotencyKey") String idempotencyKey);
 
-  Map<String, Object> findReceivableForDepositDeduction(
+  ReceivableRowEntity findReceivableForDepositDeduction(
       @Param("tenantId") long tenantId,
       @Param("receivableId") long receivableId);
 
@@ -327,13 +336,13 @@ public interface FinanceMapper {
       @Param("createdBy") long createdBy,
       @Param("now") LocalDateTime now);
 
-  List<Map<String, Object>> listUnidentifiedCollections(
+  List<UnidentifiedCollectionRowEntity> listUnidentifiedCollections(
       @Param("tenantId") long tenantId,
       @Param("status") String status,
       @Param("limit") int limit,
       @Param("offset") int offset);
 
-  Map<String, Object> findUnidentifiedCollection(
+  UnidentifiedCollectionRowEntity findUnidentifiedCollection(
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 
@@ -374,11 +383,11 @@ public interface FinanceMapper {
 
   long countOpenReconciliationExceptions(@Param("tenantId") long tenantId);
 
-  Map<String, Object> findReceivableDetailById(
+  ReceivableRowEntity findReceivableDetailById(
       @Param("tenantId") long tenantId,
       @Param("receivableId") long receivableId);
 
-  List<Map<String, Object>> listReceivableDetailsByCustomer(
+  List<ReceivableRowEntity> listReceivableDetailsByCustomer(
       @Param("tenantId") long tenantId,
       @Param("customerId") long customerId);
 
@@ -394,11 +403,11 @@ public interface FinanceMapper {
       @Param("status") String status,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findCollectionDetailById(
+  CollectionRecordRowEntity findCollectionDetailById(
       @Param("tenantId") long tenantId,
       @Param("collectionId") long collectionId);
 
-  List<Map<String, Object>> listCollectionDetailsByCustomer(
+  List<CollectionRecordRowEntity> listCollectionDetailsByCustomer(
       @Param("tenantId") long tenantId,
       @Param("customerId") long customerId);
 
@@ -410,11 +419,11 @@ public interface FinanceMapper {
       @Param("unallocatedAmount") BigDecimal unallocatedAmount,
       @Param("status") String status);
 
-  Map<String, Object> findRefundReservationDetailByNo(
+  RefundReservationRowEntity findRefundReservationDetailByNo(
       @Param("tenantId") long tenantId,
       @Param("reservationNo") String reservationNo);
 
-  Map<String, Object> findRefundReservationDetailByRequestId(
+  RefundReservationRowEntity findRefundReservationDetailByRequestId(
       @Param("tenantId") long tenantId,
       @Param("refundRequestId") String refundRequestId);
 
@@ -437,7 +446,7 @@ public interface FinanceMapper {
       @Param("availableBalance") BigDecimal availableBalance,
       @Param("status") String status);
 
-  Map<String, Object> findUnidentifiedCollectionDetail(
+  UnidentifiedCollectionRowEntity findUnidentifiedCollectionDetail(
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 
@@ -466,7 +475,7 @@ public interface FinanceMapper {
       @Param("claimReason") String claimReason,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findReconciliationBatchById(
+  ReconciliationBatchRowEntity findReconciliationBatchById(
       @Param("tenantId") long tenantId,
       @Param("batchId") long batchId);
 
@@ -494,7 +503,7 @@ public interface FinanceMapper {
       @Param("startedAt") LocalDateTime startedAt,
       @Param("finishedAt") LocalDateTime finishedAt);
 
-  Map<String, Object> findPaymentAllocationDetailById(
+  PaymentAllocationRowEntity findPaymentAllocationDetailById(
       @Param("tenantId") long tenantId,
       @Param("allocationId") long allocationId);
 }
