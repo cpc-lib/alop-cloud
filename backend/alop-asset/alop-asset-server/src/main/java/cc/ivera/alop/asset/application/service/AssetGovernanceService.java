@@ -1,5 +1,7 @@
 package cc.ivera.alop.asset.application.service;
 
+import cc.ivera.alop.asset.infrastructure.persistence.entity.AssetCertificateEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.AssetOwnershipUnitEntity;
 import cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetGovernanceMapper;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
@@ -197,17 +199,12 @@ public class AssetGovernanceService {
 
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       AssetGovernanceMapper mapper = session.getMapper(AssetGovernanceMapper.class);
-      List<Map<String, Object>> existing = mapper.listOwnershipUnits(tenantId, cmd.assetId(), cmd.resourceUnitId());
+      List<AssetOwnershipUnitEntity> existing = mapper.listOwnershipUnits(tenantId, cmd.assetId(), cmd.resourceUnitId());
       BigDecimal usedRatio = BigDecimal.ZERO;
-      for (Map<String, Object> row : existing) {
-        Object existingUnit = col(row, "resource_unit_id");
-        boolean sameScope = Objects.equals(
-            existingUnit == null ? null : ((Number) existingUnit).longValue(), cmd.resourceUnitId());
-        if (sameScope) {
-          Object r = col(row, "ownership_ratio");
-          if (r != null) {
-            usedRatio = usedRatio.add(new BigDecimal(r.toString()));
-          }
+      for (AssetOwnershipUnitEntity row : existing) {
+        if (Objects.equals(row.getResourceUnitId(), cmd.resourceUnitId())
+            && row.getOwnershipRatio() != null) {
+          usedRatio = usedRatio.add(row.getOwnershipRatio());
         }
       }
       if (usedRatio.add(ratio).compareTo(new BigDecimal("100.00")) > 0) {
@@ -253,43 +250,42 @@ public class AssetGovernanceService {
     }
   }
 
-  private static Map<String, Object> toCertView(Map<String, Object> r) {
+  private static Map<String, Object> toCertView(AssetCertificateEntity r) {
     Map<String, Object> m = new LinkedHashMap<>();
-    m.put("id", col(r, "id"));
-    m.put("assetId", col(r, "asset_id"));
-    m.put("resourceUnitId", col(r, "resource_unit_id"));
-    m.put("certType", col(r, "cert_type"));
-    m.put("certNo", col(r, "cert_no"));
-    m.put("ownerUnitName", col(r, "owner_unit_name"));
-    m.put("issuingAuthority", col(r, "issuing_authority"));
-    m.put("certArea", col(r, "cert_area"));
-    m.put("usageType", col(r, "usage_type"));
-    m.put("issuedDate", col(r, "issued_date"));
-    m.put("expireDate", col(r, "expire_date"));
-    m.put("encumbranceStatus", col(r, "encumbrance_status"));
-    m.put("status", col(r, "status"));
-    m.put("fileId", col(r, "file_id"));
-    m.put("remark", col(r, "remark"));
-    m.put("version", col(r, "version"));
+    m.put("id", r.getId());
+    m.put("assetId", r.getAssetId());
+    m.put("resourceUnitId", r.getResourceUnitId());
+    m.put("certType", r.getCertType());
+    m.put("certNo", r.getCertNo());
+    m.put("ownerUnitName", r.getOwnerUnitName());
+    m.put("issuingAuthority", r.getIssuingAuthority());
+    m.put("certArea", r.getCertArea());
+    m.put("usageType", r.getUsageType());
+    m.put("issuedDate", r.getIssuedDate());
+    m.put("expireDate", r.getExpireDate());
+    m.put("encumbranceStatus", r.getEncumbranceStatus());
+    m.put("status", r.getStatus());
+    m.put("fileId", r.getFileId());
+    m.put("remark", r.getRemark());
+    m.put("version", r.getVersion());
     return m;
   }
 
-  private static Map<String, Object> toOwnerView(Map<String, Object> r) {
+  private static Map<String, Object> toOwnerView(AssetOwnershipUnitEntity r) {
     Map<String, Object> m = new LinkedHashMap<>();
-    m.put("id", col(r, "id"));
-    m.put("assetId", col(r, "asset_id"));
-    m.put("resourceUnitId", col(r, "resource_unit_id"));
-    m.put("ownerRefType", col(r, "owner_ref_type"));
-    m.put("ownerRefId", col(r, "owner_ref_id"));
-    m.put("ownerUnitName", col(r, "owner_unit_name"));
-    m.put("ownerCreditCode", col(r, "owner_credit_code"));
-    m.put("ownershipRatio", col(r, "ownership_ratio"));
-    Object p = col(r, "is_primary");
-    m.put("isPrimary", p instanceof Number n ? n.intValue() == 1 : Boolean.parseBoolean(String.valueOf(p)));
-    m.put("effectiveFrom", col(r, "effective_from"));
-    m.put("effectiveTo", col(r, "effective_to"));
-    m.put("status", col(r, "status"));
-    m.put("version", col(r, "version"));
+    m.put("id", r.getId());
+    m.put("assetId", r.getAssetId());
+    m.put("resourceUnitId", r.getResourceUnitId());
+    m.put("ownerRefType", r.getOwnerRefType());
+    m.put("ownerRefId", r.getOwnerRefId());
+    m.put("ownerUnitName", r.getOwnerUnitName());
+    m.put("ownerCreditCode", r.getOwnerCreditCode());
+    m.put("ownershipRatio", r.getOwnershipRatio());
+    m.put("isPrimary", r.getIsPrimary() != null && r.getIsPrimary() == 1);
+    m.put("effectiveFrom", r.getEffectiveFrom());
+    m.put("effectiveTo", r.getEffectiveTo());
+    m.put("status", r.getStatus());
+    m.put("version", r.getVersion());
     return m;
   }
 
@@ -305,12 +301,5 @@ public class AssetGovernanceService {
     if (raw == null) return null;
     String t = raw.trim();
     return t.isEmpty() ? null : t;
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    if (row.containsKey(key)) return row.get(key);
-    String upper = key.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return null;
   }
 }

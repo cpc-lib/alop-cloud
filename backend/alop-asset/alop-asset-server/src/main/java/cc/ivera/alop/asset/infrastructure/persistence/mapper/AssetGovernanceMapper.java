@@ -1,10 +1,11 @@
 package cc.ivera.alop.asset.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.asset.infrastructure.persistence.entity.AssetCertificateEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.AssetOwnershipUnitEntity;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -30,12 +31,12 @@ public interface AssetGovernanceMapper {
       @Param("remark") String remark,
       @Param("now") LocalDateTime now);
 
-  List<Map<String, Object>> listCertificates(
+  List<AssetCertificateEntity> listCertificates(
       @Param("tenantId") long tenantId,
       @Param("assetId") long assetId,
       @Param("resourceUnitId") Long resourceUnitId);
 
-  List<Map<String, Object>> listExpiringCertificates(
+  List<AssetCertificateEntity> listExpiringCertificates(
       @Param("tenantId") long tenantId,
       @Param("deadlineDate") LocalDate deadlineDate);
 
@@ -73,7 +74,7 @@ public interface AssetGovernanceMapper {
       @Param("status") String status,
       @Param("now") LocalDateTime now);
 
-  List<Map<String, Object>> listOwnershipUnits(
+  List<AssetOwnershipUnitEntity> listOwnershipUnits(
       @Param("tenantId") long tenantId,
       @Param("assetId") long assetId,
       @Param("resourceUnitId") Long resourceUnitId);

@@ -3,6 +3,45 @@
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetGovernanceMapper">
 
+  <resultMap id="AssetCertificateResultMap"
+             type="cc.ivera.alop.asset.infrastructure.persistence.entity.AssetCertificateEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="asset_id" property="assetId"/>
+    <result column="resource_unit_id" property="resourceUnitId"/>
+    <result column="cert_type" property="certType"/>
+    <result column="cert_no" property="certNo"/>
+    <result column="owner_unit_name" property="ownerUnitName"/>
+    <result column="issuing_authority" property="issuingAuthority"/>
+    <result column="cert_area" property="certArea"/>
+    <result column="usage_type" property="usageType"/>
+    <result column="issued_date" property="issuedDate"/>
+    <result column="expire_date" property="expireDate"/>
+    <result column="encumbrance_status" property="encumbranceStatus"/>
+    <result column="status" property="status"/>
+    <result column="file_id" property="fileId"/>
+    <result column="remark" property="remark"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="AssetOwnershipUnitResultMap"
+             type="cc.ivera.alop.asset.infrastructure.persistence.entity.AssetOwnershipUnitEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="asset_id" property="assetId"/>
+    <result column="resource_unit_id" property="resourceUnitId"/>
+    <result column="owner_ref_type" property="ownerRefType"/>
+    <result column="owner_ref_id" property="ownerRefId"/>
+    <result column="owner_unit_name" property="ownerUnitName"/>
+    <result column="owner_credit_code" property="ownerCreditCode"/>
+    <result column="ownership_ratio" property="ownershipRatio"/>
+    <result column="is_primary" property="isPrimary"/>
+    <result column="effective_from" property="effectiveFrom"/>
+    <result column="effective_to" property="effectiveTo"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
   <insert id="insertCertificate">
     INSERT INTO asset_certificate (
       id, tenant_id, asset_id, resource_unit_id, cert_type, cert_no, owner_unit_name,
@@ -15,7 +54,7 @@
     )
   </insert>
 
-  <select id="listCertificates" resultType="java.util.LinkedHashMap">
+  <select id="listCertificates" resultMap="AssetCertificateResultMap">
     SELECT id, tenant_id, asset_id, resource_unit_id, cert_type, cert_no, owner_unit_name,
            issuing_authority, cert_area, usage_type, issued_date, expire_date,
            encumbrance_status, status, file_id, remark, version
@@ -29,7 +68,7 @@
     ORDER BY id DESC
   </select>
 
-  <select id="listExpiringCertificates" resultType="java.util.LinkedHashMap">
+  <select id="listExpiringCertificates" resultMap="AssetCertificateResultMap">
     SELECT id, tenant_id, asset_id, resource_unit_id, cert_type, cert_no, owner_unit_name,
            issuing_authority, cert_area, usage_type, issued_date, expire_date,
            encumbrance_status, status, file_id, remark, version
@@ -87,7 +126,7 @@
     )
   </insert>
 
-  <select id="listOwnershipUnits" resultType="java.util.LinkedHashMap">
+  <select id="listOwnershipUnits" resultMap="AssetOwnershipUnitResultMap">
     SELECT id, tenant_id, asset_id, resource_unit_id, owner_ref_type, owner_ref_id,
            owner_unit_name, owner_credit_code, ownership_ratio, is_primary,
            effective_from, effective_to, status, version
