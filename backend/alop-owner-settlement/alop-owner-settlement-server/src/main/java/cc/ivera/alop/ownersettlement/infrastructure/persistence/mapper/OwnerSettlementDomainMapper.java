@@ -1,10 +1,14 @@
 package cc.ivera.alop.ownersettlement.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerOperatingAgreementRowEntity;
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerSettlementBatchRowEntity;
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerSettlementItemRowEntity;
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.PropertyOwnerRowEntity;
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.SettlementRuleRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /**
@@ -38,15 +42,15 @@ public interface OwnerSettlementDomainMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  Map<String, Object> findPropertyOwnerById(
+  PropertyOwnerRowEntity findPropertyOwnerById(
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 
-  Map<String, Object> findPropertyOwnerByOwnerNo(
+  PropertyOwnerRowEntity findPropertyOwnerByOwnerNo(
       @Param("tenantId") long tenantId,
       @Param("ownerNo") String ownerNo);
 
-  List<Map<String, Object>> findPropertyOwnersByTenant(
+  List<PropertyOwnerRowEntity> findPropertyOwnersByTenant(
       @Param("tenantId") long tenantId);
 
   // ---- owner_operating_agreement ----
@@ -71,15 +75,15 @@ public interface OwnerSettlementDomainMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  Map<String, Object> findOperatingAgreementById(
+  OwnerOperatingAgreementRowEntity findOperatingAgreementById(
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 
-  List<Map<String, Object>> findOperatingAgreementsByOwner(
+  List<OwnerOperatingAgreementRowEntity> findOperatingAgreementsByOwner(
       @Param("tenantId") long tenantId,
       @Param("ownerId") long ownerId);
 
-  List<Map<String, Object>> findOperatingAgreementsByOwnerAndAsset(
+  List<OwnerOperatingAgreementRowEntity> findOperatingAgreementsByOwnerAndAsset(
       @Param("tenantId") long tenantId,
       @Param("ownerId") long ownerId,
       @Param("assetId") long assetId);
@@ -102,15 +106,15 @@ public interface OwnerSettlementDomainMapper {
       @Param("id") long id,
       @Param("status") String status);
 
-  Map<String, Object> findSettlementRuleById(
+  SettlementRuleRowEntity findSettlementRuleById(
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 
-  List<Map<String, Object>> findSettlementRulesByAgreement(
+  List<SettlementRuleRowEntity> findSettlementRulesByAgreement(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId);
 
-  List<Map<String, Object>> findSettlementRulesByTenant(
+  List<SettlementRuleRowEntity> findSettlementRulesByTenant(
       @Param("tenantId") long tenantId);
 
   // ---- owner_settlement_batch ----
@@ -141,15 +145,15 @@ public interface OwnerSettlementDomainMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  Map<String, Object> findBatchById(
+  OwnerSettlementBatchRowEntity findBatchById(
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 
-  Map<String, Object> findBatchByBatchNo(
+  OwnerSettlementBatchRowEntity findBatchByBatchNo(
       @Param("tenantId") long tenantId,
       @Param("batchNo") String batchNo);
 
-  List<Map<String, Object>> findBatchesByTenant(
+  List<OwnerSettlementBatchRowEntity> findBatchesByTenant(
       @Param("tenantId") long tenantId,
       @Param("ownerId") Long ownerId,
       @Param("status") String status);
@@ -178,7 +182,7 @@ public interface OwnerSettlementDomainMapper {
       @Param("tenantId") long tenantId,
       @Param("batchId") long batchId);
 
-  List<Map<String, Object>> findItemsByBatchId(
+  List<OwnerSettlementItemRowEntity> findItemsByBatchId(
       @Param("tenantId") long tenantId,
       @Param("batchId") long batchId);
 
@@ -197,11 +201,11 @@ public interface OwnerSettlementDomainMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  Map<String, Object> findStatementById(
+  OwnerSettlementBatchRowEntity findStatementById(
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 
-  List<Map<String, Object>> findStatementsByOwner(
+  List<OwnerSettlementBatchRowEntity> findStatementsByOwner(
       @Param("tenantId") long tenantId,
       @Param("ownerId") long ownerId);
 }

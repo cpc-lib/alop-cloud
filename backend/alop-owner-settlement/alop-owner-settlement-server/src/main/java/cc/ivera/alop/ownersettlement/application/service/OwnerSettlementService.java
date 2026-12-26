@@ -3,9 +3,10 @@ package cc.ivera.alop.ownersettlement.application.service;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerSettlementBatchRowEntity;
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.PropertyOwnerRowEntity;
 import cc.ivera.alop.ownersettlement.infrastructure.persistence.mapper.OwnerSettlementMapper;
 import java.math.BigDecimal;
-import java.sql.Date;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -13,7 +14,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -84,14 +84,9 @@ public class OwnerSettlementService {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(OwnerSettlementMapper.class).listPropertyOwners(tenantId).stream()
           .map(r -> new PropertyOwnerView(
-              ((Number) col(r, "id")).longValue(),
-              ((Number) col(r, "tenant_id")).longValue(),
-              (String) col(r, "owner_no"),
-              (String) col(r, "owner_type"),
-              (String) col(r, "owner_name"),
-              (String) col(r, "tax_no"),
-              (String) col(r, "status"),
-              ((Number) col(r, "version")).intValue()))
+              r.getId(), r.getTenantId(), r.getOwnerNo(), r.getOwnerType(),
+              r.getOwnerName(), r.getTaxNo(), r.getStatus(),
+              r.getVersion() == null ? 0 : r.getVersion()))
           .toList();
     }
   }
@@ -118,18 +113,13 @@ public class OwnerSettlementService {
       return session.getMapper(OwnerSettlementMapper.class)
           .listSettlementBatches(tenantId, ownerId, cleanStatus).stream()
           .map(r -> new OwnerSettlementBatchView(
-              ((Number) col(r, "id")).longValue(),
-              ((Number) col(r, "tenant_id")).longValue(),
-              (String) col(r, "batch_no"),
-              ((Number) col(r, "owner_id")).longValue(),
-              toLocalDate(col(r, "period_start")),
-              toLocalDate(col(r, "period_end")),
-              toBigDecimal(col(r, "gross_eligible_amount")),
-              toBigDecimal(col(r, "deduction_amount")),
-              toBigDecimal(col(r, "payable_amount")),
-              (String) col(r, "currency"),
-              (String) col(r, "status"),
-              ((Number) col(r, "version")).intValue()))
+              r.getId(), r.getTenantId(), r.getBatchNo(), r.getOwnerId(),
+              r.getPeriodStart(), r.getPeriodEnd(),
+              r.getGrossEligibleAmount() == null ? BigDecimal.ZERO : r.getGrossEligibleAmount(),
+              r.getDeductionAmount() == null ? BigDecimal.ZERO : r.getDeductionAmount(),
+              r.getPayableAmount() == null ? BigDecimal.ZERO : r.getPayableAmount(),
+              r.getCurrency(), r.getStatus(),
+              r.getVersion() == null ? 0 : r.getVersion()))
           .toList();
     }
   }
@@ -151,20 +141,5 @@ public class OwnerSettlementService {
         id, tenantId, resolvedNo, ownerId, periodStart, periodEnd,
         resolvedGross, resolvedDeduction, resolvedGross.subtract(resolvedDeduction),
         resolvedCurrency, "DRAFT", 0);
-  }
-
-  private static LocalDate toLocalDate(Object val) {
-    if (val instanceof LocalDate ld) return ld;
-    if (val instanceof Date d) return d.toLocalDate();
-    return LocalDate.parse(val.toString());
-  }
-
-  private static BigDecimal toBigDecimal(Object val) {
-    if (val instanceof BigDecimal bd) return bd;
-    return val == null ? BigDecimal.ZERO : new BigDecimal(val.toString());
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }

@@ -1,10 +1,15 @@
 package cc.ivera.alop.billing.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.billing.infrastructure.persistence.entity.BillRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.BillingPlanItemRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.BillingPlanRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.BillingRuleRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityTariffTierRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityUsagePeriodRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -57,7 +62,7 @@ public interface BillingMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("issuedAt") LocalDateTime issuedAt);
 
-  Map<String, Object> findBillForOutbox(
+  BillRowEntity findBillForOutbox(
       @Param("tenantId") long tenantId,
       @Param("billId") long billId);
 
@@ -65,7 +70,7 @@ public interface BillingMapper {
       @Param("tenantId") long tenantId,
       @Param("billId") long billId);
 
-  List<Map<String, Object>> listDuePlanItems(
+  List<BillingPlanItemRowEntity> listDuePlanItems(
       @Param("cutoffDate") LocalDate cutoffDate,
       @Param("limit") int limit);
 
@@ -77,16 +82,16 @@ public interface BillingMapper {
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId);
 
-  Map<String, Object> findBill(
+  BillRowEntity findBill(
       @Param("tenantId") long tenantId,
       @Param("billId") long billId);
 
-  List<Map<String, Object>> listMyBills(
+  List<BillRowEntity> listMyBills(
       @Param("tenantId") long tenantId,
       @Param("customerId") long customerId,
       @Param("status") String status);
 
-  Map<String, Object> findBillingPlan(
+  BillingPlanRowEntity findBillingPlan(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId,
       @Param("planVersion") int planVersion);
@@ -106,7 +111,7 @@ public interface BillingMapper {
       @Param("tenantId") long tenantId,
       @Param("billingPlanId") long billingPlanId);
 
-  List<Map<String, Object>> listActiveBillingRules(
+  List<BillingRuleRowEntity> listActiveBillingRules(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId);
 
@@ -122,7 +127,7 @@ public interface BillingMapper {
       @Param("plannedAmount") BigDecimal plannedAmount,
       @Param("calculationTrace") String calculationTrace);
 
-  Map<String, Object> findUtilityUsagePeriod(
+  UtilityUsagePeriodRowEntity findUtilityUsagePeriod(
       @Param("tenantId") long tenantId,
       @Param("usagePeriodId") long usagePeriodId);
 
@@ -130,11 +135,11 @@ public interface BillingMapper {
       @Param("tenantId") long tenantId,
       @Param("tariffPlanId") long tariffPlanId);
 
-  List<Map<String, Object>> listUtilityTariffTiers(
+  List<UtilityTariffTierRowEntity> listUtilityTariffTiers(
       @Param("tenantId") long tenantId,
       @Param("tariffPlanId") long tariffPlanId);
 
-  Map<String, Object> findBillingRule(
+  BillingRuleRowEntity findBillingRule(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId,
       @Param("ruleId") long ruleId);

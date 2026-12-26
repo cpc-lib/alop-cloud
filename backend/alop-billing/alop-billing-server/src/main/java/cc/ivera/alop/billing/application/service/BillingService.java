@@ -1,5 +1,11 @@
 package cc.ivera.alop.billing.application.service;
 
+import cc.ivera.alop.billing.infrastructure.persistence.entity.BillRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.BillingPlanItemRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.BillingPlanRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.BillingRuleRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityTariffTierRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityUsagePeriodRowEntity;
 import cc.ivera.alop.billing.infrastructure.persistence.mapper.BillingMapper;
 import cc.ivera.alop.billing.domain.billitem.BillItem;
 import cc.ivera.alop.billing.api.enums.TariffPricingMode;
@@ -15,9 +21,7 @@ import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.framework.outbox.OutboxEvent;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.sql.Date;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -25,8 +29,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -188,15 +192,15 @@ public class BillingService {
   private void enqueueBillIssued(
       SqlSession session, BillingMapper mapper, long tenantId, long billId, long aggregateVersion, Instant now)
       throws SQLException {
-    Map<String, Object> bill = mapper.findBillForOutbox(tenantId, billId);
+    BillRowEntity bill = mapper.findBillForOutbox(tenantId, billId);
     if (bill == null) {
       throw new BusinessException(BILLING_NOT_FOUND);
     }
-    String billNo = toStr(col(bill, "bill_no"));
-    long agreementId = toLong(col(bill, "agreement_id"));
-    long customerId = toLong(col(bill, "customer_id"));
-    LocalDate dueDate = toLocalDate(col(bill, "due_date"));
-    BigDecimal payableAmount = toDecimal(col(bill, "payable_amount"));
+    String billNo = bill.getBillNo();
+    long agreementId = bill.getAgreementId();
+    long customerId = bill.getCustomerId();
+    LocalDate dueDate = bill.getDueDate();
+    BigDecimal payableAmount = bill.getPayableAmount();
     String ct = mapper.findFirstBillItemChargeType(tenantId, billId);
     String chargeType = (ct != null && !ct.isBlank()) ? ct.trim().toUpperCase() : "RENT";
     String eventId = "evt-" + UUID.randomUUID();
@@ -233,13 +237,13 @@ public class BillingService {
         Instant periodStart, Instant periodEnd, LocalDate dueDate, BigDecimal plannedAmount, String calcTrace) {}
     List<DuePlanItem> candidates = new ArrayList<>();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      for (Map<String, Object> r : session.getMapper(BillingMapper.class).listDuePlanItems(cutoff, limit)) {
+      for (BillingPlanItemRowEntity r : session.getMapper(BillingMapper.class).listDuePlanItems(cutoff, limit)) {
         candidates.add(new DuePlanItem(
-            toLong(col(r, "tenant_id")), toLong(col(r, "agreement_id")), toLong(col(r, "id")),
-            toLong(col(r, "source_rule_id")), toStr(col(r, "charge_type")),
-            toInstant(col(r, "period_start")), toInstant(col(r, "period_end")),
-            toLocalDate(col(r, "due_date")), toDecimal(col(r, "planned_amount")),
-            toStr(col(r, "calculation_trace"))));
+            r.getTenantId(), r.getAgreementId(), r.getId(),
+            r.getSourceRuleId(), r.getChargeType(),
+            toInstant(r.getPeriodStart()), toInstant(r.getPeriodEnd()),
+            r.getDueDate(), r.getPlannedAmount(),
+            r.getCalculationTrace()));
       }
     }
     int created = 0;
@@ -289,21 +293,34 @@ public class BillingService {
 
   public Optional<BillRecord> findBill(long tenantId, long billId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(BillingMapper.class).findBill(tenantId, billId);
+      BillRowEntity r = session.getMapper(BillingMapper.class).findBill(tenantId, billId);
       if (r == null) {
         return Optional.empty();
       }
       return Optional.of(new BillRecord(
-          toLong(col(r, "id")), toLong(col(r, "tenant_id")), toStr(col(r, "bill_no")),
-          toLong(col(r, "agreement_id")), toLong(col(r, "customer_id")), toDecimal(col(r, "payable_amount")),
-          toLocalDate(col(r, "due_date")), toStr(col(r, "status")), toInt(col(r, "version"))));
+          r.getId(), r.getTenantId(), r.getBillNo(),
+          r.getAgreementId(), r.getCustomerId(), r.getPayableAmount(),
+          r.getDueDate(), r.getStatus(), r.getVersion() == null ? 0 : r.getVersion()));
     }
   }
 
   public List<Map<String, Object>> listCustomerBills(long tenantId, long customerId, String status) {
     String normStatus = (status != null && !status.isBlank()) ? status.trim() : null;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      return session.getMapper(BillingMapper.class).listMyBills(tenantId, customerId, normStatus);
+      return session.getMapper(BillingMapper.class).listMyBills(tenantId, customerId, normStatus).stream()
+          .map(r -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", r.getId());
+            item.put("bill_no", r.getBillNo());
+            item.put("agreement_id", r.getAgreementId());
+            item.put("customer_id", r.getCustomerId());
+            item.put("payable_amount", r.getPayableAmount());
+            item.put("due_date", r.getDueDate());
+            item.put("status", r.getStatus());
+            item.put("version", r.getVersion());
+            return item;
+          })
+          .toList();
     }
   }
 
@@ -314,9 +331,9 @@ public class BillingService {
       boolean committed = false;
       try {
         BillingMapper mapper = session.getMapper(BillingMapper.class);
-        Map<String, Object> existing = mapper.findBillingPlan(tenantId, agreementId, agreementSnapshotVersion);
-        Long existingPlanId = existing != null ? toLong(col(existing, "id")) : null;
-        String existingStatus = existing != null ? toStr(col(existing, "status")) : null;
+        BillingPlanRowEntity existing = mapper.findBillingPlan(tenantId, agreementId, agreementSnapshotVersion);
+        Long existingPlanId = existing != null ? existing.getId() : null;
+        String existingStatus = existing != null ? existing.getStatus() : null;
         if (existingPlanId != null && !forceRebuild) {
           int existingCount = mapper.countBillingPlanItems(tenantId, existingPlanId);
           session.rollback();
@@ -332,12 +349,12 @@ public class BillingService {
           mapper.deleteBillingPlanItems(tenantId, planId);
         }
 
-        for (Map<String, Object> r : mapper.listActiveBillingRules(tenantId, agreementId)) {
-          long ruleId = toLong(col(r, "id"));
-          String chargeType = toStr(col(r, "charge_type"));
-          LocalDate startDate = toLocalDate(col(r, "start_date"));
-          LocalDate endDate = toLocalDate(col(r, "end_date"));
-          BigDecimal planned = toDecimal(col(r, "unit_price")).multiply(toDecimal(col(r, "quantity")))
+        for (BillingRuleRowEntity r : mapper.listActiveBillingRules(tenantId, agreementId)) {
+          long ruleId = r.getId();
+          String chargeType = r.getChargeType();
+          LocalDate startDate = r.getStartDate();
+          LocalDate endDate = r.getEndDate();
+          BigDecimal planned = r.getUnitPrice().multiply(r.getQuantity())
               .setScale(2, RoundingMode.HALF_UP);
           mapper.insertBillingPlanItem(
               idGenerator.getAsLong(), tenantId, planId, ruleId, chargeType,
@@ -359,26 +376,25 @@ public class BillingService {
   public UtilityPreviewResult previewUtilityCharge(long tenantId, long usagePeriodId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       BillingMapper mapper = session.getMapper(BillingMapper.class);
-      Map<String, Object> r = mapper.findUtilityUsagePeriod(tenantId, usagePeriodId);
+      UtilityUsagePeriodRowEntity r = mapper.findUtilityUsagePeriod(tenantId, usagePeriodId);
       if (r == null) {
         throw new BusinessException(BILLING_NOT_FOUND);
       }
-      long meterId = toLong(col(r, "meter_id"));
-      String utilityType = toStr(col(r, "utility_type"));
-      BigDecimal usage = toDecimal(col(r, "billable_usage"));
-      long tariffPlanId = toLong(col(r, "tariff_plan_id"));
-      String status = toStr(col(r, "status"));
-      List<Map<String, Object>> tariffRows = mapper.listUtilityTariffTiers(tenantId, tariffPlanId);
+      long meterId = r.getMeterId();
+      String utilityType = r.getUtilityType();
+      BigDecimal usage = r.getBillableUsage();
+      long tariffPlanId = r.getTariffPlanId();
+      String status = r.getStatus();
+      List<UtilityTariffTierRowEntity> tariffRows = mapper.listUtilityTariffTiers(tenantId, tariffPlanId);
       BigDecimal estimated;
       if (tariffRows.size() > 1) {
         List<TariffTier> tiers = new ArrayList<>(tariffRows.size());
-        for (Map<String, Object> tier : tariffRows) {
-          String code = toStr(col(tier, "time_bucket"));
+        for (UtilityTariffTierRowEntity tier : tariffRows) {
+          String code = tier.getTimeBucket();
           if (code == null || code.isBlank()) {
-            code = "T" + toInt(col(tier, "tier_no"));
+            code = "T" + (tier.getTierNo() == null ? 0 : tier.getTierNo());
           }
-          tiers.add(new TariffTier(code, toDecimal(col(tier, "threshold_to")),
-              toDecimal(col(tier, "unit_price"))));
+          tiers.add(new TariffTier(code, tier.getThresholdTo(), tier.getUnitPrice()));
         }
         UtilityTariffPlan plan = new UtilityTariffPlan(
             tariffPlanId, tenantId, "preview", TariffPricingMode.TIERED,
@@ -401,12 +417,12 @@ public class BillingService {
       throw new IllegalArgumentException("Invalid periodStart/periodEnd");
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(BillingMapper.class).findBillingRule(tenantId, agreementId, ruleId);
+      BillingRuleRowEntity r = session.getMapper(BillingMapper.class).findBillingRule(tenantId, agreementId, ruleId);
       if (r == null) {
         throw new BusinessException(BILLING_NOT_FOUND);
       }
-      BigDecimal unitPrice = toDecimal(col(r, "unit_price"));
-      BigDecimal quantity = toDecimal(col(r, "quantity"));
+      BigDecimal unitPrice = r.getUnitPrice();
+      BigDecimal quantity = r.getQuantity();
       long days = ChronoUnit.DAYS.between(periodStart, periodEnd) + 1;
       BigDecimal monthly = unitPrice.multiply(quantity);
       BigDecimal preview = monthly.multiply(BigDecimal.valueOf(days))
@@ -478,44 +494,7 @@ public class BillingService {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
-  }
-
-  private static Instant toInstant(Object val) {
-    if (val == null) return null;
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    return Instant.parse(String.valueOf(val));
-  }
-
-  private static LocalDate toLocalDate(Object val) {
-    if (val == null) return null;
-    if (val instanceof LocalDate ld) return ld;
-    if (val instanceof Date d) return d.toLocalDate();
-    if (val instanceof java.util.Date d) return d.toInstant().atZone(ZoneOffset.UTC).toLocalDate();
-    return LocalDate.parse(String.valueOf(val));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 }

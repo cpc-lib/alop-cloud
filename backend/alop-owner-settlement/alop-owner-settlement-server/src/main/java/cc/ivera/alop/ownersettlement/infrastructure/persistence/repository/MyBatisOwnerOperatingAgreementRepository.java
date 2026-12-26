@@ -1,14 +1,13 @@
 package cc.ivera.alop.ownersettlement.infrastructure.persistence.repository;
 
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asInstant;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asInt;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asLocalDate;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asLong;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asString;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.read;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toDateTime;
+import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toInstant;
+import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toLocalDate;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toStartOfDay;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.write;
+
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerOperatingAgreementRowEntity;
 
 import cc.ivera.alop.ownersettlement.api.enums.AgreementStatus;
 import cc.ivera.alop.ownersettlement.domain.model.OwnerSettlementDomainException;
@@ -16,7 +15,6 @@ import cc.ivera.alop.ownersettlement.domain.model.OwnerSettlementErrors;
 import cc.ivera.alop.ownersettlement.domain.owner.OwnerOperatingAgreement;
 import cc.ivera.alop.ownersettlement.domain.repository.OwnerOperatingAgreementRepository;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -39,7 +37,7 @@ public class MyBatisOwnerOperatingAgreementRepository implements OwnerOperatingA
   public OwnerOperatingAgreement save(OwnerOperatingAgreement agreement) {
     Objects.requireNonNull(agreement, "agreement must not be null");
     write(sqlSessionFactory, mapper -> {
-      Map<String, Object> existing = mapper.findOperatingAgreementById(agreement.tenantId(), agreement.id());
+      OwnerOperatingAgreementRowEntity existing = mapper.findOperatingAgreementById(agreement.tenantId(), agreement.id());
       if (existing == null) {
         mapper.insertOperatingAgreement(
             agreement.id(),
@@ -97,18 +95,18 @@ public class MyBatisOwnerOperatingAgreementRepository implements OwnerOperatingA
             .toList());
   }
 
-  private static OwnerOperatingAgreement toDomain(Map<String, Object> row) {
+  private static OwnerOperatingAgreement toDomain(OwnerOperatingAgreementRowEntity row) {
     return new OwnerOperatingAgreement(
-        asLong(row, "id"),
-        asLong(row, "tenant_id"),
-        asLong(row, "owner_id"),
-        asLong(row, "asset_id"),
-        asString(row, "agreement_no"),
-        asLocalDate(row, "effective_from"),
-        asLocalDate(row, "effective_to"),
-        AgreementStatus.valueOf(asString(row, "status")),
-        asInt(row, "version"),
-        asInstant(row, "created_at"),
-        asInstant(row, "updated_at"));
+        row.getId(),
+        row.getTenantId(),
+        row.getOwnerId(),
+        row.getAssetId(),
+        row.getAgreementNo(),
+        toLocalDate(row.getEffectiveFrom()),
+        toLocalDate(row.getEffectiveTo()),
+        AgreementStatus.valueOf(row.getStatus()),
+        row.getVersion() == null ? 0 : row.getVersion(),
+        toInstant(row.getCreatedAt()),
+        toInstant(row.getUpdatedAt()));
   }
 }

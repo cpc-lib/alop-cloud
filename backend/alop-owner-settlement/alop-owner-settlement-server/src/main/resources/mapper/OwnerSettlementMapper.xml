@@ -4,6 +4,32 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.ownersettlement.infrastructure.persistence.mapper.OwnerSettlementMapper">
 
+  <resultMap id="PropertyOwnerRowMap" type="cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.PropertyOwnerRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="owner_no" property="ownerNo"/>
+    <result column="owner_type" property="ownerType"/>
+    <result column="owner_name" property="ownerName"/>
+    <result column="tax_no" property="taxNo"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="OwnerSettlementBatchRowMap" type="cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerSettlementBatchRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="batch_no" property="batchNo"/>
+    <result column="owner_id" property="ownerId"/>
+    <result column="period_start" property="periodStart"/>
+    <result column="period_end" property="periodEnd"/>
+    <result column="gross_eligible_amount" property="grossEligibleAmount"/>
+    <result column="deduction_amount" property="deductionAmount"/>
+    <result column="payable_amount" property="payableAmount"/>
+    <result column="currency" property="currency"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
   <insert id="insertBatch">
     INSERT INTO owner_settlement_batch (
       id, tenant_id, batch_no, owner_id, period_start, period_end,
@@ -29,7 +55,7 @@
     SELECT status FROM owner_settlement_batch WHERE tenant_id = #{tenantId} AND id = #{batchId}
   </select>
 
-  <select id="listPropertyOwners" resultType="java.util.LinkedHashMap">
+  <select id="listPropertyOwners" resultMap="PropertyOwnerRowMap">
     SELECT id, tenant_id, owner_no, owner_type, owner_name, tax_no, status, version
     FROM property_owner
     WHERE tenant_id = #{tenantId}
@@ -44,7 +70,7 @@
     )
   </insert>
 
-  <select id="listSettlementBatches" resultType="java.util.LinkedHashMap">
+  <select id="listSettlementBatches" resultMap="OwnerSettlementBatchRowMap">
     SELECT id, tenant_id, batch_no, owner_id, period_start, period_end,
            gross_eligible_amount, deduction_amount, payable_amount, currency, status, version
     FROM owner_settlement_batch

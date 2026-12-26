@@ -1,19 +1,18 @@
 package cc.ivera.alop.ownersettlement.infrastructure.persistence.repository;
 
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.BATCH_META_SOURCE_TYPE;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asInstant;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asInt;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asJsonText;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asLocalDate;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asLong;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asMoney;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asString;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.read;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.readJson;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toDateTime;
+import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toInstant;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toJson;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toNumericSourceId;
+import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.unwrapJsonText;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.write;
+
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerSettlementBatchRowEntity;
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerSettlementItemRowEntity;
 
 import cc.ivera.alop.ownersettlement.api.enums.OwnerSettlementStatus;
 import cc.ivera.alop.ownersettlement.api.enums.SettlementBatchType;
@@ -58,7 +57,7 @@ public class MyBatisOwnerSettlementBatchRepository implements OwnerSettlementBat
   public OwnerSettlementBatch save(OwnerSettlementBatch batch) {
     Objects.requireNonNull(batch, "batch must not be null");
     write(sqlSessionFactory, mapper -> {
-      Map<String, Object> existing = mapper.findBatchById(batch.tenantId(), batch.id());
+      OwnerSettlementBatchRowEntity existing = mapper.findBatchById(batch.tenantId(), batch.id());
       if (existing == null) {
         mapper.insertBatch(
             batch.id(),
@@ -79,7 +78,7 @@ public class MyBatisOwnerSettlementBatchRepository implements OwnerSettlementBat
         return null;
       }
 
-      OwnerSettlementStatus existingStatus = OwnerSettlementStatus.valueOf(asString(existing, "status"));
+      OwnerSettlementStatus existingStatus = OwnerSettlementStatus.valueOf(existing.getStatus());
       if (existingStatus.isImmutableBatchState()) {
         throw new OwnerSettlementDomainException(
             OwnerSettlementErrors.OS_BATCH_IMMUTABLE,
@@ -168,17 +167,17 @@ public class MyBatisOwnerSettlementBatchRepository implements OwnerSettlementBat
   }
 
   private static OwnerSettlementBatch toDomain(
-      OwnerSettlementDomainMapper mapper, long tenantId, Map<String, Object> row) {
-    long batchId = asLong(row, "id");
-    List<Map<String, Object>> itemRows = mapper.findItemsByBatchId(tenantId, batchId);
+      OwnerSettlementDomainMapper mapper, long tenantId, OwnerSettlementBatchRowEntity row) {
+    long batchId = row.getId();
+    List<OwnerSettlementItemRowEntity> itemRows = mapper.findItemsByBatchId(tenantId, batchId);
 
     SettlementBatchType batchType = SettlementBatchType.REGULAR;
     Long originalBatchId = null;
     List<OwnerSettlementItem> items = new ArrayList<>();
 
-    for (Map<String, Object> itemRow : itemRows) {
-      String sourceTypeStr = asString(itemRow, "source_type");
-      JsonNode traceJson = readJson(asJsonText(itemRow, "calculation_trace_json"));
+    for (OwnerSettlementItemRowEntity itemRow : itemRows) {
+      String sourceTypeStr = itemRow.getSourceType();
+      JsonNode traceJson = readJson(unwrapJsonText(itemRow.getCalculationTraceJson()));
       if (traceJson.hasNonNull("batchType")) {
         batchType = SettlementBatchType.valueOf(traceJson.get("batchType").asText());
       }
@@ -190,7 +189,7 @@ public class MyBatisOwnerSettlementBatchRepository implements OwnerSettlementBat
       }
       String sourceIdStr = traceJson.hasNonNull("sourceId")
           ? traceJson.get("sourceId").asText()
-          : Long.toString(asLong(itemRow, "source_id"));
+          : Long.toString(itemRow.getSourceId());
       SettlementLineCategory category = traceJson.hasNonNull("category")
           ? SettlementLineCategory.valueOf(traceJson.get("category").asText())
           : SettlementLineCategory.REVENUE;
@@ -199,34 +198,34 @@ public class MyBatisOwnerSettlementBatchRepository implements OwnerSettlementBat
           : traceJson.toString();
 
       items.add(new OwnerSettlementItem(
-          asLong(itemRow, "id"),
-          asLong(itemRow, "tenant_id"),
-          asLong(itemRow, "batch_id"),
+          itemRow.getId(),
+          itemRow.getTenantId(),
+          itemRow.getBatchId(),
           SourceReference.of(SettlementSourceType.valueOf(sourceTypeStr), sourceIdStr),
           category,
-          asMoney(itemRow, "gross_amount"),
-          asMoney(itemRow, "deduction_amount"),
-          asMoney(itemRow, "settlement_amount"),
+          asMoney(itemRow.getGrossAmount()),
+          asMoney(itemRow.getDeductionAmount()),
+          asMoney(itemRow.getSettlementAmount()),
           originalTrace));
     }
 
     return new OwnerSettlementBatch(
         batchId,
-        asLong(row, "tenant_id"),
-        asString(row, "batch_no"),
-        asLong(row, "owner_id"),
+        row.getTenantId(),
+        row.getBatchNo(),
+        row.getOwnerId(),
         batchType,
         originalBatchId,
-        asLocalDate(row, "period_start"),
-        asLocalDate(row, "period_end"),
-        asMoney(row, "gross_eligible_amount"),
-        asMoney(row, "deduction_amount"),
-        asMoney(row, "payable_amount"),
-        asString(row, "currency"),
-        OwnerSettlementStatus.valueOf(asString(row, "status")),
-        asInt(row, "version"),
-        asInstant(row, "created_at"),
-        asInstant(row, "updated_at"),
+        row.getPeriodStart(),
+        row.getPeriodEnd(),
+        asMoney(row.getGrossEligibleAmount()),
+        asMoney(row.getDeductionAmount()),
+        asMoney(row.getPayableAmount()),
+        row.getCurrency(),
+        OwnerSettlementStatus.valueOf(row.getStatus()),
+        row.getVersion() == null ? 0 : row.getVersion(),
+        toInstant(row.getCreatedAt()),
+        toInstant(row.getUpdatedAt()),
         items);
   }
 

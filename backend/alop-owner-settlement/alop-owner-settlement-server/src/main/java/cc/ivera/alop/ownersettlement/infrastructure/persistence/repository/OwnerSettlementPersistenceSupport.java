@@ -8,23 +8,18 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.sql.Date;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 
-/** Shared MyBatis-Plus session, column conversion, and JSON helpers for owner-settlement repositories. */
+/** Shared MyBatis-Plus session, type conversion, and JSON helpers for owner-settlement repositories. */
 final class OwnerSettlementPersistenceSupport {
 
   static final String XML_PATH = "mapper/OwnerSettlementDomainMapper.xml";
@@ -60,74 +55,16 @@ final class OwnerSettlementPersistenceSupport {
     }
   }
 
-  static Object col(Map<String, Object> row, String key) {
-    if (row.containsKey(key)) {
-      return row.get(key);
-    }
-    String upper = key.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) {
-      return row.get(upper);
-    }
-    return row.get(key.toLowerCase(Locale.ROOT));
+  static MoneyAmount asMoney(BigDecimal val) {
+    return val == null ? MoneyAmount.ZERO : MoneyAmount.of(val);
   }
 
-  static long asLong(Map<String, Object> row, String key) {
-    return ((Number) col(row, key)).longValue();
+  static LocalDate toLocalDate(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toLocalDate();
   }
 
-  static int asInt(Map<String, Object> row, String key) {
-    return ((Number) col(row, key)).intValue();
-  }
-
-  static String asString(Map<String, Object> row, String key) {
-    Object val = col(row, key);
-    return val == null ? null : val.toString();
-  }
-
-  static MoneyAmount asMoney(Map<String, Object> row, String key) {
-    Object val = col(row, key);
-    if (val instanceof BigDecimal bd) {
-      return MoneyAmount.of(bd);
-    }
-    return val == null ? MoneyAmount.ZERO : MoneyAmount.of(val.toString());
-  }
-
-  static LocalDate asLocalDate(Map<String, Object> row, String key) {
-    Object val = col(row, key);
-    if (val == null) {
-      return null;
-    }
-    if (val instanceof LocalDate ld) {
-      return ld;
-    }
-    if (val instanceof Date d) {
-      return d.toLocalDate();
-    }
-    if (val instanceof LocalDateTime ldt) {
-      return ldt.toLocalDate();
-    }
-    if (val instanceof Timestamp ts) {
-      return ts.toLocalDateTime().toLocalDate();
-    }
-    String str = val.toString();
-    return str.length() >= 10 ? LocalDate.parse(str.substring(0, 10)) : LocalDate.parse(str);
-  }
-
-  static Instant asInstant(Map<String, Object> row, String key) {
-    Object val = col(row, key);
-    if (val == null) {
-      return null;
-    }
-    if (val instanceof Instant i) {
-      return i;
-    }
-    if (val instanceof Timestamp ts) {
-      return ts.toLocalDateTime().toInstant(ZoneOffset.UTC);
-    }
-    if (val instanceof LocalDateTime ldt) {
-      return ldt.toInstant(ZoneOffset.UTC);
-    }
-    return Instant.parse(val.toString());
+  static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 
   static LocalDateTime toDateTime(Instant instant) {
@@ -138,16 +75,9 @@ final class OwnerSettlementPersistenceSupport {
     return date == null ? null : date.atStartOfDay();
   }
 
-  static String asJsonText(Map<String, Object> row, String key) {
-    Object val = col(row, key);
-    if (val == null) {
+  static String unwrapJsonText(String raw) {
+    if (raw == null) {
       return "{}";
-    }
-    String raw;
-    if (val instanceof byte[] bytes) {
-      raw = new String(bytes, StandardCharsets.UTF_8);
-    } else {
-      raw = val.toString();
     }
     String trimmed = raw.trim();
     if (trimmed.isEmpty()) {

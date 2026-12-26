@@ -1,10 +1,11 @@
 package cc.ivera.alop.ownersettlement.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerSettlementBatchRowEntity;
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.PropertyOwnerRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for property owners, settlement batches, and termination readiness probes. */
@@ -31,7 +32,7 @@ public interface OwnerSettlementMapper {
 
   String findBatchStatus(@Param("tenantId") long tenantId, @Param("batchId") long batchId);
 
-  List<Map<String, Object>> listPropertyOwners(@Param("tenantId") long tenantId);
+  List<PropertyOwnerRowEntity> listPropertyOwners(@Param("tenantId") long tenantId);
 
   int insertPropertyOwner(
       @Param("id") long id,
@@ -42,7 +43,7 @@ public interface OwnerSettlementMapper {
       @Param("taxNo") String taxNo,
       @Param("now") LocalDateTime now);
 
-  List<Map<String, Object>> listSettlementBatches(
+  List<OwnerSettlementBatchRowEntity> listSettlementBatches(
       @Param("tenantId") long tenantId,
       @Param("ownerId") Long ownerId,
       @Param("status") String status);

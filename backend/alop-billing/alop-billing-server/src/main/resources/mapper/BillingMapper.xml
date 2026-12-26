@@ -3,6 +3,61 @@
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.billing.infrastructure.persistence.mapper.BillingMapper">
 
+  <resultMap id="BillRowMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.BillRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="bill_no" property="billNo"/>
+    <result column="agreement_id" property="agreementId"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="payable_amount" property="payableAmount"/>
+    <result column="due_date" property="dueDate"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="BillingPlanRowMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.BillingPlanRowEntity">
+    <id column="id" property="id"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="BillingPlanItemRowMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.BillingPlanItemRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="agreement_id" property="agreementId"/>
+    <result column="source_rule_id" property="sourceRuleId"/>
+    <result column="charge_type" property="chargeType"/>
+    <result column="period_start" property="periodStart"/>
+    <result column="period_end" property="periodEnd"/>
+    <result column="due_date" property="dueDate"/>
+    <result column="planned_amount" property="plannedAmount"/>
+    <result column="calculation_trace" property="calculationTrace"/>
+  </resultMap>
+
+  <resultMap id="BillingRuleRowMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.BillingRuleRowEntity">
+    <id column="id" property="id"/>
+    <result column="charge_type" property="chargeType"/>
+    <result column="start_date" property="startDate"/>
+    <result column="end_date" property="endDate"/>
+    <result column="unit_price" property="unitPrice"/>
+    <result column="quantity" property="quantity"/>
+  </resultMap>
+
+  <resultMap id="UtilityUsagePeriodRowMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityUsagePeriodRowEntity">
+    <result column="meter_id" property="meterId"/>
+    <result column="utility_type" property="utilityType"/>
+    <result column="billable_usage" property="billableUsage"/>
+    <result column="tariff_plan_id" property="tariffPlanId"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="UtilityTariffTierRowMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityTariffTierRowEntity">
+    <result column="tier_no" property="tierNo"/>
+    <result column="threshold_from" property="thresholdFrom"/>
+    <result column="threshold_to" property="thresholdTo"/>
+    <result column="time_bucket" property="timeBucket"/>
+    <result column="unit_price" property="unitPrice"/>
+  </resultMap>
+
   <insert id="insertBill">
     INSERT INTO bill (
       id, tenant_id, bill_no, agreement_id, customer_id, period_start, period_end,
@@ -42,7 +97,7 @@
       AND status = 'DRAFT' AND version = #{expectedVersion}
   </update>
 
-  <select id="findBillForOutbox" resultType="java.util.LinkedHashMap">
+  <select id="findBillForOutbox" resultMap="BillRowMap">
     SELECT bill_no, agreement_id, customer_id, due_date, payable_amount
     FROM bill
     WHERE tenant_id = #{tenantId} AND id = #{billId}
@@ -56,7 +111,7 @@
     LIMIT 1
   </select>
 
-  <select id="listDuePlanItems" resultType="java.util.LinkedHashMap">
+  <select id="listDuePlanItems" resultMap="BillingPlanItemRowMap">
     SELECT p.tenant_id, p.agreement_id, i.id, i.source_rule_id, i.charge_type,
            i.period_start, i.period_end, i.due_date, i.planned_amount, i.calculation_trace
     FROM billing_plan_item i
@@ -79,13 +134,13 @@
     LIMIT 1
   </select>
 
-  <select id="findBill" resultType="java.util.LinkedHashMap">
+  <select id="findBill" resultMap="BillRowMap">
     SELECT id, tenant_id, bill_no, agreement_id, customer_id, payable_amount, due_date, status, version
     FROM bill
     WHERE tenant_id = #{tenantId} AND id = #{billId}
   </select>
 
-  <select id="listMyBills" resultType="java.util.LinkedHashMap">
+  <select id="listMyBills" resultMap="BillRowMap">
     SELECT id, bill_no, agreement_id, customer_id, payable_amount, due_date, status, version
     FROM bill
     WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
@@ -96,7 +151,7 @@
     LIMIT 50
   </select>
 
-  <select id="findBillingPlan" resultType="java.util.LinkedHashMap">
+  <select id="findBillingPlan" resultMap="BillingPlanRowMap">
     SELECT id, status
     FROM billing_plan
     WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId} AND plan_version = #{planVersion}
@@ -117,7 +172,7 @@
     WHERE tenant_id = #{tenantId} AND billing_plan_id = #{billingPlanId}
   </delete>
 
-  <select id="listActiveBillingRules" resultType="java.util.LinkedHashMap">
+  <select id="listActiveBillingRules" resultMap="BillingRuleRowMap">
     SELECT id, charge_type, start_date, end_date, unit_price, quantity
     FROM billing_rule
     WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId} AND status = 'ACTIVE'
@@ -134,7 +189,7 @@
     )
   </insert>
 
-  <select id="findUtilityUsagePeriod" resultType="java.util.LinkedHashMap">
+  <select id="findUtilityUsagePeriod" resultMap="UtilityUsagePeriodRowMap">
     SELECT meter_id, utility_type, billable_usage, tariff_plan_id, status
     FROM utility_usage_period
     WHERE tenant_id = #{tenantId} AND id = #{usagePeriodId}
@@ -148,14 +203,14 @@
     LIMIT 1
   </select>
 
-  <select id="listUtilityTariffTiers" resultType="java.util.LinkedHashMap">
+  <select id="listUtilityTariffTiers" resultMap="UtilityTariffTierRowMap">
     SELECT tier_no, threshold_from, threshold_to, time_bucket, unit_price
     FROM utility_tariff_tier
     WHERE tenant_id = #{tenantId} AND tariff_plan_id = #{tariffPlanId}
     ORDER BY tier_no ASC
   </select>
 
-  <select id="findBillingRule" resultType="java.util.LinkedHashMap">
+  <select id="findBillingRule" resultMap="BillingRuleRowMap">
     SELECT unit_price, quantity
     FROM billing_rule
     WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId} AND id = #{ruleId}

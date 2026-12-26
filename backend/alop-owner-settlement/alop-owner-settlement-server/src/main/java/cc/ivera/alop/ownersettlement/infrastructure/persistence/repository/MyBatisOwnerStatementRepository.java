@@ -1,18 +1,16 @@
 package cc.ivera.alop.ownersettlement.infrastructure.persistence.repository;
 
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.STATEMENT_MARKER_SOURCE_TYPE;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asInstant;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asInt;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asJsonText;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asLocalDate;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asLong;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asMoney;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asString;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.read;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.readJson;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toDateTime;
+import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toInstant;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toJson;
+import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.unwrapJsonText;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.write;
+
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerSettlementBatchRowEntity;
 
 import cc.ivera.alop.ownersettlement.api.enums.OwnerPayableStatus;
 import cc.ivera.alop.ownersettlement.api.enums.OwnerSettlementStatus;
@@ -56,7 +54,7 @@ public class MyBatisOwnerStatementRepository implements OwnerStatementRepository
   public OwnerStatement save(OwnerStatement statement) {
     Objects.requireNonNull(statement, "statement must not be null");
     write(sqlSessionFactory, mapper -> {
-      Map<String, Object> existing = mapper.findStatementById(statement.tenantId(), statement.id());
+      OwnerSettlementBatchRowEntity existing = mapper.findStatementById(statement.tenantId(), statement.id());
       String metaJson = encodeMetadata(statement);
       if (existing == null) {
         mapper.insertBatch(
@@ -87,11 +85,11 @@ public class MyBatisOwnerStatementRepository implements OwnerStatementRepository
         return null;
       }
 
-      int existingVersion = asInt(existing, "version");
+      int existingVersion = existing.getVersion() == null ? 0 : existing.getVersion();
       int updated;
       int expectedVersion;
       if (statement.version() == existingVersion
-          && asString(existing, "status").equals(statement.status().name())) {
+          && existing.getStatus().equals(statement.status().name())) {
         expectedVersion = existingVersion;
         updated = mapper.updateStatementTimestampCas(
             statement.tenantId(),
@@ -158,8 +156,8 @@ public class MyBatisOwnerStatementRepository implements OwnerStatementRepository
     return toJson(meta);
   }
 
-  private static OwnerStatement toDomain(Map<String, Object> row) {
-    JsonNode meta = readJson(asJsonText(row, "statement_meta_json"));
+  private static OwnerStatement toDomain(OwnerSettlementBatchRowEntity row) {
+    JsonNode meta = readJson(unwrapJsonText(row.getStatementMetaJson()));
     List<Long> batchIds = new ArrayList<>();
     JsonNode batchIdNodes = meta.get("batchIds");
     if (batchIdNodes != null && batchIdNodes.isArray()) {
@@ -183,22 +181,22 @@ public class MyBatisOwnerStatementRepository implements OwnerStatementRepository
           confirmedAt);
     }
     return new OwnerStatement(
-        asLong(row, "id"),
-        asLong(row, "tenant_id"),
-        asString(row, "batch_no"),
-        asLong(row, "owner_id"),
-        asLocalDate(row, "period_start"),
-        asLocalDate(row, "period_end"),
-        asMoney(row, "gross_eligible_amount"),
-        asMoney(row, "deduction_amount"),
-        asMoney(row, "payable_amount"),
-        asString(row, "currency"),
+        row.getId(),
+        row.getTenantId(),
+        row.getBatchNo(),
+        row.getOwnerId(),
+        row.getPeriodStart(),
+        row.getPeriodEnd(),
+        asMoney(row.getGrossEligibleAmount()),
+        asMoney(row.getDeductionAmount()),
+        asMoney(row.getPayableAmount()),
+        row.getCurrency(),
         batchIds,
-        OwnerSettlementStatus.valueOf(asString(row, "status")),
+        OwnerSettlementStatus.valueOf(row.getStatus()),
         payableLink,
         decisionReason,
-        asInt(row, "version"),
-        asInstant(row, "created_at"),
-        asInstant(row, "updated_at"));
+        row.getVersion() == null ? 0 : row.getVersion(),
+        toInstant(row.getCreatedAt()),
+        toInstant(row.getUpdatedAt()));
   }
 }

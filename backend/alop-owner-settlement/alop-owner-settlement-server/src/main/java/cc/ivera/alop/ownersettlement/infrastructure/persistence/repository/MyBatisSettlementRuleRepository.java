@@ -1,15 +1,14 @@
 package cc.ivera.alop.ownersettlement.infrastructure.persistence.repository;
 
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asInt;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asJsonText;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asLocalDate;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asLong;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asString;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.read;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.readJson;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toJson;
+import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toLocalDate;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toStartOfDay;
+import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.unwrapJsonText;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.write;
+
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.SettlementRuleRowEntity;
 
 import cc.ivera.alop.ownersettlement.api.enums.SettlementRuleStatus;
 import cc.ivera.alop.ownersettlement.api.enums.SettlementRuleType;
@@ -46,7 +45,7 @@ public class MyBatisSettlementRuleRepository implements SettlementRuleRepository
   public SettlementRule save(SettlementRule rule) {
     Objects.requireNonNull(rule, "rule must not be null");
     write(sqlSessionFactory, mapper -> {
-      Map<String, Object> existing = mapper.findSettlementRuleById(rule.tenantId(), rule.id());
+      SettlementRuleRowEntity existing = mapper.findSettlementRuleById(rule.tenantId(), rule.id());
       if (existing == null) {
         mapper.insertSettlementRule(
             rule.id(),
@@ -89,22 +88,22 @@ public class MyBatisSettlementRuleRepository implements SettlementRuleRepository
             .toList());
   }
 
-  private static SettlementRule toDomain(Map<String, Object> row) {
-    SettlementRuleType ruleType = SettlementRuleType.valueOf(asString(row, "rule_type"));
-    JsonNode json = readJson(asJsonText(row, "rule_json"));
+  private static SettlementRule toDomain(SettlementRuleRowEntity row) {
+    SettlementRuleType ruleType = SettlementRuleType.valueOf(row.getRuleType());
+    JsonNode json = readJson(unwrapJsonText(row.getRuleJson()));
     String rawRuleJson = json.hasNonNull("rawRuleJson") ? json.get("rawRuleJson").asText() : json.toString();
     SettlementRuleSpec spec = decodeSpec(ruleType, json);
     return new SettlementRule(
-        asLong(row, "id"),
-        asLong(row, "tenant_id"),
-        asLong(row, "owner_operating_agreement_id"),
+        row.getId(),
+        row.getTenantId(),
+        row.getOwnerOperatingAgreementId(),
         ruleType,
         rawRuleJson,
         spec,
-        asLocalDate(row, "effective_from"),
-        asLocalDate(row, "effective_to"),
-        asInt(row, "version_no"),
-        SettlementRuleStatus.valueOf(asString(row, "status")));
+        toLocalDate(row.getEffectiveFrom()),
+        toLocalDate(row.getEffectiveTo()),
+        row.getVersionNo() == null ? 0 : row.getVersionNo(),
+        SettlementRuleStatus.valueOf(row.getStatus()));
   }
 
   private static String encodeRuleJson(SettlementRule rule) {

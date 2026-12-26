@@ -1,12 +1,11 @@
 package cc.ivera.alop.ownersettlement.infrastructure.persistence.repository;
 
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asInstant;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asInt;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asLong;
-import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.asString;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.read;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toDateTime;
+import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.toInstant;
 import static cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.OwnerSettlementPersistenceSupport.write;
+
+import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.PropertyOwnerRowEntity;
 
 import cc.ivera.alop.ownersettlement.api.enums.OwnerStatus;
 import cc.ivera.alop.ownersettlement.api.enums.OwnerType;
@@ -15,7 +14,6 @@ import cc.ivera.alop.ownersettlement.domain.model.OwnerSettlementErrors;
 import cc.ivera.alop.ownersettlement.domain.owner.PropertyOwner;
 import cc.ivera.alop.ownersettlement.domain.repository.PropertyOwnerRepository;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -38,7 +36,7 @@ public class MyBatisPropertyOwnerRepository implements PropertyOwnerRepository {
   public PropertyOwner save(PropertyOwner owner) {
     Objects.requireNonNull(owner, "owner must not be null");
     write(sqlSessionFactory, mapper -> {
-      Map<String, Object> existing = mapper.findPropertyOwnerById(owner.tenantId(), owner.id());
+      PropertyOwnerRowEntity existing = mapper.findPropertyOwnerById(owner.tenantId(), owner.id());
       if (existing == null) {
         mapper.insertPropertyOwner(
             owner.id(),
@@ -96,17 +94,17 @@ public class MyBatisPropertyOwnerRepository implements PropertyOwnerRepository {
             .toList());
   }
 
-  private static PropertyOwner toDomain(Map<String, Object> row) {
+  private static PropertyOwner toDomain(PropertyOwnerRowEntity row) {
     return new PropertyOwner(
-        asLong(row, "id"),
-        asLong(row, "tenant_id"),
-        asString(row, "owner_no"),
-        OwnerType.valueOf(asString(row, "owner_type")),
-        asString(row, "owner_name"),
-        asString(row, "tax_no"),
-        OwnerStatus.valueOf(asString(row, "status")),
-        asInt(row, "version"),
-        asInstant(row, "created_at"),
-        asInstant(row, "updated_at"));
+        row.getId(),
+        row.getTenantId(),
+        row.getOwnerNo(),
+        OwnerType.valueOf(row.getOwnerType()),
+        row.getOwnerName(),
+        row.getTaxNo(),
+        OwnerStatus.valueOf(row.getStatus()),
+        row.getVersion() == null ? 0 : row.getVersion(),
+        toInstant(row.getCreatedAt()),
+        toInstant(row.getUpdatedAt()));
   }
 }

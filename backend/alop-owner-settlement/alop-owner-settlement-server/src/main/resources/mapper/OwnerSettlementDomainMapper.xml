@@ -4,6 +4,75 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.ownersettlement.infrastructure.persistence.mapper.OwnerSettlementDomainMapper">
 
+  <resultMap id="PropertyOwnerRowMap" type="cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.PropertyOwnerRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="owner_no" property="ownerNo"/>
+    <result column="owner_type" property="ownerType"/>
+    <result column="owner_name" property="ownerName"/>
+    <result column="tax_no" property="taxNo"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="OwnerOperatingAgreementRowMap" type="cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerOperatingAgreementRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="owner_id" property="ownerId"/>
+    <result column="asset_id" property="assetId"/>
+    <result column="agreement_no" property="agreementNo"/>
+    <result column="effective_from" property="effectiveFrom"/>
+    <result column="effective_to" property="effectiveTo"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="SettlementRuleRowMap" type="cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.SettlementRuleRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="owner_operating_agreement_id" property="ownerOperatingAgreementId"/>
+    <result column="rule_type" property="ruleType"/>
+    <result column="rule_json" property="ruleJson"/>
+    <result column="effective_from" property="effectiveFrom"/>
+    <result column="effective_to" property="effectiveTo"/>
+    <result column="version_no" property="versionNo"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="OwnerSettlementBatchRowMap" type="cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerSettlementBatchRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="batch_no" property="batchNo"/>
+    <result column="owner_id" property="ownerId"/>
+    <result column="period_start" property="periodStart"/>
+    <result column="period_end" property="periodEnd"/>
+    <result column="gross_eligible_amount" property="grossEligibleAmount"/>
+    <result column="deduction_amount" property="deductionAmount"/>
+    <result column="payable_amount" property="payableAmount"/>
+    <result column="currency" property="currency"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+    <result column="statement_meta_json" property="statementMetaJson"/>
+  </resultMap>
+
+  <resultMap id="OwnerSettlementItemRowMap" type="cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerSettlementItemRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="batch_id" property="batchId"/>
+    <result column="source_type" property="sourceType"/>
+    <result column="source_id" property="sourceId"/>
+    <result column="gross_amount" property="grossAmount"/>
+    <result column="deduction_amount" property="deductionAmount"/>
+    <result column="settlement_amount" property="settlementAmount"/>
+    <result column="calculation_trace_json" property="calculationTraceJson"/>
+  </resultMap>
+
   <!-- ==================== property_owner ==================== -->
 
   <insert id="insertPropertyOwner">
@@ -27,21 +96,21 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="findPropertyOwnerById" resultType="java.util.LinkedHashMap">
+  <select id="findPropertyOwnerById" resultMap="PropertyOwnerRowMap">
     SELECT id, tenant_id, owner_no, owner_type, owner_name, tax_no, status, version, created_at, updated_at
     FROM property_owner
     WHERE tenant_id = #{tenantId}
       AND id = #{id}
   </select>
 
-  <select id="findPropertyOwnerByOwnerNo" resultType="java.util.LinkedHashMap">
+  <select id="findPropertyOwnerByOwnerNo" resultMap="PropertyOwnerRowMap">
     SELECT id, tenant_id, owner_no, owner_type, owner_name, tax_no, status, version, created_at, updated_at
     FROM property_owner
     WHERE tenant_id = #{tenantId}
       AND owner_no = #{ownerNo}
   </select>
 
-  <select id="findPropertyOwnersByTenant" resultType="java.util.LinkedHashMap">
+  <select id="findPropertyOwnersByTenant" resultMap="PropertyOwnerRowMap">
     SELECT id, tenant_id, owner_no, owner_type, owner_name, tax_no, status, version, created_at, updated_at
     FROM property_owner
     WHERE tenant_id = #{tenantId}
@@ -70,7 +139,7 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="findOperatingAgreementById" resultType="java.util.LinkedHashMap">
+  <select id="findOperatingAgreementById" resultMap="OwnerOperatingAgreementRowMap">
     SELECT id, tenant_id, owner_id, asset_id, agreement_no, effective_from, effective_to,
            status, version, created_at, updated_at
     FROM owner_operating_agreement
@@ -78,7 +147,7 @@
       AND id = #{id}
   </select>
 
-  <select id="findOperatingAgreementsByOwner" resultType="java.util.LinkedHashMap">
+  <select id="findOperatingAgreementsByOwner" resultMap="OwnerOperatingAgreementRowMap">
     SELECT id, tenant_id, owner_id, asset_id, agreement_no, effective_from, effective_to,
            status, version, created_at, updated_at
     FROM owner_operating_agreement
@@ -87,7 +156,7 @@
     ORDER BY id ASC
   </select>
 
-  <select id="findOperatingAgreementsByOwnerAndAsset" resultType="java.util.LinkedHashMap">
+  <select id="findOperatingAgreementsByOwnerAndAsset" resultMap="OwnerOperatingAgreementRowMap">
     SELECT id, tenant_id, owner_id, asset_id, agreement_no, effective_from, effective_to,
            status, version, created_at, updated_at
     FROM owner_operating_agreement
@@ -116,7 +185,7 @@
       AND id = #{id}
   </update>
 
-  <select id="findSettlementRuleById" resultType="java.util.LinkedHashMap">
+  <select id="findSettlementRuleById" resultMap="SettlementRuleRowMap">
     SELECT id, tenant_id, owner_operating_agreement_id, rule_type, rule_json,
            effective_from, effective_to, version_no, status
     FROM owner_settlement_rule
@@ -124,7 +193,7 @@
       AND id = #{id}
   </select>
 
-  <select id="findSettlementRulesByAgreement" resultType="java.util.LinkedHashMap">
+  <select id="findSettlementRulesByAgreement" resultMap="SettlementRuleRowMap">
     SELECT id, tenant_id, owner_operating_agreement_id, rule_type, rule_json,
            effective_from, effective_to, version_no, status
     FROM owner_settlement_rule
@@ -133,7 +202,7 @@
     ORDER BY version_no ASC, id ASC
   </select>
 
-  <select id="findSettlementRulesByTenant" resultType="java.util.LinkedHashMap">
+  <select id="findSettlementRulesByTenant" resultMap="SettlementRuleRowMap">
     SELECT id, tenant_id, owner_operating_agreement_id, rule_type, rule_json,
            effective_from, effective_to, version_no, status
     FROM owner_settlement_rule
@@ -169,7 +238,7 @@
       AND status = 'DRAFT'
   </update>
 
-  <select id="findBatchById" resultType="java.util.LinkedHashMap">
+  <select id="findBatchById" resultMap="OwnerSettlementBatchRowMap">
     SELECT b.id, b.tenant_id, b.batch_no, b.owner_id, b.period_start, b.period_end,
            b.gross_eligible_amount, b.deduction_amount, b.payable_amount, b.currency,
            b.status, b.version, b.created_at, b.updated_at
@@ -184,7 +253,7 @@
       )
   </select>
 
-  <select id="findBatchByBatchNo" resultType="java.util.LinkedHashMap">
+  <select id="findBatchByBatchNo" resultMap="OwnerSettlementBatchRowMap">
     SELECT b.id, b.tenant_id, b.batch_no, b.owner_id, b.period_start, b.period_end,
            b.gross_eligible_amount, b.deduction_amount, b.payable_amount, b.currency,
            b.status, b.version, b.created_at, b.updated_at
@@ -199,7 +268,7 @@
       )
   </select>
 
-  <select id="findBatchesByTenant" resultType="java.util.LinkedHashMap">
+  <select id="findBatchesByTenant" resultMap="OwnerSettlementBatchRowMap">
     SELECT b.id, b.tenant_id, b.batch_no, b.owner_id, b.period_start, b.period_end,
            b.gross_eligible_amount, b.deduction_amount, b.payable_amount, b.currency,
            b.status, b.version, b.created_at, b.updated_at
@@ -247,7 +316,7 @@
       AND batch_id = #{batchId}
   </delete>
 
-  <select id="findItemsByBatchId" resultType="java.util.LinkedHashMap">
+  <select id="findItemsByBatchId" resultMap="OwnerSettlementItemRowMap">
     SELECT id, tenant_id, batch_id, source_type, source_id,
            gross_amount, deduction_amount, settlement_amount, calculation_trace_json
     FROM owner_settlement_item
@@ -276,7 +345,7 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="findStatementById" resultType="java.util.LinkedHashMap">
+  <select id="findStatementById" resultMap="OwnerSettlementBatchRowMap">
     SELECT b.id, b.tenant_id, b.batch_no, b.owner_id, b.period_start, b.period_end,
            b.gross_eligible_amount, b.deduction_amount, b.payable_amount, b.currency,
            b.status, b.version, b.created_at, b.updated_at,
@@ -290,7 +359,7 @@
       AND b.id = #{id}
   </select>
 
-  <select id="findStatementsByOwner" resultType="java.util.LinkedHashMap">
+  <select id="findStatementsByOwner" resultMap="OwnerSettlementBatchRowMap">
     SELECT b.id, b.tenant_id, b.batch_no, b.owner_id, b.period_start, b.period_end,
            b.gross_eligible_amount, b.deduction_amount, b.payable_amount, b.currency,
            b.status, b.version, b.created_at, b.updated_at,
