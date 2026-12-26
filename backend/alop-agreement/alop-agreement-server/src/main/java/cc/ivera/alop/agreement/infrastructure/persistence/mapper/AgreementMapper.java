@@ -1,9 +1,13 @@
 package cc.ivera.alop.agreement.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.AgreementItemRowEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.AgreementPartyRowEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.AgreementRowEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.HandoverOrderRowEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.ResourceTransferRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -25,19 +29,19 @@ public interface AgreementMapper {
       @Param("depositAmount") BigDecimal depositAmount,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findAgreement(
+  AgreementRowEntity findAgreement(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId);
 
-  Map<String, Object> findAgreementForSignedOutbox(
+  AgreementRowEntity findAgreementForSignedOutbox(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId);
 
-  List<Map<String, Object>> listAgreementItemsForOutbox(
+  List<AgreementItemRowEntity> listAgreementItemsForOutbox(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId);
 
-  Map<String, Object> findAgreementForClosedOutbox(
+  AgreementRowEntity findAgreementForClosedOutbox(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId);
 
@@ -67,23 +71,23 @@ public interface AgreementMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("now") LocalDateTime now);
 
-  List<Map<String, Object>> listMyAgreements(
+  List<AgreementRowEntity> listMyAgreements(
       @Param("tenantId") long tenantId,
       @Param("customerId") long customerId);
 
-  Map<String, Object> findMyHandover(
+  HandoverOrderRowEntity findMyHandover(
       @Param("tenantId") long tenantId,
       @Param("handoverId") long handoverId,
       @Param("customerId") long customerId);
 
-  List<Map<String, Object>> listParties(
+  List<AgreementPartyRowEntity> listParties(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId,
       @Param("includeAllHistory") boolean includeAllHistory,
       @Param("scopeType") String scopeType,
       @Param("actorUserId") Long actorUserId);
 
-  Map<String, Object> findParty(
+  AgreementPartyRowEntity findParty(
       @Param("tenantId") long tenantId,
       @Param("partyId") long partyId);
 
@@ -111,14 +115,14 @@ public interface AgreementMapper {
       @Param("operatorId") long operatorId,
       @Param("now") LocalDateTime now);
 
-  List<Map<String, Object>> listResourceTransfers(
+  List<ResourceTransferRowEntity> listResourceTransfers(
       @Param("tenantId") long tenantId,
       @Param("agreementId") Long agreementId,
       @Param("status") String status,
       @Param("scopeType") String scopeType,
       @Param("actorUserId") Long actorUserId);
 
-  Map<String, Object> findResourceTransfer(
+  ResourceTransferRowEntity findResourceTransfer(
       @Param("tenantId") long tenantId,
       @Param("transferId") long transferId);
 

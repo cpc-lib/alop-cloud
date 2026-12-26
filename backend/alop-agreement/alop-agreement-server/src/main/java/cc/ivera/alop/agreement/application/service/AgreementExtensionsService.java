@@ -1,5 +1,7 @@
 package cc.ivera.alop.agreement.application.service;
 
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.AgreementPartyRowEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.ResourceTransferRowEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.mapper.AgreementMapper;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
@@ -9,15 +11,12 @@ import cc.ivera.alop.framework.datascope.DataScopeContext;
 import cc.ivera.alop.framework.datascope.DataScopeContextHolder;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -89,10 +88,10 @@ public class AgreementExtensionsService {
     String scopeType = (ds != null && ds.tenantId() == tenantId) ? ds.scopeType().name() : null;
     Long actorUserId = (ds != null && ds.tenantId() == tenantId) ? ds.userId() : null;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(AgreementMapper.class)
+      List<AgreementPartyRowEntity> rows = session.getMapper(AgreementMapper.class)
           .listParties(tenantId, agreementId, includeAllHistory, scopeType, actorUserId);
       List<AgreementPartyView> list = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
+      for (AgreementPartyRowEntity r : rows) {
         list.add(mapParty(r));
       }
       return list;
@@ -135,7 +134,7 @@ public class AgreementExtensionsService {
       if (mapper.removeParty(tenantId, agreementId, partyId, expectedVersion, operatorId, now) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      Map<String, Object> r = mapper.findParty(tenantId, partyId);
+      AgreementPartyRowEntity r = mapper.findParty(tenantId, partyId);
       if (r == null) {
         throw new BusinessException(AGREEMENT_EXT_NOT_FOUND);
       }
@@ -150,10 +149,10 @@ public class AgreementExtensionsService {
     Long actorUserId = (ds != null && ds.tenantId() == tenantId) ? ds.userId() : null;
     String normStatus = (status != null && !status.isBlank()) ? status.trim() : null;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(AgreementMapper.class)
+      List<ResourceTransferRowEntity> rows = session.getMapper(AgreementMapper.class)
           .listResourceTransfers(tenantId, agreementId, normStatus, scopeType, actorUserId);
       List<ResourceTransferView> list = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
+      for (ResourceTransferRowEntity r : rows) {
         list.add(mapTransfer(r));
       }
       return list;
@@ -194,7 +193,7 @@ public class AgreementExtensionsService {
       if (mapper.submitResourceTransfer(tenantId, transferId, reason, expectedVersion, operatorId, now) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      Map<String, Object> r = mapper.findResourceTransfer(tenantId, transferId);
+      ResourceTransferRowEntity r = mapper.findResourceTransfer(tenantId, transferId);
       if (r == null) {
         throw new BusinessException(AGREEMENT_EXT_NOT_FOUND);
       }
@@ -218,25 +217,25 @@ public class AgreementExtensionsService {
         effFrom, effectiveTo, "ACTIVE", 0);
   }
 
-  private static AgreementPartyView mapParty(Map<String, Object> r) {
+  private static AgreementPartyView mapParty(AgreementPartyRowEntity r) {
     return new AgreementPartyView(
-        toLong(col(r, "id")), toLong(col(r, "tenant_id")), toLong(col(r, "agreement_id")),
-        toStr(col(r, "party_role")), toStr(col(r, "party_type")),
-        toLongObj(col(r, "customer_id")), toLongObj(col(r, "organization_id")),
-        toStr(col(r, "legal_name_snapshot")), toStr(col(r, "tax_no_snapshot")),
-        toStr(col(r, "contact_name_snapshot")), toStr(col(r, "email_masked_snapshot")),
-        toInstant(col(r, "effective_from")), toInstant(col(r, "effective_to")),
-        toStr(col(r, "status")), toInt(col(r, "version")));
+        r.getId(), r.getTenantId(), r.getAgreementId(),
+        r.getPartyRole(), r.getPartyType(),
+        r.getCustomerId(), r.getOrganizationId(),
+        r.getLegalNameSnapshot(), r.getTaxNoSnapshot(),
+        r.getContactNameSnapshot(), r.getEmailMaskedSnapshot(),
+        toInstant(r.getEffectiveFrom()), toInstant(r.getEffectiveTo()),
+        r.getStatus(), r.getVersion() == null ? 0 : r.getVersion());
   }
 
-  private static ResourceTransferView mapTransfer(Map<String, Object> r) {
+  private static ResourceTransferView mapTransfer(ResourceTransferRowEntity r) {
     return new ResourceTransferView(
-        toLong(col(r, "id")), toLong(col(r, "tenant_id")), toStr(col(r, "transfer_no")),
-        toLong(col(r, "agreement_id")), toLong(col(r, "customer_id")),
-        toLong(col(r, "from_resource_unit_id")), toLong(col(r, "to_resource_unit_id")),
-        toInstant(col(r, "requested_effective_at")),
-        toStr(col(r, "reason_type")), toStr(col(r, "reason")),
-        toStr(col(r, "status")), toInt(col(r, "version")));
+        r.getId(), r.getTenantId(), r.getTransferNo(),
+        r.getAgreementId(), r.getCustomerId(),
+        r.getFromResourceUnitId(), r.getToResourceUnitId(),
+        toInstant(r.getRequestedEffectiveAt()),
+        r.getReasonType(), r.getReason(),
+        r.getStatus(), r.getVersion() == null ? 0 : r.getVersion());
   }
 
   private static String maskEmail(String email) {
@@ -250,35 +249,7 @@ public class AgreementExtensionsService {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static Long toLongObj(Object val) {
-    if (val == null) return null;
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static Instant toInstant(Object val) {
-    if (val == null) return null;
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    return Instant.parse(String.valueOf(val));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 }

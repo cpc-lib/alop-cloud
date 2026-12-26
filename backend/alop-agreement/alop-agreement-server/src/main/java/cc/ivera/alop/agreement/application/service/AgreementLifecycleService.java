@@ -1,5 +1,8 @@
 package cc.ivera.alop.agreement.application.service;
 
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.AgreementItemRowEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.AgreementRowEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.HandoverOrderRowEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.mapper.AgreementMapper;
 import cc.ivera.alop.framework.audit.AuditLogEntry;
 import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
@@ -13,14 +16,13 @@ import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.framework.outbox.OutboxEvent;
 import java.math.BigDecimal;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -125,26 +127,30 @@ public class AgreementLifecycleService {
 
   public Optional<AgreementRecord> findAgreement(long tenantId, long agreementId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(AgreementMapper.class).findAgreement(tenantId, agreementId);
+      AgreementRowEntity r = session.getMapper(AgreementMapper.class).findAgreement(tenantId, agreementId);
       if (r == null) {
         return Optional.empty();
       }
       return Optional.of(new AgreementRecord(
-          toLong(col(r, "id")), toLong(col(r, "tenant_id")), toStr(col(r, "agreement_no")),
-          toStr(col(r, "agreement_type")), toLong(col(r, "customer_id")),
-          toLong(col(r, "source_reservation_id")), toStr(col(r, "status")), toInt(col(r, "version"))));
+          r.getId(), r.getTenantId(), r.getAgreementNo(),
+          r.getAgreementType(), r.getCustomerId(),
+          r.getSourceReservationId(), r.getStatus(), r.getVersion() == null ? 0 : r.getVersion()));
     }
   }
 
   public List<Map<String, Object>> listCustomerAgreements(long tenantId, long customerId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      return session.getMapper(AgreementMapper.class).listMyAgreements(tenantId, customerId);
+      return session.getMapper(AgreementMapper.class).listMyAgreements(tenantId, customerId).stream()
+          .map(AgreementLifecycleService::toAgreementSummaryMap)
+          .toList();
     }
   }
 
   public Map<String, Object> findCustomerHandover(long tenantId, long handoverId, long customerId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      return session.getMapper(AgreementMapper.class).findMyHandover(tenantId, handoverId, customerId);
+      HandoverOrderRowEntity h = session.getMapper(AgreementMapper.class)
+          .findMyHandover(tenantId, handoverId, customerId);
+      return h == null ? null : toHandoverMap(h);
     }
   }
 
@@ -190,24 +196,24 @@ public class AgreementLifecycleService {
   private void enqueueAgreementSigned(
       SqlSession session, AgreementMapper mapper, long tenantId, long agreementId, long aggregateVersion, Instant now)
       throws SQLException {
-    Map<String, Object> r = mapper.findAgreementForSignedOutbox(tenantId, agreementId);
+    AgreementRowEntity r = mapper.findAgreementForSignedOutbox(tenantId, agreementId);
     if (r == null) {
       throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
     }
-    String agreementNo = toStr(col(r, "agreement_no"));
-    String agreementType = toStr(col(r, "agreement_type"));
-    long customerId = toLong(col(r, "customer_id"));
-    Instant startTime = toInstant(col(r, "start_time"));
-    Instant endTime = toInstant(col(r, "end_time"));
-    String currency = toStr(col(r, "currency"));
-    BigDecimal totalAmount = toDecimal(col(r, "total_amount"));
+    String agreementNo = r.getAgreementNo();
+    String agreementType = r.getAgreementType();
+    long customerId = r.getCustomerId();
+    Instant startTime = toInstant(r.getStartTime());
+    Instant endTime = toInstant(r.getEndTime());
+    String currency = r.getCurrency();
+    BigDecimal totalAmount = r.getTotalAmount();
 
     List<String> itemsJson = new ArrayList<>();
-    for (Map<String, Object> item : mapper.listAgreementItemsForOutbox(tenantId, agreementId)) {
-      itemsJson.add("{\"resourceUnitId\":" + toLong(col(item, "resource_unit_id"))
-          + ",\"offeringId\":" + toLong(col(item, "offering_id"))
-          + ",\"startTime\":\"" + toInstant(col(item, "start_time"))
-          + "\",\"endTime\":\"" + toInstant(col(item, "end_time")) + "\"}");
+    for (AgreementItemRowEntity item : mapper.listAgreementItemsForOutbox(tenantId, agreementId)) {
+      itemsJson.add("{\"resourceUnitId\":" + item.getResourceUnitId()
+          + ",\"offeringId\":" + item.getOfferingId()
+          + ",\"startTime\":\"" + toInstant(item.getStartTime())
+          + "\",\"endTime\":\"" + toInstant(item.getEndTime()) + "\"}");
     }
     String eventId = "evt-" + UUID.randomUUID();
     String payload = "{\"eventId\":\"" + eventId
@@ -287,12 +293,12 @@ public class AgreementLifecycleService {
   private void enqueueAgreementClosed(
       SqlSession session, AgreementMapper mapper, long tenantId, long agreementId, long aggregateVersion,
       String closureReason, Instant now) throws SQLException {
-    Map<String, Object> r = mapper.findAgreementForClosedOutbox(tenantId, agreementId);
+    AgreementRowEntity r = mapper.findAgreementForClosedOutbox(tenantId, agreementId);
     if (r == null) {
       throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
     }
-    String agreementNo = toStr(col(r, "agreement_no"));
-    long customerId = toLong(col(r, "customer_id"));
+    String agreementNo = r.getAgreementNo();
+    long customerId = r.getCustomerId();
     String eventId = "evt-" + UUID.randomUUID();
     String payload = "{\"eventId\":\"" + eventId
         + "\",\"eventType\":\"agreement.agreement.closed.v1\",\"eventVersion\":\"1.0\""
@@ -323,6 +329,35 @@ public class AgreementLifecycleService {
     }
   }
 
+  private static Map<String, Object> toAgreementSummaryMap(AgreementRowEntity r) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("id", r.getId());
+    m.put("agreement_no", r.getAgreementNo());
+    m.put("agreement_type", r.getAgreementType());
+    m.put("customer_id", r.getCustomerId());
+    m.put("start_time", r.getStartTime());
+    m.put("end_time", r.getEndTime());
+    m.put("currency", r.getCurrency());
+    m.put("total_amount", r.getTotalAmount());
+    m.put("deposit_amount", r.getDepositAmount());
+    m.put("status", r.getStatus());
+    m.put("version", r.getVersion());
+    return m;
+  }
+
+  private static Map<String, Object> toHandoverMap(HandoverOrderRowEntity h) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("id", h.getId());
+    m.put("handover_no", h.getHandoverNo());
+    m.put("agreement_id", h.getAgreementId());
+    m.put("handover_type", h.getHandoverType());
+    m.put("planned_at", h.getPlannedAt());
+    m.put("completed_at", h.getCompletedAt());
+    m.put("status", h.getStatus());
+    m.put("signed_file_id", h.getSignedFileId());
+    return m;
+  }
+
   private static String escapeJson(String s) {
     if (s == null) return "";
     return s.replace("\\", "\\\\").replace("\"", "\\\"");
@@ -332,36 +367,7 @@ public class AgreementLifecycleService {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
-  }
-
-  private static Instant toInstant(Object val) {
-    if (val == null) return null;
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    return Instant.parse(String.valueOf(val));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 }

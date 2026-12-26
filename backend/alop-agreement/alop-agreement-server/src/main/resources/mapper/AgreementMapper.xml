@@ -3,6 +3,78 @@
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.agreement.infrastructure.persistence.mapper.AgreementMapper">
 
+  <resultMap id="AgreementRowResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.AgreementRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="agreement_no" property="agreementNo"/>
+    <result column="agreement_type" property="agreementType"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="source_reservation_id" property="sourceReservationId"/>
+    <result column="start_time" property="startTime"/>
+    <result column="end_time" property="endTime"/>
+    <result column="currency" property="currency"/>
+    <result column="total_amount" property="totalAmount"/>
+    <result column="deposit_amount" property="depositAmount"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="AgreementItemRowResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.AgreementItemRowEntity">
+    <result column="resource_unit_id" property="resourceUnitId"/>
+    <result column="offering_id" property="offeringId"/>
+    <result column="start_time" property="startTime"/>
+    <result column="end_time" property="endTime"/>
+  </resultMap>
+
+  <resultMap id="HandoverOrderRowResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.HandoverOrderRowEntity">
+    <id column="id" property="id"/>
+    <result column="handover_no" property="handoverNo"/>
+    <result column="agreement_id" property="agreementId"/>
+    <result column="handover_type" property="handoverType"/>
+    <result column="planned_at" property="plannedAt"/>
+    <result column="completed_at" property="completedAt"/>
+    <result column="status" property="status"/>
+    <result column="signed_file_id" property="signedFileId"/>
+  </resultMap>
+
+  <resultMap id="AgreementPartyRowResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.AgreementPartyRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="agreement_id" property="agreementId"/>
+    <result column="party_role" property="partyRole"/>
+    <result column="party_type" property="partyType"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="organization_id" property="organizationId"/>
+    <result column="legal_name_snapshot" property="legalNameSnapshot"/>
+    <result column="tax_no_snapshot" property="taxNoSnapshot"/>
+    <result column="contact_name_snapshot" property="contactNameSnapshot"/>
+    <result column="email_masked_snapshot" property="emailMaskedSnapshot"/>
+    <result column="effective_from" property="effectiveFrom"/>
+    <result column="effective_to" property="effectiveTo"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="ResourceTransferRowResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.ResourceTransferRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="transfer_no" property="transferNo"/>
+    <result column="agreement_id" property="agreementId"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="from_resource_unit_id" property="fromResourceUnitId"/>
+    <result column="to_resource_unit_id" property="toResourceUnitId"/>
+    <result column="requested_effective_at" property="requestedEffectiveAt"/>
+    <result column="reason_type" property="reasonType"/>
+    <result column="reason" property="reason"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
   <insert id="insertAgreement">
     INSERT INTO agreement (
       id, tenant_id, agreement_no, agreement_type, customer_id,
@@ -15,26 +87,26 @@
     )
   </insert>
 
-  <select id="findAgreement" resultType="java.util.LinkedHashMap">
+  <select id="findAgreement" resultMap="AgreementRowResultMap">
     SELECT id, tenant_id, agreement_no, agreement_type, customer_id, source_reservation_id, status, version
     FROM agreement
     WHERE tenant_id = #{tenantId} AND id = #{agreementId}
   </select>
 
-  <select id="findAgreementForSignedOutbox" resultType="java.util.LinkedHashMap">
+  <select id="findAgreementForSignedOutbox" resultMap="AgreementRowResultMap">
     SELECT agreement_no, agreement_type, customer_id, start_time, end_time, currency, total_amount
     FROM agreement
     WHERE tenant_id = #{tenantId} AND id = #{agreementId}
   </select>
 
-  <select id="listAgreementItemsForOutbox" resultType="java.util.LinkedHashMap">
+  <select id="listAgreementItemsForOutbox" resultMap="AgreementItemRowResultMap">
     SELECT resource_unit_id, offering_id, start_time, end_time
     FROM agreement_item
     WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
     ORDER BY id ASC
   </select>
 
-  <select id="findAgreementForClosedOutbox" resultType="java.util.LinkedHashMap">
+  <select id="findAgreementForClosedOutbox" resultMap="AgreementRowResultMap">
     SELECT agreement_no, customer_id
     FROM agreement
     WHERE tenant_id = #{tenantId} AND id = #{agreementId}
@@ -69,7 +141,7 @@
       AND status = #{expectedStatus} AND version = #{expectedVersion}
   </update>
 
-  <select id="listMyAgreements" resultType="java.util.LinkedHashMap">
+  <select id="listMyAgreements" resultMap="AgreementRowResultMap">
     SELECT id, agreement_no, agreement_type, customer_id, start_time, end_time, currency,
            total_amount, deposit_amount, status, version
     FROM agreement
@@ -78,7 +150,7 @@
     LIMIT 50
   </select>
 
-  <select id="findMyHandover" resultType="java.util.LinkedHashMap">
+  <select id="findMyHandover" resultMap="HandoverOrderRowResultMap">
     SELECT h.id, h.handover_no, h.agreement_id, h.handover_type, h.planned_at, h.completed_at,
            h.status, h.signed_file_id
     FROM handover_order h
@@ -86,7 +158,7 @@
     WHERE h.tenant_id = #{tenantId} AND h.id = #{handoverId} AND a.customer_id = #{customerId}
   </select>
 
-  <select id="listParties" resultType="java.util.LinkedHashMap">
+  <select id="listParties" resultMap="AgreementPartyRowResultMap">
     SELECT id, tenant_id, agreement_id, party_role, party_type, customer_id, organization_id,
            legal_name_snapshot, tax_no_snapshot, contact_name_snapshot, email_masked_snapshot,
            effective_from, effective_to, status, version
@@ -108,7 +180,7 @@
     ORDER BY id DESC
   </select>
 
-  <select id="findParty" resultType="java.util.LinkedHashMap">
+  <select id="findParty" resultMap="AgreementPartyRowResultMap">
     SELECT id, tenant_id, agreement_id, party_role, party_type, customer_id, organization_id,
            legal_name_snapshot, tax_no_snapshot, contact_name_snapshot, email_masked_snapshot,
            effective_from, effective_to, status, version
@@ -136,7 +208,7 @@
       AND id = #{partyId} AND status = 'ACTIVE' AND version = #{expectedVersion}
   </update>
 
-  <select id="listResourceTransfers" resultType="java.util.LinkedHashMap">
+  <select id="listResourceTransfers" resultMap="ResourceTransferRowResultMap">
     SELECT id, tenant_id, transfer_no, agreement_id, customer_id, from_resource_unit_id,
            to_resource_unit_id, requested_effective_at, reason_type, reason, status, version
     FROM resource_transfer
@@ -160,7 +232,7 @@
     ORDER BY id DESC
   </select>
 
-  <select id="findResourceTransfer" resultType="java.util.LinkedHashMap">
+  <select id="findResourceTransfer" resultMap="ResourceTransferRowResultMap">
     SELECT id, tenant_id, transfer_no, agreement_id, customer_id, from_resource_unit_id,
            to_resource_unit_id, requested_effective_at, reason_type, reason, status, version
     FROM resource_transfer
