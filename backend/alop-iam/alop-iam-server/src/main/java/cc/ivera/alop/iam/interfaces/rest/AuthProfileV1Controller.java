@@ -2,12 +2,11 @@ package cc.ivera.alop.iam.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.iam.application.service.AuthService;
 import cc.ivera.alop.iam.infrastructure.persistence.repository.JdbcMembershipProfileRepository;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
@@ -37,8 +36,10 @@ public class AuthProfileV1Controller {
 
   public record UpdateProfileReq(String displayName, String email, String phone, String avatarUrl) {}
 
+  public record UpdateProfileResponse(long userId, long tenantId, String displayName, String email, String phone) {}
+
   @PutMapping("/me/profile")
-  public ResponseEntity<Map<String, Object>> updateMyProfile(
+  public ResponseEntity<ApiEnvelope<UpdateProfileResponse>> updateMyProfile(
       @RequestHeader HttpHeaders headers,
       @RequestBody(required = false) UpdateProfileReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -46,13 +47,13 @@ public class AuthProfileV1Controller {
     String token = extractSingleBearerToken(headers);
     if (token == null) {
       return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-          .body(Map.of("code", CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "message", "Unauthorized", "traceId", tid));
+          .body(ApiEnvelope.error(CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "Unauthorized", tid));
     }
     AuthService authService = authServiceProvider.getIfAvailable();
     DataSource dataSource = dataSourceProvider.getIfAvailable();
     if (authService == null || dataSource == null) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "IAM_UNAVAILABLE", "message", "IAM dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("IAM_UNAVAILABLE", "IAM dependency unavailable", tid));
     }
     try {
       AuthService.CurrentUserResult current = authService.currentUser(token);
@@ -65,23 +66,18 @@ public class AuthProfileV1Controller {
           ? req.displayName().trim() : current.displayName();
       new JdbcMembershipProfileRepository(dataSource)
           .updateDisplayName(activeTenantId, current.userId(), nextDisplayName);
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      body.put("data", Map.of(
-          "userId", current.userId(),
-          "tenantId", activeTenantId,
-          "displayName", nextDisplayName,
-          "email", req != null && req.email() != null ? req.email() : "",
-          "phone", req != null && req.phone() != null ? req.phone() : ""));
-      return ResponseEntity.ok(body);
+      return ResponseEntity.ok(ApiEnvelope.ok(new UpdateProfileResponse(
+          current.userId(),
+          activeTenantId,
+          nextDisplayName,
+          req != null && req.email() != null ? req.email() : "",
+          req != null && req.phone() != null ? req.phone() : ""), tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "IAM_UNAVAILABLE", "message", "IAM dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("IAM_UNAVAILABLE", "IAM dependency unavailable", tid));
     }
   }
 

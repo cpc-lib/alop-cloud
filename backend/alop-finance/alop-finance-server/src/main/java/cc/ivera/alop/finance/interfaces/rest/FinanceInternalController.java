@@ -2,11 +2,10 @@ package cc.ivera.alop.finance.interfaces.rest;
 
 import cc.ivera.alop.finance.application.service.FinanceAllocationService;
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.math.BigDecimal;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -44,7 +43,7 @@ public class FinanceInternalController {
   public record ReserveQuotaReq(long invoiceApplicationId, long allocationId, BigDecimal amount) {}
 
   @PostMapping("/payment-targets/quote")
-  public ResponseEntity<Map<String, Object>> quote(
+  public ResponseEntity<ApiEnvelope<Object>> quote(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @RequestBody QuoteReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -52,7 +51,7 @@ public class FinanceInternalController {
   }
 
   @PostMapping("/refund-reservations/reserve")
-  public ResponseEntity<Map<String, Object>> reserveRefund(
+  public ResponseEntity<ApiEnvelope<Object>> reserveRefund(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @RequestBody ReserveRefundReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -62,7 +61,7 @@ public class FinanceInternalController {
   }
 
   @PostMapping("/refund-reservations/{reservationNo}/confirm")
-  public ResponseEntity<Map<String, Object>> confirmRefund(
+  public ResponseEntity<ApiEnvelope<Object>> confirmRefund(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @PathVariable("reservationNo") String reservationNo,
       @RequestBody ConfirmRefundReq req,
@@ -71,7 +70,7 @@ public class FinanceInternalController {
   }
 
   @PostMapping("/refund-reservations/{reservationNo}/release")
-  public ResponseEntity<Map<String, Object>> releaseRefund(
+  public ResponseEntity<ApiEnvelope<Object>> releaseRefund(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @PathVariable("reservationNo") String reservationNo,
       @RequestBody(required = false) ReasonReq req,
@@ -80,7 +79,7 @@ public class FinanceInternalController {
   }
 
   @GetMapping("/allocations/{allocationId}/invoice-eligibility")
-  public ResponseEntity<Map<String, Object>> invoiceEligibility(
+  public ResponseEntity<ApiEnvelope<Object>> invoiceEligibility(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @PathVariable("allocationId") long allocationId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -88,7 +87,7 @@ public class FinanceInternalController {
   }
 
   @PostMapping("/invoice-quota/reserve")
-  public ResponseEntity<Map<String, Object>> reserveQuota(
+  public ResponseEntity<ApiEnvelope<Object>> reserveQuota(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @RequestBody ReserveQuotaReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -99,23 +98,20 @@ public class FinanceInternalController {
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "FINANCE_UNAVAILABLE", "message", "Finance dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("FINANCE_UNAVAILABLE", "Finance dependency unavailable", tid));
     }
   }
 }

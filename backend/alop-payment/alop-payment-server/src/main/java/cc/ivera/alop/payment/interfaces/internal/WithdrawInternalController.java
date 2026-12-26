@@ -1,11 +1,10 @@
 package cc.ivera.alop.payment.interfaces.internal;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.security.InternalTokenVerifier;
 import cc.ivera.alop.payment.application.service.WithdrawOrderService;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -42,55 +41,53 @@ public class WithdrawInternalController {
       long applicantUserId,
       WithdrawOrderService.CreateWithdrawCmd cmd) {}
 
+  public record ItemsResponse<T>(List<T> items) {}
+
   @PostMapping
-  public ResponseEntity<Map<String, Object>> createFromAp(
+  public ResponseEntity<ApiEnvelope<WithdrawOrderService.WithdrawOrderView>> createFromAp(
       @RequestHeader(value = InternalTokenVerifier.HEADER_NAME, required = false) String token,
       @RequestBody InternalCreateWithdrawReq req) {
-    ResponseEntity<Map<String, Object>> denied = verifyToken(token);
+    ResponseEntity<ApiEnvelope<WithdrawOrderService.WithdrawOrderView>> denied = verifyToken(token);
     if (denied != null) {
       return denied;
     }
     try {
       WithdrawOrderService.WithdrawOrderView view =
           service.createWithdrawRequest(req.tenantId(), req.applicantUserId(), req.cmd());
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "data", view));
+      return ResponseEntity.ok(ApiEnvelope.ok(view, null));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage()));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), null));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage()));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), null));
     }
   }
 
   @GetMapping
-  public ResponseEntity<Map<String, Object>> listForReconciliation(
+  public ResponseEntity<ApiEnvelope<ItemsResponse<WithdrawOrderService.WithdrawOrderView>>> listForReconciliation(
       @RequestHeader(value = InternalTokenVerifier.HEADER_NAME, required = false) String token,
       @RequestParam("tenantId") long tenantId,
       @RequestParam(value = "status", required = false) String status,
       @RequestParam(value = "limit", defaultValue = "100") int limit) {
-    ResponseEntity<Map<String, Object>> denied = verifyToken(token);
+    ResponseEntity<ApiEnvelope<ItemsResponse<WithdrawOrderService.WithdrawOrderView>>> denied = verifyToken(token);
     if (denied != null) {
       return denied;
     }
     List<WithdrawOrderService.WithdrawOrderView> items =
         service.listAllWithdraws(tenantId, status, limit);
-    Map<String, Object> body = new LinkedHashMap<>();
-    body.put("code", "0");
-    body.put("message", "success");
-    body.put("data", Map.of("items", items));
-    return ResponseEntity.ok(body);
+    return ResponseEntity.ok(ApiEnvelope.ok(new ItemsResponse<>(items), null));
   }
 
-  private ResponseEntity<Map<String, Object>> verifyToken(String token) {
+  private <T> ResponseEntity<ApiEnvelope<T>> verifyToken(String token) {
     InternalTokenVerifier.Result auth = tokenVerifier.verify(token);
     if (auth == InternalTokenVerifier.Result.NOT_CONFIGURED) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "INTERNAL_AUTH_NOT_CONFIGURED", "message", "Internal auth token is not configured"));
+          .body(ApiEnvelope.error("INTERNAL_AUTH_NOT_CONFIGURED", "Internal auth token is not configured", null));
     }
     if (auth == InternalTokenVerifier.Result.DENIED) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INTERNAL_ACCESS_DENIED", "message", "Invalid internal auth token"));
+          .body(ApiEnvelope.error("INTERNAL_ACCESS_DENIED", "Invalid internal auth token", null));
     }
     return null;
   }

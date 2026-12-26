@@ -4,13 +4,13 @@ import cc.ivera.alop.agreement.application.service.AgreementExtensionsService;
 import cc.ivera.alop.agreement.application.service.AgreementLifecycleService;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -59,9 +59,12 @@ public class AgreementV1Controller {
       long agreementItemId, long parkingResourceId, long vehicleId,
       Instant effectiveFrom, Instant effectiveTo) {}
 
+  public record AgreementStatusResponse(long agreementId, String status) {}
+  public record ItemsResponse<T>(List<T> items) {}
+
   @RequirePermission("agreement:create")
   @PostMapping("/agreements")
-  public ResponseEntity<Map<String, Object>> create(
+  public ResponseEntity<ApiEnvelope<Object>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateAgreementReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -73,20 +76,20 @@ public class AgreementV1Controller {
 
   @RequirePermission("agreement:approve")
   @PostMapping("/agreements/{agreementId}/submit")
-  public ResponseEntity<Map<String, Object>> submit(
+  public ResponseEntity<ApiEnvelope<AgreementStatusResponse>> submit(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.submit(actor.tenantId(), agreementId, version);
-      return Map.of("agreementId", agreementId, "status", "SUBMITTED");
+      return new AgreementStatusResponse(agreementId, "SUBMITTED");
     });
   }
 
   @RequirePermission("agreement:sign")
   @PostMapping("/agreements/{agreementId}/sign")
-  public ResponseEntity<Map<String, Object>> sign(
+  public ResponseEntity<ApiEnvelope<AgreementStatusResponse>> sign(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestBody SignAgreementReq req,
@@ -94,48 +97,48 @@ public class AgreementV1Controller {
     return execute(traceId, () -> {
       service.sign(actor.tenantId(), agreementId, req.version(),
           req.requestId() != null ? req.requestId() : UUID.randomUUID().toString());
-      return Map.of("agreementId", agreementId, "status", "SIGNED");
+      return new AgreementStatusResponse(agreementId, "SIGNED");
     });
   }
 
   @RequirePermission("agreement:terminate")
   @PostMapping("/agreements/{agreementId}/terminate")
-  public ResponseEntity<Map<String, Object>> terminate(
+  public ResponseEntity<ApiEnvelope<AgreementStatusResponse>> terminate(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.requestTermination(actor.tenantId(), agreementId, version);
-      return Map.of("agreementId", agreementId, "status", "TERMINATING");
+      return new AgreementStatusResponse(agreementId, "TERMINATING");
     });
   }
 
   @RequirePermission("agreement:terminate")
   @PostMapping("/agreements/{agreementId}/close")
-  public ResponseEntity<Map<String, Object>> close(
+  public ResponseEntity<ApiEnvelope<AgreementStatusResponse>> close(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.close(actor.tenantId(), agreementId, version);
-      return Map.of("agreementId", agreementId, "status", "CLOSED");
+      return new AgreementStatusResponse(agreementId, "CLOSED");
     });
   }
 
   @RequirePermission("agreement:party:view")
   @GetMapping("/agreements/{agreementId}/parties")
-  public ResponseEntity<Map<String, Object>> listParties(
+  public ResponseEntity<ApiEnvelope<ItemsResponse<?>>> listParties(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items", extensionsService.listParties(actor.tenantId(), agreementId)));
+    return execute(traceId, () -> new ItemsResponse<>(extensionsService.listParties(actor.tenantId(), agreementId)));
   }
 
   @RequirePermission("agreement:party:manage")
   @PostMapping("/agreements/{agreementId}/parties")
-  public ResponseEntity<Map<String, Object>> addParty(
+  public ResponseEntity<ApiEnvelope<Object>> addParty(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestBody AddPartyReq req,
@@ -148,16 +151,16 @@ public class AgreementV1Controller {
 
   @RequirePermission("agreement:party:view")
   @GetMapping("/agreements/{agreementId}/party-changes")
-  public ResponseEntity<Map<String, Object>> listPartyChanges(
+  public ResponseEntity<ApiEnvelope<ItemsResponse<?>>> listPartyChanges(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items", extensionsService.listPartyChanges(actor.tenantId(), agreementId)));
+    return execute(traceId, () -> new ItemsResponse<>(extensionsService.listPartyChanges(actor.tenantId(), agreementId)));
   }
 
   @RequirePermission("agreement:party:change")
   @DeleteMapping("/agreements/{agreementId}/parties/{partyId}")
-  public ResponseEntity<Map<String, Object>> removeParty(
+  public ResponseEntity<ApiEnvelope<Object>> removeParty(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @PathVariable("partyId") long partyId,
@@ -170,18 +173,18 @@ public class AgreementV1Controller {
 
   @RequirePermission("agreement:resource-transfer:create")
   @GetMapping("/resource-transfers")
-  public ResponseEntity<Map<String, Object>> listTransfers(
+  public ResponseEntity<ApiEnvelope<ItemsResponse<?>>> listTransfers(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "agreementId", required = false) Long agreementId,
       @RequestParam(value = "status", required = false) String status,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items",
+    return execute(traceId, () -> new ItemsResponse<>(
         extensionsService.listResourceTransfers(actor.tenantId(), agreementId, status)));
   }
 
   @RequirePermission("agreement:resource-transfer:create")
   @PostMapping("/resource-transfers")
-  public ResponseEntity<Map<String, Object>> createTransfer(
+  public ResponseEntity<ApiEnvelope<Object>> createTransfer(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateTransferReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -192,7 +195,7 @@ public class AgreementV1Controller {
 
   @RequirePermission("agreement:resource-transfer:approve")
   @PostMapping("/resource-transfers/{transferId}/submit")
-  public ResponseEntity<Map<String, Object>> submitTransfer(
+  public ResponseEntity<ApiEnvelope<Object>> submitTransfer(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("transferId") long transferId,
       @RequestBody(required = false) ReasonVersionReq req,
@@ -205,7 +208,7 @@ public class AgreementV1Controller {
 
   @RequirePermission("parking:vehicle:bind")
   @PostMapping("/agreements/{agreementId}/parking-vehicle-bindings")
-  public ResponseEntity<Map<String, Object>> bindParkingVehicle(
+  public ResponseEntity<ApiEnvelope<Object>> bindParkingVehicle(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestBody ParkingVehicleBindingReq req,
@@ -218,22 +221,17 @@ public class AgreementV1Controller {
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "AGREEMENT_UNAVAILABLE", "message", "Agreement dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "Agreement dependency unavailable", tid));
     }
   }
 }

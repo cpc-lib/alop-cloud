@@ -60,12 +60,12 @@ class PlatformSigningKeyControllerTest {
     assertEquals(HttpStatus.UNAUTHORIZED, controller.rotate(null,
         new PlatformSigningKeyController.RotateKeyRequest("k2", "quarterly rotation"), "t0").getStatusCode());
 
-    ResponseEntity<Map<String, Object>> rot = controller.rotate("Bearer ok",
+    var rot = controller.rotate("Bearer ok",
         new PlatformSigningKeyController.RotateKeyRequest("k2", "quarterly rotation"), "t1");
     assertEquals(HttpStatus.OK, rot.getStatusCode());
-    assertEquals("k2", ((Map<?, ?>) rot.getBody().get("data")).get("kid"));
+    assertEquals("k2", rot.getBody().data().kid());
 
-    ResponseEntity<Map<String, Object>> ret = controller.retire("Bearer ok",
+    var ret = controller.retire("Bearer ok",
         new PlatformSigningKeyController.RetireKeyRequest("k1", "grace window ended"), "t2");
     assertEquals(HttpStatus.OK, ret.getStatusCode());
 

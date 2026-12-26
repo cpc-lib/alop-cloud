@@ -2,13 +2,13 @@ package cc.ivera.alop.operations.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.operations.application.service.WorkOrderBillingDispatchService;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -72,9 +72,11 @@ public class WorkOrderBillingDispatchV1Controller {
       int version,
       String afterFileIds) {}
 
+  public record DispatchItemsResponse<T>(List<T> items) {}
+
   @RequirePermission("asset:edit")
   @GetMapping("/{workOrderId}/charge")
-  public ResponseEntity<Map<String, Object>> getCharge(
+  public ResponseEntity<ApiEnvelope<WorkOrderBillingDispatchService.ChargeView>> getCharge(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("workOrderId") long workOrderId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -83,7 +85,7 @@ public class WorkOrderBillingDispatchV1Controller {
 
   @RequirePermission("asset:edit")
   @PostMapping("/{workOrderId}/charge")
-  public ResponseEntity<Map<String, Object>> upsertCharge(
+  public ResponseEntity<ApiEnvelope<WorkOrderBillingDispatchService.ChargeView>> upsertCharge(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("workOrderId") long workOrderId,
       @RequestBody UpsertChargeReq req,
@@ -103,7 +105,7 @@ public class WorkOrderBillingDispatchV1Controller {
 
   @RequirePermission("asset:edit")
   @PostMapping("/{workOrderId}/charge/confirm-quote")
-  public ResponseEntity<Map<String, Object>> confirmQuote(
+  public ResponseEntity<ApiEnvelope<WorkOrderBillingDispatchService.ChargeView>> confirmQuote(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("workOrderId") long workOrderId,
       @RequestBody ConfirmQuoteReq req,
@@ -113,16 +115,16 @@ public class WorkOrderBillingDispatchV1Controller {
 
   @RequirePermission("asset:edit")
   @GetMapping("/{workOrderId}/dispatches")
-  public ResponseEntity<Map<String, Object>> listDispatches(
+  public ResponseEntity<ApiEnvelope<DispatchItemsResponse<WorkOrderBillingDispatchService.DispatchView>>> listDispatches(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("workOrderId") long workOrderId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items", service.listDispatchesByWorkOrder(actor.tenantId(), workOrderId)));
+    return execute(traceId, () -> new DispatchItemsResponse<>(service.listDispatchesByWorkOrder(actor.tenantId(), workOrderId)));
   }
 
   @RequirePermission("asset:edit")
   @PostMapping("/{workOrderId}/dispatches")
-  public ResponseEntity<Map<String, Object>> createDispatch(
+  public ResponseEntity<ApiEnvelope<WorkOrderBillingDispatchService.DispatchView>> createDispatch(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("workOrderId") long workOrderId,
       @RequestBody CreateDispatchReq req,
@@ -140,16 +142,16 @@ public class WorkOrderBillingDispatchV1Controller {
 
   @RequirePermission("asset:edit")
   @GetMapping("/dispatch-pool")
-  public ResponseEntity<Map<String, Object>> listPool(
+  public ResponseEntity<ApiEnvelope<DispatchItemsResponse<WorkOrderBillingDispatchService.PoolSummaryView>>> listPool(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "limit", defaultValue = "30") int limit,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items", service.listOpenPoolSummaries(actor.tenantId(), limit)));
+    return execute(traceId, () -> new DispatchItemsResponse<>(service.listOpenPoolSummaries(actor.tenantId(), limit)));
   }
 
   @RequirePermission("asset:edit")
   @PostMapping("/dispatches/{dispatchId}/claim")
-  public ResponseEntity<Map<String, Object>> claimPool(
+  public ResponseEntity<ApiEnvelope<WorkOrderBillingDispatchService.DispatchView>> claimPool(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("dispatchId") long dispatchId,
       @RequestBody ClaimPoolReq req,
@@ -160,7 +162,7 @@ public class WorkOrderBillingDispatchV1Controller {
 
   @RequirePermission("asset:edit")
   @PostMapping("/dispatches/{dispatchId}/checkin")
-  public ResponseEntity<Map<String, Object>> checkin(
+  public ResponseEntity<ApiEnvelope<WorkOrderBillingDispatchService.DispatchView>> checkin(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("dispatchId") long dispatchId,
       @RequestBody CheckinReq req,
@@ -171,7 +173,7 @@ public class WorkOrderBillingDispatchV1Controller {
 
   @RequirePermission("asset:edit")
   @PostMapping("/dispatches/{dispatchId}/complete")
-  public ResponseEntity<Map<String, Object>> complete(
+  public ResponseEntity<ApiEnvelope<WorkOrderBillingDispatchService.CompleteDispatchResult>> complete(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("dispatchId") long dispatchId,
       @RequestBody CompleteDispatchReq req,
@@ -183,27 +185,20 @@ public class WorkOrderBillingDispatchV1Controller {
   @FunctionalInterface
   private interface Action<T> { T run(); }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, Action<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, Action<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) {
-        body.put("data", data);
-      }
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "OPERATIONS_UNAVAILABLE", "message", "Operations service unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "Operations service unavailable", tid));
     }
   }
 }

@@ -2,13 +2,12 @@ package cc.ivera.alop.iam.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.iam.application.service.TenantRbacService;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -50,9 +49,13 @@ public class TenantRbacV1Controller {
   public record AddMembershipReq(long userId, List<Long> roleIds, Long organizationUnitId) {}
   public record RemoveMembershipReq(String reason, Long transferToUserId, Integer version) {}
 
+  public record UserIdResponse(long userId) {}
+  public record RoleIdResponse(long roleId) {}
+  public record MembershipIdResponse(long membershipId) {}
+
   @RequirePermission("tenant:user:manage")
   @GetMapping("/users")
-  public ResponseEntity<Map<String, Object>> listUsers(
+  public ResponseEntity<ApiEnvelope<Object>> listUsers(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "keyword", required = false) String keyword,
       @RequestParam(value = "status", required = false) String status,
@@ -64,18 +67,18 @@ public class TenantRbacV1Controller {
 
   @RequirePermission("tenant:user:manage")
   @PostMapping("/users")
-  public ResponseEntity<Map<String, Object>> createUser(
+  public ResponseEntity<ApiEnvelope<UserIdResponse>> createUser(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateUserReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("userId",
+    return execute(traceId, () -> new UserIdResponse(
         service.createUser(actor, req.username(), req.displayName(), req.initialPassword(),
             req.roleIds(), req.organizationUnitId())));
   }
 
   @RequirePermission("tenant:user:manage")
   @GetMapping("/users/{userId}")
-  public ResponseEntity<Map<String, Object>> getUser(
+  public ResponseEntity<ApiEnvelope<Object>> getUser(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("userId") long userId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -84,7 +87,7 @@ public class TenantRbacV1Controller {
 
   @RequirePermission("tenant:user:manage")
   @PutMapping("/users/{userId}")
-  public ResponseEntity<Map<String, Object>> updateUser(
+  public ResponseEntity<ApiEnvelope<Void>> updateUser(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("userId") long userId,
       @RequestBody UpdateUserReq req,
@@ -97,7 +100,7 @@ public class TenantRbacV1Controller {
 
   @RequirePermission("tenant:user:manage")
   @PostMapping("/users/{userId}/disable")
-  public ResponseEntity<Map<String, Object>> disableUser(
+  public ResponseEntity<ApiEnvelope<Void>> disableUser(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("userId") long userId,
       @RequestBody DisableUserReq req,
@@ -110,7 +113,7 @@ public class TenantRbacV1Controller {
 
   @RequirePermission("tenant:role:manage")
   @GetMapping("/roles")
-  public ResponseEntity<Map<String, Object>> listRoles(
+  public ResponseEntity<ApiEnvelope<Object>> listRoles(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.listRoles(actor));
@@ -118,17 +121,17 @@ public class TenantRbacV1Controller {
 
   @RequirePermission("tenant:role:manage")
   @PostMapping("/roles")
-  public ResponseEntity<Map<String, Object>> createRole(
+  public ResponseEntity<ApiEnvelope<RoleIdResponse>> createRole(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateRoleReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("roleId",
+    return execute(traceId, () -> new RoleIdResponse(
         service.createRole(actor, req.roleCode(), req.roleName(), req.permissionIds())));
   }
 
   @RequirePermission("tenant:role:manage")
   @PutMapping("/roles/{roleId}")
-  public ResponseEntity<Map<String, Object>> updateRole(
+  public ResponseEntity<ApiEnvelope<Void>> updateRole(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("roleId") long roleId,
       @RequestBody UpdateRoleReq req,
@@ -141,7 +144,7 @@ public class TenantRbacV1Controller {
 
   @RequirePermission("tenant:role:manage")
   @GetMapping("/permissions")
-  public ResponseEntity<Map<String, Object>> getPermissions(
+  public ResponseEntity<ApiEnvelope<Object>> getPermissions(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.getPermissionTree(actor));
@@ -149,18 +152,18 @@ public class TenantRbacV1Controller {
 
   @RequirePermission("tenant:user:manage")
   @PostMapping("/tenants/{tenantId}/memberships")
-  public ResponseEntity<Map<String, Object>> addMembership(
+  public ResponseEntity<ApiEnvelope<MembershipIdResponse>> addMembership(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("tenantId") long tenantId,
       @RequestBody AddMembershipReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("membershipId",
+    return execute(traceId, () -> new MembershipIdResponse(
         service.addTenantMembership(actor, tenantId, req.userId(), req.organizationUnitId(), req.roleIds())));
   }
 
   @RequirePermission("tenant:user:manage")
   @DeleteMapping("/tenants/{tenantId}/memberships/{membershipId}")
-  public ResponseEntity<Map<String, Object>> removeMembership(
+  public ResponseEntity<ApiEnvelope<Void>> removeMembership(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("tenantId") long tenantId,
       @PathVariable("membershipId") long membershipId,
@@ -177,30 +180,17 @@ public class TenantRbacV1Controller {
     T run() throws SQLException;
   }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) {
-        body.put("data", data);
-      }
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", ex.error().code());
-      body.put("message", ex.getMessage());
-      body.put("traceId", tid);
-      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus())).body(body);
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "IAM_UNAVAILABLE");
-      body.put("message", "IAM dependency unavailable");
-      body.put("traceId", tid);
-      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(body);
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("IAM_UNAVAILABLE", "IAM dependency unavailable", tid));
     }
   }
 }

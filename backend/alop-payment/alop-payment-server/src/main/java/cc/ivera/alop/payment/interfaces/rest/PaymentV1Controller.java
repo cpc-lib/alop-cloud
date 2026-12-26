@@ -2,6 +2,7 @@ package cc.ivera.alop.payment.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.payment.application.service.PaymentLifecycleService;
@@ -9,8 +10,6 @@ import cc.ivera.alop.payment.application.service.PaymentService;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -51,20 +50,20 @@ public class PaymentV1Controller {
 
   @RequirePermission("payment:query-provider")
   @PostMapping("/payments/callback")
-  public ResponseEntity<Map<String, Object>> callback(
+  public ResponseEntity<ApiEnvelope<Object>> callback(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody(required = false) CallbackReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
-    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
-        "code", "ADMIN_CALLBACK_DISABLED",
-        "message", "Admin callback endpoint is disabled; use HMAC-verified /api/callback/v1/payments/{channel} or /provider-query",
-        "traceId", tid));
+    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiEnvelope.error(
+        "ADMIN_CALLBACK_DISABLED",
+        "Admin callback endpoint is disabled; use HMAC-verified /api/callback/v1/payments/{channel} or /provider-query",
+        tid));
   }
 
   @RequirePermission("payment:view")
   @GetMapping("/payments/{paymentNo}")
-  public ResponseEntity<Map<String, Object>> getByNo(
+  public ResponseEntity<ApiEnvelope<Object>> getByNo(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("paymentNo") String paymentNo,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -74,7 +73,7 @@ public class PaymentV1Controller {
 
   @RequirePermission("payment:create")
   @PostMapping("/payments")
-  public ResponseEntity<Map<String, Object>> create(
+  public ResponseEntity<ApiEnvelope<Object>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreatePaymentReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -85,7 +84,7 @@ public class PaymentV1Controller {
 
   @RequirePermission("payment:query-provider")
   @PostMapping("/payments/{paymentNo}/provider-query")
-  public ResponseEntity<Map<String, Object>> queryProvider(
+  public ResponseEntity<ApiEnvelope<Object>> queryProvider(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("paymentNo") String paymentNo,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -94,7 +93,7 @@ public class PaymentV1Controller {
 
   @RequirePermission("payment:close")
   @PostMapping("/payments/{paymentNo}/close")
-  public ResponseEntity<Map<String, Object>> close(
+  public ResponseEntity<ApiEnvelope<Object>> close(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("paymentNo") String paymentNo,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -103,7 +102,7 @@ public class PaymentV1Controller {
 
   @RequirePermission("payment:view")
   @GetMapping("/payments/{paymentNo}/transactions")
-  public ResponseEntity<Map<String, Object>> listTransactions(
+  public ResponseEntity<ApiEnvelope<Object>> listTransactions(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("paymentNo") String paymentNo,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -112,7 +111,7 @@ public class PaymentV1Controller {
 
   @RequirePermission("payment:refund:apply")
   @PostMapping("/payments/{paymentNo}/refunds")
-  public ResponseEntity<Map<String, Object>> createRefund(
+  public ResponseEntity<ApiEnvelope<Object>> createRefund(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("paymentNo") String paymentNo,
       @RequestBody CreateRefundReq req,
@@ -123,7 +122,7 @@ public class PaymentV1Controller {
 
   @RequirePermission("payment:view")
   @GetMapping("/refunds/{refundNo}")
-  public ResponseEntity<Map<String, Object>> getRefund(
+  public ResponseEntity<ApiEnvelope<Object>> getRefund(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("refundNo") String refundNo,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -132,7 +131,7 @@ public class PaymentV1Controller {
 
   @RequirePermission("payment:query-provider")
   @PostMapping("/refunds/{refundNo}/provider-query")
-  public ResponseEntity<Map<String, Object>> queryRefundProvider(
+  public ResponseEntity<ApiEnvelope<Object>> queryRefundProvider(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("refundNo") String refundNo,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -141,7 +140,7 @@ public class PaymentV1Controller {
 
   @RequirePermission("payment:merchant:view")
   @GetMapping("/payment-merchants")
-  public ResponseEntity<Map<String, Object>> listMerchants(
+  public ResponseEntity<ApiEnvelope<Object>> listMerchants(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> lifecycleService.listMerchants(actor.tenantId()));
@@ -149,7 +148,7 @@ public class PaymentV1Controller {
 
   @RequirePermission("payment:merchant:manage")
   @PostMapping("/payment-merchants")
-  public ResponseEntity<Map<String, Object>> createMerchant(
+  public ResponseEntity<ApiEnvelope<Object>> createMerchant(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateMerchantReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -162,23 +161,20 @@ public class PaymentV1Controller {
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "PAYMENT_UNAVAILABLE", "message", "Payment dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("PAYMENT_UNAVAILABLE", "Payment dependency unavailable", tid));
     }
   }
 }

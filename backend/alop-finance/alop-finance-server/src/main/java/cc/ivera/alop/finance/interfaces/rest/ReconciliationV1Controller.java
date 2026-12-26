@@ -3,12 +3,11 @@ package cc.ivera.alop.finance.interfaces.rest;
 import cc.ivera.alop.finance.application.service.ReconciliationCenterService;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import java.time.LocalDate;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -60,9 +59,11 @@ public class ReconciliationV1Controller {
       LocalDate statementDate,
       List<ReconciliationCenterService.PayoutSnapshot> localPayouts) {}
 
+  public record ItemsResponse<T>(List<T> items) {}
+
   @RequirePermission("reconciliation:handle")
   @GetMapping("/overview")
-  public ResponseEntity<Map<String, Object>> overview(
+  public ResponseEntity<ApiEnvelope<Object>> overview(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.getOverview(actor.tenantId()));
@@ -70,20 +71,20 @@ public class ReconciliationV1Controller {
 
   @RequirePermission("reconciliation:handle")
   @GetMapping("/batches")
-  public ResponseEntity<Map<String, Object>> listBatches(
+  public ResponseEntity<ApiEnvelope<ItemsResponse<?>>> listBatches(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "channel", required = false) String channel,
       @RequestParam(value = "statementDate", required = false) LocalDate statementDate,
       @RequestParam(value = "status", required = false) String status,
       @RequestParam(value = "limit", defaultValue = "30") int limit,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items",
+    return execute(traceId, () -> new ItemsResponse<>(
         service.listBatches(actor.tenantId(), channel, statementDate, status, limit)));
   }
 
   @RequirePermission("reconciliation:handle")
   @PostMapping("/statements/import")
-  public ResponseEntity<Map<String, Object>> importStatement(
+  public ResponseEntity<ApiEnvelope<Object>> importStatement(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody ImportStatementReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -93,7 +94,7 @@ public class ReconciliationV1Controller {
 
   @RequirePermission("reconciliation:handle")
   @PostMapping("/batches/execute")
-  public ResponseEntity<Map<String, Object>> executeBatch(
+  public ResponseEntity<ApiEnvelope<Object>> executeBatch(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody ExecuteBatchReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -103,32 +104,32 @@ public class ReconciliationV1Controller {
 
   @RequirePermission("reconciliation:handle")
   @GetMapping("/batches/{batchId}/items")
-  public ResponseEntity<Map<String, Object>> listBatchItems(
+  public ResponseEntity<ApiEnvelope<ItemsResponse<?>>> listBatchItems(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("batchId") long batchId,
       @RequestParam(value = "resultType", required = false) String resultType,
       @RequestParam(value = "limit", defaultValue = "100") int limit,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items",
+    return execute(traceId, () -> new ItemsResponse<>(
         service.listBatchItems(actor.tenantId(), batchId, resultType, limit)));
   }
 
   @RequirePermission("reconciliation:handle")
   @GetMapping("/exceptions")
-  public ResponseEntity<Map<String, Object>> listExceptions(
+  public ResponseEntity<ApiEnvelope<ItemsResponse<?>>> listExceptions(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "status", required = false) String status,
       @RequestParam(value = "severity", required = false) String severity,
       @RequestParam(value = "exceptionType", required = false) String exceptionType,
       @RequestParam(value = "limit", defaultValue = "50") int limit,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items",
+    return execute(traceId, () -> new ItemsResponse<>(
         service.listExceptions(actor.tenantId(), status, severity, exceptionType, limit)));
   }
 
   @RequirePermission("reconciliation:handle")
   @PostMapping("/exceptions/{exceptionId}/resolve")
-  public ResponseEntity<Map<String, Object>> resolveException(
+  public ResponseEntity<ApiEnvelope<Object>> resolveException(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("exceptionId") long exceptionId,
       @RequestBody ResolveExceptionReq req,
@@ -139,7 +140,7 @@ public class ReconciliationV1Controller {
 
   @RequirePermission("reconciliation:handle")
   @PostMapping("/five-layer/check")
-  public ResponseEntity<Map<String, Object>> runFiveLayerCheck(
+  public ResponseEntity<ApiEnvelope<Object>> runFiveLayerCheck(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody FiveLayerCheckReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -148,7 +149,7 @@ public class ReconciliationV1Controller {
 
   @RequirePermission("reconciliation:handle")
   @GetMapping("/agreements/{agreementId}/close-readiness")
-  public ResponseEntity<Map<String, Object>> checkAgreementCloseReadiness(
+  public ResponseEntity<ApiEnvelope<Object>> checkAgreementCloseReadiness(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -157,7 +158,7 @@ public class ReconciliationV1Controller {
 
   @RequirePermission("reconciliation:handle")
   @PostMapping("/statements/pull")
-  public ResponseEntity<Map<String, Object>> pullStatement(
+  public ResponseEntity<ApiEnvelope<Object>> pullStatement(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody PullStatementReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -172,7 +173,7 @@ public class ReconciliationV1Controller {
 
   @RequirePermission("reconciliation:handle")
   @PostMapping("/payouts/check")
-  public ResponseEntity<Map<String, Object>> reconcilePayouts(
+  public ResponseEntity<ApiEnvelope<Object>> reconcilePayouts(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody PayoutReconciliationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -183,27 +184,20 @@ public class ReconciliationV1Controller {
   @FunctionalInterface
   private interface Action<T> { T run(); }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, Action<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, Action<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) {
-        body.put("data", data);
-      }
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "RECONCILIATION_UNAVAILABLE", "message", "Reconciliation service unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("RECONCILIATION_UNAVAILABLE", "Reconciliation service unavailable", tid));
     }
   }
 }

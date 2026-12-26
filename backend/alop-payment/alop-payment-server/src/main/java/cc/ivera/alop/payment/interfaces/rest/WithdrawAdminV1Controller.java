@@ -2,11 +2,11 @@ package cc.ivera.alop.payment.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.payment.application.service.WithdrawOrderService;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -38,19 +38,21 @@ public class WithdrawAdminV1Controller {
 
   public record ReconcileReq(int version) {}
 
+  public record ItemsResponse<T>(List<T> items) {}
+
   @RequirePermission("payment:refund:approve")
   @GetMapping
-  public ResponseEntity<Map<String, Object>> list(
+  public ResponseEntity<ApiEnvelope<ItemsResponse<WithdrawOrderService.WithdrawOrderView>>> list(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "status", required = false) String status,
       @RequestParam(value = "limit", defaultValue = "50") int limit,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items", service.listAllWithdraws(actor.tenantId(), status, limit)));
+    return execute(traceId, () -> new ItemsResponse<>(service.listAllWithdraws(actor.tenantId(), status, limit)));
   }
 
   @RequirePermission("payment:refund:approve")
   @PostMapping("/{withdrawId}/dispatch")
-  public ResponseEntity<Map<String, Object>> dispatch(
+  public ResponseEntity<ApiEnvelope<WithdrawOrderService.WithdrawOrderView>> dispatch(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("withdrawId") long withdrawId,
       @RequestBody DispatchReq req,
@@ -61,7 +63,7 @@ public class WithdrawAdminV1Controller {
 
   @RequirePermission("payment:refund:approve")
   @PostMapping("/{withdrawId}/reconcile-unknown")
-  public ResponseEntity<Map<String, Object>> reconcileUnknown(
+  public ResponseEntity<ApiEnvelope<WithdrawOrderService.WithdrawOrderView>> reconcileUnknown(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("withdrawId") long withdrawId,
       @RequestBody ReconcileReq req,
@@ -72,27 +74,20 @@ public class WithdrawAdminV1Controller {
   @FunctionalInterface
   private interface Action<T> { T run(); }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, Action<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, Action<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) {
-        body.put("data", data);
-      }
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "WITHDRAW_UNAVAILABLE", "message", "Withdraw service unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("WITHDRAW_UNAVAILABLE", "Withdraw service unavailable", tid));
     }
   }
 }

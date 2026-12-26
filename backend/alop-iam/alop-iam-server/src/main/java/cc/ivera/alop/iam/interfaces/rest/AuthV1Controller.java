@@ -2,15 +2,14 @@ package cc.ivera.alop.iam.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.iam.application.service.AuthService;
 import cc.ivera.alop.iam.application.service.CaptchaVerificationPort;
 import cc.ivera.alop.iam.application.service.PasswordCredentialService;
 import java.security.SecureRandom;
 import java.sql.SQLException;
 import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -108,7 +107,7 @@ public class AuthV1Controller {
   }
 
   @PostMapping("/login")
-  public ResponseEntity<Map<String, Object>> login(
+  public ResponseEntity<ApiEnvelope<AuthService.LoginResult>> login(
       @RequestBody(required = false) LoginRequest request,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
@@ -123,7 +122,7 @@ public class AuthV1Controller {
         captchaPort.verifyOrThrow(request.captchaToken());
       }
       AuthService.LoginResult result = authService.login(request.account(), request.password(), request.tenantCode());
-      return withSessionCookies(ResponseEntity.ok(), result).body(envelope("0", "success", tid, result));
+      return withSessionCookies(ResponseEntity.ok(), result).body(ApiEnvelope.ok(result, tid));
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
@@ -133,7 +132,7 @@ public class AuthV1Controller {
   }
 
   @PostMapping("/refresh")
-  public ResponseEntity<Map<String, Object>> refresh(
+  public ResponseEntity<ApiEnvelope<AuthService.LoginResult>> refresh(
       @RequestBody(required = false) RefreshRequest request,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
@@ -143,7 +142,7 @@ public class AuthV1Controller {
     }
     try {
       AuthService.LoginResult result = authService.refresh(request.refreshToken());
-      return withSessionCookies(ResponseEntity.ok(), result).body(envelope("0", "success", tid, result));
+      return withSessionCookies(ResponseEntity.ok(), result).body(ApiEnvelope.ok(result, tid));
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
@@ -153,7 +152,7 @@ public class AuthV1Controller {
   }
 
   @PostMapping("/password/change")
-  public ResponseEntity<Map<String, Object>> changePassword(
+  public ResponseEntity<ApiEnvelope<Void>> changePassword(
       @RequestBody(required = false) ChangePasswordRequest request,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
@@ -172,7 +171,7 @@ public class AuthV1Controller {
     }
     try {
       credentialService.changePassword(request.account(), request.currentPassword(), request.newPassword());
-      return withClearedCookies(ResponseEntity.ok()).body(envelope("0", "success", tid, null));
+      return withClearedCookies(ResponseEntity.ok()).body(ApiEnvelope.ok(null, tid));
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
@@ -182,7 +181,7 @@ public class AuthV1Controller {
   }
 
   @PostMapping("/logout")
-  public ResponseEntity<Map<String, Object>> logout(
+  public ResponseEntity<ApiEnvelope<Void>> logout(
       @RequestHeader HttpHeaders headers,
       @RequestBody(required = false) LogoutRequest request,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -193,7 +192,7 @@ public class AuthV1Controller {
     }
     try {
       authService.logout(token, request == null ? null : request.refreshToken());
-      return withClearedCookies(ResponseEntity.ok()).body(envelope("0", "success", tid, null));
+      return withClearedCookies(ResponseEntity.ok()).body(ApiEnvelope.ok(null, tid));
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (RuntimeException ex) {
@@ -202,7 +201,7 @@ public class AuthV1Controller {
   }
 
   @PostMapping("/switch-tenant")
-  public ResponseEntity<Map<String, Object>> switchTenant(
+  public ResponseEntity<ApiEnvelope<AuthService.LoginResult>> switchTenant(
       @RequestHeader HttpHeaders headers,
       @RequestBody(required = false) SwitchTenantRequest request,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -216,7 +215,7 @@ public class AuthV1Controller {
     }
     try {
       AuthService.LoginResult result = authService.switchTenant(token, request.tenantId());
-      return withSessionCookies(ResponseEntity.ok(), result).body(envelope("0", "success", tid, result));
+      return withSessionCookies(ResponseEntity.ok(), result).body(ApiEnvelope.ok(result, tid));
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
@@ -226,7 +225,7 @@ public class AuthV1Controller {
   }
 
   @GetMapping("/me")
-  public ResponseEntity<Map<String, Object>> me(
+  public ResponseEntity<ApiEnvelope<AuthService.CurrentUserResult>> me(
       @RequestHeader HttpHeaders headers,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
@@ -236,7 +235,7 @@ public class AuthV1Controller {
     }
     try {
       AuthService.CurrentUserResult result = authService.currentUser(token);
-      return ResponseEntity.ok(envelope("0", "success", tid, result));
+      return ResponseEntity.ok(ApiEnvelope.ok(result, tid));
     } catch (BusinessException ex) {
       return mapBusinessException(ex, tid);
     } catch (SQLException | RuntimeException ex) {
@@ -246,29 +245,18 @@ public class AuthV1Controller {
   }
 
   @ExceptionHandler(HttpMessageNotReadableException.class)
-  public ResponseEntity<Map<String, Object>> handleUnreadable() {
+  public ResponseEntity<ApiEnvelope<Void>> handleUnreadable() {
     return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Malformed JSON request", UUID.randomUUID().toString());
   }
 
-  private static ResponseEntity<Map<String, Object>> mapBusinessException(BusinessException ex, String traceId) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> mapBusinessException(BusinessException ex, String traceId) {
     int status = ex.error().httpStatus();
     return error(HttpStatus.valueOf(status), ex.error().code(), ex.getMessage(), traceId);
   }
 
-  private static ResponseEntity<Map<String, Object>> error(
+  private static <T> ResponseEntity<ApiEnvelope<T>> error(
       HttpStatus status, String code, String message, String traceId) {
-    return ResponseEntity.status(status).body(envelope(code, message, traceId, null));
-  }
-
-  private static Map<String, Object> envelope(String code, String message, String traceId, Object data) {
-    Map<String, Object> body = new LinkedHashMap<>();
-    body.put("code", code);
-    body.put("message", message);
-    body.put("traceId", traceId);
-    if (data != null) {
-      body.put("data", data);
-    }
-    return body;
+    return ResponseEntity.status(status).body(ApiEnvelope.error(code, message, traceId));
   }
 
   private ResponseEntity.BodyBuilder withSessionCookies(

@@ -217,13 +217,13 @@ class OperationsInfrastructureTest {
     WorkOrderDto created = commands.createWorkOrder(new OperationsCommands.CreateWorkOrderCommand(
         10L, "WO-INT-1", WorkOrderType.REPAIR, 900L, 300L, null, null,
         WorkOrderPriority.MEDIUM, null, "internal test", 7L));
-    ResponseEntity<Map<String, Object>> found = controller.getWorkOrder(10L, created.id(), "t1");
+    var found = controller.getWorkOrder(10L, created.id(), "t1");
     assertEquals(HttpStatus.OK, found.getStatusCode());
-    ResponseEntity<Map<String, Object>> notFound = controller.getWorkOrder(20L, created.id(), "t2");
+    var notFound = controller.getWorkOrder(20L, created.id(), "t2");
     assertEquals(HttpStatus.NOT_FOUND, notFound.getStatusCode());
-    ResponseEntity<Map<String, Object>> list = controller.listOpenWorkOrders(10L, "OPEN", "t3");
+    var list = controller.listOpenWorkOrders(10L, "OPEN", "t3");
     assertEquals(HttpStatus.OK, list.getStatusCode());
-    ResponseEntity<Map<String, Object>> handover = controller.getHandover(10L, 999L, "t4");
+    var handover = controller.getHandover(10L, 999L, "t4");
     assertEquals(HttpStatus.NOT_FOUND, handover.getStatusCode());
 
     OperationsClientAdapter adapter = new OperationsClientAdapter(queries);

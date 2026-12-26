@@ -2,10 +2,9 @@ package cc.ivera.alop.agreement.interfaces.sale;
 
 import cc.ivera.alop.agreement.application.sale.SalePresaleService;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -34,22 +33,17 @@ public class AppSalesV1Controller {
   }
 
   @GetMapping("/progress")
-  public ResponseEntity<Map<String, Object>> listMyProgress(
+  public ResponseEntity<ApiEnvelope<List<SalePresaleService.AppSaleProgressView>>> listMyProgress(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
       List<SalePresaleService.AppSaleProgressView> items =
           service.listCustomerSaleProgress(actor.tenantId(), actor.userId());
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      body.put("data", items);
-      return ResponseEntity.ok(body);
+      return ResponseEntity.ok(ApiEnvelope.ok(items, tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "SALE_UNAVAILABLE", "message", "Sale progress unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("SALE_UNAVAILABLE", "Sale progress unavailable", tid));
     }
   }
 }

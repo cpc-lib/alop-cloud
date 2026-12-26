@@ -55,7 +55,7 @@ class PaymentCallbackV1ControllerTest {
 
     // 3. Valid HMAC-SHA256 signature -> 200 OK
     String validSig = PaymentCallbackV1Controller.hmacSha256Hex(secret, rawBody);
-    ResponseEntity<Map<String, Object>> ok = controller.paymentCallback("wechat", validSig, rawBody);
+    ResponseEntity<PaymentCallbackV1Controller.CallbackResponse> ok = controller.paymentCallback("wechat", validSig, rawBody);
     assertEquals(HttpStatus.OK, ok.getStatusCode());
 
     // 4. Timestamp + Nonce replay protection (required mode)
@@ -69,9 +69,9 @@ class PaymentCallbackV1ControllerTest {
     String freshTs = Long.toString(fixedNow.getEpochSecond());
     String freshSig = PaymentCallbackV1Controller.hmacSha256Hex(secret, freshTs + ".nonce-1." + rawBody);
     assertEquals(HttpStatus.OK, strict.paymentCallback("wechat", freshSig, freshTs, "nonce-1", rawBody).getStatusCode());
-    ResponseEntity<Map<String, Object>> replay = strict.paymentCallback("wechat", freshSig, freshTs, "nonce-1", rawBody);
+    ResponseEntity<PaymentCallbackV1Controller.CallbackResponse> replay = strict.paymentCallback("wechat", freshSig, freshTs, "nonce-1", rawBody);
     assertEquals(HttpStatus.FORBIDDEN, replay.getStatusCode());
-    assertEquals("REPLAY_DETECTED", replay.getBody().get("code"));
+    assertEquals("REPLAY_DETECTED", replay.getBody().code());
     // Nonce without timestamp must be rejected
     assertEquals(HttpStatus.FORBIDDEN, strict.paymentCallback("wechat", freshSig, null, "nonce-2", rawBody).getStatusCode());
 
@@ -79,9 +79,9 @@ class PaymentCallbackV1ControllerTest {
     PaymentCallbackV1Controller outage = new PaymentCallbackV1Controller(
         svc, secret, true, 300L, Clock.fixed(fixedNow, java.time.ZoneOffset.UTC),
         (k, ttl) -> { throw new cc.ivera.alop.framework.security.CallbackReplayGuard.CallbackReplayStoreException("redis down"); });
-    ResponseEntity<Map<String, Object>> storeErr = outage.paymentCallback("wechat", freshSig, freshTs, "nonce-1", rawBody);
+    ResponseEntity<PaymentCallbackV1Controller.CallbackResponse> storeErr = outage.paymentCallback("wechat", freshSig, freshTs, "nonce-1", rawBody);
     assertEquals(HttpStatus.SERVICE_UNAVAILABLE, storeErr.getStatusCode());
-    assertEquals("REPLAY_STORE_UNAVAILABLE", storeErr.getBody().get("code"));
+    assertEquals("REPLAY_STORE_UNAVAILABLE", storeErr.getBody().code());
 
     // 6. keyId dual-secret rotation accepts k1/k2 and rejects unknown k99
     io.micrometer.core.instrument.simple.SimpleMeterRegistry registry =

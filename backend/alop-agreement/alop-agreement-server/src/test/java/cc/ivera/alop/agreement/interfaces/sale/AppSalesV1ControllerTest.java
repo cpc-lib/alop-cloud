@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cc.ivera.alop.agreement.application.sale.SalePresaleService;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,7 +16,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.h2.jdbcx.JdbcDataSource;
@@ -68,24 +68,26 @@ class AppSalesV1ControllerTest {
 
     AppSalesV1Controller controller = new AppSalesV1Controller(service);
 
-    ResponseEntity<Map<String, Object>> ownerRes = controller.listMyProgress(new TenantContext(10L, 100L, 300L), "tr-1");
+    ResponseEntity<ApiEnvelope<List<SalePresaleService.AppSaleProgressView>>> ownerRes =
+        controller.listMyProgress(new TenantContext(10L, 100L, 300L), "tr-1");
     assertEquals(HttpStatus.OK, ownerRes.getStatusCode());
-    assertEquals("0", ownerRes.getBody().get("code"));
-    assertEquals("tr-1", ownerRes.getBody().get("traceId"));
-    List<SalePresaleService.AppSaleProgressView> ownerItems =
-        (List<SalePresaleService.AppSaleProgressView>) ownerRes.getBody().get("data");
+    assertEquals("0", ownerRes.getBody().code());
+    assertEquals("tr-1", ownerRes.getBody().traceId());
+    List<SalePresaleService.AppSaleProgressView> ownerItems = ownerRes.getBody().data();
     assertEquals(1, ownerItems.size());
     assertEquals(contract.contractNo(), ownerItems.get(0).contractNo());
     assertEquals("NOT_SUBMITTED", ownerItems.get(0).filingStatus());
     assertEquals("PENDING", ownerItems.get(0).areaSettlementStatus());
     assertEquals("ACTIVE", ownerItems.get(0).escrowStatus());
 
-    ResponseEntity<Map<String, Object>> otherSameTenant = controller.listMyProgress(new TenantContext(10L, 101L, 999L), "tr-2");
+    ResponseEntity<ApiEnvelope<List<SalePresaleService.AppSaleProgressView>>> otherSameTenant =
+        controller.listMyProgress(new TenantContext(10L, 101L, 999L), "tr-2");
     assertEquals(HttpStatus.OK, otherSameTenant.getStatusCode());
-    assertTrue(((List<?>) otherSameTenant.getBody().get("data")).isEmpty());
+    assertTrue(otherSameTenant.getBody().data().isEmpty());
 
-    ResponseEntity<Map<String, Object>> otherTenant = controller.listMyProgress(new TenantContext(20L, 200L, 300L), "tr-3");
+    ResponseEntity<ApiEnvelope<List<SalePresaleService.AppSaleProgressView>>> otherTenant =
+        controller.listMyProgress(new TenantContext(20L, 200L, 300L), "tr-3");
     assertEquals(HttpStatus.OK, otherTenant.getStatusCode());
-    assertTrue(((List<?>) otherTenant.getBody().get("data")).isEmpty());
+    assertTrue(otherTenant.getBody().data().isEmpty());
   }
 }

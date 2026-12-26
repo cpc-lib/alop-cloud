@@ -2,11 +2,13 @@ package cc.ivera.alop.operations.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.operations.application.service.OperationsWorkOrderService;
 import cc.ivera.alop.operations.application.service.WorkOrderBillingDispatchService;
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -57,8 +59,22 @@ public class AppWorkOrderV1Controller {
       String workOrderNo, String workOrderType, Long resourceUnitId,
       String priority, Instant slaDueAt, String description) {}
 
+  public record WorkOrderCreatedResponse(long workOrderId, String workOrderNo, String status) {}
+  public record CustomerWorkOrderItem(
+      long workOrderId, String workOrderNo, String workOrderType, Object resourceUnitId,
+      String priority, String status, String description) {}
+  public record CustomerChargeSummary(
+      long workOrderId, String chargeMode, String payerType, String responsibilityReason,
+      BigDecimal materialFee, BigDecimal laborFee, BigDecimal totalAmount, String currency,
+      String paymentStatus, Long billId, LocalDateTime userConfirmedAt, int version) {}
+  public record CustomerDispatchSummary(
+      String status, LocalDateTime arrivedAt, LocalDateTime completedAt,
+      String beforeFileIds, String afterFileIds, int warrantyDays) {}
+  public record WorkOrderBillingSummaryResponse(
+      CustomerChargeSummary charge, CustomerDispatchSummary dispatch) {}
+
   @PostMapping
-  public ResponseEntity<Map<String, Object>> createWorkOrder(
+  public ResponseEntity<ApiEnvelope<WorkOrderCreatedResponse>> createWorkOrder(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody AppCreateWorkOrderReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -74,34 +90,32 @@ public class AppWorkOrderV1Controller {
     try {
       long id = workOrderService.createWorkOrderForCustomer(
           tenantId, actor.userId(), woNo, type, req.resourceUnitId(), priority, req.slaDueAt(), req.description());
-      return ResponseEntity.ok(Map.of(
-          "code", "0", "message", "success", "traceId", tid,
-          "data", Map.of("workOrderId", id, "workOrderNo", woNo, "status", "OPEN")));
+      return ResponseEntity.ok(ApiEnvelope.ok(new WorkOrderCreatedResponse(id, woNo, "OPEN"), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "OPERATIONS_UNAVAILABLE", "message", "App work-order create unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "App work-order create unavailable", tid));
     }
   }
 
   @GetMapping("/me")
-  public ResponseEntity<Map<String, Object>> listMyWorkOrders(
+  public ResponseEntity<ApiEnvelope<List<CustomerWorkOrderItem>>> listMyWorkOrders(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     try {
-      List<Map<String, Object>> items = workOrderService
+      List<CustomerWorkOrderItem> items = workOrderService
           .listCustomerWorkOrders(actor.tenantId(), actor.userId()).stream()
           .map(AppWorkOrderV1Controller::mapRow)
           .toList();
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
+      return ResponseEntity.ok(ApiEnvelope.ok(items, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "OPERATIONS_UNAVAILABLE", "message", "App work-orders list unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "App work-orders list unavailable", tid));
     }
   }
 
   @GetMapping("/{workOrderId}")
-  public ResponseEntity<Map<String, Object>> getMyWorkOrder(
+  public ResponseEntity<ApiEnvelope<CustomerWorkOrderItem>> getMyWorkOrder(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("workOrderId") long workOrderId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -110,12 +124,12 @@ public class AppWorkOrderV1Controller {
       Map<String, Object> row = workOrderService.findCustomerWorkOrder(actor.tenantId(), workOrderId, actor.userId());
       if (row == null) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "WORK_ORDER_NOT_FOUND", "message", "Work order not found", "traceId", tid));
+            .body(ApiEnvelope.error("WORK_ORDER_NOT_FOUND", "Work order not found", tid));
       }
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", mapRow(row)));
+      return ResponseEntity.ok(ApiEnvelope.ok(mapRow(row), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "OPERATIONS_UNAVAILABLE", "message", "App work-order detail unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "App work-order detail unavailable", tid));
     }
   }
 
@@ -124,7 +138,7 @@ public class AppWorkOrderV1Controller {
    * Deliberately omits internal vendorSettleAmount / apPayableId fields.
    */
   @GetMapping("/{workOrderId}/billing-summary")
-  public ResponseEntity<Map<String, Object>> getBillingSummary(
+  public ResponseEntity<ApiEnvelope<WorkOrderBillingSummaryResponse>> getBillingSummary(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("workOrderId") long workOrderId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -132,45 +146,40 @@ public class AppWorkOrderV1Controller {
     try {
       if (workOrderService.findCustomerWorkOrder(actor.tenantId(), workOrderId, actor.userId()) == null) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "WORK_ORDER_NOT_FOUND", "message", "Work order not found", "traceId", tid));
+            .body(ApiEnvelope.error("WORK_ORDER_NOT_FOUND", "Work order not found", tid));
       }
-      Map<String, Object> data = new LinkedHashMap<>();
+      CustomerChargeSummary charge = null;
+      CustomerDispatchSummary dispatch = null;
       if (billingDispatchService != null) {
         try {
           WorkOrderBillingDispatchService.ChargeView c =
               billingDispatchService.getCharge(actor.tenantId(), workOrderId);
-          data.put("charge", mapCustomerCharge(c));
+          charge = mapCustomerCharge(c);
         } catch (BusinessException ignored) {
-          data.put("charge", null);
+          charge = null;
         }
         List<WorkOrderBillingDispatchService.DispatchView> dispatches =
             billingDispatchService.listDispatchesByWorkOrder(actor.tenantId(), workOrderId);
         if (!dispatches.isEmpty()) {
           WorkOrderBillingDispatchService.DispatchView latest = dispatches.get(0);
-          Map<String, Object> disp = new LinkedHashMap<>();
-          disp.put("status", latest.status());
-          disp.put("arrivedAt", latest.arrivedAt());
-          disp.put("completedAt", latest.completedAt());
-          disp.put("beforeFileIds", latest.beforeFileIds());
-          disp.put("afterFileIds", latest.afterFileIds());
-          disp.put("warrantyDays", latest.warrantyDays());
-          data.put("dispatch", disp);
-        } else {
-          data.put("dispatch", null);
+          dispatch = new CustomerDispatchSummary(
+              latest.status(),
+              latest.arrivedAt(),
+              latest.completedAt(),
+              latest.beforeFileIds(),
+              latest.afterFileIds(),
+              latest.warrantyDays());
         }
-      } else {
-        data.put("charge", null);
-        data.put("dispatch", null);
       }
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", data));
+      return ResponseEntity.ok(ApiEnvelope.ok(new WorkOrderBillingSummaryResponse(charge, dispatch), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "OPERATIONS_UNAVAILABLE", "message", "Work-order billing summary unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "Work-order billing summary unavailable", tid));
     }
   }
 
   @PostMapping("/{workOrderId}/charge/confirm-quote")
-  public ResponseEntity<Map<String, Object>> confirmQuote(
+  public ResponseEntity<ApiEnvelope<CustomerChargeSummary>> confirmQuote(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("workOrderId") long workOrderId,
       @RequestBody AppConfirmQuoteReq req,
@@ -179,53 +188,49 @@ public class AppWorkOrderV1Controller {
     try {
       if (workOrderService.findCustomerWorkOrder(actor.tenantId(), workOrderId, actor.userId()) == null) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "WORK_ORDER_NOT_FOUND", "message", "Work order not found", "traceId", tid));
+            .body(ApiEnvelope.error("WORK_ORDER_NOT_FOUND", "Work order not found", tid));
       }
       if (billingDispatchService == null) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-            .body(Map.of("code", "OPERATIONS_UNAVAILABLE", "message", "Billing service unavailable", "traceId", tid));
+            .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "Billing service unavailable", tid));
       }
       WorkOrderBillingDispatchService.ChargeView updated =
           billingDispatchService.confirmQuote(actor.tenantId(), workOrderId, req.version());
-      return ResponseEntity.ok(Map.of(
-          "code", "0", "message", "success", "traceId", tid,
-          "data", mapCustomerCharge(updated)));
+      return ResponseEntity.ok(ApiEnvelope.ok(mapCustomerCharge(updated), tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "OPERATIONS_UNAVAILABLE", "message", "Confirm quote unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "Confirm quote unavailable", tid));
     }
   }
 
-  private static Map<String, Object> mapCustomerCharge(WorkOrderBillingDispatchService.ChargeView c) {
-    Map<String, Object> m = new LinkedHashMap<>();
-    m.put("workOrderId", c.workOrderId());
-    m.put("chargeMode", c.chargeMode());
-    m.put("payerType", c.payerType());
-    m.put("responsibilityReason", c.responsibilityReason());
-    m.put("materialFee", c.materialFee());
-    m.put("laborFee", c.laborFee());
-    m.put("totalAmount", c.totalAmount());
-    m.put("currency", c.currency());
-    m.put("paymentStatus", c.paymentStatus());
-    m.put("billId", c.billId());
-    m.put("userConfirmedAt", c.userConfirmedAt());
-    m.put("version", c.version());
-    return m;
+  private static CustomerChargeSummary mapCustomerCharge(WorkOrderBillingDispatchService.ChargeView c) {
+    return new CustomerChargeSummary(
+        c.workOrderId(),
+        c.chargeMode(),
+        c.payerType(),
+        c.responsibilityReason(),
+        c.materialFee(),
+        c.laborFee(),
+        c.totalAmount(),
+        c.currency(),
+        c.paymentStatus(),
+        c.billId(),
+        c.userConfirmedAt(),
+        c.version());
   }
 
-  private static Map<String, Object> mapRow(Map<String, Object> r) {
-    Map<String, Object> row = new LinkedHashMap<>();
-    row.put("workOrderId", ((Number) col(r, "id")).longValue());
-    row.put("workOrderNo", col(r, "work_order_no"));
-    row.put("workOrderType", col(r, "work_order_type"));
-    row.put("resourceUnitId", col(r, "resource_unit_id"));
-    row.put("priority", col(r, "priority"));
-    row.put("status", col(r, "status"));
-    row.put("description", col(r, "description"));
-    return row;
+  private static CustomerWorkOrderItem mapRow(Map<String, Object> r) {
+    return new CustomerWorkOrderItem(
+        ((Number) col(r, "id")).longValue(),
+        (String) col(r, "work_order_no"),
+        (String) col(r, "work_order_type"),
+        col(r, "resource_unit_id"),
+        (String) col(r, "priority"),
+        (String) col(r, "status"),
+        (String) col(r, "description"));
   }
 
   private static Object col(Map<String, Object> row, String key) {

@@ -4,14 +4,13 @@ import cc.ivera.alop.finance.application.service.FinanceAllocationService;
 import cc.ivera.alop.finance.application.service.FinanceEnterpriseService;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.LocalDate;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -65,45 +64,51 @@ public class FinanceV1Controller {
 
   public record ReopenUnidentifiedReq(String reason, int version) {}
 
+  public record ItemsResponse<T>(List<T> items) {}
+
+  public record AllocationIdResponse(long allocationId) {}
+
+  public record ReversalIdResponse(long reversalId) {}
+
   @RequirePermission("finance:receivable:view")
   @GetMapping("/receivables")
-  public ResponseEntity<Map<String, Object>> listReceivables(
+  public ResponseEntity<ApiEnvelope<ItemsResponse<?>>> listReceivables(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "customerId", required = false) Long customerId,
       @RequestParam(value = "agreementId", required = false) Long agreementId,
       @RequestParam(value = "status", required = false) String status,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items",
+    return execute(traceId, () -> new ItemsResponse<>(
         service.listReceivables(actor.tenantId(), customerId, agreementId, status)));
   }
 
   @RequirePermission("finance:manual-collection")
   @PostMapping({"/finance/allocations", "/collections/{collectionId}/allocations"})
-  public ResponseEntity<Map<String, Object>> allocate(
+  public ResponseEntity<ApiEnvelope<AllocationIdResponse>> allocate(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable(value = "collectionId", required = false) Long collectionId,
       @RequestBody AllocateReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     long colId = collectionId != null ? collectionId : req.collectionId();
-    return execute(traceId, () -> Map.of("allocationId", service.allocateAndPostLedger(
+    return execute(traceId, () -> new AllocationIdResponse(service.allocateAndPostLedger(
         actor.tenantId(), colId, req.collectionVersion(),
         req.receivableId(), req.receivableVersion(), req.amount(), req.currency(), actor.userId())));
   }
 
   @RequirePermission("finance:allocation:reverse")
   @PostMapping("/allocations/{allocationId}/reverse")
-  public ResponseEntity<Map<String, Object>> reverseAllocation(
+  public ResponseEntity<ApiEnvelope<ReversalIdResponse>> reverseAllocation(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("allocationId") long allocationId,
       @RequestBody ReverseAllocationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("reversalId",
+    return execute(traceId, () -> new ReversalIdResponse(
         service.reverseAllocation(actor.tenantId(), allocationId, req.reason(), actor.userId())));
   }
 
   @RequirePermission("reconciliation:handle")
   @PostMapping("/reconciliation/batches")
-  public ResponseEntity<Map<String, Object>> runReconciliation(
+  public ResponseEntity<ApiEnvelope<Object>> runReconciliation(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody RunReconciliationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -113,7 +118,7 @@ public class FinanceV1Controller {
 
   @RequirePermission("finance:deposit:view")
   @GetMapping("/security-deposits/{agreementId}")
-  public ResponseEntity<Map<String, Object>> getSecurityDeposit(
+  public ResponseEntity<ApiEnvelope<Object>> getSecurityDeposit(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -122,7 +127,7 @@ public class FinanceV1Controller {
 
   @RequirePermission("finance:deposit:settle")
   @PostMapping("/security-deposits/{agreementId}/settle")
-  public ResponseEntity<Map<String, Object>> settleSecurityDeposit(
+  public ResponseEntity<ApiEnvelope<Object>> settleSecurityDeposit(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestBody SettleDepositReq req,
@@ -134,7 +139,7 @@ public class FinanceV1Controller {
 
   @RequirePermission("finance:deposit:settle")
   @PostMapping("/finance/security-deposits/{id}/deduct")
-  public ResponseEntity<Map<String, Object>> deductSecurityDeposit(
+  public ResponseEntity<ApiEnvelope<Object>> deductSecurityDeposit(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("id") long id,
       @RequestBody DeductDepositReq req,
@@ -145,7 +150,7 @@ public class FinanceV1Controller {
 
   @RequirePermission("finance:deposit:refund")
   @PostMapping("/finance/security-deposits/{id}/refund")
-  public ResponseEntity<Map<String, Object>> refundSecurityDeposit(
+  public ResponseEntity<ApiEnvelope<Object>> refundSecurityDeposit(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("id") long id,
       @RequestBody RefundDepositReq req,
@@ -156,19 +161,19 @@ public class FinanceV1Controller {
 
   @RequirePermission("finance:unidentified:view")
   @GetMapping("/finance/unidentified-collections")
-  public ResponseEntity<Map<String, Object>> listUnidentified(
+  public ResponseEntity<ApiEnvelope<ItemsResponse<?>>> listUnidentified(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "status", required = false) String status,
       @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
       @RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items",
+    return execute(traceId, () -> new ItemsResponse<>(
         enterpriseService.listUnidentifiedCollections(actor.tenantId(), status, pageNo, pageSize)));
   }
 
   @RequirePermission("finance:unidentified:claim")
   @PostMapping("/finance/unidentified-collections/{id}/claim")
-  public ResponseEntity<Map<String, Object>> claimUnidentified(
+  public ResponseEntity<ApiEnvelope<Object>> claimUnidentified(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("id") long id,
       @RequestBody ClaimUnidentifiedReq req,
@@ -180,7 +185,7 @@ public class FinanceV1Controller {
 
   @RequirePermission("finance:unidentified:refund")
   @PostMapping("/finance/unidentified-collections/{id}/refund")
-  public ResponseEntity<Map<String, Object>> refundUnidentified(
+  public ResponseEntity<ApiEnvelope<Object>> refundUnidentified(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("id") long id,
       @RequestBody RefundUnidentifiedReq req,
@@ -191,7 +196,7 @@ public class FinanceV1Controller {
 
   @RequirePermission("finance:unidentified:claim")
   @PostMapping("/finance/unidentified-collections/{id}/reopen")
-  public ResponseEntity<Map<String, Object>> reopenUnidentified(
+  public ResponseEntity<ApiEnvelope<Object>> reopenUnidentified(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("id") long id,
       @RequestBody ReopenUnidentifiedReq req,
@@ -203,23 +208,20 @@ public class FinanceV1Controller {
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "FINANCE_UNAVAILABLE", "message", "Finance dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("FINANCE_UNAVAILABLE", "Finance dependency unavailable", tid));
     }
   }
 }

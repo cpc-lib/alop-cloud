@@ -4,14 +4,13 @@ import cc.ivera.alop.framework.audit.AuditLogEntry;
 import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.iam.application.service.IamSigningKeyRecord;
 import cc.ivera.alop.iam.application.service.IamSigningKeyService;
 import cc.ivera.alop.iam.application.service.PlatformAuthorizationDecision;
 import cc.ivera.alop.iam.application.service.PlatformAuthorizationService;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
@@ -72,8 +71,11 @@ public class PlatformSigningKeyController {
   public record RetireKeyRequest(String kid, String reason) {
   }
 
+  public record RotateKeyResponse(String kid, String algorithm, String status, Instant createdAt) {}
+  public record RetireKeyResponse(String kid, String status) {}
+
   @PostMapping("/rotate")
-  public ResponseEntity<Map<String, Object>> rotate(
+  public ResponseEntity<ApiEnvelope<RotateKeyResponse>> rotate(
       @RequestHeader(value = "Authorization", required = false) String authorization,
       @RequestBody(required = false) RotateKeyRequest req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -100,12 +102,8 @@ public class PlatformSigningKeyController {
           "{\"kid\":\"" + safeJson(created.kid()) + "\",\"algorithm\":\"" + safeJson(created.algorithm()) + "\",\"status\":\"ACTIVE\"}",
           req.reason().trim(),
           tid);
-      Map<String, Object> data = new LinkedHashMap<>();
-      data.put("kid", created.kid());
-      data.put("algorithm", created.algorithm());
-      data.put("status", created.status());
-      data.put("createdAt", created.createdAt());
-      return ResponseEntity.ok(envelope("0", "success", tid, data));
+      return ResponseEntity.ok(ApiEnvelope.ok(new RotateKeyResponse(
+          created.kid(), created.algorithm(), created.status(), created.createdAt()), tid));
     } catch (BusinessException ex) {
       return error(HttpStatus.valueOf(ex.error().httpStatus()), ex.error().code(), ex.getMessage(), tid);
     } catch (IllegalArgumentException ex) {
@@ -118,7 +116,7 @@ public class PlatformSigningKeyController {
   }
 
   @PostMapping("/retire")
-  public ResponseEntity<Map<String, Object>> retire(
+  public ResponseEntity<ApiEnvelope<RetireKeyResponse>> retire(
       @RequestHeader(value = "Authorization", required = false) String authorization,
       @RequestBody(required = false) RetireKeyRequest req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -147,7 +145,7 @@ public class PlatformSigningKeyController {
           "{\"kid\":\"" + safeJson(kid) + "\",\"status\":\"RETIRED\"}",
           req.reason().trim(),
           tid);
-      return ResponseEntity.ok(envelope("0", "success", tid, Map.of("kid", kid, "status", "RETIRED")));
+      return ResponseEntity.ok(ApiEnvelope.ok(new RetireKeyResponse(kid, "RETIRED"), tid));
     } catch (BusinessException ex) {
       return error(HttpStatus.valueOf(ex.error().httpStatus()), ex.error().code(), ex.getMessage(), tid);
     } catch (IllegalArgumentException ex) {
@@ -186,19 +184,8 @@ public class PlatformSigningKeyController {
     return (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
   }
 
-  private static ResponseEntity<Map<String, Object>> error(
+  private static <T> ResponseEntity<ApiEnvelope<T>> error(
       HttpStatus status, String code, String message, String traceId) {
-    return ResponseEntity.status(status).body(envelope(code, message, traceId, null));
-  }
-
-  private static Map<String, Object> envelope(String code, String message, String traceId, Object data) {
-    Map<String, Object> body = new LinkedHashMap<>();
-    body.put("code", code);
-    body.put("message", message);
-    body.put("traceId", traceId);
-    if (data != null) {
-      body.put("data", data);
-    }
-    return body;
+    return ResponseEntity.status(status).body(ApiEnvelope.error(code, message, traceId));
   }
 }

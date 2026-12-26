@@ -4,7 +4,6 @@ import cc.ivera.alop.agreement.application.sale.SalePresaleService;
 import cc.ivera.alop.framework.security.InternalTokenVerifier;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.Map;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,8 +31,10 @@ public class SaleAgreementInternalController {
     this.tokenVerifier = new InternalTokenVerifier(internalAuthToken);
   }
 
+  public record FutureLeaseResponse(Boolean hasFutureLease, String code) {}
+
   @GetMapping("/resource-future-leases")
-  public ResponseEntity<Map<String, Object>> hasFutureLease(
+  public ResponseEntity<FutureLeaseResponse> hasFutureLease(
       @RequestHeader(value = InternalTokenVerifier.HEADER_NAME, required = false) String token,
       @RequestParam("tenantId") long tenantId,
       @RequestParam("resourceUnitId") long resourceUnitId,
@@ -41,18 +42,18 @@ public class SaleAgreementInternalController {
     InternalTokenVerifier.Result auth = tokenVerifier.verify(token);
     if (auth == InternalTokenVerifier.Result.NOT_CONFIGURED) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "INTERNAL_AUTH_NOT_CONFIGURED"));
+          .body(new FutureLeaseResponse(null, "INTERNAL_AUTH_NOT_CONFIGURED"));
     }
     if (auth == InternalTokenVerifier.Result.DENIED) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INTERNAL_ACCESS_DENIED"));
+          .body(new FutureLeaseResponse(null, "INTERNAL_ACCESS_DENIED"));
     }
     try {
       boolean conflict = service.hasFutureLease(tenantId, resourceUnitId, after == null ? Instant.now() : after);
-      return ResponseEntity.ok(Map.of("hasFutureLease", conflict));
+      return ResponseEntity.ok(new FutureLeaseResponse(conflict, null));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "AGREEMENT_UNAVAILABLE"));
+          .body(new FutureLeaseResponse(null, "AGREEMENT_UNAVAILABLE"));
     }
   }
 }

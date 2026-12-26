@@ -1,15 +1,13 @@
 package cc.ivera.alop.operations.interfaces.internal;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.operations.application.command.OperationsCommandHandler;
 import cc.ivera.alop.operations.application.command.OperationsCommands;
 import cc.ivera.alop.operations.application.query.OperationsQueries;
 import cc.ivera.alop.operations.application.query.OperationsQueryHandler;
 import cc.ivera.alop.operations.domain.model.OperationsErrors;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -40,7 +38,7 @@ public class OperationsInternalController {
   public record ScanSlaReq(Instant now) {}
 
   @GetMapping("/work-orders")
-  public ResponseEntity<Map<String, Object>> listOpenWorkOrders(
+  public ResponseEntity<ApiEnvelope<Object>> listOpenWorkOrders(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @RequestParam(value = "status", required = false) String status,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -49,7 +47,7 @@ public class OperationsInternalController {
   }
 
   @GetMapping("/work-orders/{workOrderId}")
-  public ResponseEntity<Map<String, Object>> getWorkOrder(
+  public ResponseEntity<ApiEnvelope<Object>> getWorkOrder(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @PathVariable("workOrderId") long workOrderId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -59,7 +57,7 @@ public class OperationsInternalController {
   }
 
   @GetMapping("/customers/{customerId}/work-orders")
-  public ResponseEntity<Map<String, Object>> listCustomerWorkOrders(
+  public ResponseEntity<ApiEnvelope<Object>> listCustomerWorkOrders(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @PathVariable("customerId") long customerId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -68,7 +66,7 @@ public class OperationsInternalController {
   }
 
   @GetMapping("/handovers/{handoverId}")
-  public ResponseEntity<Map<String, Object>> getHandover(
+  public ResponseEntity<ApiEnvelope<Object>> getHandover(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @PathVariable("handoverId") long handoverId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -77,7 +75,7 @@ public class OperationsInternalController {
   }
 
   @GetMapping("/resources/{resourceUnitId}/conflict-tasks")
-  public ResponseEntity<Map<String, Object>> listConflictTasks(
+  public ResponseEntity<ApiEnvelope<Object>> listConflictTasks(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @PathVariable("resourceUnitId") long resourceUnitId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -86,7 +84,7 @@ public class OperationsInternalController {
   }
 
   @PostMapping("/work-orders/sla-scan")
-  public ResponseEntity<Map<String, Object>> scanSla(
+  public ResponseEntity<ApiEnvelope<Object>> scanSla(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @RequestBody(required = false) ScanSlaReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -97,28 +95,20 @@ public class OperationsInternalController {
   @FunctionalInterface
   private interface Action<T> { T run(); }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, Action<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, Action<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) {
-        body.put("data", data);
-      }
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "OPERATIONS_UNAVAILABLE",
-              "message", "Operations dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "Operations dependency unavailable", tid));
     }
   }
 }

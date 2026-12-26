@@ -10,13 +10,13 @@ import cc.ivera.alop.finance.domain.receivable.Receivable;
 import cc.ivera.alop.finance.domain.service.FinanceDomainService;
 import cc.ivera.alop.finance.interfaces.internal.FinanceInternalController;
 import cc.ivera.alop.finance.support.InMemoryFinanceRepository;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -43,16 +43,16 @@ class FinanceInternalControllerTest {
     repo.save(Receivable.create(1L, 10L, "AR-001", 300L, 200L, 100L,
         "RENT", LocalDate.of(2026, 12, 10), new BigDecimal("1000.00"), NOW));
 
-    ResponseEntity<Map<String, Object>> found = controller.getReceivable(10L, 1L, "trace-1");
+    ResponseEntity<ApiEnvelope<Object>> found = controller.getReceivable(10L, 1L, "trace-1");
     assertEquals(HttpStatus.OK, found.getStatusCode());
-    assertEquals("0", found.getBody().get("code"));
-    assertEquals("trace-1", found.getBody().get("traceId"));
+    assertEquals("0", found.getBody().code());
+    assertEquals("trace-1", found.getBody().traceId());
 
-    ResponseEntity<Map<String, Object>> missing = controller.getReceivable(10L, 999L, "trace-2");
+    ResponseEntity<ApiEnvelope<Object>> missing = controller.getReceivable(10L, 999L, "trace-2");
     assertEquals(HttpStatus.NOT_FOUND, missing.getStatusCode());
-    assertEquals("FINANCE_NOT_FOUND", missing.getBody().get("code"));
+    assertEquals("FINANCE_NOT_FOUND", missing.getBody().code());
 
-    ResponseEntity<Map<String, Object>> reserved = controller.reserveRefund(10L,
+    ResponseEntity<ApiEnvelope<Object>> reserved = controller.reserveRefund(10L,
         new FinanceInternalController.ReserveRefundReq(
             "RR-001", "req-001", 500L, 501L, 300L, "CNY",
             new BigDecimal("200.00"), new BigDecimal("200.00"),
@@ -60,14 +60,14 @@ class FinanceInternalControllerTest {
                 "ALLOCATION", 77L, new BigDecimal("200.00")))),
         "trace-3");
     assertEquals(HttpStatus.OK, reserved.getStatusCode());
-    assertEquals("0", reserved.getBody().get("code"));
+    assertEquals("0", reserved.getBody().code());
 
-    ResponseEntity<Map<String, Object>> confirmed = controller.confirmRefund(10L, "RR-001",
+    ResponseEntity<ApiEnvelope<Object>> confirmed = controller.confirmRefund(10L, "RR-001",
         new FinanceInternalController.ConfirmRefundReq(new BigDecimal("200.00")), "trace-4");
     assertEquals(HttpStatus.OK, confirmed.getStatusCode());
     assertTrue(confirmed.getBody().toString().contains("CONFIRMED"));
 
-    ResponseEntity<Map<String, Object>> finance360 = controller.getFinance360(10L, 300L, "trace-5");
+    ResponseEntity<ApiEnvelope<Object>> finance360 = controller.getFinance360(10L, 300L, "trace-5");
     assertEquals(HttpStatus.OK, finance360.getStatusCode());
     assertTrue(finance360.getBody().toString().contains("totalOutstanding"));
   }

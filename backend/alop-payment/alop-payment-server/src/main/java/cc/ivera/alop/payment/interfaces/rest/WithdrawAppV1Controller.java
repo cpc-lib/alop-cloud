@@ -2,9 +2,9 @@ package cc.ivera.alop.payment.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.payment.application.service.WithdrawOrderService;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -37,8 +37,10 @@ public class WithdrawAppV1Controller {
 
   public record ConfirmReceiptReq(int version) {}
 
+  public record ItemsResponse<T>(List<T> items) {}
+
   @PostMapping
-  public ResponseEntity<Map<String, Object>> create(
+  public ResponseEntity<ApiEnvelope<WithdrawOrderService.WithdrawOrderView>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody WithdrawOrderService.CreateWithdrawCmd req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -46,16 +48,16 @@ public class WithdrawAppV1Controller {
   }
 
   @GetMapping("/me")
-  public ResponseEntity<Map<String, Object>> listMine(
+  public ResponseEntity<ApiEnvelope<ItemsResponse<WithdrawOrderService.WithdrawOrderView>>> listMine(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "limit", defaultValue = "30") int limit,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items",
+    return execute(traceId, () -> new ItemsResponse<>(
         service.listMyWithdraws(actor.tenantId(), actor.userId(), limit)));
   }
 
   @PostMapping("/{withdrawId}/confirm-receipt")
-  public ResponseEntity<Map<String, Object>> confirmReceipt(
+  public ResponseEntity<ApiEnvelope<WithdrawOrderService.WithdrawOrderView>> confirmReceipt(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("withdrawId") long withdrawId,
       @RequestBody ConfirmReceiptReq req,
@@ -67,27 +69,20 @@ public class WithdrawAppV1Controller {
   @FunctionalInterface
   private interface Action<T> { T run(); }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, Action<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, Action<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) {
-        body.put("data", data);
-      }
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "WITHDRAW_UNAVAILABLE", "message", "Withdraw service unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("WITHDRAW_UNAVAILABLE", "Withdraw service unavailable", tid));
     }
   }
 }

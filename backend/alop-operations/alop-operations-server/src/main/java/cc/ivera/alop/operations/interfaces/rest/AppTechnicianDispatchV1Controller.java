@@ -2,10 +2,10 @@ package cc.ivera.alop.operations.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.operations.application.service.WorkOrderBillingDispatchService;
 import java.math.BigDecimal;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -42,25 +42,27 @@ public class AppTechnicianDispatchV1Controller {
 
   public record CompleteReq(int version, String afterFileIds) {}
 
+  public record DispatchItemsResponse<T>(List<T> items) {}
+
   @GetMapping("/pool")
-  public ResponseEntity<Map<String, Object>> listPool(
+  public ResponseEntity<ApiEnvelope<DispatchItemsResponse<WorkOrderBillingDispatchService.PoolSummaryView>>> listPool(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "limit", defaultValue = "30") int limit,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items", service.listOpenPoolSummaries(actor.tenantId(), limit)));
+    return execute(traceId, () -> new DispatchItemsResponse<>(service.listOpenPoolSummaries(actor.tenantId(), limit)));
   }
 
   @GetMapping("/mine")
-  public ResponseEntity<Map<String, Object>> listMine(
+  public ResponseEntity<ApiEnvelope<DispatchItemsResponse<WorkOrderBillingDispatchService.DispatchView>>> listMine(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "limit", defaultValue = "30") int limit,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items",
+    return execute(traceId, () -> new DispatchItemsResponse<>(
         service.listDispatchesByAssignee(actor.tenantId(), actor.userId(), limit)));
   }
 
   @PostMapping("/{dispatchId}/claim")
-  public ResponseEntity<Map<String, Object>> claim(
+  public ResponseEntity<ApiEnvelope<WorkOrderBillingDispatchService.DispatchView>> claim(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("dispatchId") long dispatchId,
       @RequestBody ClaimReq req,
@@ -73,7 +75,7 @@ public class AppTechnicianDispatchV1Controller {
   }
 
   @PostMapping("/{dispatchId}/checkin")
-  public ResponseEntity<Map<String, Object>> checkin(
+  public ResponseEntity<ApiEnvelope<WorkOrderBillingDispatchService.DispatchView>> checkin(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("dispatchId") long dispatchId,
       @RequestBody CheckinReq req,
@@ -89,7 +91,7 @@ public class AppTechnicianDispatchV1Controller {
   }
 
   @PostMapping("/{dispatchId}/complete")
-  public ResponseEntity<Map<String, Object>> complete(
+  public ResponseEntity<ApiEnvelope<WorkOrderBillingDispatchService.CompleteDispatchResult>> complete(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("dispatchId") long dispatchId,
       @RequestBody CompleteReq req,
@@ -106,36 +108,29 @@ public class AppTechnicianDispatchV1Controller {
   @FunctionalInterface
   private interface Action<T> { T run(); }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, Action<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, Action<T> action) {
     return execute(traceId, action, false);
   }
 
-  private static ResponseEntity<Map<String, Object>> execute(
-      String traceId, Action<?> action, boolean denyOnNull) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(
+      String traceId, Action<T> action, boolean denyOnNull) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
+      T data = action.run();
       if (denyOnNull && data == null) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
-            .body(Map.of("code", "DISPATCH_ACCESS_DENIED", "message", "Dispatch belongs to another assignee", "traceId", tid));
+            .body(ApiEnvelope.error("DISPATCH_ACCESS_DENIED", "Dispatch belongs to another assignee", tid));
       }
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) {
-        body.put("data", data);
-      }
-      return ResponseEntity.ok(body);
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "OPERATIONS_UNAVAILABLE", "message", "Technician service unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "Technician service unavailable", tid));
     }
   }
 }

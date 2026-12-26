@@ -96,10 +96,10 @@ class AuthProfileV1ControllerTest {
     AuthService.LoginResult login = authService.login("alice", "Secret#2026", "acme");
     HttpHeaders headers = new HttpHeaders();
     headers.setBearerAuth(login.token());
-    ResponseEntity<Map<String, Object>> ok = controller.updateMyProfile(
+    var ok = controller.updateMyProfile(
         headers, new AuthProfileV1Controller.UpdateProfileReq("Alice New", null, "13800138000", null), "t2");
     assertEquals(HttpStatus.OK, ok.getStatusCode());
-    assertEquals("0", ok.getBody().get("code"));
+    assertEquals("0", ok.getBody().code());
 
     try (Connection conn = ds.getConnection();
          ResultSet rs = conn.createStatement().executeQuery(

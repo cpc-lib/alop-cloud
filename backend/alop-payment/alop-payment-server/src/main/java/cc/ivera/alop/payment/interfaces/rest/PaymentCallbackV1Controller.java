@@ -173,8 +173,25 @@ public class PaymentCallbackV1Controller {
       String refundNo, String providerRefundNo, BigDecimal amount,
       boolean signatureValid, String bodyHash) {}
 
+  public record CallbackResponse(
+      String ack, String result, String paymentNo, String refundNo, String code, String message) {
+    static CallbackResponse fromMap(Map<String, Object> m) {
+      return new CallbackResponse(
+          m.get("ack") == null ? null : String.valueOf(m.get("ack")),
+          m.get("result") == null ? null : String.valueOf(m.get("result")),
+          m.get("paymentNo") == null ? null : String.valueOf(m.get("paymentNo")),
+          m.get("refundNo") == null ? null : String.valueOf(m.get("refundNo")),
+          m.get("code") == null ? null : String.valueOf(m.get("code")),
+          m.get("message") == null ? null : String.valueOf(m.get("message")));
+    }
+
+    static CallbackResponse error(String code, String message) {
+      return new CallbackResponse(null, null, null, null, code, message);
+    }
+  }
+
   @PostMapping("/payments/{channel}")
-  public ResponseEntity<Map<String, Object>> paymentCallback(
+  public ResponseEntity<CallbackResponse> paymentCallback(
       @PathVariable("channel") String channel,
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
       @RequestHeader(value = SIGNATURE_ALG_HEADER, required = false) String signatureAlg,
@@ -185,25 +202,25 @@ public class PaymentCallbackV1Controller {
     return paymentCallbackInternal(channel, signature, signatureAlg, timestamp, nonce, keyId, rawBody);
   }
 
-  ResponseEntity<Map<String, Object>> paymentCallback(
+  ResponseEntity<CallbackResponse> paymentCallback(
       String channel, String signature, String timestamp, String nonce, String keyId, String rawBody) {
     return paymentCallbackInternal(channel, signature, null, timestamp, nonce, keyId, rawBody);
   }
 
-  ResponseEntity<Map<String, Object>> paymentCallback(
+  ResponseEntity<CallbackResponse> paymentCallback(
       String channel, String signature, String timestamp, String nonce, String rawBody) {
     return paymentCallbackInternal(channel, signature, null, timestamp, nonce, null, rawBody);
   }
 
-  ResponseEntity<Map<String, Object>> paymentCallback(
+  ResponseEntity<CallbackResponse> paymentCallback(
       String channel, String signature, String rawBody) {
     return paymentCallbackInternal(channel, signature, null, null, null, null, rawBody);
   }
 
-  private ResponseEntity<Map<String, Object>> paymentCallbackInternal(
+  private ResponseEntity<CallbackResponse> paymentCallbackInternal(
       String channel, String signature, String signatureAlg, String timestamp, String nonce, String keyId, String rawBody) {
     Optional<MerchantCallbackBinding> directBinding = lookupDirectBinding("payment", "paymentNo", rawBody);
-    ResponseEntity<Map<String, Object>> denied =
+    ResponseEntity<CallbackResponse> denied =
         verifySignature("payment", rawBody, signature, signatureAlg, timestamp, nonce, keyId, directBinding);
     if (denied != null) {
       return denied;
@@ -216,24 +233,24 @@ public class PaymentCallbackV1Controller {
           channel, req.paymentNo(), req.channelTradeNo(), req.amount(), req.currency(),
           true, computedHash, req.merchantId(), req.appId());
       recordCallback("payment", "accepted");
-      return ResponseEntity.ok(result);
+      return ResponseEntity.ok(CallbackResponse.fromMap(result));
     } catch (BusinessException ex) {
       recordCallback("payment", "business_error");
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage()));
+          .body(CallbackResponse.error(ex.error().code(), ex.getMessage()));
     } catch (SQLException | RuntimeException ex) {
       recordCallback("payment", "dependency_error");
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "PAYMENT_UNAVAILABLE", "message", "Callback dependency unavailable"));
+          .body(CallbackResponse.error("PAYMENT_UNAVAILABLE", "Callback dependency unavailable"));
     } catch (Exception ex) {
       recordCallback("payment", "invalid_payload");
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_PAYLOAD", "message", "Malformed callback payload"));
+          .body(CallbackResponse.error("INVALID_PAYLOAD", "Malformed callback payload"));
     }
   }
 
   @PostMapping("/refunds/{channel}")
-  public ResponseEntity<Map<String, Object>> refundCallback(
+  public ResponseEntity<CallbackResponse> refundCallback(
       @PathVariable("channel") String channel,
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
       @RequestHeader(value = SIGNATURE_ALG_HEADER, required = false) String signatureAlg,
@@ -244,20 +261,20 @@ public class PaymentCallbackV1Controller {
     return refundCallbackInternal(channel, signature, signatureAlg, timestamp, nonce, keyId, rawBody);
   }
 
-  ResponseEntity<Map<String, Object>> refundCallback(
+  ResponseEntity<CallbackResponse> refundCallback(
       String channel, String signature, String timestamp, String nonce, String keyId, String rawBody) {
     return refundCallbackInternal(channel, signature, null, timestamp, nonce, keyId, rawBody);
   }
 
-  ResponseEntity<Map<String, Object>> refundCallback(
+  ResponseEntity<CallbackResponse> refundCallback(
       String channel, String signature, String rawBody) {
     return refundCallbackInternal(channel, signature, null, null, null, null, rawBody);
   }
 
-  private ResponseEntity<Map<String, Object>> refundCallbackInternal(
+  private ResponseEntity<CallbackResponse> refundCallbackInternal(
       String channel, String signature, String signatureAlg, String timestamp, String nonce, String keyId, String rawBody) {
     Optional<MerchantCallbackBinding> directBinding = lookupDirectBinding("refund", "refundNo", rawBody);
-    ResponseEntity<Map<String, Object>> denied =
+    ResponseEntity<CallbackResponse> denied =
         verifySignature("refund", rawBody, signature, signatureAlg, timestamp, nonce, keyId, directBinding);
     if (denied != null) {
       return denied;
@@ -269,19 +286,19 @@ public class PaymentCallbackV1Controller {
           channel, req.refundNo(), req.providerRefundNo(), req.amount(),
           true, computedHash);
       recordCallback("refund", "accepted");
-      return ResponseEntity.ok(result);
+      return ResponseEntity.ok(CallbackResponse.fromMap(result));
     } catch (BusinessException ex) {
       recordCallback("refund", "business_error");
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage()));
+          .body(CallbackResponse.error(ex.error().code(), ex.getMessage()));
     } catch (SQLException | RuntimeException ex) {
       recordCallback("refund", "dependency_error");
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "PAYMENT_UNAVAILABLE", "message", "Callback dependency unavailable"));
+          .body(CallbackResponse.error("PAYMENT_UNAVAILABLE", "Callback dependency unavailable"));
     } catch (Exception ex) {
       recordCallback("refund", "invalid_payload");
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_PAYLOAD", "message", "Malformed callback payload"));
+          .body(CallbackResponse.error("INVALID_PAYLOAD", "Malformed callback payload"));
     }
   }
 
@@ -314,7 +331,7 @@ public class PaymentCallbackV1Controller {
     }
   }
 
-  private ResponseEntity<Map<String, Object>> verifySignature(
+  private ResponseEntity<CallbackResponse> verifySignature(
       String kind, String rawBody, String signature, String signatureAlg, String timestamp, String nonce, String keyId,
       Optional<MerchantCallbackBinding> directBinding) {
     String alg = signatureAlg == null ? "" : signatureAlg.trim().toUpperCase(java.util.Locale.ROOT);
@@ -323,7 +340,7 @@ public class PaymentCallbackV1Controller {
     if (!useRsa2 && !useHmac) {
       recordCallback(kind, "invalid_signature");
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "UNSUPPORTED_SIGNATURE_ALG", "message", "Unsupported callback signature algorithm"));
+          .body(CallbackResponse.error("UNSUPPORTED_SIGNATURE_ALG", "Unsupported callback signature algorithm"));
     }
     // Strictly isolate TENANT_DIRECT orders: NEVER fall back to global/platform keys or another tenant's key.
     Optional<String> tenantDirectKey = Optional.empty();
@@ -332,28 +349,28 @@ public class PaymentCallbackV1Controller {
       if (tenantDirectKey.isEmpty()) {
         recordCallback(kind, "not_configured");
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-            .body(Map.of("code", "CALLBACK_VERIFIER_NOT_CONFIGURED",
-                "message", "Tenant direct merchant callback verifier is not configured"));
+            .body(CallbackResponse.error("CALLBACK_VERIFIER_NOT_CONFIGURED",
+                "Tenant direct merchant callback verifier is not configured"));
       }
     } else if (useRsa2 ? !publicKeyResolver.isConfigured() : !secretResolver.isConfigured()) {
       recordCallback(kind, "not_configured");
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "CALLBACK_VERIFIER_NOT_CONFIGURED",
-              "message", useRsa2
+          .body(CallbackResponse.error("CALLBACK_VERIFIER_NOT_CONFIGURED",
+              useRsa2
                   ? "Callback RSA2 verifier public key is not configured"
                   : "Callback HMAC verifier secret is not configured"));
     }
     if (rawBody == null || signature == null || signature.isBlank()) {
       recordCallback(kind, "invalid_signature");
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INVALID_SIGNATURE", "message", "Missing callback signature"));
+          .body(CallbackResponse.error("INVALID_SIGNATURE", "Missing callback signature"));
     }
     String tsTrim = timestamp == null ? "" : timestamp.trim();
     String nonceTrim = nonce == null ? "" : nonce.trim();
     if (tsTrim.isEmpty() && (!nonceTrim.isEmpty() || requireTimestamp)) {
       recordCallback(kind, "timestamp_error");
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "TIMESTAMP_REQUIRED", "message", "Callback timestamp header is required"));
+          .body(CallbackResponse.error("TIMESTAMP_REQUIRED", "Callback timestamp header is required"));
     }
     String signedPayload = rawBody;
     long nowSec = clock.instant().getEpochSecond();
@@ -361,13 +378,13 @@ public class PaymentCallbackV1Controller {
       if (!tsTrim.matches("[0-9]{1,18}")) {
         recordCallback(kind, "timestamp_error");
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
-            .body(Map.of("code", "TIMESTAMP_EXPIRED", "message", "Invalid callback timestamp"));
+            .body(CallbackResponse.error("TIMESTAMP_EXPIRED", "Invalid callback timestamp"));
       }
       long tsSec = Long.parseLong(tsTrim);
       if (Math.abs(nowSec - tsSec) > toleranceSeconds) {
         recordCallback(kind, "timestamp_error");
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
-            .body(Map.of("code", "TIMESTAMP_EXPIRED", "message", "Callback timestamp outside allowed window"));
+            .body(CallbackResponse.error("TIMESTAMP_EXPIRED", "Callback timestamp outside allowed window"));
       }
       signedPayload = nonceTrim.isEmpty()
           ? tsTrim + "." + rawBody
@@ -408,7 +425,7 @@ public class PaymentCallbackV1Controller {
     if (!matched) {
       recordCallback(kind, "invalid_signature");
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INVALID_SIGNATURE", "message", "Callback signature verification failed"));
+          .body(CallbackResponse.error("INVALID_SIGNATURE", "Callback signature verification failed"));
     }
     if (!nonceTrim.isEmpty()) {
       boolean acquired;
@@ -417,12 +434,12 @@ public class PaymentCallbackV1Controller {
       } catch (CallbackReplayStoreException ex) {
         recordCallback(kind, "replay_unavailable");
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-            .body(Map.of("code", "REPLAY_STORE_UNAVAILABLE", "message", "Callback replay guard unavailable"));
+            .body(CallbackResponse.error("REPLAY_STORE_UNAVAILABLE", "Callback replay guard unavailable"));
       }
       if (!acquired) {
         recordCallback(kind, "replay");
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
-            .body(Map.of("code", "REPLAY_DETECTED", "message", "Duplicate callback nonce"));
+            .body(CallbackResponse.error("REPLAY_DETECTED", "Duplicate callback nonce"));
       }
     }
     return null;

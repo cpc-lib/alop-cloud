@@ -3,6 +3,7 @@ package cc.ivera.alop.iam.interfaces.rest;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.iam.application.service.AuthRepository;
 import cc.ivera.alop.iam.application.service.AuthService;
 import cc.ivera.alop.iam.application.service.AuthSession;
@@ -11,9 +12,7 @@ import cc.ivera.alop.iam.application.service.JwtTokenIssuer;
 import cc.ivera.alop.iam.application.service.MiniAppOAuthPort;
 import cc.ivera.alop.iam.infrastructure.persistence.repository.JdbcMembershipProfileRepository;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
@@ -76,29 +75,32 @@ public class AppAuthV1Controller {
 
   public record UpdateAppProfileReq(String displayName, String phone, String email, String avatarUrl) {}
 
+  public record AppMeFallback(long userId, long tenantId) {}
+  public record UpdateAppProfileResponse(long userId, long tenantId, String displayName) {}
+
   @PostMapping("/auth/login")
-  public ResponseEntity<Map<String, Object>> login(
+  public ResponseEntity<ApiEnvelope<AuthService.LoginResult>> login(
       @RequestBody(required = false) AppLoginReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     if (req == null || ((req.code() == null || req.code().isBlank())
         && (req.account() == null || req.account().isBlank()))) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST", "message", "code or account is required", "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_REQUEST", "code or account is required", tid));
     }
     AuthService authService = authServiceProvider.getIfAvailable();
     try {
       if (req.account() != null && !req.account().isBlank()) {
         if (req.password() == null || req.password().isBlank()) {
           return ResponseEntity.badRequest()
-              .body(Map.of("code", "INVALID_REQUEST", "message", "password is required", "traceId", tid));
+              .body(ApiEnvelope.error("INVALID_REQUEST", "password is required", tid));
         }
         if (authService == null) {
           return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-              .body(Map.of("code", "IAM_UNAVAILABLE", "message", "App portal auth dependency unavailable", "traceId", tid));
+              .body(ApiEnvelope.error("IAM_UNAVAILABLE", "App portal auth dependency unavailable", tid));
         }
         AuthService.LoginResult loginResult = authService.login(req.account(), req.password(), req.tenantCode());
-        return ResponseEntity.ok(envelope("0", "success", tid, loginResult));
+        return ResponseEntity.ok(ApiEnvelope.ok(loginResult, tid));
       }
       // Exchange external mini-program code via pluggable MiniAppOAuthPort (defaults fail-closed 501).
       MiniAppOAuthPort oauthPort = oauthPortProvider == null
@@ -109,21 +111,21 @@ public class AppAuthV1Controller {
               req.code().trim(), req.encryptedData(), req.iv(), req.tenantCode()));
       if (authService == null) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-            .body(Map.of("code", "IAM_UNAVAILABLE", "message", "App portal auth dependency unavailable", "traceId", tid));
+            .body(ApiEnvelope.error("IAM_UNAVAILABLE", "App portal auth dependency unavailable", tid));
       }
       AuthService.LoginResult loginResult = authService.loginWithOAuthIdentity(identity, req.tenantCode());
-      return ResponseEntity.ok(envelope("0", "success", tid, loginResult));
+      return ResponseEntity.ok(ApiEnvelope.ok(loginResult, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "IAM_UNAVAILABLE", "message", "App auth dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("IAM_UNAVAILABLE", "App auth dependency unavailable", tid));
     }
   }
 
   @GetMapping("/me")
-  public ResponseEntity<Map<String, Object>> me(
+  public ResponseEntity<ApiEnvelope<Object>> me(
       @RequestHeader HttpHeaders headers,
       @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -132,25 +134,24 @@ public class AppAuthV1Controller {
     AuthService authService = authServiceProvider.getIfAvailable();
     if (token != null && authService != null) {
       try {
-        return ResponseEntity.ok(envelope("0", "success", tid, authService.currentUser(token)));
+        return ResponseEntity.ok(ApiEnvelope.ok(authService.currentUser(token), tid));
       } catch (BusinessException ex) {
         return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-            .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+            .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
       } catch (SQLException | RuntimeException ex) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-            .body(Map.of("code", "IAM_UNAVAILABLE", "message", "App auth dependency unavailable", "traceId", tid));
+            .body(ApiEnvelope.error("IAM_UNAVAILABLE", "App auth dependency unavailable", tid));
       }
     }
     if (actor == null) {
       return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-          .body(Map.of("code", CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "message", "Unauthorized", "traceId", tid));
+          .body(ApiEnvelope.error(CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "Unauthorized", tid));
     }
-    return ResponseEntity.ok(envelope("0", "success", tid, Map.of(
-        "userId", actor.userId(), "tenantId", actor.tenantId())));
+    return ResponseEntity.ok(ApiEnvelope.ok(new AppMeFallback(actor.userId(), actor.tenantId()), tid));
   }
 
   @PutMapping("/me/profile")
-  public ResponseEntity<Map<String, Object>> updateMe(
+  public ResponseEntity<ApiEnvelope<UpdateAppProfileResponse>> updateMe(
       @RequestHeader HttpHeaders headers,
       @RequestAttribute(value = TENANT_CONTEXT_ATTR, required = false) TenantContext actor,
       @RequestBody(required = false) UpdateAppProfileReq req,
@@ -175,22 +176,22 @@ public class AppAuthV1Controller {
         tenantId = actor.tenantId();
       } else {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-            .body(Map.of("code", CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "message", "Unauthorized", "traceId", tid));
+            .body(ApiEnvelope.error(CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "Unauthorized", tid));
       }
       if (ds != null && req != null && req.displayName() != null && !req.displayName().isBlank()) {
         new JdbcMembershipProfileRepository(ds)
             .updateDisplayName(tenantId, userId, req.displayName().trim());
       }
-      return ResponseEntity.ok(envelope("0", "success", tid, Map.of(
-          "userId", userId,
-          "tenantId", tenantId,
-          "displayName", req != null && req.displayName() != null ? req.displayName().trim() : "")));
+      return ResponseEntity.ok(ApiEnvelope.ok(new UpdateAppProfileResponse(
+          userId,
+          tenantId,
+          req != null && req.displayName() != null ? req.displayName().trim() : ""), tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "IAM_UNAVAILABLE", "message", "App profile update unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("IAM_UNAVAILABLE", "App profile update unavailable", tid));
     }
   }
 
@@ -205,14 +206,5 @@ public class AppAuthV1Controller {
 
   private static String normalizeTraceId(String traceId) {
     return (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
-  }
-
-  private static Map<String, Object> envelope(String code, String message, String traceId, Object data) {
-    Map<String, Object> body = new LinkedHashMap<>();
-    body.put("code", code);
-    body.put("message", message);
-    body.put("traceId", traceId);
-    if (data != null) body.put("data", data);
-    return body;
   }
 }

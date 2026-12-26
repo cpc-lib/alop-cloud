@@ -4,14 +4,13 @@ import cc.ivera.alop.framework.audit.AuditLogEntry;
 import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.iam.application.service.PlatformAuthorizationDecision;
 import cc.ivera.alop.iam.application.service.PlatformAuthorizationService;
 import cc.ivera.alop.iam.application.service.SupportSessionStore;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
@@ -62,8 +61,10 @@ public class PlatformSupportSessionController {
       String sessionId, long tenantId, long staffUserId, String status,
       String reason, String scope, Instant expiresAt, Instant createdAt) {}
 
+  public record RevokedSessionView(String sessionId, String status) {}
+
   @PostMapping("/support-sessions")
-  public ResponseEntity<Map<String, Object>> createSupportSession(
+  public ResponseEntity<ApiEnvelope<SupportSessionView>> createSupportSession(
       @RequestHeader(value = "Authorization", required = false) String authorization,
       @RequestBody(required = false) CreateSupportSessionReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -71,19 +72,19 @@ public class PlatformSupportSessionController {
     String token = extractBearerToken(authorization);
     if (token == null) {
       return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-          .body(Map.of("code", CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "message", "Unauthorized", "traceId", tid));
+          .body(ApiEnvelope.error(CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "Unauthorized", tid));
     }
     Instant now = clock.instant();
     if (req == null || req.tenantId() <= 0 || req.reason() == null || req.reason().isBlank()
         || req.expiresAt() == null || !req.expiresAt().isAfter(now)) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST", "message", "tenantId, reason, and future expiresAt are required", "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_REQUEST", "tenantId, reason, and future expiresAt are required", tid));
     }
     PlatformAuthorizationService authService = platformAuthProvider.getIfAvailable();
     SupportSessionStore store = sessionStoreProvider.getIfAvailable();
     if (authService == null || store == null) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "IAM_UNAVAILABLE", "message", "Platform support session store unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("IAM_UNAVAILABLE", "Platform support session store unavailable", tid));
     }
     try {
       PlatformAuthorizationDecision decision = authService.authorize(token, SUPPORT_SESSION_PERMISSION);
@@ -97,23 +98,18 @@ public class PlatformSupportSessionController {
       SupportSessionView view = new SupportSessionView(
           saved.sessionId(), saved.tenantId(), saved.staffUserId(), saved.status(),
           saved.reason(), saved.scope(), saved.expiresAt(), saved.createdAt());
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      body.put("data", view);
-      return ResponseEntity.ok(body);
+      return ResponseEntity.ok(ApiEnvelope.ok(view, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "IAM_UNAVAILABLE", "message", "Platform support unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("IAM_UNAVAILABLE", "Platform support unavailable", tid));
     }
   }
 
   @PostMapping("/support-sessions/{sessionId}/revoke")
-  public ResponseEntity<Map<String, Object>> revokeSupportSession(
+  public ResponseEntity<ApiEnvelope<RevokedSessionView>> revokeSupportSession(
       @RequestHeader(value = "Authorization", required = false) String authorization,
       @PathVariable("sessionId") String sessionId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -121,33 +117,31 @@ public class PlatformSupportSessionController {
     String token = extractBearerToken(authorization);
     if (token == null) {
       return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-          .body(Map.of("code", CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "message", "Unauthorized", "traceId", tid));
+          .body(ApiEnvelope.error(CommonErrors.TENANT_CONTEXT_REQUIRED.code(), "Unauthorized", tid));
     }
     PlatformAuthorizationService authService = platformAuthProvider.getIfAvailable();
     SupportSessionStore store = sessionStoreProvider.getIfAvailable();
     if (authService == null || store == null) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "IAM_UNAVAILABLE", "message", "Platform support session store unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("IAM_UNAVAILABLE", "Platform support session store unavailable", tid));
     }
     try {
       PlatformAuthorizationDecision decision = authService.authorize(token, SUPPORT_SESSION_PERMISSION);
       boolean revoked = store.revoke(sessionId);
       if (!revoked) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "SUPPORT_SESSION_NOT_FOUND", "message", "Support session not active or not found", "traceId", tid));
+            .body(ApiEnvelope.error("SUPPORT_SESSION_NOT_FOUND", "Support session not active or not found", tid));
       }
       appendSupportAudit(
           0L, decision.userId(), parseSessionId(sessionId),
           "SUPPORT_SESSION_REVOKED", "{\"status\":\"REVOKED\"}", "Support session revoked", tid, clock.instant());
-      return ResponseEntity.ok(Map.of(
-          "code", "0", "message", "success", "traceId", tid,
-          "data", Map.of("sessionId", sessionId, "status", "REVOKED")));
+      return ResponseEntity.ok(ApiEnvelope.ok(new RevokedSessionView(sessionId, "REVOKED"), tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "IAM_UNAVAILABLE", "message", "Platform support unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("IAM_UNAVAILABLE", "Platform support unavailable", tid));
     }
   }
 

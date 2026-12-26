@@ -3,6 +3,7 @@ package cc.ivera.alop.agreement.interfaces.rest;
 import cc.ivera.alop.agreement.application.service.AgreementLifecycleService;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -10,7 +11,6 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -50,39 +50,47 @@ public class AppAgreementV1Controller {
 
   public record AppSignReq(Integer version, String requestId) {}
 
+  public record AppAgreementItem(
+      long agreementId, String agreementNo, String agreementType, long customerId,
+      Instant startTime, Instant endTime, String currency, BigDecimal totalAmount,
+      BigDecimal depositAmount, String status, int version) {}
+  public record AppSignResponse(long agreementId, String status) {}
+  public record AppHandoverItem(
+      long handoverId, String handoverNo, long agreementId, String handoverType,
+      String status, Object signedFileId) {}
+
   @GetMapping("/agreements/me")
-  public ResponseEntity<Map<String, Object>> listMyAgreements(
+  public ResponseEntity<ApiEnvelope<List<AppAgreementItem>>> listMyAgreements(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
     try {
       List<Map<String, Object>> rows = lifecycleService.listCustomerAgreements(tenantId, actor.userId());
-      List<Map<String, Object>> items = new ArrayList<>(rows.size());
+      List<AppAgreementItem> items = new ArrayList<>(rows.size());
       for (Map<String, Object> r : rows) {
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("agreementId", toLong(col(r, "id")));
-        row.put("agreementNo", toStr(col(r, "agreement_no")));
-        row.put("agreementType", toStr(col(r, "agreement_type")));
-        row.put("customerId", toLong(col(r, "customer_id")));
-        row.put("startTime", toInstant(col(r, "start_time")));
-        row.put("endTime", toInstant(col(r, "end_time")));
-        row.put("currency", toStr(col(r, "currency")));
-        row.put("totalAmount", toDecimal(col(r, "total_amount")));
-        row.put("depositAmount", toDecimal(col(r, "deposit_amount")));
-        row.put("status", toStr(col(r, "status")));
-        row.put("version", toInt(col(r, "version")));
-        items.add(row);
+        items.add(new AppAgreementItem(
+            toLong(col(r, "id")),
+            toStr(col(r, "agreement_no")),
+            toStr(col(r, "agreement_type")),
+            toLong(col(r, "customer_id")),
+            toInstant(col(r, "start_time")),
+            toInstant(col(r, "end_time")),
+            toStr(col(r, "currency")),
+            toDecimal(col(r, "total_amount")),
+            toDecimal(col(r, "deposit_amount")),
+            toStr(col(r, "status")),
+            toInt(col(r, "version"))));
       }
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
+      return ResponseEntity.ok(ApiEnvelope.ok(items, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "AGREEMENT_UNAVAILABLE", "message", "App agreement list unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App agreement list unavailable", tid));
     }
   }
 
   @GetMapping("/agreements/{agreementId}")
-  public ResponseEntity<Map<String, Object>> getMyAgreement(
+  public ResponseEntity<ApiEnvelope<AgreementLifecycleService.AgreementRecord>> getMyAgreement(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -93,17 +101,17 @@ public class AppAgreementV1Controller {
           .orElse(null);
       if (rec == null || rec.customerId() != actor.userId()) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "AGREEMENT_NOT_FOUND", "message", "Agreement not found", "traceId", tid));
+            .body(ApiEnvelope.error("AGREEMENT_NOT_FOUND", "Agreement not found", tid));
       }
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", rec));
+      return ResponseEntity.ok(ApiEnvelope.ok(rec, tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "AGREEMENT_UNAVAILABLE", "message", "App agreement query unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App agreement query unavailable", tid));
     }
   }
 
   @PostMapping("/agreements/{agreementId}/sign")
-  public ResponseEntity<Map<String, Object>> signMyAgreement(
+  public ResponseEntity<ApiEnvelope<AppSignResponse>> signMyAgreement(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestBody(required = false) AppSignReq req,
@@ -118,22 +126,21 @@ public class AppAgreementV1Controller {
           .orElse(null);
       if (rec == null || rec.customerId() != actor.userId()) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "AGREEMENT_NOT_FOUND", "message", "Agreement not found", "traceId", tid));
+            .body(ApiEnvelope.error("AGREEMENT_NOT_FOUND", "Agreement not found", tid));
       }
       lifecycleService.sign(tenantId, agreementId, version, reqId);
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid,
-          "data", Map.of("agreementId", agreementId, "status", "SIGNED")));
+      return ResponseEntity.ok(ApiEnvelope.ok(new AppSignResponse(agreementId, "SIGNED"), tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "AGREEMENT_UNAVAILABLE", "message", "App agreement sign unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App agreement sign unavailable", tid));
     }
   }
 
   @GetMapping("/handovers/{handoverId}")
-  public ResponseEntity<Map<String, Object>> getHandover(
+  public ResponseEntity<ApiEnvelope<AppHandoverItem>> getHandover(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("handoverId") long handoverId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -143,19 +150,19 @@ public class AppAgreementV1Controller {
       Map<String, Object> r = lifecycleService.findCustomerHandover(tenantId, handoverId, actor.userId());
       if (r == null) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "HANDOVER_NOT_FOUND", "message", "Handover not found", "traceId", tid));
+            .body(ApiEnvelope.error("HANDOVER_NOT_FOUND", "Handover not found", tid));
       }
-      Map<String, Object> data = new LinkedHashMap<>();
-      data.put("handoverId", toLong(col(r, "id")));
-      data.put("handoverNo", toStr(col(r, "handover_no")));
-      data.put("agreementId", toLong(col(r, "agreement_id")));
-      data.put("handoverType", toStr(col(r, "handover_type")));
-      data.put("status", toStr(col(r, "status")));
-      data.put("signedFileId", col(r, "signed_file_id"));
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", data));
+      AppHandoverItem data = new AppHandoverItem(
+          toLong(col(r, "id")),
+          toStr(col(r, "handover_no")),
+          toLong(col(r, "agreement_id")),
+          toStr(col(r, "handover_type")),
+          toStr(col(r, "status")),
+          col(r, "signed_file_id"));
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "AGREEMENT_UNAVAILABLE", "message", "App handover query unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App handover query unavailable", tid));
     }
   }
 

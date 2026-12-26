@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.List;
-import java.util.Map;
 import javax.sql.DataSource;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
@@ -40,16 +39,16 @@ class FinanceTenantTerminationReadinessControllerTest {
     FinanceTenantTerminationReadinessController controller =
         new FinanceTenantTerminationReadinessController(ds, "secret");
 
-    ResponseEntity<Map<String, Object>> blocked = controller.check("secret", 10L);
+    ResponseEntity<FinanceTenantTerminationReadinessController.ReadinessResponse> blocked = controller.check("secret", 10L);
     assertEquals(HttpStatus.OK, blocked.getStatusCode());
-    assertFalse((Boolean) blocked.getBody().get("ready"));
-    List<?> blockers = (List<?>) blocked.getBody().get("blockers");
+    assertFalse(blocked.getBody().ready());
+    List<String> blockers = blocked.getBody().blockers();
     assertTrue(blockers.contains("open_receivables"));
     assertTrue(blockers.contains("held_security_deposits"));
     assertFalse(blockers.contains("open_reconciliation_exceptions"));
 
-    ResponseEntity<Map<String, Object>> clean = controller.check("secret", 30L);
+    ResponseEntity<FinanceTenantTerminationReadinessController.ReadinessResponse> clean = controller.check("secret", 30L);
     assertEquals(HttpStatus.OK, clean.getStatusCode());
-    assertTrue((Boolean) clean.getBody().get("ready"));
+    assertTrue(clean.getBody().ready());
   }
 }

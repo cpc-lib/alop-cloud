@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.List;
-import java.util.Map;
 import javax.sql.DataSource;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
@@ -36,9 +35,9 @@ class PaymentTenantTerminationReadinessControllerTest {
     assertEquals(HttpStatus.FORBIDDEN, controller.check("wrong", 10L).getStatusCode());
     assertEquals(HttpStatus.BAD_REQUEST, controller.check("tok-1", 0L).getStatusCode());
 
-    ResponseEntity<Map<String, Object>> clean = controller.check("tok-1", 10L);
+    ResponseEntity<PaymentTenantTerminationReadinessController.ReadinessResponse> clean = controller.check("tok-1", 10L);
     assertEquals(HttpStatus.OK, clean.getStatusCode());
-    assertTrue((Boolean) clean.getBody().get("ready"));
+    assertTrue(clean.getBody().ready());
 
     try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
       st.execute("INSERT INTO payment_order VALUES (1, 10, 'SUCCEEDED')");
@@ -46,10 +45,10 @@ class PaymentTenantTerminationReadinessControllerTest {
       st.execute("INSERT INTO refund_order VALUES (3, 10, 'PROCESSING')");
     }
 
-    ResponseEntity<Map<String, Object>> blocked = controller.check("tok-1", 10L);
+    ResponseEntity<PaymentTenantTerminationReadinessController.ReadinessResponse> blocked = controller.check("tok-1", 10L);
     assertEquals(HttpStatus.OK, blocked.getStatusCode());
-    assertFalse((Boolean) blocked.getBody().get("ready"));
-    List<?> blockers = (List<?>) blocked.getBody().get("blockers");
+    assertFalse(blocked.getBody().ready());
+    List<String> blockers = blocked.getBody().blockers();
     assertTrue(blockers.contains("inflight_payments"));
     assertTrue(blockers.contains("inflight_refunds"));
   }

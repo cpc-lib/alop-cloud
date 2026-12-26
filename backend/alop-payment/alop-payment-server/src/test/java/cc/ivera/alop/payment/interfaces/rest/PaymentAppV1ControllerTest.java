@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.payment.application.service.PaymentLifecycleService;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -11,7 +12,6 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.h2.jdbcx.JdbcDataSource;
@@ -41,7 +41,7 @@ class PaymentAppV1ControllerTest {
     TenantContext owner = new TenantContext(10L, 100L, 300L);
     TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
 
-    ResponseEntity<Map<String, Object>> created = controller.createPayment(
+    ResponseEntity<ApiEnvelope<Object>> created = controller.createPayment(
         owner, "idem-app-idor-1",
         new PaymentAppV1Controller.AppCreatePaymentReq(
             List.of(new PaymentLifecycleService.BusinessTargetCmd("RECEIVABLE", 801L, new BigDecimal("1000.00"))),
@@ -49,7 +49,7 @@ class PaymentAppV1ControllerTest {
         "t1");
     assertEquals(HttpStatus.OK, created.getStatusCode());
     PaymentLifecycleService.PaymentOrderDetailView detail =
-        (PaymentLifecycleService.PaymentOrderDetailView) created.getBody().get("data");
+        (PaymentLifecycleService.PaymentOrderDetailView) created.getBody().data();
 
     assertEquals(HttpStatus.OK, controller.getPayment(owner, detail.paymentNo(), "t2").getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.getPayment(otherSameTenant, detail.paymentNo(), "t3").getStatusCode());

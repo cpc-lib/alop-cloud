@@ -3,12 +3,12 @@ package cc.ivera.alop.operations.interfaces.rest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.operations.application.service.OperationsWorkOrderService;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.h2.jdbcx.JdbcDataSource;
@@ -32,26 +32,22 @@ class AppWorkOrderV1ControllerTest {
     TenantContext t10 = new TenantContext(10L, 100L, 300L);
     TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
     TenantContext t20 = new TenantContext(20L, 200L, 301L);
-    ResponseEntity<Map<String, Object>> created = controller.createWorkOrder(
+    ResponseEntity<ApiEnvelope<AppWorkOrderV1Controller.WorkOrderCreatedResponse>> created = controller.createWorkOrder(
         t10,
         new AppWorkOrderV1Controller.AppCreateWorkOrderReq(
             "WO-APP-01", "REPAIR", 701L, "HIGH", Instant.now().plusSeconds(3600), "Light bulb replacement"),
         "t1");
     assertEquals(HttpStatus.OK, created.getStatusCode());
-    @SuppressWarnings("unchecked")
-    Map<String, Object> cData = (Map<String, Object>) created.getBody().get("data");
-    long woId = ((Number) cData.get("workOrderId")).longValue();
+    long woId = created.getBody().data().workOrderId();
 
-    ResponseEntity<Map<String, Object>> list = controller.listMyWorkOrders(t10, "t2");
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> rows = (List<Map<String, Object>>) list.getBody().get("data");
+    ResponseEntity<ApiEnvelope<List<AppWorkOrderV1Controller.CustomerWorkOrderItem>>> list = controller.listMyWorkOrders(t10, "t2");
+    List<AppWorkOrderV1Controller.CustomerWorkOrderItem> rows = list.getBody().data();
     assertEquals(1, rows.size());
 
     assertEquals(HttpStatus.OK, controller.getMyWorkOrder(t10, woId, "t3").getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.getMyWorkOrder(t20, woId, "t4").getStatusCode());
     // Same-tenant different customer MUST NOT list or read another customer's work order
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> otherRows = (List<Map<String, Object>>) controller.listMyWorkOrders(otherSameTenant, "t5").getBody().get("data");
+    List<AppWorkOrderV1Controller.CustomerWorkOrderItem> otherRows = controller.listMyWorkOrders(otherSameTenant, "t5").getBody().data();
     assertEquals(0, otherRows.size());
     assertEquals(HttpStatus.NOT_FOUND, controller.getMyWorkOrder(otherSameTenant, woId, "t6").getStatusCode());
   }

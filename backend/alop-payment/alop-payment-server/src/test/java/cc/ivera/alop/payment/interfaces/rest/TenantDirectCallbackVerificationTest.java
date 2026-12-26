@@ -117,26 +117,26 @@ class TenantDirectCallbackVerificationTest {
 
     // 1. Cross-tenant forgery: Tenant A order signed with Tenant B's secret -> 403
     String sigB = PaymentCallbackV1Controller.hmacSha256Hex("tenant-b-direct-secret", payloadA);
-    ResponseEntity<Map<String, Object>> forged = controller.paymentCallback("WECHAT", sigB, null, null, null, null, payloadA);
+    ResponseEntity<PaymentCallbackV1Controller.CallbackResponse> forged = controller.paymentCallback("WECHAT", sigB, null, null, null, null, payloadA);
     assertEquals(HttpStatus.FORBIDDEN, forged.getStatusCode());
-    assertEquals("INVALID_SIGNATURE", forged.getBody().get("code"));
+    assertEquals("INVALID_SIGNATURE", forged.getBody().code());
 
     // 2. Platform global key fallback blocked: Tenant A direct order signed with platform secret -> 403
     String sigPlatform = PaymentCallbackV1Controller.hmacSha256Hex("platform-global-secret", payloadA);
-    ResponseEntity<Map<String, Object>> fallback = controller.paymentCallback("WECHAT", sigPlatform, null, null, null, null, payloadA);
+    ResponseEntity<PaymentCallbackV1Controller.CallbackResponse> fallback = controller.paymentCallback("WECHAT", sigPlatform, null, null, null, null, payloadA);
     assertEquals(HttpStatus.FORBIDDEN, fallback.getStatusCode());
-    assertEquals("INVALID_SIGNATURE", fallback.getBody().get("code"));
+    assertEquals("INVALID_SIGNATURE", fallback.getBody().code());
 
     // 3. Unconfigured tenant direct credentialRef fails closed -> 503
     String payloadC = "{\"paymentNo\":\"PAY-C-1\",\"channelTradeNo\":\"wx-tx-c1\",\"amount\":4200.00,\"currency\":\"CNY\",\"merchantId\":\"mch-C\",\"appId\":\"app-C\"}";
-    ResponseEntity<Map<String, Object>> unconf = controller.paymentCallback("WECHAT", sigPlatform, null, null, null, null, payloadC);
+    ResponseEntity<PaymentCallbackV1Controller.CallbackResponse> unconf = controller.paymentCallback("WECHAT", sigPlatform, null, null, null, null, payloadC);
     assertEquals(HttpStatus.SERVICE_UNAVAILABLE, unconf.getStatusCode());
-    assertEquals("CALLBACK_VERIFIER_NOT_CONFIGURED", unconf.getBody().get("code"));
+    assertEquals("CALLBACK_VERIFIER_NOT_CONFIGURED", unconf.getBody().code());
 
     // 4. Legitimate callback signed with Tenant A's own direct secret -> 200 OK
     String sigA = PaymentCallbackV1Controller.hmacSha256Hex("tenant-a-direct-secret", payloadA);
-    ResponseEntity<Map<String, Object>> ok = controller.paymentCallback("WECHAT", sigA, null, null, null, null, payloadA);
+    ResponseEntity<PaymentCallbackV1Controller.CallbackResponse> ok = controller.paymentCallback("WECHAT", sigA, null, null, null, null, payloadA);
     assertEquals(HttpStatus.OK, ok.getStatusCode());
-    assertEquals("SUCCEEDED", ok.getBody().get("result"));
+    assertEquals("SUCCEEDED", ok.getBody().result());
   }
 }

@@ -14,10 +14,10 @@ import cc.ivera.alop.agreement.domain.agreement.Agreement;
 import cc.ivera.alop.agreement.domain.party.AgreementParty;
 import cc.ivera.alop.agreement.interfaces.internal.AgreementInternalController;
 import cc.ivera.alop.agreement.support.InMemoryAgreementRepositories;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
@@ -47,17 +47,16 @@ class AgreementInternalControllerTest {
         1L, 100L, 10L, PartyRole.LESSEE, PartyType.PERSON, 200L, null, null, "张三",
         null, null, null, "138****8000", null, null, null, null, null, NOW, null, "CUSTOMER", 200L));
 
-    ResponseEntity<Map<String, Object>> agreement = controller.getAgreement(100L, 10L, "trace-1");
+    ResponseEntity<ApiEnvelope<cc.ivera.alop.agreement.api.dto.AgreementView>> agreement =
+        controller.getAgreement(100L, 10L, "trace-1");
     assertEquals(200, agreement.getStatusCode().value());
-    assertEquals("0", agreement.getBody().get("code"));
-    assertEquals("trace-1", agreement.getBody().get("traceId"));
-    assertTrue(agreement.getBody().get("data") instanceof cc.ivera.alop.agreement.api.dto.AgreementView);
+    assertEquals("0", agreement.getBody().code());
+    assertEquals("trace-1", agreement.getBody().traceId());
+    assertTrue(agreement.getBody().data() != null);
 
-    ResponseEntity<Map<String, Object>> parties = controller.listParties(100L, 10L, null);
-    Object data = parties.getBody().get("data");
-    @SuppressWarnings("unchecked")
-    List<AgreementPartyDto> items = data instanceof Map<?, ?> m
-        ? (List<AgreementPartyDto>) m.get("items") : List.of();
+    ResponseEntity<ApiEnvelope<AgreementInternalController.ItemsResponse<AgreementPartyDto>>> parties =
+        controller.listParties(100L, 10L, null);
+    List<AgreementPartyDto> items = parties.getBody().data().items();
     assertEquals(1, items.size());
     assertEquals(PartyRole.LESSEE, items.get(0).partyRole());
   }
@@ -70,10 +69,9 @@ class AgreementInternalControllerTest {
     repos.agreements.create(draft);
     var allDone = new AgreementInternalController.ClosureFactsRequest(
         true, true, true, true, true, true, true, true);
-    ResponseEntity<Map<String, Object>> blocked =
+    ResponseEntity<ApiEnvelope<AgreementClosureReadinessDto>> blocked =
         controller.closureReadiness(100L, 10L, allDone, "t");
-    AgreementClosureReadinessDto blockedDto =
-        (AgreementClosureReadinessDto) blocked.getBody().get("data");
+    AgreementClosureReadinessDto blockedDto = blocked.getBody().data();
     assertEquals(false, blockedDto.closable());
     assertTrue(blockedDto.blockers().contains("AGREEMENT_STATUS:DRAFT"));
 
@@ -81,25 +79,27 @@ class AgreementInternalControllerTest {
         11L, 100L, "AGR-002", AgreementType.LEASE, 200L, 1L, 2L, null, NOW, START, END, "CNY",
         new BigDecimal("1000"), BigDecimal.ZERO, AgreementStatus.EXPIRED, "D1", null, 7, NOW, NOW);
     repos.agreements.create(expired);
-    ResponseEntity<Map<String, Object>> ready =
+    ResponseEntity<ApiEnvelope<AgreementClosureReadinessDto>> ready =
         controller.closureReadiness(100L, 11L, allDone, "t");
-    AgreementClosureReadinessDto readyDto = (AgreementClosureReadinessDto) ready.getBody().get("data");
+    AgreementClosureReadinessDto readyDto = ready.getBody().data();
     assertTrue(readyDto.closable());
     assertTrue(readyDto.blockers().isEmpty());
 
     var partial = new AgreementInternalController.ClosureFactsRequest(
         true, false, true, true, true, true, true, true);
-    AgreementClosureReadinessDto partialDto = (AgreementClosureReadinessDto)
-        controller.closureReadiness(100L, 11L, partial, "t").getBody().get("data");
+    AgreementClosureReadinessDto partialDto =
+        controller.closureReadiness(100L, 11L, partial, "t").getBody().data();
     assertEquals(List.of("OCCUPANCY"), partialDto.blockers());
   }
 
   @Test
   void missingAgreementReturns404BusinessError() {
-    ResponseEntity<Map<String, Object>> missing = controller.getAgreement(100L, 999L, "t");
+    ResponseEntity<ApiEnvelope<cc.ivera.alop.agreement.api.dto.AgreementView>> missing =
+        controller.getAgreement(100L, 999L, "t");
     assertEquals(404, missing.getStatusCode().value());
-    assertEquals("AGREEMENT_NOT_FOUND", missing.getBody().get("code"));
-    ResponseEntity<Map<String, Object>> bad = controller.getAgreement(0L, 999L, "t");
+    assertEquals("AGREEMENT_NOT_FOUND", missing.getBody().code());
+    ResponseEntity<ApiEnvelope<cc.ivera.alop.agreement.api.dto.AgreementView>> bad =
+        controller.getAgreement(0L, 999L, "t");
     assertEquals(404, bad.getStatusCode().value());
   }
 }

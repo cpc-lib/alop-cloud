@@ -8,9 +8,8 @@ import cc.ivera.alop.agreement.application.query.AgreementQueries;
 import cc.ivera.alop.agreement.application.query.AgreementQueryHandler;
 import cc.ivera.alop.agreement.domain.model.AgreementClosureFacts;
 import cc.ivera.alop.framework.common.error.BusinessException;
-import java.util.LinkedHashMap;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -39,8 +38,10 @@ public class AgreementInternalController {
       boolean depositSettled, boolean refundCompleted, boolean invoiceCompleted,
       boolean reconciliationCompleted, boolean sagaCompleted) {}
 
+  public record ItemsResponse<T>(List<T> items) {}
+
   @GetMapping("/{agreementId}")
-  public ResponseEntity<Map<String, Object>> getAgreement(
+  public ResponseEntity<ApiEnvelope<AgreementView>> getAgreement(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @PathVariable("agreementId") long agreementId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -49,19 +50,16 @@ public class AgreementInternalController {
   }
 
   @GetMapping("/{agreementId}/parties")
-  public ResponseEntity<Map<String, Object>> listParties(
+  public ResponseEntity<ApiEnvelope<ItemsResponse<AgreementPartyDto>>> listParties(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @PathVariable("agreementId") long agreementId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> {
-      List<AgreementPartyDto> parties = queryHandler.listParties(
-          new AgreementQueries.ListAgreementPartiesQuery(tenantId, agreementId, false));
-      return Map.of("items", parties);
-    });
+    return execute(traceId, () -> new ItemsResponse<>(queryHandler.listParties(
+        new AgreementQueries.ListAgreementPartiesQuery(tenantId, agreementId, false))));
   }
 
   @PostMapping("/{agreementId}/closure-readiness")
-  public ResponseEntity<Map<String, Object>> closureReadiness(
+  public ResponseEntity<ApiEnvelope<AgreementClosureReadinessDto>> closureReadiness(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @PathVariable("agreementId") long agreementId,
       @RequestBody ClosureFactsRequest req,
@@ -86,25 +84,20 @@ public class AgreementInternalController {
     T run();
   }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, Action<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, Action<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "AGREEMENT_UNAVAILABLE", "message", "Agreement dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "Agreement dependency unavailable", tid));
     }
   }
 }

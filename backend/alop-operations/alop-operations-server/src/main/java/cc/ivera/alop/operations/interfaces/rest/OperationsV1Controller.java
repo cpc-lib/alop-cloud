@@ -2,13 +2,12 @@ package cc.ivera.alop.operations.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.operations.application.service.OperationsWorkOrderService;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -38,47 +37,47 @@ public class OperationsV1Controller {
   public record CreateWorkOrderReq(
       String workOrderNo, String type, Long resourceUnitId, String priority, Instant slaDueAt, String description) {}
 
+  public record WorkOrderIdResponse(long workOrderId) {}
+  public record WorkOrderCompletedResponse(long workOrderId, String status) {}
+
   @RequirePermission("asset:edit")
   @PostMapping
-  public ResponseEntity<Map<String, Object>> create(
+  public ResponseEntity<ApiEnvelope<WorkOrderIdResponse>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateWorkOrderReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("workOrderId",
+    return execute(traceId, () -> new WorkOrderIdResponse(
         service.createWorkOrder(actor.tenantId(), req.workOrderNo(), req.type(),
             req.resourceUnitId(), req.priority(), req.slaDueAt(), req.description())));
   }
 
   @RequirePermission("asset:edit")
   @PostMapping("/{workOrderId}/complete")
-  public ResponseEntity<Map<String, Object>> complete(
+  public ResponseEntity<ApiEnvelope<WorkOrderCompletedResponse>> complete(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("workOrderId") long workOrderId,
       @RequestParam("assigneeId") long assigneeId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.assignAndComplete(actor.tenantId(), workOrderId, assigneeId);
-      return Map.of("workOrderId", workOrderId, "status", "COMPLETED");
+      return new WorkOrderCompletedResponse(workOrderId, "COMPLETED");
     });
   }
 
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "OPERATIONS_UNAVAILABLE", "message", "Operations dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "Operations dependency unavailable", tid));
     }
   }
 }

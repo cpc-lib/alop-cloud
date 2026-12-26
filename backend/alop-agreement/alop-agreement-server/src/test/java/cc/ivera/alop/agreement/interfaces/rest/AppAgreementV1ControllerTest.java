@@ -4,13 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import cc.ivera.alop.agreement.application.service.AgreementLifecycleService;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.h2.jdbcx.JdbcDataSource;
@@ -46,30 +46,28 @@ class AppAgreementV1ControllerTest {
     TenantContext t10 = new TenantContext(10L, 100L, 501L);
     TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
     TenantContext t20 = new TenantContext(20L, 200L, 502L);
-    ResponseEntity<Map<String, Object>> listed = controller.listMyAgreements(t10, "t1");
+    ResponseEntity<ApiEnvelope<List<AppAgreementV1Controller.AppAgreementItem>>> listed = controller.listMyAgreements(t10, "t1");
     assertEquals(HttpStatus.OK, listed.getStatusCode());
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> items = (List<Map<String, Object>>) listed.getBody().get("data");
+    List<AppAgreementV1Controller.AppAgreementItem> items = listed.getBody().data();
     assertEquals(1, items.size());
 
     // Same-tenant different customer MUST NOT list, read, sign, or view handover
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> otherList = (List<Map<String, Object>>) controller.listMyAgreements(otherSameTenant, "t1b").getBody().get("data");
+    List<AppAgreementV1Controller.AppAgreementItem> otherList = controller.listMyAgreements(otherSameTenant, "t1b").getBody().data();
     assertEquals(0, otherList.size());
     assertEquals(HttpStatus.NOT_FOUND, controller.getMyAgreement(otherSameTenant, ag.id(), "t2b").getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.signMyAgreement(
         otherSameTenant, ag.id(), new AppAgreementV1Controller.AppSignReq(1, "idor-sign"), "t3b").getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.getHandover(otherSameTenant, 901L, "t4b").getStatusCode());
 
-    ResponseEntity<Map<String, Object>> detail = controller.getMyAgreement(t10, ag.id(), "t2");
+    ResponseEntity<ApiEnvelope<AgreementLifecycleService.AgreementRecord>> detail = controller.getMyAgreement(t10, ag.id(), "t2");
     assertEquals(HttpStatus.OK, detail.getStatusCode());
 
-    ResponseEntity<Map<String, Object>> signed = controller.signMyAgreement(
+    ResponseEntity<ApiEnvelope<AppAgreementV1Controller.AppSignResponse>> signed = controller.signMyAgreement(
         t10, ag.id(), new AppAgreementV1Controller.AppSignReq(1, "app-sign-1"), "t3");
     assertEquals(HttpStatus.OK, signed.getStatusCode());
     assertEquals("SIGNED", lifecycle.findAgreement(10L, ag.id()).orElseThrow().status());
 
-    ResponseEntity<Map<String, Object>> ho = controller.getHandover(t10, 901L, "t4");
+    ResponseEntity<ApiEnvelope<AppAgreementV1Controller.AppHandoverItem>> ho = controller.getHandover(t10, 901L, "t4");
     assertEquals(HttpStatus.OK, ho.getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.getHandover(t20, 901L, "t5").getStatusCode());
   }

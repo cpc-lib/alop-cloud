@@ -50,13 +50,13 @@ class PlatformSupportSessionControllerTest {
         bf.getBeanProvider(PlatformAuthorizationService.class),
         bf.getBeanProvider(SupportSessionStore.class));
 
-    ResponseEntity<Map<String, Object>> resp = controller.createSupportSession(
+    var resp = controller.createSupportSession(
         "Bearer valid-token",
         new PlatformSupportSessionController.CreateSupportSessionReq(
             10L, "ticket-123", Instant.now().plusSeconds(3600), "INC-123"),
         "trace-1");
     assertEquals(HttpStatus.OK, resp.getStatusCode());
-    assertEquals("0", resp.getBody().get("code"));
+    assertEquals("0", resp.getBody().code());
 
     assertEquals(HttpStatus.OK, controller.revokeSupportSession("Bearer valid-token", "9001", "t2").getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.revokeSupportSession("Bearer valid-token", "9001", "t3").getStatusCode());
