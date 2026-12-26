@@ -20,7 +20,7 @@ import {
   Wrench,
 } from '@phosphor-icons/react';
 import { fetchCurrentUser, logout, switchTenant, type LoginResponse, type MembershipView } from '@/api/auth';
-import { getAuthToken, getSelectedTenantId, setSession } from '@/api/client';
+import { UNAUTHORIZED_EVENT, getAuthToken, getSelectedTenantId, setSession } from '@/api/client';
 import { LifecycleProgressBar, type LifecycleStepItem } from '@/components/LifecycleProgressBar';
 import { LoginPage } from '@/features/iam/LoginPage';
 import { PermissionProvider } from '@/permissions/PermissionProvider';
@@ -163,12 +163,28 @@ export const App: React.FC = () => {
     flow.resetFlow();
   };
 
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setToken(null);
+      setMemberships([]);
+      setActiveTenantId(null);
+      flow.resetFlow();
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, [flow]);
+
   const handleLogout = async () => {
-    await logout();
-    setToken(null);
-    setMemberships([]);
-    setActiveTenantId(null);
-    flow.resetFlow();
+    try {
+      await logout();
+    } catch {
+      // Expired token should still clear client state and return to login.
+    } finally {
+      setToken(null);
+      setMemberships([]);
+      setActiveTenantId(null);
+      flow.resetFlow();
+    }
   };
 
   const leasingOverviewSteps: LifecycleStepItem[] = [

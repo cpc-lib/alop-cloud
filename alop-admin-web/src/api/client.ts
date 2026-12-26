@@ -8,6 +8,7 @@ export interface ApiEnvelope<T> {
 const TOKEN_KEY = 'alop_access_token';
 const TENANT_ID_KEY = 'alop_selected_tenant_id';
 const CSRF_COOKIE_NAME = 'alop_csrf';
+export const UNAUTHORIZED_EVENT = 'alop:unauthorized';
 const USE_COOKIE_MODE =
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_AUTH_MODE === 'cookie';
 
@@ -83,6 +84,9 @@ export async function apiRequest<T>(
   });
   if (res.status === 401) {
     clearSession();
+    if (typeof window !== 'undefined' && !path.includes('/auth/login')) {
+      window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+    }
     throw new Error('UNAUTHORIZED');
   }
   const rawText = await res.text();
