@@ -1,17 +1,25 @@
 package cc.ivera.alop.finance.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ChannelStatementEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ChannelStatementItemEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.CollectionAllocationMismatchEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.CollectionRecordRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceQuotaMismatchEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBatchRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationExceptionEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationItemEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.UnbalancedLedgerEntryEntity;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 @Mapper
 public interface ReconciliationCenterMapper {
 
-  Map<String, Object> findChannelStatement(
+  ChannelStatementEntity findChannelStatement(
       @Param("tenantId") long tenantId,
       @Param("channel") String channel,
       @Param("statementDate") LocalDate statementDate);
@@ -29,7 +37,7 @@ public interface ReconciliationCenterMapper {
       @Param("id") long id,
       @Param("status") String status);
 
-  Map<String, Object> findChannelStatementItemByTradeNo(
+  ChannelStatementItemEntity findChannelStatementItemByTradeNo(
       @Param("tenantId") long tenantId,
       @Param("statementId") long statementId,
       @Param("channelTradeNo") String channelTradeNo);
@@ -46,28 +54,28 @@ public interface ReconciliationCenterMapper {
       @Param("status") String status,
       @Param("occurredAt") LocalDateTime occurredAt);
 
-  List<Map<String, Object>> listChannelStatementItems(
+  List<ChannelStatementItemEntity> listChannelStatementItems(
       @Param("tenantId") long tenantId,
       @Param("statementId") long statementId);
 
-  List<Map<String, Object>> listCollectionsForDateRange(
+  List<CollectionRecordRowEntity> listCollectionsForDateRange(
       @Param("tenantId") long tenantId,
       @Param("startAt") LocalDateTime startAt,
       @Param("endAt") LocalDateTime endAt);
 
-  List<Map<String, Object>> listReconciliationBatches(
+  List<ReconciliationBatchRowEntity> listReconciliationBatches(
       @Param("tenantId") long tenantId,
       @Param("channel") String channel,
       @Param("statementDate") LocalDate statementDate,
       @Param("status") String status,
       @Param("limit") int limit);
 
-  Map<String, Object> findReconciliationBatchByDay(
+  ReconciliationBatchRowEntity findReconciliationBatchByDay(
       @Param("tenantId") long tenantId,
       @Param("channel") String channel,
       @Param("statementDate") LocalDate statementDate);
 
-  Map<String, Object> findReconciliationBatchById(
+  ReconciliationBatchRowEntity findReconciliationBatchById(
       @Param("tenantId") long tenantId,
       @Param("batchId") long batchId);
 
@@ -112,17 +120,17 @@ public interface ReconciliationCenterMapper {
       @Param("resultType") String resultType,
       @Param("exceptionId") Long exceptionId);
 
-  List<Map<String, Object>> listReconciliationItems(
+  List<ReconciliationItemEntity> listReconciliationItems(
       @Param("tenantId") long tenantId,
       @Param("batchId") long batchId,
       @Param("resultType") String resultType,
       @Param("limit") int limit);
 
-  Map<String, Object> findReconciliationExceptionByNo(
+  ReconciliationExceptionEntity findReconciliationExceptionByNo(
       @Param("tenantId") long tenantId,
       @Param("exceptionNo") String exceptionNo);
 
-  Map<String, Object> findReconciliationExceptionById(
+  ReconciliationExceptionEntity findReconciliationExceptionById(
       @Param("tenantId") long tenantId,
       @Param("exceptionId") long exceptionId);
 
@@ -138,7 +146,7 @@ public interface ReconciliationCenterMapper {
       @Param("localPayload") String localPayload,
       @Param("status") String status);
 
-  List<Map<String, Object>> listReconciliationExceptions(
+  List<ReconciliationExceptionEntity> listReconciliationExceptions(
       @Param("tenantId") long tenantId,
       @Param("status") String status,
       @Param("severity") String severity,
@@ -161,15 +169,15 @@ public interface ReconciliationCenterMapper {
       @Param("tenantId") long tenantId,
       @Param("severity") String severity);
 
-  List<Map<String, Object>> findCollectionAllocationMismatches(
+  List<CollectionAllocationMismatchEntity> findCollectionAllocationMismatches(
       @Param("tenantId") long tenantId,
       @Param("startAt") LocalDateTime startAt,
       @Param("endAt") LocalDateTime endAt);
 
-  List<Map<String, Object>> findInvoiceQuotaMismatches(
+  List<InvoiceQuotaMismatchEntity> findInvoiceQuotaMismatches(
       @Param("tenantId") long tenantId);
 
-  List<Map<String, Object>> findUnbalancedLedgerEntries(
+  List<UnbalancedLedgerEntryEntity> findUnbalancedLedgerEntries(
       @Param("tenantId") long tenantId,
       @Param("postingDate") LocalDate postingDate);
 
@@ -180,13 +188,13 @@ public interface ReconciliationCenterMapper {
   long countOpenCriticalExceptionsForTenant(
       @Param("tenantId") long tenantId);
 
-  List<Map<String, Object>> listChannelStatementItemsAfterId(
+  List<ChannelStatementItemEntity> listChannelStatementItemsAfterId(
       @Param("tenantId") long tenantId,
       @Param("statementId") long statementId,
       @Param("afterId") long afterId,
       @Param("limit") int limit);
 
-  List<Map<String, Object>> listCollectionsAfterId(
+  List<CollectionRecordRowEntity> listCollectionsAfterId(
       @Param("tenantId") long tenantId,
       @Param("startAt") LocalDateTime startAt,
       @Param("endAt") LocalDateTime endAt,

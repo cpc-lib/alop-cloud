@@ -3,7 +3,123 @@
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.finance.infrastructure.persistence.mapper.ReconciliationCenterMapper">
 
-  <select id="findChannelStatement" resultType="java.util.LinkedHashMap">
+  <resultMap id="ChannelStatementResultMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.ChannelStatementEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="channel" property="channel"/>
+    <result column="statement_date" property="statementDate"/>
+    <result column="file_id" property="fileId"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="ChannelStatementItemResultMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.ChannelStatementItemEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="statement_id" property="statementId"/>
+    <result column="channel_trade_no" property="channelTradeNo"/>
+    <result column="merchant_order_no" property="merchantOrderNo"/>
+    <result column="trade_type" property="tradeType"/>
+    <result column="amount" property="amount"/>
+    <result column="currency" property="currency"/>
+    <result column="status" property="status"/>
+    <result column="occurred_at" property="occurredAt"/>
+  </resultMap>
+
+  <resultMap id="CollectionRecordResultMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.CollectionRecordRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="collection_no" property="collectionNo"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="collection_type" property="collectionType"/>
+    <result column="source_type" property="sourceType"/>
+    <result column="source_id" property="sourceId"/>
+    <result column="currency" property="currency"/>
+    <result column="amount" property="amount"/>
+    <result column="collection_date" property="collectionDate"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="ReconciliationBatchResultMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBatchRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="batch_no" property="batchNo"/>
+    <result column="channel" property="channel"/>
+    <result column="statement_date" property="statementDate"/>
+    <result column="status" property="status"/>
+    <result column="total_channel_count" property="totalChannelCount"/>
+    <result column="total_local_count" property="totalLocalCount"/>
+    <result column="matched_count" property="matchedCount"/>
+    <result column="exception_count" property="exceptionCount"/>
+    <result column="started_at" property="startedAt"/>
+    <result column="finished_at" property="finishedAt"/>
+  </resultMap>
+
+  <resultMap id="ReconciliationItemResultMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationItemEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="batch_id" property="batchId"/>
+    <result column="channel_trade_no" property="channelTradeNo"/>
+    <result column="payment_no" property="paymentNo"/>
+    <result column="channel_amount" property="channelAmount"/>
+    <result column="local_amount" property="localAmount"/>
+    <result column="channel_status" property="channelStatus"/>
+    <result column="local_status" property="localStatus"/>
+    <result column="result_type" property="resultType"/>
+    <result column="exception_id" property="exceptionId"/>
+  </resultMap>
+
+  <resultMap id="ReconciliationExceptionResultMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationExceptionEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="exception_no" property="exceptionNo"/>
+    <result column="exception_type" property="exceptionType"/>
+    <result column="severity" property="severity"/>
+    <result column="business_type" property="businessType"/>
+    <result column="business_id" property="businessId"/>
+    <result column="channel_payload" property="channelPayload"/>
+    <result column="local_payload" property="localPayload"/>
+    <result column="status" property="status"/>
+    <result column="owner_user_id" property="ownerUserId"/>
+    <result column="resolution_type" property="resolutionType"/>
+    <result column="resolution_reason" property="resolutionReason"/>
+    <result column="resolved_by" property="resolvedBy"/>
+    <result column="resolved_at" property="resolvedAt"/>
+  </resultMap>
+
+  <resultMap id="CollectionAllocationMismatchResultMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.CollectionAllocationMismatchEntity">
+    <result column="collection_id" property="collectionId"/>
+    <result column="collection_no" property="collectionNo"/>
+    <result column="collection_amount" property="collectionAmount"/>
+    <result column="recorded_allocated_amount" property="recordedAllocatedAmount"/>
+    <result column="recorded_unallocated_amount" property="recordedUnallocatedAmount"/>
+    <result column="actual_allocated_amount" property="actualAllocatedAmount"/>
+  </resultMap>
+
+  <resultMap id="InvoiceQuotaMismatchResultMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceQuotaMismatchEntity">
+    <result column="allocation_id" property="allocationId"/>
+    <result column="allocation_status" property="allocationStatus"/>
+    <result column="allocation_amount" property="allocationAmount"/>
+    <result column="active_reserved_amount" property="activeReservedAmount"/>
+  </resultMap>
+
+  <resultMap id="UnbalancedLedgerEntryResultMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.UnbalancedLedgerEntryEntity">
+    <result column="entry_id" property="entryId"/>
+    <result column="entry_no" property="entryNo"/>
+    <result column="posting_date" property="postingDate"/>
+    <result column="debit_total" property="debitTotal"/>
+    <result column="credit_total" property="creditTotal"/>
+  </resultMap>
+
+  <select id="findChannelStatement" resultMap="ChannelStatementResultMap">
     SELECT id, tenant_id, channel, statement_date, file_id, status
     FROM channel_statement
     WHERE tenant_id = #{tenantId} AND channel = #{channel} AND statement_date = #{statementDate}
@@ -20,7 +136,7 @@
     WHERE tenant_id = #{tenantId} AND id = #{id}
   </update>
 
-  <select id="findChannelStatementItemByTradeNo" resultType="java.util.LinkedHashMap">
+  <select id="findChannelStatementItemByTradeNo" resultMap="ChannelStatementItemResultMap">
     SELECT id, tenant_id, statement_id, channel_trade_no, merchant_order_no,
            trade_type, amount, currency, status, occurred_at
     FROM channel_statement_item
@@ -38,7 +154,7 @@
     )
   </insert>
 
-  <select id="listChannelStatementItems" resultType="java.util.LinkedHashMap">
+  <select id="listChannelStatementItems" resultMap="ChannelStatementItemResultMap">
     SELECT id, tenant_id, statement_id, channel_trade_no, merchant_order_no,
            trade_type, amount, currency, status, occurred_at
     FROM channel_statement_item
@@ -46,7 +162,7 @@
     ORDER BY occurred_at ASC, id ASC
   </select>
 
-  <select id="listCollectionsForDateRange" resultType="java.util.LinkedHashMap">
+  <select id="listCollectionsForDateRange" resultMap="CollectionRecordResultMap">
     SELECT id, tenant_id, collection_no, customer_id, collection_type,
            source_type, source_id, currency, amount, collection_date, status
     FROM collection_record
@@ -56,7 +172,7 @@
     ORDER BY collection_date ASC, id ASC
   </select>
 
-  <select id="listReconciliationBatches" resultType="java.util.LinkedHashMap">
+  <select id="listReconciliationBatches" resultMap="ReconciliationBatchResultMap">
     SELECT id, tenant_id, batch_no, channel, statement_date, status,
            total_channel_count, total_local_count, matched_count, exception_count,
            started_at, finished_at
@@ -75,7 +191,7 @@
     LIMIT #{limit}
   </select>
 
-  <select id="findReconciliationBatchByDay" resultType="java.util.LinkedHashMap">
+  <select id="findReconciliationBatchByDay" resultMap="ReconciliationBatchResultMap">
     SELECT id, tenant_id, batch_no, channel, statement_date, status,
            total_channel_count, total_local_count, matched_count, exception_count,
            started_at, finished_at
@@ -83,7 +199,7 @@
     WHERE tenant_id = #{tenantId} AND channel = #{channel} AND statement_date = #{statementDate}
   </select>
 
-  <select id="findReconciliationBatchById" resultType="java.util.LinkedHashMap">
+  <select id="findReconciliationBatchById" resultMap="ReconciliationBatchResultMap">
     SELECT id, tenant_id, batch_no, channel, statement_date, status,
            total_channel_count, total_local_count, matched_count, exception_count,
            started_at, finished_at
@@ -134,7 +250,7 @@
     )
   </insert>
 
-  <select id="listReconciliationItems" resultType="java.util.LinkedHashMap">
+  <select id="listReconciliationItems" resultMap="ReconciliationItemResultMap">
     SELECT id, tenant_id, batch_id, channel_trade_no, payment_no,
            channel_amount, local_amount, channel_status, local_status, result_type, exception_id
     FROM reconciliation_item
@@ -146,7 +262,7 @@
     LIMIT #{limit}
   </select>
 
-  <select id="findReconciliationExceptionByNo" resultType="java.util.LinkedHashMap">
+  <select id="findReconciliationExceptionByNo" resultMap="ReconciliationExceptionResultMap">
     SELECT id, tenant_id, exception_no, exception_type, severity, business_type, business_id,
            channel_payload, local_payload, status, owner_user_id,
            resolution_type, resolution_reason, resolved_by, resolved_at
@@ -154,7 +270,7 @@
     WHERE tenant_id = #{tenantId} AND exception_no = #{exceptionNo}
   </select>
 
-  <select id="findReconciliationExceptionById" resultType="java.util.LinkedHashMap">
+  <select id="findReconciliationExceptionById" resultMap="ReconciliationExceptionResultMap">
     SELECT id, tenant_id, exception_no, exception_type, severity, business_type, business_id,
            channel_payload, local_payload, status, owner_user_id,
            resolution_type, resolution_reason, resolved_by, resolved_at
@@ -172,7 +288,7 @@
     )
   </insert>
 
-  <select id="listReconciliationExceptions" resultType="java.util.LinkedHashMap">
+  <select id="listReconciliationExceptions" resultMap="ReconciliationExceptionResultMap">
     SELECT id, tenant_id, exception_no, exception_type, severity, business_type, business_id,
            channel_payload, local_payload, status, owner_user_id,
            resolution_type, resolution_reason, resolved_by, resolved_at
@@ -217,7 +333,7 @@
   </select>
 
   <!-- L3: Collection vs Posted Allocation zero-tolerance check -->
-  <select id="findCollectionAllocationMismatches" resultType="java.util.LinkedHashMap">
+  <select id="findCollectionAllocationMismatches" resultMap="CollectionAllocationMismatchResultMap">
     SELECT c.id AS collection_id,
            c.collection_no AS collection_no,
            c.amount AS collection_amount,
@@ -236,7 +352,7 @@
   </select>
 
   <!-- L4: Allocation vs Nuonuo invoice quota reservation check -->
-  <select id="findInvoiceQuotaMismatches" resultType="java.util.LinkedHashMap">
+  <select id="findInvoiceQuotaMismatches" resultMap="InvoiceQuotaMismatchResultMap">
     SELECT a.id AS allocation_id,
            a.status AS allocation_status,
            a.allocation_amount AS allocation_amount,
@@ -251,7 +367,7 @@
   </select>
 
   <!-- L5: Double-entry ledger balance check SUM(DEBIT) == SUM(CREDIT) -->
-  <select id="findUnbalancedLedgerEntries" resultType="java.util.LinkedHashMap">
+  <select id="findUnbalancedLedgerEntries" resultMap="UnbalancedLedgerEntryResultMap">
     SELECT e.id AS entry_id,
            e.entry_no AS entry_no,
            e.posting_date AS posting_date,
@@ -289,7 +405,7 @@
   </select>
 
   <!-- Cursor-based keyset pagination for large statement days (prevents OOM on 100k+ rows) -->
-  <select id="listChannelStatementItemsAfterId" resultType="java.util.LinkedHashMap">
+  <select id="listChannelStatementItemsAfterId" resultMap="ChannelStatementItemResultMap">
     SELECT id, tenant_id, statement_id, channel_trade_no, merchant_order_no,
            trade_type, amount, currency, status, occurred_at
     FROM channel_statement_item
@@ -300,7 +416,7 @@
     LIMIT #{limit}
   </select>
 
-  <select id="listCollectionsAfterId" resultType="java.util.LinkedHashMap">
+  <select id="listCollectionsAfterId" resultMap="CollectionRecordResultMap">
     SELECT id, tenant_id, collection_no, customer_id, collection_type,
            source_type, source_id, currency, amount, collection_date, status
     FROM collection_record

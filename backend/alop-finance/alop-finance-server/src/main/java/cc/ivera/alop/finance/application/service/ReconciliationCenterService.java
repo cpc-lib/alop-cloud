@@ -1,6 +1,15 @@
 package cc.ivera.alop.finance.application.service;
 
 import cc.ivera.alop.finance.domain.policy.ReconciliationPolicy;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ChannelStatementEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ChannelStatementItemEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.CollectionAllocationMismatchEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.CollectionRecordRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceQuotaMismatchEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBatchRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationExceptionEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationItemEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.UnbalancedLedgerEntryEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.mapper.ReconciliationCenterMapper;
 import cc.ivera.alop.finance.infrastructure.reconciliation.ChannelStatementDownloadPort;
 import cc.ivera.alop.finance.infrastructure.reconciliation.RawStatementArchivePort;
@@ -9,7 +18,6 @@ import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -239,19 +247,19 @@ public class ReconciliationCenterService {
       boolean committed = false;
       try {
         ReconciliationCenterMapper mapper = session.getMapper(ReconciliationCenterMapper.class);
-        Map<String, Object> statement = mapper.findChannelStatement(tenantId, normChannel, statementDate);
-        List<Map<String, Object>> chRows = statement == null
+        ChannelStatementEntity statement = mapper.findChannelStatement(tenantId, normChannel, statementDate);
+        List<ChannelStatementItemEntity> chRows = statement == null
             ? List.of()
-            : mapper.listChannelStatementItems(tenantId, toLong(col(statement, "id")));
+            : mapper.listChannelStatementItems(tenantId, statement.getId());
 
-        for (Map<String, Object> ch : chRows) {
-          String tradeType = normalizeUpperOrDefault(toStr(col(ch, "trade_type")), "PAYMENT");
+        for (ChannelStatementItemEntity ch : chRows) {
+          String tradeType = normalizeUpperOrDefault(ch.getTradeType(), "PAYMENT");
           if (!"TRANSFER".equals(tradeType) && !"PAYOUT".equals(tradeType) && !"REFUND".equals(tradeType)) {
             continue;
           }
-          String tradeNo = toStr(col(ch, "channel_trade_no"));
-          String merchantOrderNo = toStr(col(ch, "merchant_order_no"));
-          BigDecimal chAmt = toMoney(col(ch, "amount"));
+          String tradeNo = ch.getChannelTradeNo();
+          String merchantOrderNo = ch.getMerchantOrderNo();
+          BigDecimal chAmt = scaleMoney(ch.getAmount());
 
           PayoutSnapshot local = merchantOrderNo != null ? localByNo.get(merchantOrderNo.trim()) : null;
           if (local == null) {
@@ -352,9 +360,9 @@ public class ReconciliationCenterService {
       try {
         ReconciliationCenterMapper mapper = session.getMapper(ReconciliationCenterMapper.class);
 
-        List<Map<String, Object>> l3 = mapper.findCollectionAllocationMismatches(tenantId, startAt, endAt);
-        for (Map<String, Object> row : l3) {
-          long collectionId = toLong(col(row, "collection_id"));
+        List<CollectionAllocationMismatchEntity> l3 = mapper.findCollectionAllocationMismatches(tenantId, startAt, endAt);
+        for (CollectionAllocationMismatchEntity row : l3) {
+          long collectionId = row.getCollectionId();
           String exNo = "REX-L3-" + statementDate + "-" + collectionId;
           ensureException(
               mapper, tenantId, exNo, "L3_COLLECTION_ALLOCATION_MISMATCH", "CRITICAL",
@@ -362,17 +370,17 @@ public class ReconciliationCenterService {
               null,
               toJson(Map.of(
                   "collectionId", String.valueOf(collectionId),
-                  "collectionNo", strOrEmpty(toStr(col(row, "collection_no"))),
-                  "collectionAmount", strOrEmpty(toStr(col(row, "collection_amount"))),
-                  "recordedAllocated", strOrEmpty(toStr(col(row, "recorded_allocated_amount"))),
-                  "actualAllocated", strOrEmpty(toStr(col(row, "actual_allocated_amount"))),
-                  "recordedUnallocated", strOrEmpty(toStr(col(row, "recorded_unallocated_amount"))))));
+                  "collectionNo", strOrEmpty(row.getCollectionNo()),
+                  "collectionAmount", strOrEmpty(toPlainOrNull(row.getCollectionAmount())),
+                  "recordedAllocated", strOrEmpty(toPlainOrNull(row.getRecordedAllocatedAmount())),
+                  "actualAllocated", strOrEmpty(toPlainOrNull(row.getActualAllocatedAmount())),
+                  "recordedUnallocated", strOrEmpty(toPlainOrNull(row.getRecordedUnallocatedAmount())))));
           recordedNos.add(exNo);
         }
 
-        List<Map<String, Object>> l4 = mapper.findInvoiceQuotaMismatches(tenantId);
-        for (Map<String, Object> row : l4) {
-          long allocId = toLong(col(row, "allocation_id"));
+        List<InvoiceQuotaMismatchEntity> l4 = mapper.findInvoiceQuotaMismatches(tenantId);
+        for (InvoiceQuotaMismatchEntity row : l4) {
+          long allocId = row.getAllocationId();
           String exNo = "REX-L4-" + statementDate + "-" + allocId;
           ensureException(
               mapper, tenantId, exNo, "L4_INVOICE_QUOTA_MISMATCH", "CRITICAL",
@@ -380,15 +388,15 @@ public class ReconciliationCenterService {
               null,
               toJson(Map.of(
                   "allocationId", String.valueOf(allocId),
-                  "allocationStatus", strOrEmpty(toStr(col(row, "allocation_status"))),
-                  "allocationAmount", strOrEmpty(toStr(col(row, "allocation_amount"))),
-                  "activeReservedAmount", strOrEmpty(toStr(col(row, "active_reserved_amount"))))));
+                  "allocationStatus", strOrEmpty(row.getAllocationStatus()),
+                  "allocationAmount", strOrEmpty(toPlainOrNull(row.getAllocationAmount())),
+                  "activeReservedAmount", strOrEmpty(toPlainOrNull(row.getActiveReservedAmount())))));
           recordedNos.add(exNo);
         }
 
-        List<Map<String, Object>> l5 = mapper.findUnbalancedLedgerEntries(tenantId, statementDate);
-        for (Map<String, Object> row : l5) {
-          long entryId = toLong(col(row, "entry_id"));
+        List<UnbalancedLedgerEntryEntity> l5 = mapper.findUnbalancedLedgerEntries(tenantId, statementDate);
+        for (UnbalancedLedgerEntryEntity row : l5) {
+          long entryId = row.getEntryId();
           String exNo = "REX-L5-" + statementDate + "-" + entryId;
           ensureException(
               mapper, tenantId, exNo, "L5_LEDGER_IMBALANCE", "CRITICAL",
@@ -396,9 +404,9 @@ public class ReconciliationCenterService {
               null,
               toJson(Map.of(
                   "entryId", String.valueOf(entryId),
-                  "entryNo", strOrEmpty(toStr(col(row, "entry_no"))),
-                  "debitTotal", strOrEmpty(toStr(col(row, "debit_total"))),
-                  "creditTotal", strOrEmpty(toStr(col(row, "credit_total"))))));
+                  "entryNo", strOrEmpty(row.getEntryNo()),
+                  "debitTotal", strOrEmpty(toPlainOrNull(row.getDebitTotal())),
+                  "creditTotal", strOrEmpty(toPlainOrNull(row.getCreditTotal())))));
           recordedNos.add(exNo);
         }
 
@@ -505,10 +513,10 @@ public class ReconciliationCenterService {
       boolean committed = false;
       try {
         ReconciliationCenterMapper mapper = session.getMapper(ReconciliationCenterMapper.class);
-        Map<String, Object> existingStmt = mapper.findChannelStatement(tenantId, normChannel, statementDate);
+        ChannelStatementEntity existingStmt = mapper.findChannelStatement(tenantId, normChannel, statementDate);
         long statementId;
         if (existingStmt != null) {
-          statementId = toLong(col(existingStmt, "id"));
+          statementId = existingStmt.getId();
         } else {
           statementId = idGenerator.getAsLong();
           mapper.insertChannelStatement(statementId, tenantId, normChannel, statementDate, fileId, "IMPORTED");
@@ -574,20 +582,20 @@ public class ReconciliationCenterService {
       boolean committed = false;
       try {
         ReconciliationCenterMapper mapper = session.getMapper(ReconciliationCenterMapper.class);
-        Map<String, Object> existingBatch = mapper.findReconciliationBatchByDay(tenantId, normChannel, statementDate);
+        ReconciliationBatchRowEntity existingBatch = mapper.findReconciliationBatchByDay(tenantId, normChannel, statementDate);
         long batchId;
         String batchNo;
         LocalDateTime startedAt;
         if (existingBatch != null) {
-          String curStatus = toStr(col(existingBatch, "status"));
+          String curStatus = existingBatch.getStatus();
           if ("MATCHED".equals(curStatus) || "CLOSED".equals(curStatus)) {
             session.commit();
             committed = true;
             return toBatchSummary(existingBatch);
           }
-          batchId = toLong(col(existingBatch, "id"));
-          batchNo = toStr(col(existingBatch, "batch_no"));
-          startedAt = toLocalDateTime(col(existingBatch, "started_at"));
+          batchId = existingBatch.getId();
+          batchNo = existingBatch.getBatchNo();
+          startedAt = existingBatch.getStartedAt();
           if (startedAt == null) {
             startedAt = now;
           }
@@ -599,16 +607,16 @@ public class ReconciliationCenterService {
           mapper.insertReconciliationBatch(batchId, tenantId, batchNo, normChannel, statementDate, "MATCHING", startedAt);
         }
 
-        Map<String, Object> statement = mapper.findChannelStatement(tenantId, normChannel, statementDate);
-        List<Map<String, Object>> channelItems = statement == null
+        ChannelStatementEntity statement = mapper.findChannelStatement(tenantId, normChannel, statementDate);
+        List<ChannelStatementItemEntity> channelItems = statement == null
             ? List.of()
-            : mapper.listChannelStatementItems(tenantId, toLong(col(statement, "id")));
-        List<Map<String, Object>> localRows = mapper.listCollectionsForDateRange(tenantId, startAt, endAt);
+            : mapper.listChannelStatementItems(tenantId, statement.getId());
+        List<CollectionRecordRowEntity> localRows = mapper.listCollectionsForDateRange(tenantId, startAt, endAt);
 
-        Map<String, Map<String, Object>> localByKey = new HashMap<>();
-        for (Map<String, Object> row : localRows) {
-          String collNo = toStr(col(row, "collection_no"));
-          Object sourceIdObj = col(row, "source_id");
+        Map<String, CollectionRecordRowEntity> localByKey = new HashMap<>();
+        for (CollectionRecordRowEntity row : localRows) {
+          String collNo = row.getCollectionNo();
+          Long sourceIdObj = row.getSourceId();
           if (collNo != null && !collNo.isBlank()) {
             localByKey.put(collNo.trim(), row);
           }
@@ -621,18 +629,18 @@ public class ReconciliationCenterService {
         long matchedCount = 0L;
         long exceptionCount = 0L;
 
-        for (Map<String, Object> ch : channelItems) {
-          String tradeNo = toStr(col(ch, "channel_trade_no"));
-          String merchantOrderNo = toStr(col(ch, "merchant_order_no"));
-          BigDecimal chAmt = toMoney(col(ch, "amount"));
-          String chStatus = toStr(col(ch, "status"));
-          LocalDateTime chTime = toLocalDateTime(col(ch, "occurred_at"));
+        for (ChannelStatementItemEntity ch : channelItems) {
+          String tradeNo = ch.getChannelTradeNo();
+          String merchantOrderNo = ch.getMerchantOrderNo();
+          BigDecimal chAmt = scaleMoney(ch.getAmount());
+          String chStatus = ch.getStatus();
+          LocalDateTime chTime = ch.getOccurredAt();
 
-          Map<String, Object> local = findMatchingLocal(localByKey, merchantOrderNo, tradeNo);
-          BigDecimal localAmt = local == null ? null : toMoney(col(local, "amount"));
-          String localStatus = local == null ? null : toStr(col(local, "status"));
-          String paymentNo = local == null ? merchantOrderNo : toStr(col(local, "collection_no"));
-          Long localId = local == null ? null : toLong(col(local, "id"));
+          CollectionRecordRowEntity local = findMatchingLocal(localByKey, merchantOrderNo, tradeNo);
+          BigDecimal localAmt = local == null ? null : scaleMoney(local.getAmount());
+          String localStatus = local == null ? null : local.getStatus();
+          String paymentNo = local == null ? merchantOrderNo : local.getCollectionNo();
+          Long localId = local == null ? null : local.getId();
           if (localId != null) {
             matchedLocalIds.add(localId);
           }
@@ -687,15 +695,15 @@ public class ReconciliationCenterService {
               exceptionId);
         }
 
-        for (Map<String, Object> local : localRows) {
-          long localId = toLong(col(local, "id"));
+        for (CollectionRecordRowEntity local : localRows) {
+          long localId = local.getId();
           if (matchedLocalIds.contains(localId)) {
             continue;
           }
-          String collNo = toStr(col(local, "collection_no"));
-          BigDecimal localAmt = toMoney(col(local, "amount"));
-          String localStatus = toStr(col(local, "status"));
-          LocalDateTime collTime = toLocalDateTime(col(local, "collection_date"));
+          String collNo = local.getCollectionNo();
+          BigDecimal localAmt = scaleMoney(local.getAmount());
+          String localStatus = local.getStatus();
+          LocalDateTime collTime = local.getCollectionDate();
 
           String resultType = isCrossDayWindow(collTime) ? "PENDING_NEXT_DAY" : "LOCAL_ONLY";
           String severity = severityFor(resultType);
@@ -767,7 +775,7 @@ public class ReconciliationCenterService {
   public ReconciliationOverview getOverview(long tenantId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       ReconciliationCenterMapper mapper = session.getMapper(ReconciliationCenterMapper.class);
-      List<Map<String, Object>> latest = mapper.listReconciliationBatches(tenantId, null, null, null, 1);
+      List<ReconciliationBatchRowEntity> latest = mapper.listReconciliationBatches(tenantId, null, null, null, 1);
       long openCount = mapper.countExceptionsByStatus(tenantId, "OPEN");
       long criticalCount = mapper.countOpenExceptionsBySeverity(tenantId, "CRITICAL");
       if (latest.isEmpty()) {
@@ -798,10 +806,10 @@ public class ReconciliationCenterService {
     String normStatus = blankToNullUpper(status);
     int safeLimit = Math.max(1, Math.min(limit, 200));
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(ReconciliationCenterMapper.class)
+      List<ReconciliationBatchRowEntity> rows = session.getMapper(ReconciliationCenterMapper.class)
           .listReconciliationBatches(tenantId, normChannel, statementDate, normStatus, safeLimit);
       List<ReconciliationBatchSummary> list = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
+      for (ReconciliationBatchRowEntity r : rows) {
         list.add(toBatchSummary(r));
       }
       return list;
@@ -817,26 +825,26 @@ public class ReconciliationCenterService {
       if (mapper.findReconciliationBatchById(tenantId, batchId) == null) {
         throw new BusinessException(RECON_NOT_FOUND);
       }
-      List<Map<String, Object>> rows = mapper.listReconciliationItems(tenantId, batchId, normResult, safeLimit);
+      List<ReconciliationItemEntity> rows = mapper.listReconciliationItems(tenantId, batchId, normResult, safeLimit);
       List<ReconciliationItemView> list = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
-        BigDecimal chAmt = toMoney(col(r, "channel_amount"));
-        BigDecimal lcAmt = toMoney(col(r, "local_amount"));
+      for (ReconciliationItemEntity r : rows) {
+        BigDecimal chAmt = scaleMoney(r.getChannelAmount());
+        BigDecimal lcAmt = scaleMoney(r.getLocalAmount());
         BigDecimal diff = (chAmt != null && lcAmt != null)
             ? chAmt.subtract(lcAmt).setScale(2, RoundingMode.HALF_UP)
             : null;
         list.add(new ReconciliationItemView(
-            toLong(col(r, "id")),
-            toLong(col(r, "batch_id")),
-            toStr(col(r, "channel_trade_no")),
-            toStr(col(r, "payment_no")),
+            r.getId(),
+            r.getBatchId(),
+            r.getChannelTradeNo(),
+            r.getPaymentNo(),
             chAmt,
             lcAmt,
             diff,
-            toStr(col(r, "channel_status")),
-            toStr(col(r, "local_status")),
-            toStr(col(r, "result_type")),
-            toNullableLong(col(r, "exception_id"))));
+            r.getChannelStatus(),
+            r.getLocalStatus(),
+            r.getResultType(),
+            r.getExceptionId()));
       }
       return list;
     }
@@ -849,10 +857,10 @@ public class ReconciliationCenterService {
     String normType = blankToNullUpper(exceptionType);
     int safeLimit = Math.max(1, Math.min(limit, 200));
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(ReconciliationCenterMapper.class)
+      List<ReconciliationExceptionEntity> rows = session.getMapper(ReconciliationCenterMapper.class)
           .listReconciliationExceptions(tenantId, normStatus, normSeverity, normType, safeLimit);
       List<ReconciliationExceptionView> list = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
+      for (ReconciliationExceptionEntity r : rows) {
         list.add(toExceptionView(r));
       }
       return list;
@@ -879,11 +887,11 @@ public class ReconciliationCenterService {
       boolean committed = false;
       try {
         ReconciliationCenterMapper mapper = session.getMapper(ReconciliationCenterMapper.class);
-        Map<String, Object> existing = mapper.findReconciliationExceptionById(tenantId, exceptionId);
+        ReconciliationExceptionEntity existing = mapper.findReconciliationExceptionById(tenantId, exceptionId);
         if (existing == null) {
           throw new BusinessException(RECON_NOT_FOUND);
         }
-        String curStatus = toStr(col(existing, "status"));
+        String curStatus = existing.getStatus();
         if (!"OPEN".equals(curStatus)) {
           throw new BusinessException(RECON_ALREADY_RESOLVED);
         }
@@ -891,7 +899,7 @@ public class ReconciliationCenterService {
                 tenantId, exceptionId, normType, resolutionReason.trim(), operatorId, now) != 1) {
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
-        Map<String, Object> updated = mapper.findReconciliationExceptionById(tenantId, exceptionId);
+        ReconciliationExceptionEntity updated = mapper.findReconciliationExceptionById(tenantId, exceptionId);
         session.commit();
         committed = true;
         return toExceptionView(updated);
@@ -913,9 +921,9 @@ public class ReconciliationCenterService {
       Long businessId,
       String channelPayload,
       String localPayload) {
-    Map<String, Object> existing = mapper.findReconciliationExceptionByNo(tenantId, exceptionNo);
+    ReconciliationExceptionEntity existing = mapper.findReconciliationExceptionByNo(tenantId, exceptionNo);
     if (existing != null) {
-      return toLong(col(existing, "id"));
+      return existing.getId();
     }
     long id = idGenerator.getAsLong();
     mapper.insertReconciliationException(
@@ -924,10 +932,10 @@ public class ReconciliationCenterService {
     return id;
   }
 
-  private static Map<String, Object> findMatchingLocal(
-      Map<String, Map<String, Object>> localByKey, String merchantOrderNo, String tradeNo) {
+  private static CollectionRecordRowEntity findMatchingLocal(
+      Map<String, CollectionRecordRowEntity> localByKey, String merchantOrderNo, String tradeNo) {
     if (merchantOrderNo != null && !merchantOrderNo.isBlank()) {
-      Map<String, Object> found = localByKey.get(merchantOrderNo.trim());
+      CollectionRecordRowEntity found = localByKey.get(merchantOrderNo.trim());
       if (found != null) {
         return found;
       }
@@ -1002,83 +1010,48 @@ public class ReconciliationCenterService {
     return val == null ? "" : val;
   }
 
-  private static ReconciliationBatchSummary toBatchSummary(Map<String, Object> r) {
+  private static ReconciliationBatchSummary toBatchSummary(ReconciliationBatchRowEntity r) {
     return new ReconciliationBatchSummary(
-        toLong(col(r, "id")),
-        toStr(col(r, "batch_no")),
-        toStr(col(r, "channel")),
-        toLocalDate(col(r, "statement_date")),
-        toStr(col(r, "status")),
-        toLong(col(r, "total_channel_count")),
-        toLong(col(r, "total_local_count")),
-        toLong(col(r, "matched_count")),
-        toLong(col(r, "exception_count")),
-        toLocalDateTime(col(r, "started_at")),
-        toLocalDateTime(col(r, "finished_at")));
+        r.getId(),
+        r.getBatchNo(),
+        r.getChannel(),
+        r.getStatementDate(),
+        r.getStatus(),
+        r.getTotalChannelCount() == null ? 0L : r.getTotalChannelCount(),
+        r.getTotalLocalCount() == null ? 0L : r.getTotalLocalCount(),
+        r.getMatchedCount() == null ? 0L : r.getMatchedCount(),
+        r.getExceptionCount() == null ? 0L : r.getExceptionCount(),
+        r.getStartedAt(),
+        r.getFinishedAt());
   }
 
-  private static ReconciliationExceptionView toExceptionView(Map<String, Object> r) {
+  private static ReconciliationExceptionView toExceptionView(ReconciliationExceptionEntity r) {
     return new ReconciliationExceptionView(
-        toLong(col(r, "id")),
-        toStr(col(r, "exception_no")),
-        toStr(col(r, "exception_type")),
-        toStr(col(r, "severity")),
-        toStr(col(r, "business_type")),
-        toNullableLong(col(r, "business_id")),
-        toStr(col(r, "channel_payload")),
-        toStr(col(r, "local_payload")),
-        toStr(col(r, "status")),
-        toNullableLong(col(r, "owner_user_id")),
-        toStr(col(r, "resolution_type")),
-        toStr(col(r, "resolution_reason")),
-        toNullableLong(col(r, "resolved_by")),
-        toLocalDateTime(col(r, "resolved_at")));
+        r.getId(),
+        r.getExceptionNo(),
+        r.getExceptionType(),
+        r.getSeverity(),
+        r.getBusinessType(),
+        r.getBusinessId(),
+        r.getChannelPayload(),
+        r.getLocalPayload(),
+        r.getStatus(),
+        r.getOwnerUserId(),
+        r.getResolutionType(),
+        r.getResolutionReason(),
+        r.getResolvedBy(),
+        r.getResolvedAt());
   }
 
   private static LocalDateTime toUtc(Instant instant) {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
+  private static BigDecimal scaleMoney(BigDecimal val) {
+    return val == null ? null : val.setScale(2, RoundingMode.HALF_UP);
   }
 
-  private static long toLong(Object val) {
-    if (val == null) return 0L;
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static Long toNullableLong(Object val) {
-    if (val == null) return null;
-    return toLong(val);
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toMoney(Object val) {
-    if (val == null) return null;
-    BigDecimal bd = val instanceof BigDecimal b ? b : new BigDecimal(String.valueOf(val));
-    return bd.setScale(2, RoundingMode.HALF_UP);
-  }
-
-  private static LocalDate toLocalDate(Object val) {
-    if (val == null) return null;
-    if (val instanceof LocalDate ld) return ld;
-    if (val instanceof java.sql.Date d) return d.toLocalDate();
-    if (val instanceof java.util.Date d) return d.toInstant().atZone(ZoneOffset.UTC).toLocalDate();
-    return LocalDate.parse(String.valueOf(val));
-  }
-
-  private static LocalDateTime toLocalDateTime(Object val) {
-    if (val == null) return null;
-    if (val instanceof LocalDateTime ldt) return ldt;
-    if (val instanceof Timestamp ts) return ts.toLocalDateTime();
-    if (val instanceof java.util.Date d) return LocalDateTime.ofInstant(d.toInstant(), ZoneOffset.UTC);
-    return LocalDateTime.parse(String.valueOf(val).replace(' ', 'T'));
+  private static String toPlainOrNull(BigDecimal val) {
+    return val == null ? null : val.toPlainString();
   }
 }
