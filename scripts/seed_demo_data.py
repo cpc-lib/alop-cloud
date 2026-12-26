@@ -47,12 +47,14 @@ INSERT IGNORE INTO role (id, tenant_id, role_code, role_name, status, risk_level
   (3015, 100, 'TENANT_CUSTOMER',     '普通租客',   'ACTIVE', 1);
 
 INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
-  -- FINANCE_CASHIER: billing, reconciliation, asset view
-  (3011, 4001), (3011, 4007), (3011, 4015),
-  -- FINANCE_AUDITOR: dual-approval / refund / settlement / reconciliation
-  (3012, 4001), (3012, 4003), (3012, 4015), (3012, 4016), (3012, 4023), (3012, 4024),
-  -- ASSET_MANAGER: asset, CRM, reservation, agreement
-  (3013, 4001), (3013, 4002), (3013, 4003), (3013, 4004), (3013, 4005), (3013, 4006), (3013, 4012), (3013, 4013), (3013, 4014),
+  -- FINANCE_CASHIER: billing, reconciliation, invoice, asset view
+  (3011, 4001), (3011, 4007), (3011, 4015), (3011, 4050), (3011, 4053),
+  -- FINANCE_AUDITOR: dual-approval / refund / settlement / reconciliation / AP / invoice
+  (3012, 4001), (3012, 4003), (3012, 4015), (3012, 4016), (3012, 4019), (3012, 4020), (3012, 4023), (3012, 4024), (3012, 4050), (3012, 4051),
+  -- ASSET_MANAGER: asset, CRM, reservation, agreement full flow
+  (3013, 4001), (3013, 4002), (3013, 4003), (3013, 4004), (3013, 4005), (3013, 4006),
+  (3013, 4012), (3013, 4013), (3013, 4014),
+  (3013, 4041), (3013, 4042), (3013, 4043), (3013, 4044), (3013, 4045),
   -- EXTERNAL_TECHNICIAN: view & edit assigned work orders
   (3014, 4001), (3014, 4002),
   -- TENANT_CUSTOMER: read-only

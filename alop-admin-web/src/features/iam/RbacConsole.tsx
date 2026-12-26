@@ -1,33 +1,61 @@
-import React, { useState } from 'react';
-import { App as AntApp, Empty, Table, Tag } from 'antd';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  App as AntApp,
+  Button,
+  Checkbox,
+  Divider,
+  Empty,
+  Form,
+  Input,
+  Modal,
+  Select,
+  Space,
+  Table,
+  Tabs,
+  Tag,
+} from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
   Key,
+  ListChecks,
+  PencilSimple,
   Plus,
+  Prohibit,
   ShieldCheck,
   Users,
 } from '@phosphor-icons/react';
-import { iamRbacApi } from '@/api/iam';
+import {
+  iamRbacApi,
+  type PermissionNode,
+  type RoleRecord,
+  type TenantUserView,
+} from '@/api/iam';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
-import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
-import { PermissionGuard } from '@/permissions/PermissionProvider';
+import { ALL_NAV_CONFIG_ITEMS } from '@/config/navigation';
+import { PermissionGuard, usePermissions } from '@/permissions/PermissionProvider';
 
-interface UserRow {
-  id?: number | string;
-  userId?: number | string;
-  username?: string;
-  displayName?: string;
-  status?: string;
-}
+const MODULE_LABELS: Record<string, string> = {
+  asset: '资产与房源',
+  agreement: '合同与履约',
+  billing: '账单计费',
+  tax: '税务规则',
+  organization: '组织架构',
+  iam: '用户与权限',
+  crm: 'CRM 招商',
+  reconciliation: '渠道对账',
+  payment: '支付与退款',
+  ap: '应付账款',
+  owner: '业主结算',
+  invoice: '电子发票',
+};
 
-interface PermRow {
-  id?: number | string;
-  code?: string;
-  permissionCode?: string;
-  name?: string;
-  module?: string;
-}
+const RISK_META: Record<number, { label: string; color: string }> = {
+  1: { label: '常规 (L1)', color: 'default' },
+  2: { label: '业务 (L2)', color: 'blue' },
+  3: { label: '敏感 (L3)', color: 'orange' },
+  4: { label: '高危 (L4)', color: 'red' },
+};
 
 function asArray<T>(data: unknown): T[] {
   if (Array.isArray(data)) return data as T[];
@@ -39,166 +67,599 @@ function asArray<T>(data: unknown): T[] {
 
 export const RbacConsole: React.FC = () => {
   const { message } = AntApp.useApp();
-  const [roleCode, setRoleCode] = useState('OPS_MANAGER');
-  const [roleName, setRoleName] = useState('运营主管');
-  const [users, setUsers] = useState<UserRow[]>([]);
-  const [permissions, setPermissions] = useState<PermRow[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<OperationResult | null>(null);
+  const { permissions: myPermissions, hasAnyPermission } = usePermissions();
 
-  const run = async (title: string, fn: () => Promise<unknown>) => {
-    setBusy(true);
+  const [users, setUsers] = useState<TenantUserView[]>([]);
+  const [roles, setRoles] = useState<RoleRecord[]>([]);
+  const [permTree, setPermTree] = useState<PermissionNode[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [keyword, setKeyword] = useState('');
+
+  // Create User Modal
+  const [createUserOpen, setCreateUserOpen] = useState(false);
+  const [createUserForm] = Form.useForm();
+
+  // Edit User Modal
+  const [editUserTarget, setEditUserTarget] = useState<TenantUserView | null>(null);
+  const [editUserForm] = Form.useForm();
+
+  // Disable User Modal
+  const [disableTarget, setDisableTarget] = useState<TenantUserView | null>(null);
+  const [disableReason, setDisableReason] = useState('');
+
+  // Create / Edit Role Modal
+  const [roleModalOpen, setRoleModalOpen] = useState(false);
+  const [editRoleTarget, setEditRoleTarget] = useState<RoleRecord | null>(null);
+  const [selectedPermIds, setSelectedPermIds] = useState<number[]>([]);
+  const [roleForm] = Form.useForm();
+
+  const loadAll = useCallback(async (searchKw?: string) => {
+    setLoading(true);
+    const [uRes, rRes, pRes] = await Promise.allSettled([
+      iamRbacApi.listUsers(1, 50, searchKw),
+      iamRbacApi.listRoles(),
+      iamRbacApi.getPermissions(),
+    ]);
+    if (uRes.status === 'fulfilled') setUsers(asArray<TenantUserView>(uRes.value));
+    if (rRes.status === 'fulfilled') setRoles(asArray<RoleRecord>(rRes.value));
+    if (pRes.status === 'fulfilled') setPermTree(asArray<PermissionNode>(pRes.value));
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const totalPermCount = useMemo(
+    () => permTree.reduce((sum, node) => sum + (node.children?.length ?? 0), 0),
+    [permTree],
+  );
+
+  const roleOptions = useMemo(
+    () => roles.map((r) => ({ label: `${r.roleName} (${r.roleCode})`, value: r.roleId })),
+    [roles],
+  );
+
+  const handleCreateUser = async () => {
+    const vals = await createUserForm.validateFields();
     try {
-      const data = await fn();
-      message.success(`${title}完成`);
-      setResult({
-        title: `${title} · 成功`,
-        ok: true,
-        data,
-        timestamp: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+      await iamRbacApi.createUser({
+        username: vals.username,
+        displayName: vals.displayName,
+        initialPassword: vals.initialPassword,
+        roleIds: vals.roleIds ?? [],
       });
-      return data;
+      message.success(`已新增人员 ${vals.displayName}`);
+      setCreateUserOpen(false);
+      createUserForm.resetFields();
+      void loadAll(keyword);
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : '操作失败';
-      message.error(errMsg);
-      setResult({
-        title: `${title} · 失败`,
-        ok: false,
-        error: errMsg,
-        timestamp: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
-      });
-      return null;
-    } finally {
-      setBusy(false);
+      message.error(err instanceof Error ? err.message : '新增人员失败');
     }
   };
 
-  const userCols: ColumnsType<UserRow> = [
-    { title: '用户 ID', key: 'id', width: 90, render: (_, r) => <span className="alop-mono">#{r.userId ?? r.id ?? '-'}</span> },
-    { title: '登录账号', dataIndex: 'username', key: 'username', render: (v) => <span className="alop-mono" style={{ fontWeight: 600 }}>{v || '-'}</span> },
-    { title: '显示姓名', dataIndex: 'displayName', key: 'displayName', render: (v) => v || '-' },
-    { title: '状态', dataIndex: 'status', key: 'status', width: 100, render: (v) => <Tag color="green">{v || 'ACTIVE'}</Tag> },
+  const handleUpdateUser = async () => {
+    if (!editUserTarget) return;
+    const vals = await editUserForm.validateFields();
+    try {
+      await iamRbacApi.updateUser(editUserTarget.userId, {
+        displayName: vals.displayName,
+        status: vals.status,
+        roleIds: vals.roleIds,
+        version: editUserTarget.version,
+      });
+      message.success(`已更新人员 ${vals.displayName}`);
+      setEditUserTarget(null);
+      void loadAll(keyword);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '更新人员失败');
+    }
+  };
+
+  const handleDisableUser = async () => {
+    if (!disableTarget || !disableReason.trim()) {
+      message.warning('请填写停用原因');
+      return;
+    }
+    try {
+      await iamRbacApi.disableUser(disableTarget.userId, {
+        reason: disableReason.trim(),
+        version: disableTarget.version,
+      });
+      message.success(`已停用人员 ${disableTarget.displayName}`);
+      setDisableTarget(null);
+      setDisableReason('');
+      void loadAll(keyword);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '停用人员失败');
+    }
+  };
+
+  const openCreateRole = () => {
+    setEditRoleTarget(null);
+    setSelectedPermIds([]);
+    roleForm.resetFields();
+    setRoleModalOpen(true);
+  };
+
+  const openEditRole = (role: RoleRecord) => {
+    setEditRoleTarget(role);
+    setSelectedPermIds([]);
+    roleForm.setFieldsValue({ roleCode: role.roleCode, roleName: role.roleName, status: role.status });
+    setRoleModalOpen(true);
+  };
+
+  const handleSaveRole = async () => {
+    const vals = await roleForm.validateFields();
+    try {
+      if (editRoleTarget) {
+        await iamRbacApi.updateRole(editRoleTarget.roleId, {
+          roleName: vals.roleName,
+          status: vals.status ?? 'ACTIVE',
+          permissionIds: selectedPermIds.length > 0 ? selectedPermIds : undefined,
+        });
+        message.success(`已更新角色 ${vals.roleName}`);
+      } else {
+        await iamRbacApi.createRole({
+          roleCode: vals.roleCode,
+          roleName: vals.roleName,
+          permissionIds: selectedPermIds,
+        });
+        message.success(`已创建角色 ${vals.roleName}`);
+      }
+      setRoleModalOpen(false);
+      void loadAll(keyword);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '保存角色失败');
+    }
+  };
+
+  const togglePerm = (id: number, checked: boolean) => {
+    setSelectedPermIds((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((x) => x !== id)));
+  };
+
+  const toggleModulePerms = (node: PermissionNode, checked: boolean) => {
+    const ids = (node.children ?? []).map((c) => c.permissionId);
+    setSelectedPermIds((prev) =>
+      checked ? Array.from(new Set([...prev, ...ids])) : prev.filter((x) => !ids.includes(x)),
+    );
+  };
+
+  const userCols: ColumnsType<TenantUserView> = [
+    {
+      title: '用户 ID',
+      dataIndex: 'userId',
+      width: 90,
+      render: (v) => <span className="alop-mono">#{v}</span>,
+    },
+    {
+      title: '登录账号',
+      dataIndex: 'username',
+      render: (v) => <span className="alop-mono" style={{ fontWeight: 600 }}>{v}</span>,
+    },
+    { title: '人员姓名', dataIndex: 'displayName' },
+    {
+      title: '成员 ID',
+      dataIndex: 'membershipId',
+      width: 100,
+      render: (v) => <span className="alop-mono">#{v}</span>,
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 90,
+      render: (v) => (
+        <Tag color={v === 'ACTIVE' ? 'green' : 'default'}>{v === 'ACTIVE' ? '启用' : v}</Tag>
+      ),
+    },
+    {
+      title: '版本',
+      dataIndex: 'version',
+      width: 70,
+      render: (v) => <span className="alop-mono">v{v}</span>,
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 170,
+      render: (_, row) => (
+        <Space size={4}>
+          <PermissionGuard code="tenant:user:manage">
+            <Button
+              size="small"
+              type="link"
+              icon={<PencilSimple size={13} />}
+              onClick={() => {
+                setEditUserTarget(row);
+                editUserForm.setFieldsValue({
+                  displayName: row.displayName,
+                  status: row.status,
+                  roleIds: undefined,
+                });
+              }}
+            >
+              编辑
+            </Button>
+          </PermissionGuard>
+          {row.status === 'ACTIVE' && (
+            <PermissionGuard code="tenant:user:manage">
+              <Button
+                size="small"
+                type="link"
+                danger
+                icon={<Prohibit size={13} />}
+                onClick={() => {
+                  setDisableTarget(row);
+                  setDisableReason('');
+                }}
+              >
+                停用
+              </Button>
+            </PermissionGuard>
+          )}
+        </Space>
+      ),
+    },
+  ];
+
+  const roleCols: ColumnsType<RoleRecord> = [
+    { title: '角色 ID', dataIndex: 'roleId', width: 90, render: (v) => <span className="alop-mono">#{v}</span> },
+    {
+      title: '角色编码',
+      dataIndex: 'roleCode',
+      render: (v) => <span className="alop-mono" style={{ fontWeight: 600 }}>{v}</span>,
+    },
+    { title: '角色名称', dataIndex: 'roleName' },
+    {
+      title: '风险等级',
+      dataIndex: 'riskLevel',
+      width: 110,
+      render: (v: number) => {
+        const meta = RISK_META[v] ?? { label: `L${v}`, color: 'default' };
+        return <Tag color={meta.color}>{meta.label}</Tag>;
+      },
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 90,
+      render: (v) => <Tag color={v === 'ACTIVE' ? 'green' : 'default'}>{v === 'ACTIVE' ? '启用' : v}</Tag>,
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 130,
+      render: (_, row) => (
+        <PermissionGuard code="tenant:role:manage">
+          <Button size="small" type="link" icon={<Key size={13} />} onClick={() => openEditRole(row)}>
+            配置权限
+          </Button>
+        </PermissionGuard>
+      ),
+    },
   ];
 
   return (
     <section className="alop-custom-view" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <ConsoleHeader
         icon={<ShieldCheck size={20} weight="duotone" />}
-        title="用户、角色与权限矩阵"
+        title="人员、菜单与权限中心"
         code="IAM & RBAC"
-        description="基于下游验签 JWT 上下文管理租户成员、自定义角色以及细粒度 @RequirePermission 功能权限树。"
+        description="统一管理租户人员账号、角色授权与功能权限点，左侧业务菜单严格按当前登录账号的权限码动态过滤。"
       />
 
-      <div className="alop-split-grid">
-        {/* Users Table */}
-        <div className="alop-panel">
-          <div className="alop-toolbar">
-            <h2 className="alop-page-h2">租户成员列表</h2>
-            <PermissionGuard code="tenant:user:manage">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={async () => {
-                  const data = await run('加载租户用户列表', () => iamRbacApi.listUsers());
-                  if (data) setUsers(asArray<UserRow>(data));
-                }}
-              >
-                <Users size={14} aria-hidden="true" />
-                <span>查询用户</span>
-              </button>
-            </PermissionGuard>
-          </div>
-          <Table<UserRow>
-            size="middle"
-            rowKey={(r, i) => String(r.userId ?? r.id ?? r.username ?? i)}
-            columns={userCols}
-            dataSource={users}
-            pagination={{ pageSize: 6, hideOnSinglePage: true }}
-            locale={{
-              emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="点击「查询用户」加载当前租户成员" />,
-            }}
-          />
-        </div>
+      <div className="alop-panel">
+        <Tabs
+          defaultActiveKey="users"
+          tabBarExtraContent={
+            <Button
+              size="small"
+              icon={<ArrowClockwise size={14} />}
+              loading={loading}
+              onClick={() => void loadAll(keyword)}
+            >
+              刷新全部
+            </Button>
+          }
+          items={[
+            {
+              key: 'users',
+              label: (
+                <Space size={6}>
+                  <Users size={14} />
+                  <span>人员信息 ({users.length})</span>
+                </Space>
+              ),
+              children: (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="alop-toolbar">
+                    <Input.Search
+                      allowClear
+                      placeholder="按账号或姓名搜索"
+                      style={{ maxWidth: 280 }}
+                      value={keyword}
+                      onChange={(e) => setKeyword(e.target.value)}
+                      onSearch={(val) => void loadAll(val)}
+                    />
+                    <PermissionGuard code="tenant:user:manage">
+                      <Button
+                        type="primary"
+                        icon={<Plus size={14} weight="bold" />}
+                        onClick={() => setCreateUserOpen(true)}
+                      >
+                        新增人员
+                      </Button>
+                    </PermissionGuard>
+                  </div>
+                  <Table<TenantUserView>
+                    size="middle"
+                    rowKey="userId"
+                    loading={loading}
+                    columns={userCols}
+                    dataSource={users}
+                    pagination={{ pageSize: 10, hideOnSinglePage: true }}
+                    locale={{ emptyText: <Empty description="暂无租户人员数据" /> }}
+                  />
+                </div>
+              ),
+            },
+            {
+              key: 'roles',
+              label: (
+                <Space size={6}>
+                  <ShieldCheck size={14} />
+                  <span>角色与授权 ({roles.length})</span>
+                </Space>
+              ),
+              children: (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="alop-toolbar">
+                    <span style={{ color: 'var(--alop-ink-muted)', fontSize: 13 }}>
+                      共 {roles.length} 个业务角色 · 系统内置 {totalPermCount} 个原子权限点
+                    </span>
+                    <PermissionGuard code="tenant:role:manage">
+                      <Button type="primary" icon={<Plus size={14} weight="bold" />} onClick={openCreateRole}>
+                        新建角色
+                      </Button>
+                    </PermissionGuard>
+                  </div>
+                  <Table<RoleRecord>
+                    size="middle"
+                    rowKey="roleId"
+                    loading={loading}
+                    columns={roleCols}
+                    dataSource={roles}
+                    pagination={{ pageSize: 10, hideOnSinglePage: true }}
+                    locale={{ emptyText: <Empty description="暂无角色数据" /> }}
+                  />
+                </div>
+              ),
+            },
+            {
+              key: 'menus',
+              label: (
+                <Space size={6}>
+                  <ListChecks size={14} />
+                  <span>菜单与权限矩阵 ({ALL_NAV_CONFIG_ITEMS.length})</span>
+                </Space>
+              ),
+              children: (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <Table
+                    size="small"
+                    rowKey="key"
+                    pagination={false}
+                    dataSource={ALL_NAV_CONFIG_ITEMS}
+                    columns={[
+                      { title: '菜单分组', dataIndex: 'group', width: 110 },
+                      { title: '菜单名称', dataIndex: 'label', width: 130, render: (v) => <strong>{v}</strong> },
+                      { title: '功能说明', dataIndex: 'description' },
+                      {
+                        title: '所需权限码（满足任一即可见）',
+                        dataIndex: 'requiredPermissions',
+                        render: (codes: string[]) => (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                            {codes.map((c) => (
+                              <Tag key={c} color={myPermissions.has(c) ? 'cyan' : 'default'} style={{ margin: 0 }}>
+                                <span className="alop-mono">{c}</span>
+                              </Tag>
+                            ))}
+                          </div>
+                        ),
+                      },
+                      {
+                        title: '当前账号',
+                        key: 'access',
+                        width: 90,
+                        render: (_, row) =>
+                          hasAnyPermission(row.requiredPermissions) ? (
+                            <Tag color="green">可见</Tag>
+                          ) : (
+                            <Tag>已隐藏</Tag>
+                          ),
+                      },
+                    ]}
+                  />
 
-        {/* Create Role & Load Permission Tree */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div className="alop-panel">
-            <div className="alop-panel-head">
-              <h2 className="alop-page-h2">新建业务角色</h2>
-            </div>
-            <div className="alop-form-stack">
-              <div className="alop-inline-field">
-                <label htmlFor="rbac-role-code">角色编码</label>
-                <input
-                  id="rbac-role-code"
-                  value={roleCode}
-                  onChange={(e) => setRoleCode(e.target.value)}
-                  placeholder="OPS_MANAGER"
-                />
-              </div>
-              <div className="alop-inline-field">
-                <label htmlFor="rbac-role-name">角色名称</label>
-                <input
-                  id="rbac-role-name"
-                  value={roleName}
-                  onChange={(e) => setRoleName(e.target.value)}
-                  placeholder="运营主管"
-                />
-              </div>
-              <div className="alop-btn-row">
-                <PermissionGuard code="tenant:role:manage">
-                  <button
-                    type="button"
-                    className="alop-action-primary"
-                    disabled={busy}
-                    onClick={() =>
-                      run(`创建角色 ${roleCode}`, () =>
-                        iamRbacApi.createRole({ roleCode, roleName })
-                      )
-                    }
-                  >
-                    <Plus size={15} weight="bold" aria-hidden="true" />
-                    <span>创建角色</span>
-                  </button>
-                </PermissionGuard>
-                <PermissionGuard code="tenant:role:manage">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      const data = await run('加载权限树', () => iamRbacApi.getPermissions());
-                      if (data) setPermissions(asArray<PermRow>(data));
-                    }}
-                  >
-                    <ArrowClockwise size={14} aria-hidden="true" />
-                    <span>加载权限树</span>
-                  </button>
-                </PermissionGuard>
-              </div>
-            </div>
-          </div>
+                  <Divider style={{ margin: '4px 0' }}>系统权限树（按业务模块分组 · 共 {totalPermCount} 项）</Divider>
 
-          <div className="alop-panel">
-            <div className="alop-panel-head">
-              <h2 className="alop-page-h2">已加载权限点 ({permissions.length})</h2>
-              <Key size={16} style={{ color: 'var(--alop-ink-muted)' }} aria-hidden="true" />
-            </div>
-            {permissions.length === 0 ? (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="点击「加载权限树」查看可分配权限" />
-            ) : (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 200, overflowY: 'auto' }}>
-                {permissions.map((p, idx) => (
-                  <Tag key={String(p.id ?? p.code ?? p.permissionCode ?? idx)} color="cyan" style={{ margin: 0 }}>
-                    <span className="alop-mono">{p.code || p.permissionCode || p.name}</span>
-                  </Tag>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
+                    {permTree.map((mod) => (
+                      <div
+                        key={mod.permissionCode}
+                        style={{
+                          border: '1px solid var(--alop-border, #e5e7eb)',
+                          borderRadius: 8,
+                          padding: 12,
+                        }}
+                      >
+                        <div style={{ fontWeight: 600, marginBottom: 8 }}>
+                          {MODULE_LABELS[mod.permissionCode] ?? mod.name}
+                          <span className="alop-mono" style={{ marginLeft: 6, fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+                            ({mod.children?.length ?? 0})
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                          {(mod.children ?? []).map((p) => (
+                            <Tag
+                              key={p.permissionId}
+                              color={myPermissions.has(p.permissionCode) ? 'blue' : 'default'}
+                              style={{ margin: 0 }}
+                            >
+                              <span className="alop-mono">{p.permissionCode}</span>
+                            </Tag>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ),
+            },
+          ]}
+        />
       </div>
 
-      <PayloadInspector result={result} />
+      {/* Create User Modal */}
+      <Modal
+        title="新增租户人员"
+        open={createUserOpen}
+        onCancel={() => setCreateUserOpen(false)}
+        onOk={() => void handleCreateUser()}
+        okText="创建"
+      >
+        <Form form={createUserForm} layout="vertical">
+          <Form.Item name="username" label="登录账号" rules={[{ required: true, min: 3, max: 64 }]}>
+            <Input placeholder="例如：zhangsan" />
+          </Form.Item>
+          <Form.Item name="displayName" label="人员姓名" rules={[{ required: true }]}>
+            <Input placeholder="例如：张三（租赁运营）" />
+          </Form.Item>
+          <Form.Item
+            name="initialPassword"
+            label="初始密码"
+            rules={[{ required: true, min: 8, message: '密码至少 8 位且包含大小写/数字/符号' }]}
+          >
+            <Input.Password placeholder="例如：DemoPass#2026" />
+          </Form.Item>
+          <Form.Item name="roleIds" label="分配角色">
+            <Select mode="multiple" placeholder="选择角色" options={roleOptions} />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* Edit User Modal */}
+      <Modal
+        title={`编辑人员 · ${editUserTarget?.username ?? ''}`}
+        open={!!editUserTarget}
+        onCancel={() => setEditUserTarget(null)}
+        onOk={() => void handleUpdateUser()}
+        okText="保存"
+      >
+        <Form form={editUserForm} layout="vertical">
+          <Form.Item name="displayName" label="人员姓名" rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="status" label="账号状态">
+            <Select
+              options={[
+                { label: '启用 (ACTIVE)', value: 'ACTIVE' },
+                { label: '停用 (DISABLED)', value: 'DISABLED' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item
+            name="roleIds"
+            label="重新分配角色（留空则保持原角色不变）"
+          >
+            <Select mode="multiple" allowClear placeholder="选择新角色列表" options={roleOptions} />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* Disable User Modal */}
+      <Modal
+        title={`停用人员 · ${disableTarget?.displayName ?? ''}`}
+        open={!!disableTarget}
+        onCancel={() => setDisableTarget(null)}
+        onOk={() => void handleDisableUser()}
+        okText="确认停用"
+        okButtonProps={{ danger: true }}
+      >
+        <Input.TextArea
+          rows={3}
+          placeholder="请输入停用原因（写入审计日志）"
+          value={disableReason}
+          onChange={(e) => setDisableReason(e.target.value)}
+        />
+      </Modal>
+
+      {/* Create / Edit Role Modal */}
+      <Modal
+        title={editRoleTarget ? `配置角色权限 · ${editRoleTarget.roleName}` : '新建业务角色'}
+        open={roleModalOpen}
+        width={680}
+        onCancel={() => setRoleModalOpen(false)}
+        onOk={() => void handleSaveRole()}
+        okText="保存"
+      >
+        <Form form={roleForm} layout="vertical">
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <Form.Item name="roleCode" label="角色编码" rules={[{ required: true }]}>
+              <Input disabled={!!editRoleTarget} placeholder="例如：OPS_MANAGER" />
+            </Form.Item>
+            <Form.Item name="roleName" label="角色名称" rules={[{ required: true }]}>
+              <Input placeholder="例如：运营主管" />
+            </Form.Item>
+          </div>
+          {editRoleTarget && (
+            <Form.Item name="status" label="角色状态">
+              <Select
+                options={[
+                  { label: '启用 (ACTIVE)', value: 'ACTIVE' },
+                  { label: '停用 (DISABLED)', value: 'DISABLED' },
+                ]}
+              />
+            </Form.Item>
+          )}
+        </Form>
+
+        <Divider style={{ margin: '8px 0 12px' }}>
+          勾选权限点（{editRoleTarget ? '未勾选则保持原权限；勾选后覆盖更新' : `已选 ${selectedPermIds.length} 项`}）
+        </Divider>
+        <div style={{ maxHeight: 320, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {permTree.map((mod) => {
+            const children = mod.children ?? [];
+            const allChecked = children.length > 0 && children.every((c) => selectedPermIds.includes(c.permissionId));
+            const someChecked = children.some((c) => selectedPermIds.includes(c.permissionId));
+            return (
+              <div
+                key={mod.permissionCode}
+                style={{ border: '1px solid var(--alop-border, #e5e7eb)', borderRadius: 6, padding: '8px 12px' }}
+              >
+                <Checkbox
+                  checked={allChecked}
+                  indeterminate={someChecked && !allChecked}
+                  onChange={(e) => toggleModulePerms(mod, e.target.checked)}
+                >
+                  <strong>{MODULE_LABELS[mod.permissionCode] ?? mod.name}</strong>
+                </Checkbox>
+                <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {children.map((p) => (
+                    <Checkbox
+                      key={p.permissionId}
+                      checked={selectedPermIds.includes(p.permissionId)}
+                      onChange={(e) => togglePerm(p.permissionId, e.target.checked)}
+                    >
+                      <span className="alop-mono" style={{ fontSize: 12 }}>{p.permissionCode}</span>
+                    </Checkbox>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Modal>
     </section>
   );
 };

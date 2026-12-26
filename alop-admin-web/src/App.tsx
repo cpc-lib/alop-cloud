@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { App as AntApp, ConfigProvider, Spin, theme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import {
@@ -24,8 +24,9 @@ import { fetchCurrentUser, logout, switchTenant, type LoginResponse, type Member
 import { UNAUTHORIZED_EVENT, getAuthToken, getSelectedTenantId, setSession } from '@/api/client';
 import { LazyChunkErrorBoundary } from '@/components/LazyChunkErrorBoundary';
 import { LifecycleProgressBar, type LifecycleStepItem } from '@/components/LifecycleProgressBar';
+import { NAV_CONFIG, type TabKey } from '@/config/navigation';
 import { LoginPage } from '@/features/iam/LoginPage';
-import { PermissionProvider } from '@/permissions/PermissionProvider';
+import { PermissionProvider, usePermissions } from '@/permissions/PermissionProvider';
 import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
 
 const AgreementConsole = React.lazy(() =>
@@ -71,128 +72,73 @@ const SalesPresaleConsole = React.lazy(() =>
   import('@/features/sales/SalesPresaleConsole').then((m) => ({ default: m.SalesPresaleConsole })),
 );
 
-type TabKey =
-  | 'dashboard'
-  | 'approval'
-  | 'asset'
-  | 'crm'
-  | 'agreement'
-  | 'sales'
-  | 'finance'
-  | 'payment'
-  | 'invoice'
-  | 'ap'
-  | 'notification'
-  | 'org'
-  | 'rbac'
-  | 'ops';
+const TAB_ICONS: Record<TabKey, React.ReactNode> = {
+  dashboard: <ChartBar size={16} />,
+  approval: <CheckCircle size={16} />,
+  asset: <Buildings size={16} />,
+  crm: <UsersThree size={16} />,
+  agreement: <FileText size={16} />,
+  sales: <HouseLine size={16} />,
+  finance: <Receipt size={16} />,
+  payment: <CreditCard size={16} />,
+  invoice: <Invoice size={16} />,
+  ap: <Handshake size={16} />,
+  notification: <Bell size={16} />,
+  org: <TreeStructure size={16} />,
+  rbac: <ShieldCheck size={16} />,
+  ops: <Wrench size={16} />,
+};
 
-interface NavGroup {
-  group: string;
-  items: Array<{ key: TabKey; label: string; icon: React.ReactNode }>;
+interface WorkspaceShellProps {
+  activeTenantId: number | null;
+  memberships: MembershipView[];
+  darkMode: boolean;
+  onToggleTheme: () => void;
+  onSwitchTenant: (tenantId: number) => void;
+  onLogout: () => void;
 }
 
-const NAV_GROUPS: NavGroup[] = [
-  {
-    group: '资产与招商',
-    items: [
-      { key: 'dashboard', label: '数据大屏', icon: <ChartBar size={16} /> },
-      { key: 'approval', label: '审批中心', icon: <CheckCircle size={16} /> },
-      { key: 'asset', label: '资产与房源', icon: <Buildings size={16} /> },
-      { key: 'crm', label: 'CRM 与预订', icon: <UsersThree size={16} /> },
-      { key: 'agreement', label: '合同与履约', icon: <FileText size={16} /> },
-      { key: 'sales', label: '预售与销售', icon: <HouseLine size={16} /> },
-    ],
-  },
-  {
-    group: '财务与结算',
-    items: [
-      { key: 'finance', label: '账单与核销', icon: <Receipt size={16} /> },
-      { key: 'payment', label: '支付与退款', icon: <CreditCard size={16} /> },
-      { key: 'invoice', label: '发票与税务', icon: <Invoice size={16} /> },
-      { key: 'ap', label: '应付与业主', icon: <Handshake size={16} /> },
-    ],
-  },
-  {
-    group: '组织与治理',
-    items: [
-      { key: 'notification', label: '通知与租户', icon: <Bell size={16} /> },
-      { key: 'org', label: '组织与数据域', icon: <TreeStructure size={16} /> },
-      { key: 'rbac', label: '用户与角色', icon: <ShieldCheck size={16} /> },
-      { key: 'ops', label: '工单与检索', icon: <Wrench size={16} /> },
-    ],
-  },
-];
-
-const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items.map((item) => ({ ...item, group: g.group })));
-
-export const App: React.FC = () => {
-  const [token, setToken] = useState<string | null>(getAuthToken());
-  const [memberships, setMemberships] = useState<MembershipView[]>([]);
-  const [activeTenantId, setActiveTenantId] = useState<number | null>(getSelectedTenantId());
+const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
+  activeTenantId,
+  memberships,
+  darkMode,
+  onToggleTheme,
+  onSwitchTenant,
+  onLogout,
+}) => {
   const [tab, setTab] = useState<TabKey>('asset');
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    const saved = window.localStorage.getItem('alop_theme');
-    if (saved === 'dark') return true;
-    if (saved === 'light') return false;
-    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-  });
   const flow = useLeasingFlowStore();
+  const { permissions, loading: permsLoading, hasAnyPermission } = usePermissions();
 
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', darkMode ? 'dark' : 'light');
-    window.localStorage.setItem('alop_theme', darkMode ? 'dark' : 'light');
-  }, [darkMode]);
-
-  useEffect(() => {
-    if (!token || memberships.length > 0) return;
-    fetchCurrentUser()
-      .then((u) => setMemberships(u.memberships ?? []))
-      .catch(() => {});
-  }, [token, memberships.length]);
-
-  const handleLoginSuccess = (res: LoginResponse) => {
-    setToken(res.token);
-    setMemberships(res.memberships);
-    const active = res.memberships.find((m) => m.isDefault) ?? res.memberships[0];
-    if (active) {
-      setActiveTenantId(active.tenantId);
-      setSession(res.token, active.tenantId);
+  const visibleGroups = useMemo(() => {
+    if (permsLoading && permissions.size === 0) {
+      return NAV_CONFIG;
     }
-  };
+    return NAV_CONFIG.map((g) => ({
+      group: g.group,
+      items: g.items.filter((item) => hasAnyPermission(item.requiredPermissions)),
+    })).filter((g) => g.items.length > 0);
+  }, [permsLoading, permissions, hasAnyPermission]);
 
-  const handleSwitchTenant = async (tenantId: number) => {
-    const res = await switchTenant(tenantId);
-    setToken(res.token);
-    setMemberships(res.memberships);
-    setActiveTenantId(tenantId);
-    flow.resetFlow();
-  };
+  const visibleItems = useMemo(
+    () => visibleGroups.flatMap((g) => g.items.map((item) => ({ ...item, group: g.group }))),
+    [visibleGroups],
+  );
 
   useEffect(() => {
-    const onUnauthorized = () => {
-      setToken(null);
-      setMemberships([]);
-      setActiveTenantId(null);
-      flow.resetFlow();
+    if (!permsLoading && visibleItems.length > 0 && !visibleItems.some((n) => n.key === tab)) {
+      setTab(visibleItems[0].key);
+    }
+  }, [permsLoading, visibleItems, tab]);
+
+  const currentNav =
+    visibleItems.find((n) => n.key === tab) ?? {
+      key: tab,
+      group: '工作台',
+      label: '无可用菜单',
+      requiredPermissions: [],
+      description: '',
     };
-    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-  }, [flow]);
-
-  const handleLogout = async () => {
-    try {
-      await logout();
-    } catch {
-      // Expired token should still clear client state and return to login.
-    } finally {
-      setToken(null);
-      setMemberships([]);
-      setActiveTenantId(null);
-      flow.resetFlow();
-    }
-  };
 
   const leasingOverviewSteps: LifecycleStepItem[] = [
     {
@@ -261,7 +207,190 @@ export const App: React.FC = () => {
     },
   ];
 
-  const currentNav = ALL_NAV_ITEMS.find((n) => n.key === tab) ?? ALL_NAV_ITEMS[0];
+  return (
+    <div className="alop-workspace-shell">
+      <aside className="alop-sidebar" aria-label="主业务导航">
+        <div className="alop-sidebar-brand">
+          <span className="alop-brand-mark" aria-hidden="true">
+            <Buildings size={17} weight="duotone" />
+          </span>
+          <div>
+            <div className="alop-sidebar-brand-name">ALOP 资管云</div>
+            <span className="alop-sidebar-brand-sub">商业地产与租赁运营</span>
+          </div>
+        </div>
+
+        <div className="alop-sidebar-scroll">
+          {visibleGroups.map((group) => (
+            <div key={group.group}>
+              <div className="alop-nav-group-title">{group.group}</div>
+              <div className="alop-nav-group-items">
+                {group.items.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setTab(item.key)}
+                    aria-current={tab === item.key ? 'page' : undefined}
+                    className={`alop-side-btn${tab === item.key ? ' is-active' : ''}`}
+                  >
+                    <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
+                      {TAB_ICONS[item.key]}
+                    </span>
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="alop-sidebar-foot">
+          <span>租户 #{activeTenantId ?? '-'}</span>
+          <span title="当前账号已授权功能权限数">{permissions.size} 权限 · V7.0</span>
+        </div>
+      </aside>
+
+      <div className="alop-content-column">
+        <header className="alop-topbar">
+          <div className="alop-topbar-title">
+            <span className="alop-topbar-crumb">{currentNav.group} /</span>
+            <span className="alop-topbar-page">{currentNav.label}</span>
+          </div>
+
+          <div className="alop-topbar-actions">
+            {memberships.length > 0 && (
+              <select
+                className="alop-tenant-select"
+                aria-label="切换租户"
+                value={activeTenantId ?? ''}
+                onChange={(e) => onSwitchTenant(Number(e.target.value))}
+              >
+                {memberships.map((m) => (
+                  <option key={m.tenantId} value={m.tenantId}>
+                    {m.tenantName} ({m.tenantCode})
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              className="alop-btn-ghost"
+              onClick={onToggleTheme}
+              aria-label="切换明暗主题"
+            >
+              {darkMode ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+            <button type="button" className="alop-btn-ghost" onClick={onLogout}>
+              <SignOut size={15} />
+              <span>退出</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="alop-main">
+          {(tab === 'asset' || tab === 'crm' || tab === 'agreement') && (
+            <LifecycleProgressBar
+              title="房源招租与签约全链路推进进度"
+              steps={leasingOverviewSteps}
+            />
+          )}
+          <LazyChunkErrorBoundary resetKey={tab}>
+            <Suspense
+              fallback={
+                <div style={{ display: 'flex', justifyContent: 'center', padding: 64 }}>
+                  <Spin tip="模块加载中..." />
+                </div>
+              }
+            >
+              {tab === 'dashboard' && <ListingDataDashboard />}
+              {tab === 'approval' && <ApprovalCenterConsole />}
+              {tab === 'asset' && <AssetDashboard onNavigateCrm={() => setTab('crm')} />}
+              {tab === 'crm' && <CrmReservationConsole onNavigateAgreement={() => setTab('agreement')} />}
+              {tab === 'agreement' && <AgreementConsole />}
+              {tab === 'sales' && <SalesPresaleConsole />}
+              {tab === 'finance' && <FinanceConsole />}
+              {tab === 'payment' && <PaymentRefundConsole />}
+              {tab === 'invoice' && <InvoiceTaxConsole />}
+              {tab === 'ap' && <ApOwnerConsole />}
+              {tab === 'notification' && <NotificationTenantConsole />}
+              {tab === 'org' && <OrganizationConsole />}
+              {tab === 'rbac' && <RbacConsole />}
+              {tab === 'ops' && <OperationsConsole />}
+            </Suspense>
+          </LazyChunkErrorBoundary>
+        </main>
+      </div>
+    </div>
+  );
+};
+
+export const App: React.FC = () => {
+  const [token, setToken] = useState<string | null>(getAuthToken());
+  const [memberships, setMemberships] = useState<MembershipView[]>([]);
+  const [activeTenantId, setActiveTenantId] = useState<number | null>(getSelectedTenantId());
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const saved = window.localStorage.getItem('alop_theme');
+    if (saved === 'dark') return true;
+    if (saved === 'light') return false;
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+  });
+  const flow = useLeasingFlowStore();
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', darkMode ? 'dark' : 'light');
+    window.localStorage.setItem('alop_theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
+
+  useEffect(() => {
+    if (!token || memberships.length > 0) return;
+    fetchCurrentUser()
+      .then((u) => setMemberships(u.memberships ?? []))
+      .catch(() => {});
+  }, [token, memberships.length]);
+
+  const handleLoginSuccess = (res: LoginResponse) => {
+    setToken(res.token);
+    setMemberships(res.memberships);
+    const active = res.memberships.find((m) => m.isDefault) ?? res.memberships[0];
+    if (active) {
+      setActiveTenantId(active.tenantId);
+      setSession(res.token, active.tenantId);
+    }
+  };
+
+  const handleSwitchTenant = async (tenantId: number) => {
+    const res = await switchTenant(tenantId);
+    setToken(res.token);
+    setMemberships(res.memberships);
+    setActiveTenantId(tenantId);
+    flow.resetFlow();
+  };
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setToken(null);
+      setMemberships([]);
+      setActiveTenantId(null);
+      flow.resetFlow();
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, [flow]);
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } catch {
+      // Expired token should still clear client state and return to login.
+    } finally {
+      setToken(null);
+      setMemberships([]);
+      setActiveTenantId(null);
+      flow.resetFlow();
+    }
+  };
+
   const antTheme = {
     algorithm: darkMode ? theme.darkAlgorithm : theme.defaultAlgorithm,
     token: {
@@ -294,120 +423,15 @@ export const App: React.FC = () => {
     <ConfigProvider locale={zhCN} theme={antTheme}>
       <AntApp>
         <PermissionProvider token={token} tenantId={activeTenantId}>
-        <div className="alop-workspace-shell">
-          <aside className="alop-sidebar" aria-label="主业务导航">
-            <div className="alop-sidebar-brand">
-              <span className="alop-brand-mark" aria-hidden="true">
-                <Buildings size={17} weight="duotone" />
-              </span>
-              <div>
-                <div className="alop-sidebar-brand-name">ALOP 资管云</div>
-                <span className="alop-sidebar-brand-sub">商业地产与租赁运营</span>
-              </div>
-            </div>
-
-            <div className="alop-sidebar-scroll">
-              {NAV_GROUPS.map((group) => (
-                <div key={group.group}>
-                  <div className="alop-nav-group-title">{group.group}</div>
-                  <div className="alop-nav-group-items">
-                    {group.items.map((item) => (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => setTab(item.key)}
-                        aria-current={tab === item.key ? 'page' : undefined}
-                        className={`alop-side-btn${tab === item.key ? ' is-active' : ''}`}
-                      >
-                        <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
-                          {item.icon}
-                        </span>
-                        <span>{item.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="alop-sidebar-foot">
-              <span>租户 #{activeTenantId ?? '-'}</span>
-              <span>V7.0</span>
-            </div>
-          </aside>
-
-          <div className="alop-content-column">
-            <header className="alop-topbar">
-              <div className="alop-topbar-title">
-                <span className="alop-topbar-crumb">{currentNav.group} /</span>
-                <span className="alop-topbar-page">{currentNav.label}</span>
-              </div>
-
-              <div className="alop-topbar-actions">
-                {memberships.length > 0 && (
-                  <select
-                    className="alop-tenant-select"
-                    aria-label="切换租户"
-                    value={activeTenantId ?? ''}
-                    onChange={(e) => handleSwitchTenant(Number(e.target.value))}
-                  >
-                    {memberships.map((m) => (
-                      <option key={m.tenantId} value={m.tenantId}>
-                        {m.tenantName} ({m.tenantCode})
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <button
-                  type="button"
-                  className="alop-btn-ghost"
-                  onClick={() => setDarkMode((v) => !v)}
-                  aria-label="切换明暗主题"
-                >
-                  {darkMode ? <Sun size={15} /> : <Moon size={15} />}
-                </button>
-                <button type="button" className="alop-btn-ghost" onClick={handleLogout}>
-                  <SignOut size={15} />
-                  <span>退出</span>
-                </button>
-              </div>
-            </header>
-
-            <main className="alop-main">
-              {(tab === 'asset' || tab === 'crm' || tab === 'agreement') && (
-                <LifecycleProgressBar
-                  title="房源招租与签约全链路推进进度"
-                  steps={leasingOverviewSteps}
-                />
-              )}
-              <LazyChunkErrorBoundary resetKey={tab}>
-                <Suspense
-                  fallback={
-                    <div style={{ display: 'flex', justifyContent: 'center', padding: 64 }}>
-                      <Spin tip="模块加载中..." />
-                    </div>
-                  }
-                >
-                  {tab === 'dashboard' && <ListingDataDashboard />}
-                  {tab === 'approval' && <ApprovalCenterConsole />}
-                  {tab === 'asset' && <AssetDashboard onNavigateCrm={() => setTab('crm')} />}
-                  {tab === 'crm' && <CrmReservationConsole onNavigateAgreement={() => setTab('agreement')} />}
-                  {tab === 'agreement' && <AgreementConsole />}
-                  {tab === 'sales' && <SalesPresaleConsole />}
-                  {tab === 'finance' && <FinanceConsole />}
-                  {tab === 'payment' && <PaymentRefundConsole />}
-                  {tab === 'invoice' && <InvoiceTaxConsole />}
-                  {tab === 'ap' && <ApOwnerConsole />}
-                  {tab === 'notification' && <NotificationTenantConsole />}
-                  {tab === 'org' && <OrganizationConsole />}
-                  {tab === 'rbac' && <RbacConsole />}
-                  {tab === 'ops' && <OperationsConsole />}
-                </Suspense>
-              </LazyChunkErrorBoundary>
-            </main>
-          </div>
-        </div>
-      </PermissionProvider>
+          <WorkspaceShell
+            activeTenantId={activeTenantId}
+            memberships={memberships}
+            darkMode={darkMode}
+            onToggleTheme={() => setDarkMode((v) => !v)}
+            onSwitchTenant={handleSwitchTenant}
+            onLogout={handleLogout}
+          />
+        </PermissionProvider>
       </AntApp>
     </ConfigProvider>
   );
