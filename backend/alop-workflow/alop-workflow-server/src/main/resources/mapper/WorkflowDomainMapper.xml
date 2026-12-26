@@ -4,6 +4,61 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.workflow.infrastructure.persistence.mapper.WorkflowDomainMapper">
 
+  <resultMap id="WorkflowInstanceRowMap" type="cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowInstanceRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="instance_id" property="instanceId"/>
+    <result column="process_key" property="processKey"/>
+    <result column="process_version" property="processVersion"/>
+    <result column="business_type" property="businessType"/>
+    <result column="business_id" property="businessId"/>
+    <result column="starter_id" property="starterId"/>
+    <result column="status" property="status"/>
+    <result column="variables_json" property="variablesJson"/>
+    <result column="version" property="version"/>
+    <result column="started_at" property="startedAt"/>
+    <result column="completed_at" property="completedAt"/>
+  </resultMap>
+
+  <resultMap id="WorkflowTaskRowMap" type="cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowTaskRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="workflow_instance_id" property="workflowInstanceId"/>
+    <result column="process_key" property="processKey"/>
+    <result column="business_type" property="businessType"/>
+    <result column="business_id" property="businessId"/>
+    <result column="task_key" property="taskKey"/>
+    <result column="task_name" property="taskName"/>
+    <result column="assignee_role" property="assigneeRole"/>
+    <result column="assignee_id" property="assigneeId"/>
+    <result column="status" property="status"/>
+    <result column="decision" property="decision"/>
+    <result column="comment" property="comment"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="completed_at" property="completedAt"/>
+  </resultMap>
+
+  <resultMap id="ProcessDefinitionRowMap" type="cc.ivera.alop.workflow.infrastructure.persistence.entity.ProcessDefinitionRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="process_key" property="processKey"/>
+    <result column="version" property="version"/>
+    <result column="display_name" property="displayName"/>
+    <result column="bpmn_resource_path" property="bpmnResourcePath"/>
+    <result column="allowed_business_types_json" property="allowedBusinessTypesJson"/>
+    <result column="active" property="active"/>
+  </resultMap>
+
+  <resultMap id="ApprovalPolicyRowMap" type="cc.ivera.alop.workflow.infrastructure.persistence.entity.ApprovalPolicyRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="process_key" property="processKey"/>
+    <result column="version" property="version"/>
+    <result column="active" property="active"/>
+    <result column="rules_json" property="rulesJson"/>
+  </resultMap>
+
   <!-- ==================== workflow_instance ==================== -->
 
   <insert id="insertInstance">
@@ -28,7 +83,7 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="findInstanceById" resultType="java.util.LinkedHashMap">
+  <select id="findInstanceById" resultMap="WorkflowInstanceRowMap">
     SELECT id, tenant_id, instance_id, process_key, process_version,
            business_type, business_id, starter_id, status, variables_json,
            version, started_at, completed_at
@@ -37,7 +92,7 @@
       AND tenant_id = #{tenantId}
   </select>
 
-  <select id="findInstanceByInstanceId" resultType="java.util.LinkedHashMap">
+  <select id="findInstanceByInstanceId" resultMap="WorkflowInstanceRowMap">
     SELECT id, tenant_id, instance_id, process_key, process_version,
            business_type, business_id, starter_id, status, variables_json,
            version, started_at, completed_at
@@ -46,7 +101,7 @@
       AND instance_id = #{instanceId}
   </select>
 
-  <select id="findInstanceByBusiness" resultType="java.util.LinkedHashMap">
+  <select id="findInstanceByBusiness" resultMap="WorkflowInstanceRowMap">
     SELECT id, tenant_id, instance_id, process_key, process_version,
            business_type, business_id, starter_id, status, variables_json,
            version, started_at, completed_at
@@ -85,7 +140,7 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="findTaskById" resultType="java.util.LinkedHashMap">
+  <select id="findTaskById" resultMap="WorkflowTaskRowMap">
     SELECT t.id, t.tenant_id, t.workflow_instance_id,
            i.process_key, i.business_type, i.business_id,
            t.task_key, t.task_name, t.assignee_role, t.assignee_id,
@@ -98,7 +153,7 @@
       AND t.tenant_id = #{tenantId}
   </select>
 
-  <select id="findTasksByFilter" resultType="java.util.LinkedHashMap">
+  <select id="findTasksByFilter" resultMap="WorkflowTaskRowMap">
     SELECT t.id, t.tenant_id, t.workflow_instance_id,
            i.process_key, i.business_type, i.business_id,
            t.task_key, t.task_name, t.assignee_role, t.assignee_id,
@@ -151,7 +206,7 @@
       AND tenant_id = #{tenantId}
   </update>
 
-  <select id="findProcessDefinitionById" resultType="java.util.LinkedHashMap">
+  <select id="findProcessDefinitionById" resultMap="ProcessDefinitionRowMap">
     SELECT id, tenant_id, process_key, version, display_name,
            bpmn_resource_path, allowed_business_types_json, active
     FROM workflow_process_definition
@@ -159,7 +214,7 @@
       AND tenant_id = #{tenantId}
   </select>
 
-  <select id="findLatestActiveProcessDefinition" resultType="java.util.LinkedHashMap">
+  <select id="findLatestActiveProcessDefinition" resultMap="ProcessDefinitionRowMap">
     SELECT id, tenant_id, process_key, version, display_name,
            bpmn_resource_path, allowed_business_types_json, active
     FROM workflow_process_definition
@@ -170,7 +225,7 @@
     LIMIT 1
   </select>
 
-  <select id="findProcessDefinitionByKeyAndVersion" resultType="java.util.LinkedHashMap">
+  <select id="findProcessDefinitionByKeyAndVersion" resultMap="ProcessDefinitionRowMap">
     SELECT id, tenant_id, process_key, version, display_name,
            bpmn_resource_path, allowed_business_types_json, active
     FROM workflow_process_definition
@@ -198,14 +253,14 @@
       AND tenant_id = #{tenantId}
   </update>
 
-  <select id="findApprovalPolicyById" resultType="java.util.LinkedHashMap">
+  <select id="findApprovalPolicyById" resultMap="ApprovalPolicyRowMap">
     SELECT id, tenant_id, process_key, version, active, rules_json
     FROM workflow_approval_policy
     WHERE id = #{id}
       AND tenant_id = #{tenantId}
   </select>
 
-  <select id="findActiveApprovalPolicyByProcessKey" resultType="java.util.LinkedHashMap">
+  <select id="findActiveApprovalPolicyByProcessKey" resultMap="ApprovalPolicyRowMap">
     SELECT id, tenant_id, process_key, version, active, rules_json
     FROM workflow_approval_policy
     WHERE tenant_id = #{tenantId}

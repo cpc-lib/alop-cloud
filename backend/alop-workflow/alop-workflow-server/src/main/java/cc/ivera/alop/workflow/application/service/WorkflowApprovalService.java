@@ -4,6 +4,8 @@ import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.TaskWithInstanceVersionRowEntity;
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowInstanceRowEntity;
 import cc.ivera.alop.workflow.infrastructure.persistence.mapper.WorkflowApprovalMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -14,7 +16,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -148,12 +149,12 @@ public class WorkflowApprovalService {
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       WorkflowApprovalMapper wfMapper = session.getMapper(WorkflowApprovalMapper.class);
       try {
-        Map<String, Object> row = wfMapper.findTaskWithInstanceVersion(taskId, tenantId);
+        TaskWithInstanceVersionRowEntity row = wfMapper.findTaskWithInstanceVersion(taskId, tenantId);
         if (row == null) {
           throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
         }
-        instanceRecordId = ((Number) col(row, "workflow_instance_id")).longValue();
-        int instanceVersion = ((Number) col(row, "instance_version")).intValue();
+        instanceRecordId = row.getWorkflowInstanceId();
+        int instanceVersion = row.getInstanceVersion();
         if (wfMapper.completeTaskCas(actorId, normalizedDecision, comment, now, taskId, tenantId, expectedTaskVersion) != 1) {
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
@@ -173,21 +174,18 @@ public class WorkflowApprovalService {
   public List<WorkflowTaskRecord> listPendingTasks(long tenantId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(WorkflowApprovalMapper.class).listPendingTasks(tenantId).stream()
-          .map(r -> {
-            Object assignee = col(r, "assignee_id");
-            return new WorkflowTaskRecord(
-                ((Number) col(r, "id")).longValue(),
-                ((Number) col(r, "tenant_id")).longValue(),
-                ((Number) col(r, "workflow_instance_id")).longValue(),
-                (String) col(r, "task_key"),
-                (String) col(r, "task_name"),
-                (String) col(r, "assignee_role"),
-                assignee == null ? null : ((Number) assignee).longValue(),
-                (String) col(r, "status"),
-                (String) col(r, "decision"),
-                (String) col(r, "comment"),
-                ((Number) col(r, "version")).intValue());
-          })
+          .map(r -> new WorkflowTaskRecord(
+              r.getId(),
+              r.getTenantId(),
+              r.getWorkflowInstanceId(),
+              r.getTaskKey(),
+              r.getTaskName(),
+              r.getAssigneeRole(),
+              r.getAssigneeId(),
+              r.getStatus(),
+              r.getDecision(),
+              r.getComment(),
+              r.getVersion()))
           .toList();
     }
   }
@@ -195,7 +193,7 @@ public class WorkflowApprovalService {
   public Optional<WorkflowInstanceRecord> findInstanceByBusiness(
       long tenantId, String businessType, long businessId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(WorkflowApprovalMapper.class)
+      WorkflowInstanceRowEntity row = session.getMapper(WorkflowApprovalMapper.class)
           .findInstanceByBusiness(tenantId, businessType, businessId);
       return row == null ? Optional.empty() : Optional.of(mapInstance(row));
     }
@@ -203,30 +201,26 @@ public class WorkflowApprovalService {
 
   private Optional<WorkflowInstanceRecord> findInstanceById(long tenantId, long id) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(WorkflowApprovalMapper.class).findInstanceById(tenantId, id);
+      WorkflowInstanceRowEntity row = session.getMapper(WorkflowApprovalMapper.class).findInstanceById(tenantId, id);
       return row == null ? Optional.empty() : Optional.of(mapInstance(row));
     }
   }
 
-  private static WorkflowInstanceRecord mapInstance(Map<String, Object> r) {
+  private static WorkflowInstanceRecord mapInstance(WorkflowInstanceRowEntity r) {
     return new WorkflowInstanceRecord(
-        ((Number) col(r, "id")).longValue(),
-        ((Number) col(r, "tenant_id")).longValue(),
-        (String) col(r, "instance_id"),
-        (String) col(r, "process_key"),
-        ((Number) col(r, "process_version")).intValue(),
-        (String) col(r, "business_type"),
-        ((Number) col(r, "business_id")).longValue(),
-        ((Number) col(r, "starter_id")).longValue(),
-        (String) col(r, "status"),
-        ((Number) col(r, "version")).intValue());
+        r.getId(),
+        r.getTenantId(),
+        r.getInstanceId(),
+        r.getProcessKey(),
+        r.getProcessVersion(),
+        r.getBusinessType(),
+        r.getBusinessId(),
+        r.getStarterId(),
+        r.getStatus(),
+        r.getVersion());
   }
 
   private static LocalDateTime toUtc(Instant instant) {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }

@@ -1,8 +1,11 @@
 package cc.ivera.alop.workflow.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.ApprovalPolicyRowEntity;
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.ProcessDefinitionRowEntity;
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowInstanceRowEntity;
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowTaskRowEntity;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /**
@@ -38,15 +41,15 @@ public interface WorkflowDomainMapper {
             @Param("tenantId") long tenantId,
             @Param("expectedVersion") int expectedVersion);
 
-    Map<String, Object> findInstanceById(
+    WorkflowInstanceRowEntity findInstanceById(
             @Param("tenantId") long tenantId,
             @Param("id") long id);
 
-    Map<String, Object> findInstanceByInstanceId(
+    WorkflowInstanceRowEntity findInstanceByInstanceId(
             @Param("tenantId") long tenantId,
             @Param("instanceId") String instanceId);
 
-    Map<String, Object> findInstanceByBusiness(
+    WorkflowInstanceRowEntity findInstanceByBusiness(
             @Param("tenantId") long tenantId,
             @Param("businessType") String businessType,
             @Param("businessId") long businessId);
@@ -80,11 +83,11 @@ public interface WorkflowDomainMapper {
             @Param("tenantId") long tenantId,
             @Param("expectedVersion") int expectedVersion);
 
-    Map<String, Object> findTaskById(
+    WorkflowTaskRowEntity findTaskById(
             @Param("tenantId") long tenantId,
             @Param("taskId") long taskId);
 
-    List<Map<String, Object>> findTasksByFilter(
+    List<WorkflowTaskRowEntity> findTasksByFilter(
             @Param("tenantId") long tenantId,
             @Param("status") String status,
             @Param("assigneeRole") String assigneeRole,
@@ -115,15 +118,15 @@ public interface WorkflowDomainMapper {
             @Param("allowedBusinessTypesJson") String allowedBusinessTypesJson,
             @Param("active") boolean active);
 
-    Map<String, Object> findProcessDefinitionById(
+    ProcessDefinitionRowEntity findProcessDefinitionById(
             @Param("tenantId") long tenantId,
             @Param("id") long id);
 
-    Map<String, Object> findLatestActiveProcessDefinition(
+    ProcessDefinitionRowEntity findLatestActiveProcessDefinition(
             @Param("tenantId") long tenantId,
             @Param("processKey") String processKey);
 
-    Map<String, Object> findProcessDefinitionByKeyAndVersion(
+    ProcessDefinitionRowEntity findProcessDefinitionByKeyAndVersion(
             @Param("tenantId") long tenantId,
             @Param("processKey") String processKey,
             @Param("version") int version);
@@ -146,11 +149,11 @@ public interface WorkflowDomainMapper {
             @Param("active") boolean active,
             @Param("rulesJson") String rulesJson);
 
-    Map<String, Object> findApprovalPolicyById(
+    ApprovalPolicyRowEntity findApprovalPolicyById(
             @Param("tenantId") long tenantId,
             @Param("id") long id);
 
-    Map<String, Object> findActiveApprovalPolicyByProcessKey(
+    ApprovalPolicyRowEntity findActiveApprovalPolicyByProcessKey(
             @Param("tenantId") long tenantId,
             @Param("processKey") String processKey);
 }

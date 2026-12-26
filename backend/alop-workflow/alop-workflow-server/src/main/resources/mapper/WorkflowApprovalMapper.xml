@@ -4,6 +4,38 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.workflow.infrastructure.persistence.mapper.WorkflowApprovalMapper">
 
+  <resultMap id="TaskWithInstanceVersionRowMap" type="cc.ivera.alop.workflow.infrastructure.persistence.entity.TaskWithInstanceVersionRowEntity">
+    <result column="workflow_instance_id" property="workflowInstanceId"/>
+    <result column="instance_version" property="instanceVersion"/>
+  </resultMap>
+
+  <resultMap id="WorkflowTaskRowMap" type="cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowTaskRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="workflow_instance_id" property="workflowInstanceId"/>
+    <result column="task_key" property="taskKey"/>
+    <result column="task_name" property="taskName"/>
+    <result column="assignee_role" property="assigneeRole"/>
+    <result column="assignee_id" property="assigneeId"/>
+    <result column="status" property="status"/>
+    <result column="decision" property="decision"/>
+    <result column="comment" property="comment"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="WorkflowInstanceRowMap" type="cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowInstanceRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="instance_id" property="instanceId"/>
+    <result column="process_key" property="processKey"/>
+    <result column="process_version" property="processVersion"/>
+    <result column="business_type" property="businessType"/>
+    <result column="business_id" property="businessId"/>
+    <result column="starter_id" property="starterId"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
   <insert id="insertInstance">
     INSERT INTO workflow_instance (
       id, tenant_id, instance_id, process_key, process_version,
@@ -22,7 +54,7 @@
     )
   </insert>
 
-  <select id="findTaskWithInstanceVersion" resultType="java.util.LinkedHashMap">
+  <select id="findTaskWithInstanceVersion" resultMap="TaskWithInstanceVersionRowMap">
     SELECT t.workflow_instance_id AS workflow_instance_id, i.version AS instance_version
     FROM workflow_task t
     INNER JOIN workflow_instance i ON i.id = t.workflow_instance_id AND i.tenant_id = t.tenant_id
@@ -54,7 +86,7 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="listPendingTasks" resultType="java.util.LinkedHashMap">
+  <select id="listPendingTasks" resultMap="WorkflowTaskRowMap">
     SELECT id, tenant_id, workflow_instance_id, task_key, task_name,
            assignee_role, assignee_id, status, decision, comment, version
     FROM workflow_task
@@ -62,7 +94,7 @@
     ORDER BY id ASC
   </select>
 
-  <select id="findInstanceByBusiness" resultType="java.util.LinkedHashMap">
+  <select id="findInstanceByBusiness" resultMap="WorkflowInstanceRowMap">
     SELECT id, tenant_id, instance_id, process_key, process_version,
            business_type, business_id, starter_id, status, version
     FROM workflow_instance
@@ -71,7 +103,7 @@
     LIMIT 1
   </select>
 
-  <select id="findInstanceById" resultType="java.util.LinkedHashMap">
+  <select id="findInstanceById" resultMap="WorkflowInstanceRowMap">
     SELECT id, tenant_id, instance_id, process_key, process_version,
            business_type, business_id, starter_id, status, version
     FROM workflow_instance

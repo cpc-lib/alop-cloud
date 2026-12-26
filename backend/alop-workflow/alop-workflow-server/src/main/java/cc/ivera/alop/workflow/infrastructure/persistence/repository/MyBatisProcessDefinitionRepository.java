@@ -2,12 +2,11 @@ package cc.ivera.alop.workflow.infrastructure.persistence.repository;
 
 import cc.ivera.alop.workflow.domain.processdefinition.WorkflowProcessDefinition;
 import cc.ivera.alop.workflow.domain.repository.ProcessDefinitionRepository;
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.ProcessDefinitionRowEntity;
 import cc.ivera.alop.workflow.infrastructure.persistence.mapper.WorkflowDomainMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -37,7 +36,7 @@ public final class MyBatisProcessDefinitionRepository implements ProcessDefiniti
         try (SqlSession session = sqlSessionFactory.openSession(false)) {
             WorkflowDomainMapper mapper = session.getMapper(WorkflowDomainMapper.class);
             try {
-                Map<String, Object> existing = mapper.findProcessDefinitionById(definition.tenantId(), definition.id());
+                ProcessDefinitionRowEntity existing = mapper.findProcessDefinitionById(definition.tenantId(), definition.id());
                 if (existing == null) {
                     mapper.insertProcessDefinition(
                             definition.id(),
@@ -74,7 +73,7 @@ public final class MyBatisProcessDefinitionRepository implements ProcessDefiniti
         String cleanKey = processKey.trim();
         try (SqlSession session = sqlSessionFactory.openSession(true)) {
             WorkflowDomainMapper mapper = session.getMapper(WorkflowDomainMapper.class);
-            Map<String, Object> row = mapper.findLatestActiveProcessDefinition(tenantId, cleanKey);
+            ProcessDefinitionRowEntity row = mapper.findLatestActiveProcessDefinition(tenantId, cleanKey);
             if (row == null && tenantId != 0L) {
                 row = mapper.findLatestActiveProcessDefinition(0L, cleanKey);
             }
@@ -90,7 +89,7 @@ public final class MyBatisProcessDefinitionRepository implements ProcessDefiniti
         String cleanKey = processKey.trim();
         try (SqlSession session = sqlSessionFactory.openSession(true)) {
             WorkflowDomainMapper mapper = session.getMapper(WorkflowDomainMapper.class);
-            Map<String, Object> row = mapper.findProcessDefinitionByKeyAndVersion(tenantId, cleanKey, version);
+            ProcessDefinitionRowEntity row = mapper.findProcessDefinitionByKeyAndVersion(tenantId, cleanKey, version);
             if (row == null && tenantId != 0L) {
                 row = mapper.findProcessDefinitionByKeyAndVersion(0L, cleanKey, version);
             }
@@ -98,17 +97,17 @@ public final class MyBatisProcessDefinitionRepository implements ProcessDefiniti
         }
     }
 
-    private static WorkflowProcessDefinition fromRow(Map<String, Object> row) {
-        Set<String> allowedTypes = fromJson(asString(row, "allowed_business_types_json"));
+    private static WorkflowProcessDefinition fromRow(ProcessDefinitionRowEntity row) {
+        Set<String> allowedTypes = fromJson(row.getAllowedBusinessTypesJson());
         return new WorkflowProcessDefinition(
-                asLong(row, "id"),
-                asLong(row, "tenant_id"),
-                asString(row, "process_key"),
-                asInt(row, "version"),
-                asString(row, "display_name"),
-                asString(row, "bpmn_resource_path"),
+                row.getId(),
+                row.getTenantId(),
+                row.getProcessKey(),
+                row.getVersion(),
+                row.getDisplayName(),
+                row.getBpmnResourcePath(),
                 allowedTypes,
-                asBoolean(row, "active"));
+                Boolean.TRUE.equals(row.getActive()));
     }
 
     private static String toJson(Set<String> allowedTypes) {
@@ -129,33 +128,5 @@ public final class MyBatisProcessDefinitionRepository implements ProcessDefiniti
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to deserialize allowedBusinessTypes", ex);
         }
-    }
-
-    private static Object col(Map<String, Object> row, String key) {
-        return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
-    }
-
-    private static long asLong(Map<String, Object> row, String key) {
-        return ((Number) col(row, key)).longValue();
-    }
-
-    private static int asInt(Map<String, Object> row, String key) {
-        return ((Number) col(row, key)).intValue();
-    }
-
-    private static String asString(Map<String, Object> row, String key) {
-        Object value = col(row, key);
-        return value == null ? null : value.toString();
-    }
-
-    private static boolean asBoolean(Map<String, Object> row, String key) {
-        Object value = col(row, key);
-        if (value instanceof Boolean b) {
-            return b;
-        }
-        if (value instanceof Number n) {
-            return n.intValue() != 0;
-        }
-        return Boolean.parseBoolean(String.valueOf(value));
     }
 }

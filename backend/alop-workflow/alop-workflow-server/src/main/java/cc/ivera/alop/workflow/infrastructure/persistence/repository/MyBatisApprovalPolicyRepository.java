@@ -4,13 +4,12 @@ import cc.ivera.alop.workflow.domain.approvalpolicy.ApprovalLevel;
 import cc.ivera.alop.workflow.domain.approvalpolicy.ApprovalPolicy;
 import cc.ivera.alop.workflow.domain.approvalpolicy.ApprovalPolicyRule;
 import cc.ivera.alop.workflow.domain.repository.ApprovalPolicyRepository;
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.ApprovalPolicyRowEntity;
 import cc.ivera.alop.workflow.infrastructure.persistence.mapper.WorkflowDomainMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -38,7 +37,7 @@ public final class MyBatisApprovalPolicyRepository implements ApprovalPolicyRepo
         try (SqlSession session = sqlSessionFactory.openSession(false)) {
             WorkflowDomainMapper mapper = session.getMapper(WorkflowDomainMapper.class);
             try {
-                Map<String, Object> existing = mapper.findApprovalPolicyById(policy.tenantId(), policy.id());
+                ApprovalPolicyRowEntity existing = mapper.findApprovalPolicyById(policy.tenantId(), policy.id());
                 if (existing == null) {
                     mapper.insertApprovalPolicy(
                             policy.id(),
@@ -69,20 +68,20 @@ public final class MyBatisApprovalPolicyRepository implements ApprovalPolicyRepo
             return Optional.empty();
         }
         try (SqlSession session = sqlSessionFactory.openSession(true)) {
-            Map<String, Object> row = session.getMapper(WorkflowDomainMapper.class)
+            ApprovalPolicyRowEntity row = session.getMapper(WorkflowDomainMapper.class)
                     .findActiveApprovalPolicyByProcessKey(tenantId, processKey.trim());
             return row == null ? Optional.empty() : Optional.of(fromRow(row));
         }
     }
 
-    private static ApprovalPolicy fromRow(Map<String, Object> row) {
+    private static ApprovalPolicy fromRow(ApprovalPolicyRowEntity row) {
         return new ApprovalPolicy(
-                asLong(row, "id"),
-                asLong(row, "tenant_id"),
-                asString(row, "process_key"),
-                asInt(row, "version"),
-                asBoolean(row, "active"),
-                fromJson(asString(row, "rules_json")));
+                row.getId(),
+                row.getTenantId(),
+                row.getProcessKey(),
+                row.getVersion(),
+                Boolean.TRUE.equals(row.getActive()),
+                fromJson(row.getRulesJson()));
     }
 
     private static String toJson(List<ApprovalPolicyRule> rules) {
@@ -126,32 +125,4 @@ public final class MyBatisApprovalPolicyRepository implements ApprovalPolicyRepo
             String creditLevel,
             List<String> approverRoles,
             boolean multiLevelRequired) {}
-
-    private static Object col(Map<String, Object> row, String key) {
-        return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
-    }
-
-    private static long asLong(Map<String, Object> row, String key) {
-        return ((Number) col(row, key)).longValue();
-    }
-
-    private static int asInt(Map<String, Object> row, String key) {
-        return ((Number) col(row, key)).intValue();
-    }
-
-    private static String asString(Map<String, Object> row, String key) {
-        Object value = col(row, key);
-        return value == null ? null : value.toString();
-    }
-
-    private static boolean asBoolean(Map<String, Object> row, String key) {
-        Object value = col(row, key);
-        if (value instanceof Boolean b) {
-            return b;
-        }
-        if (value instanceof Number n) {
-            return n.intValue() != 0;
-        }
-        return Boolean.parseBoolean(String.valueOf(value));
-    }
 }

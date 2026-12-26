@@ -1,8 +1,10 @@
 package cc.ivera.alop.workflow.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.TaskWithInstanceVersionRowEntity;
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowInstanceRowEntity;
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowTaskRowEntity;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for workflow instances and approval tasks. */
@@ -26,7 +28,7 @@ public interface WorkflowApprovalMapper {
       @Param("workflowInstanceId") long workflowInstanceId,
       @Param("createdAt") LocalDateTime createdAt);
 
-  Map<String, Object> findTaskWithInstanceVersion(
+  TaskWithInstanceVersionRowEntity findTaskWithInstanceVersion(
       @Param("taskId") long taskId,
       @Param("tenantId") long tenantId);
 
@@ -46,14 +48,14 @@ public interface WorkflowApprovalMapper {
       @Param("tenantId") long tenantId,
       @Param("expectedVersion") int expectedVersion);
 
-  List<Map<String, Object>> listPendingTasks(@Param("tenantId") long tenantId);
+  List<WorkflowTaskRowEntity> listPendingTasks(@Param("tenantId") long tenantId);
 
-  Map<String, Object> findInstanceByBusiness(
+  WorkflowInstanceRowEntity findInstanceByBusiness(
       @Param("tenantId") long tenantId,
       @Param("businessType") String businessType,
       @Param("businessId") long businessId);
 
-  Map<String, Object> findInstanceById(
+  WorkflowInstanceRowEntity findInstanceById(
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 }

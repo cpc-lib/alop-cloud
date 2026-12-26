@@ -6,8 +6,8 @@ import cc.ivera.alop.workflow.domain.businessprocesslink.BusinessProcessLink;
 import cc.ivera.alop.workflow.domain.repository.BusinessProcessLinkRepository;
 import cc.ivera.alop.workflow.infrastructure.persistence.converter.WorkflowPersistenceConverter;
 import cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowInstanceEntity;
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowInstanceRowEntity;
 import cc.ivera.alop.workflow.infrastructure.persistence.mapper.WorkflowDomainMapper;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -32,7 +32,7 @@ public final class MyBatisBusinessProcessLinkRepository implements BusinessProce
         try (SqlSession session = sqlSessionFactory.openSession(false)) {
             WorkflowDomainMapper mapper = session.getMapper(WorkflowDomainMapper.class);
             try {
-                Map<String, Object> existing = mapper.findInstanceById(entity.tenantId(), entity.id());
+                WorkflowInstanceRowEntity existing = mapper.findInstanceById(entity.tenantId(), entity.id());
                 if (existing == null) {
                     mapper.insertInstance(
                             entity.id(),
@@ -72,7 +72,7 @@ public final class MyBatisBusinessProcessLinkRepository implements BusinessProce
     @Override
     public Optional<BusinessProcessLink> findById(long tenantId, long id) {
         try (SqlSession session = sqlSessionFactory.openSession(true)) {
-            Map<String, Object> row = session.getMapper(WorkflowDomainMapper.class).findInstanceById(tenantId, id);
+            WorkflowInstanceRowEntity row = session.getMapper(WorkflowDomainMapper.class).findInstanceById(tenantId, id);
             return row == null ? Optional.empty() : Optional.of(WorkflowPersistenceConverter.fromInstanceRow(row));
         }
     }
@@ -83,7 +83,7 @@ public final class MyBatisBusinessProcessLinkRepository implements BusinessProce
             return Optional.empty();
         }
         try (SqlSession session = sqlSessionFactory.openSession(true)) {
-            Map<String, Object> row = session.getMapper(WorkflowDomainMapper.class)
+            WorkflowInstanceRowEntity row = session.getMapper(WorkflowDomainMapper.class)
                     .findInstanceByInstanceId(tenantId, instanceId.trim());
             return row == null ? Optional.empty() : Optional.of(WorkflowPersistenceConverter.fromInstanceRow(row));
         }
@@ -92,7 +92,7 @@ public final class MyBatisBusinessProcessLinkRepository implements BusinessProce
     @Override
     public Optional<BusinessProcessLink> findByBusiness(long tenantId, String businessType, long businessId) {
         try (SqlSession session = sqlSessionFactory.openSession(true)) {
-            Map<String, Object> row = session.getMapper(WorkflowDomainMapper.class)
+            WorkflowInstanceRowEntity row = session.getMapper(WorkflowDomainMapper.class)
                     .findInstanceByBusiness(tenantId, businessType, businessId);
             return row == null ? Optional.empty() : Optional.of(WorkflowPersistenceConverter.fromInstanceRow(row));
         }

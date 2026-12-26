@@ -6,6 +6,7 @@ import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.datascope.DataScopeContext;
 import cc.ivera.alop.framework.datascope.DataScopeContextHolder;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.integration.infrastructure.persistence.entity.IntegrationTaskRowEntity;
 import cc.ivera.alop.integration.infrastructure.persistence.mapper.IntegrationTaskMapper;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -13,8 +14,6 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -205,18 +204,15 @@ public class IntegrationTaskService {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(IntegrationTaskMapper.class)
           .listAuditTrail(tenantId, businessType, businessId).stream()
-          .map(r -> {
-            Object op = col(r, "operator_id");
-            return new AuditLogRecord(
-                ((Number) col(r, "id")).longValue(),
-                ((Number) col(r, "tenant_id")).longValue(),
-                op == null ? null : ((Number) op).longValue(),
-                (String) col(r, "business_type"),
-                ((Number) col(r, "business_id")).longValue(),
-                (String) col(r, "action"),
-                (String) col(r, "reason"),
-                (String) col(r, "trace_id"));
-          })
+          .map(r -> new AuditLogRecord(
+              r.getId(),
+              r.getTenantId(),
+              r.getOperatorId(),
+              r.getBusinessType(),
+              r.getBusinessId(),
+              r.getAction(),
+              r.getReason(),
+              r.getTraceId()))
           .toList();
     }
   }
@@ -224,7 +220,7 @@ public class IntegrationTaskService {
   private IntegrationTaskRecord findTask(long tenantId, long taskId) throws SQLException {
     ScopeFilter scope = resolveScope(tenantId);
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(IntegrationTaskMapper.class)
+      IntegrationTaskRowEntity row = session.getMapper(IntegrationTaskMapper.class)
           .findTask(taskId, tenantId, scope.mode(), scope.ownerId());
       if (row == null) {
         throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
@@ -253,29 +249,22 @@ public class IntegrationTaskService {
         : new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
   }
 
-  private static IntegrationTaskRecord mapTask(Map<String, Object> r) {
-    Object bizId = col(r, "business_id");
-    Object manual = col(r, "manual_required");
-    boolean manualFlag = manual instanceof Boolean b ? b : (manual != null && ((Number) manual).intValue() == 1);
+  private static IntegrationTaskRecord mapTask(IntegrationTaskRowEntity r) {
     return new IntegrationTaskRecord(
-        ((Number) col(r, "id")).longValue(),
-        ((Number) col(r, "tenant_id")).longValue(),
-        (String) col(r, "task_type"),
-        (String) col(r, "business_type"),
-        bizId == null ? null : ((Number) bizId).longValue(),
-        (String) col(r, "event_id"),
-        (String) col(r, "status"),
-        ((Number) col(r, "retry_count")).intValue(),
-        (String) col(r, "last_error_code"),
-        (String) col(r, "last_error_message"),
-        manualFlag);
+        r.getId(),
+        r.getTenantId(),
+        r.getTaskType(),
+        r.getBusinessType(),
+        r.getBusinessId(),
+        r.getEventId(),
+        r.getStatus(),
+        r.getRetryCount(),
+        r.getLastErrorCode(),
+        r.getLastErrorMessage(),
+        Boolean.TRUE.equals(r.getManualRequired()));
   }
 
   private static LocalDateTime toUtc(Instant instant) {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }

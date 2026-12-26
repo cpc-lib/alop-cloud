@@ -8,14 +8,12 @@ import cc.ivera.alop.workflow.domain.specification.TaskFilterSpecification;
 import cc.ivera.alop.workflow.domain.taskprojection.TaskProjection;
 import cc.ivera.alop.workflow.infrastructure.persistence.converter.WorkflowPersistenceConverter;
 import cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowTaskEntity;
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowTaskRowEntity;
 import cc.ivera.alop.workflow.infrastructure.persistence.mapper.WorkflowDomainMapper;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -40,7 +38,7 @@ public final class MyBatisTaskProjectionRepository implements TaskProjectionRepo
         try (SqlSession session = sqlSessionFactory.openSession(false)) {
             WorkflowDomainMapper mapper = session.getMapper(WorkflowDomainMapper.class);
             try {
-                Map<String, Object> existing = mapper.findTaskById(entity.tenantId(), entity.id());
+                WorkflowTaskRowEntity existing = mapper.findTaskById(entity.tenantId(), entity.id());
                 if (existing == null) {
                     mapper.insertTask(
                             entity.id(),
@@ -83,7 +81,7 @@ public final class MyBatisTaskProjectionRepository implements TaskProjectionRepo
     @Override
     public Optional<TaskProjection> findById(long tenantId, long taskId) {
         try (SqlSession session = sqlSessionFactory.openSession(true)) {
-            Map<String, Object> row = session.getMapper(WorkflowDomainMapper.class).findTaskById(tenantId, taskId);
+            WorkflowTaskRowEntity row = session.getMapper(WorkflowDomainMapper.class).findTaskById(tenantId, taskId);
             return row == null ? Optional.empty() : Optional.of(fromTaskRow(row));
         }
     }
@@ -112,60 +110,28 @@ public final class MyBatisTaskProjectionRepository implements TaskProjectionRepo
         return findByFilter(TaskFilterSpecification.pendingForTenant(tenantId));
     }
 
-    private static TaskProjection fromTaskRow(Map<String, Object> row) {
-        Object assigneeObj = col(row, "assignee_id");
-        Long assigneeId = assigneeObj == null ? null : ((Number) assigneeObj).longValue();
-        Instant createdAt = asInstant(row, "created_at");
+    private static TaskProjection fromTaskRow(WorkflowTaskRowEntity row) {
+        Instant createdAt = toInstant(row.getCreatedAt());
         return new TaskProjection(
-                asLong(row, "id"),
-                asLong(row, "tenant_id"),
-                asLong(row, "workflow_instance_id"),
-                asString(row, "process_key"),
-                asString(row, "business_type"),
-                asLong(row, "business_id"),
-                asString(row, "task_key"),
-                asString(row, "task_name"),
-                asString(row, "assignee_role"),
-                assigneeId,
-                WorkflowTaskStatus.valueOf(asString(row, "status")),
-                asString(row, "decision"),
-                asString(row, "comment"),
-                asInt(row, "version"),
+                row.getId(),
+                row.getTenantId(),
+                row.getWorkflowInstanceId(),
+                row.getProcessKey(),
+                row.getBusinessType(),
+                row.getBusinessId(),
+                row.getTaskKey(),
+                row.getTaskName(),
+                row.getAssigneeRole(),
+                row.getAssigneeId(),
+                WorkflowTaskStatus.valueOf(row.getStatus()),
+                row.getDecision(),
+                row.getComment(),
+                row.getVersion(),
                 createdAt == null ? Instant.EPOCH : createdAt,
-                asInstant(row, "completed_at"));
+                toInstant(row.getCompletedAt()));
     }
 
-    private static Object col(Map<String, Object> row, String key) {
-        return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
-    }
-
-    private static long asLong(Map<String, Object> row, String key) {
-        return ((Number) col(row, key)).longValue();
-    }
-
-    private static int asInt(Map<String, Object> row, String key) {
-        return ((Number) col(row, key)).intValue();
-    }
-
-    private static String asString(Map<String, Object> row, String key) {
-        Object value = col(row, key);
-        return value == null ? null : value.toString();
-    }
-
-    private static Instant asInstant(Map<String, Object> row, String key) {
-        Object value = col(row, key);
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof Instant instant) {
-            return instant;
-        }
-        if (value instanceof LocalDateTime ldt) {
-            return ldt.toInstant(ZoneOffset.UTC);
-        }
-        if (value instanceof Timestamp ts) {
-            return ts.toLocalDateTime().toInstant(ZoneOffset.UTC);
-        }
-        return null;
+    private static Instant toInstant(LocalDateTime value) {
+        return value == null ? null : value.toInstant(ZoneOffset.UTC);
     }
 }

@@ -7,6 +7,7 @@ import cc.ivera.alop.workflow.domain.model.CompactWorkflowVariables;
 import cc.ivera.alop.workflow.domain.taskprojection.TaskProjection;
 import cc.ivera.alop.workflow.infrastructure.integration.CompactVariableSerializer;
 import cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowInstanceEntity;
+import cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowInstanceRowEntity;
 import cc.ivera.alop.workflow.infrastructure.persistence.entity.WorkflowTaskEntity;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -100,6 +101,29 @@ public final class WorkflowPersistenceConverter {
                 entity.version(),
                 toInstant(entity.createdAt()),
                 toInstant(entity.completedAt()));
+    }
+
+    public static BusinessProcessLink fromInstanceRow(WorkflowInstanceRowEntity row) {
+        Objects.requireNonNull(row, "row must not be null");
+        long tenantId = row.getTenantId();
+        long businessId = row.getBusinessId();
+        CompactWorkflowVariables variables = CompactVariableSerializer.fromJson(
+                row.getVariablesJson(), tenantId, businessId);
+        Instant startedAt = toInstant(row.getStartedAt());
+        return new BusinessProcessLink(
+                row.getId(),
+                tenantId,
+                row.getInstanceId(),
+                row.getProcessKey(),
+                row.getProcessVersion(),
+                row.getBusinessType(),
+                businessId,
+                row.getStarterId(),
+                variables,
+                WorkflowProcessStatus.valueOf(row.getStatus()),
+                row.getVersion(),
+                startedAt == null ? Instant.EPOCH : startedAt,
+                toInstant(row.getCompletedAt()));
     }
 
     public static BusinessProcessLink fromInstanceRow(Map<String, Object> row) {

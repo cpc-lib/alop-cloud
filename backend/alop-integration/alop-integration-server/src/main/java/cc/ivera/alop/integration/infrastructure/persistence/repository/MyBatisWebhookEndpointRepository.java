@@ -5,9 +5,9 @@ import cc.ivera.alop.integration.domain.model.IntegrationErrorCodes;
 import cc.ivera.alop.integration.domain.policy.CredentialReferencePolicy;
 import cc.ivera.alop.integration.domain.repository.WebhookEndpointRepository;
 import cc.ivera.alop.integration.domain.webhook.WebhookEndpoint;
+import cc.ivera.alop.integration.infrastructure.persistence.entity.WebhookEndpointRowEntity;
 import cc.ivera.alop.integration.infrastructure.persistence.mapper.IntegrationDomainMapper;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -28,7 +28,7 @@ public class MyBatisWebhookEndpointRepository implements WebhookEndpointReposito
   @Override
   public Optional<WebhookEndpoint> findById(long tenantId, long id) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(IntegrationDomainMapper.class)
+      WebhookEndpointRowEntity row = session.getMapper(IntegrationDomainMapper.class)
           .findWebhookById(tenantId, id);
       return row == null ? Optional.empty() : Optional.of(toDomain(row));
     }
@@ -40,7 +40,7 @@ public class MyBatisWebhookEndpointRepository implements WebhookEndpointReposito
       return Optional.empty();
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(IntegrationDomainMapper.class)
+      WebhookEndpointRowEntity row = session.getMapper(IntegrationDomainMapper.class)
           .findWebhookByPath(tenantId, callbackPath.trim());
       return row == null ? Optional.empty() : Optional.of(toDomain(row));
     }
@@ -103,15 +103,15 @@ public class MyBatisWebhookEndpointRepository implements WebhookEndpointReposito
     }
   }
 
-  private static WebhookEndpoint toDomain(Map<String, Object> row) {
+  private static WebhookEndpoint toDomain(WebhookEndpointRowEntity row) {
     return new WebhookEndpoint(
-        IntegrationRowMapper.asLong(row, "id"),
-        IntegrationRowMapper.asLong(row, "tenant_id"),
-        IntegrationRowMapper.asString(row, "provider_code"),
-        IntegrationRowMapper.asString(row, "callback_path"),
-        IntegrationRowMapper.asString(row, "signing_secret_reference"),
-        IntegrationRowMapper.asBoolean(row, "enabled"),
-        IntegrationRowMapper.asInt(row, "version"),
-        IntegrationRowMapper.asInstant(row, "updated_at"));
+        row.getId(),
+        row.getTenantId(),
+        row.getProviderCode(),
+        row.getCallbackPath(),
+        row.getSigningSecretReference(),
+        Boolean.TRUE.equals(row.getEnabled()),
+        row.getVersion(),
+        IntegrationRowMapper.toInstant(row.getUpdatedAt()));
   }
 }

@@ -1,8 +1,10 @@
 package cc.ivera.alop.integration.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.integration.infrastructure.persistence.entity.CredentialMetadataRowEntity;
+import cc.ivera.alop.integration.infrastructure.persistence.entity.ExternalProviderRowEntity;
+import cc.ivera.alop.integration.infrastructure.persistence.entity.WebhookEndpointRowEntity;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /**
@@ -14,12 +16,12 @@ public interface IntegrationDomainMapper {
 
   // --- ExternalProvider ---
 
-  Map<String, Object> findProviderById(@Param("tenantId") long tenantId, @Param("id") long id);
+  ExternalProviderRowEntity findProviderById(@Param("tenantId") long tenantId, @Param("id") long id);
 
-  Map<String, Object> findProviderByCode(
+  ExternalProviderRowEntity findProviderByCode(
       @Param("tenantId") long tenantId, @Param("providerCode") String providerCode);
 
-  List<Map<String, Object>> findProvidersByTenant(@Param("tenantId") long tenantId);
+  List<ExternalProviderRowEntity> findProvidersByTenant(@Param("tenantId") long tenantId);
 
   Integer existsProvider(@Param("tenantId") long tenantId, @Param("id") long id);
 
@@ -47,9 +49,9 @@ public interface IntegrationDomainMapper {
 
   // --- CredentialMetadata ---
 
-  Map<String, Object> findCredentialById(@Param("tenantId") long tenantId, @Param("id") long id);
+  CredentialMetadataRowEntity findCredentialById(@Param("tenantId") long tenantId, @Param("id") long id);
 
-  List<Map<String, Object>> findCredentialsByProviderCode(
+  List<CredentialMetadataRowEntity> findCredentialsByProviderCode(
       @Param("tenantId") long tenantId, @Param("providerCode") String providerCode);
 
   Integer existsCredential(@Param("tenantId") long tenantId, @Param("id") long id);
@@ -80,12 +82,12 @@ public interface IntegrationDomainMapper {
 
   // --- WebhookEndpoint ---
 
-  Map<String, Object> findWebhookById(@Param("tenantId") long tenantId, @Param("id") long id);
+  WebhookEndpointRowEntity findWebhookById(@Param("tenantId") long tenantId, @Param("id") long id);
 
-  Map<String, Object> findWebhookByPath(
+  WebhookEndpointRowEntity findWebhookByPath(
       @Param("tenantId") long tenantId, @Param("callbackPath") String callbackPath);
 
-  List<Map<String, Object>> findWebhooksByProviderCode(
+  List<WebhookEndpointRowEntity> findWebhooksByProviderCode(
       @Param("tenantId") long tenantId, @Param("providerCode") String providerCode);
 
   Integer existsWebhook(@Param("tenantId") long tenantId, @Param("id") long id);

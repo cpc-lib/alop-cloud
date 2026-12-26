@@ -6,9 +6,9 @@ import cc.ivera.alop.integration.api.enums.ProviderType;
 import cc.ivera.alop.integration.domain.model.IntegrationErrorCodes;
 import cc.ivera.alop.integration.domain.provider.ExternalProvider;
 import cc.ivera.alop.integration.domain.repository.ExternalProviderRepository;
+import cc.ivera.alop.integration.infrastructure.persistence.entity.ExternalProviderRowEntity;
 import cc.ivera.alop.integration.infrastructure.persistence.mapper.IntegrationDomainMapper;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -29,7 +29,7 @@ public class MyBatisExternalProviderRepository implements ExternalProviderReposi
   @Override
   public Optional<ExternalProvider> findById(long tenantId, long id) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(IntegrationDomainMapper.class)
+      ExternalProviderRowEntity row = session.getMapper(IntegrationDomainMapper.class)
           .findProviderById(tenantId, id);
       return row == null ? Optional.empty() : Optional.of(toDomain(row));
     }
@@ -41,7 +41,7 @@ public class MyBatisExternalProviderRepository implements ExternalProviderReposi
       return Optional.empty();
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(IntegrationDomainMapper.class)
+      ExternalProviderRowEntity row = session.getMapper(IntegrationDomainMapper.class)
           .findProviderByCode(tenantId, providerCode.trim());
       return row == null ? Optional.empty() : Optional.of(toDomain(row));
     }
@@ -103,17 +103,17 @@ public class MyBatisExternalProviderRepository implements ExternalProviderReposi
     }
   }
 
-  private static ExternalProvider toDomain(Map<String, Object> row) {
+  private static ExternalProvider toDomain(ExternalProviderRowEntity row) {
     return new ExternalProvider(
-        IntegrationRowMapper.asLong(row, "id"),
-        IntegrationRowMapper.asLong(row, "tenant_id"),
-        IntegrationRowMapper.asString(row, "provider_code"),
-        IntegrationRowMapper.asString(row, "display_name"),
-        ProviderType.valueOf(IntegrationRowMapper.asString(row, "provider_type")),
-        IntegrationRowMapper.asString(row, "endpoint_url"),
-        IntegrationRowMapper.asLong(row, "credential_metadata_id"),
-        ProviderStatus.valueOf(IntegrationRowMapper.asString(row, "status")),
-        IntegrationRowMapper.asInt(row, "version"),
-        IntegrationRowMapper.asInstant(row, "updated_at"));
+        row.getId(),
+        row.getTenantId(),
+        row.getProviderCode(),
+        row.getDisplayName(),
+        ProviderType.valueOf(row.getProviderType()),
+        row.getEndpointUrl(),
+        row.getCredentialMetadataId(),
+        ProviderStatus.valueOf(row.getStatus()),
+        row.getVersion(),
+        IntegrationRowMapper.toInstant(row.getUpdatedAt()));
   }
 }

@@ -1,8 +1,9 @@
 package cc.ivera.alop.integration.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.integration.infrastructure.persistence.entity.AuditLogRowEntity;
+import cc.ivera.alop.integration.infrastructure.persistence.entity.IntegrationTaskRowEntity;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for integration tasks, export/import jobs, and audit logs. */
@@ -64,19 +65,19 @@ public interface IntegrationTaskMapper {
       @Param("traceId") String traceId,
       @Param("createdAt") LocalDateTime createdAt);
 
-  List<Map<String, Object>> listTasks(
+  List<IntegrationTaskRowEntity> listTasks(
       @Param("tenantId") long tenantId,
       @Param("status") String status,
       @Param("scopeMode") String scopeMode,
       @Param("scopeOwnerId") Long scopeOwnerId);
 
-  Map<String, Object> findTask(
+  IntegrationTaskRowEntity findTask(
       @Param("taskId") long taskId,
       @Param("tenantId") long tenantId,
       @Param("scopeMode") String scopeMode,
       @Param("scopeOwnerId") Long scopeOwnerId);
 
-  List<Map<String, Object>> listAuditTrail(
+  List<AuditLogRowEntity> listAuditTrail(
       @Param("tenantId") long tenantId,
       @Param("businessType") String businessType,
       @Param("businessId") long businessId);

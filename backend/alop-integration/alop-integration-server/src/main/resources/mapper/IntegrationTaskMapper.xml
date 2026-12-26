@@ -4,6 +4,31 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.integration.infrastructure.persistence.mapper.IntegrationTaskMapper">
 
+  <resultMap id="IntegrationTaskRowMap" type="cc.ivera.alop.integration.infrastructure.persistence.entity.IntegrationTaskRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="task_type" property="taskType"/>
+    <result column="business_type" property="businessType"/>
+    <result column="business_id" property="businessId"/>
+    <result column="event_id" property="eventId"/>
+    <result column="status" property="status"/>
+    <result column="retry_count" property="retryCount"/>
+    <result column="last_error_code" property="lastErrorCode"/>
+    <result column="last_error_message" property="lastErrorMessage"/>
+    <result column="manual_required" property="manualRequired"/>
+  </resultMap>
+
+  <resultMap id="AuditLogRowMap" type="cc.ivera.alop.integration.infrastructure.persistence.entity.AuditLogRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="operator_id" property="operatorId"/>
+    <result column="business_type" property="businessType"/>
+    <result column="business_id" property="businessId"/>
+    <result column="action" property="action"/>
+    <result column="reason" property="reason"/>
+    <result column="trace_id" property="traceId"/>
+  </resultMap>
+
   <update id="retryTaskCas">
     UPDATE integration_task
     SET status = 'RETRYING',
@@ -69,7 +94,7 @@
     VALUES (#{id}, #{tenantId}, #{operatorId}, #{businessType}, #{businessId}, #{action}, #{reason}, #{traceId}, #{createdAt})
   </insert>
 
-  <select id="listTasks" resultType="java.util.LinkedHashMap">
+  <select id="listTasks" resultMap="IntegrationTaskRowMap">
     SELECT id, tenant_id, task_type, business_type, business_id, event_id, status, retry_count,
            last_error_code, last_error_message, manual_required
     FROM integration_task
@@ -88,7 +113,7 @@
     ORDER BY id DESC
   </select>
 
-  <select id="findTask" resultType="java.util.LinkedHashMap">
+  <select id="findTask" resultMap="IntegrationTaskRowMap">
     SELECT id, tenant_id, task_type, business_type, business_id, event_id, status, retry_count,
            last_error_code, last_error_message, manual_required
     FROM integration_task
@@ -103,7 +128,7 @@
     </choose>
   </select>
 
-  <select id="listAuditTrail" resultType="java.util.LinkedHashMap">
+  <select id="listAuditTrail" resultMap="AuditLogRowMap">
     SELECT id, tenant_id, operator_id, business_type, business_id, action, reason, trace_id
     FROM audit_log
     WHERE tenant_id = #{tenantId} AND business_type = #{businessType} AND business_id = #{businessId}

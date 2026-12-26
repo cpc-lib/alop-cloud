@@ -6,9 +6,9 @@ import cc.ivera.alop.integration.domain.credentialmetadata.CredentialMetadata;
 import cc.ivera.alop.integration.domain.model.IntegrationErrorCodes;
 import cc.ivera.alop.integration.domain.policy.CredentialReferencePolicy;
 import cc.ivera.alop.integration.domain.repository.CredentialMetadataRepository;
+import cc.ivera.alop.integration.infrastructure.persistence.entity.CredentialMetadataRowEntity;
 import cc.ivera.alop.integration.infrastructure.persistence.mapper.IntegrationDomainMapper;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -29,7 +29,7 @@ public class MyBatisCredentialMetadataRepository implements CredentialMetadataRe
   @Override
   public Optional<CredentialMetadata> findById(long tenantId, long id) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(IntegrationDomainMapper.class)
+      CredentialMetadataRowEntity row = session.getMapper(IntegrationDomainMapper.class)
           .findCredentialById(tenantId, id);
       return row == null ? Optional.empty() : Optional.of(toDomain(row));
     }
@@ -98,18 +98,18 @@ public class MyBatisCredentialMetadataRepository implements CredentialMetadataRe
     }
   }
 
-  private static CredentialMetadata toDomain(Map<String, Object> row) {
+  private static CredentialMetadata toDomain(CredentialMetadataRowEntity row) {
     return new CredentialMetadata(
-        IntegrationRowMapper.asLong(row, "id"),
-        IntegrationRowMapper.asLong(row, "tenant_id"),
-        IntegrationRowMapper.asString(row, "provider_code"),
-        IntegrationRowMapper.asString(row, "key_alias"),
-        IntegrationRowMapper.asString(row, "secret_reference"),
-        IntegrationRowMapper.asInt(row, "key_version"),
-        CredentialStatus.valueOf(IntegrationRowMapper.asString(row, "status")),
-        IntegrationRowMapper.asInstant(row, "expires_at"),
-        IntegrationRowMapper.asInstant(row, "rotated_at"),
-        IntegrationRowMapper.asString(row, "revoke_reason"),
-        IntegrationRowMapper.asInt(row, "version"));
+        row.getId(),
+        row.getTenantId(),
+        row.getProviderCode(),
+        row.getKeyAlias(),
+        row.getSecretReference(),
+        row.getKeyVersion(),
+        CredentialStatus.valueOf(row.getStatus()),
+        IntegrationRowMapper.toInstant(row.getExpiresAt()),
+        IntegrationRowMapper.toInstant(row.getRotatedAt()),
+        row.getRevokeReason(),
+        row.getVersion());
   }
 }

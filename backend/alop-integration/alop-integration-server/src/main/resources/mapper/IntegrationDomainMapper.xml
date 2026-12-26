@@ -4,9 +4,47 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.integration.infrastructure.persistence.mapper.IntegrationDomainMapper">
 
+  <resultMap id="ExternalProviderRowMap" type="cc.ivera.alop.integration.infrastructure.persistence.entity.ExternalProviderRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="provider_code" property="providerCode"/>
+    <result column="display_name" property="displayName"/>
+    <result column="provider_type" property="providerType"/>
+    <result column="endpoint_url" property="endpointUrl"/>
+    <result column="credential_metadata_id" property="credentialMetadataId"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="CredentialMetadataRowMap" type="cc.ivera.alop.integration.infrastructure.persistence.entity.CredentialMetadataRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="provider_code" property="providerCode"/>
+    <result column="key_alias" property="keyAlias"/>
+    <result column="secret_reference" property="secretReference"/>
+    <result column="key_version" property="keyVersion"/>
+    <result column="status" property="status"/>
+    <result column="expires_at" property="expiresAt"/>
+    <result column="rotated_at" property="rotatedAt"/>
+    <result column="revoke_reason" property="revokeReason"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="WebhookEndpointRowMap" type="cc.ivera.alop.integration.infrastructure.persistence.entity.WebhookEndpointRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="provider_code" property="providerCode"/>
+    <result column="callback_path" property="callbackPath"/>
+    <result column="signing_secret_reference" property="signingSecretReference"/>
+    <result column="enabled" property="enabled"/>
+    <result column="version" property="version"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
   <!-- ===================== ExternalProvider ===================== -->
 
-  <select id="findProviderById" resultType="java.util.LinkedHashMap">
+  <select id="findProviderById" resultMap="ExternalProviderRowMap">
     SELECT id, tenant_id, provider_code, display_name, provider_type, endpoint_url,
            credential_metadata_id, status, version, updated_at
     FROM integration_provider
@@ -14,7 +52,7 @@
       AND id = #{id}
   </select>
 
-  <select id="findProviderByCode" resultType="java.util.LinkedHashMap">
+  <select id="findProviderByCode" resultMap="ExternalProviderRowMap">
     SELECT id, tenant_id, provider_code, display_name, provider_type, endpoint_url,
            credential_metadata_id, status, version, updated_at
     FROM integration_provider
@@ -22,7 +60,7 @@
       AND provider_code = #{providerCode}
   </select>
 
-  <select id="findProvidersByTenant" resultType="java.util.LinkedHashMap">
+  <select id="findProvidersByTenant" resultMap="ExternalProviderRowMap">
     SELECT id, tenant_id, provider_code, display_name, provider_type, endpoint_url,
            credential_metadata_id, status, version, updated_at
     FROM integration_provider
@@ -63,7 +101,7 @@
 
   <!-- ===================== CredentialMetadata ===================== -->
 
-  <select id="findCredentialById" resultType="java.util.LinkedHashMap">
+  <select id="findCredentialById" resultMap="CredentialMetadataRowMap">
     SELECT id, tenant_id, provider_code, key_alias, secret_reference, key_version,
            status, expires_at, rotated_at, revoke_reason, version
     FROM integration_credential_metadata
@@ -71,7 +109,7 @@
       AND id = #{id}
   </select>
 
-  <select id="findCredentialsByProviderCode" resultType="java.util.LinkedHashMap">
+  <select id="findCredentialsByProviderCode" resultMap="CredentialMetadataRowMap">
     SELECT id, tenant_id, provider_code, key_alias, secret_reference, key_version,
            status, expires_at, rotated_at, revoke_reason, version
     FROM integration_credential_metadata
@@ -114,7 +152,7 @@
 
   <!-- ===================== WebhookEndpoint ===================== -->
 
-  <select id="findWebhookById" resultType="java.util.LinkedHashMap">
+  <select id="findWebhookById" resultMap="WebhookEndpointRowMap">
     SELECT id, tenant_id, provider_code, callback_path, signing_secret_reference,
            enabled, version, updated_at
     FROM integration_webhook_endpoint
@@ -122,7 +160,7 @@
       AND id = #{id}
   </select>
 
-  <select id="findWebhookByPath" resultType="java.util.LinkedHashMap">
+  <select id="findWebhookByPath" resultMap="WebhookEndpointRowMap">
     SELECT id, tenant_id, provider_code, callback_path, signing_secret_reference,
            enabled, version, updated_at
     FROM integration_webhook_endpoint
@@ -130,7 +168,7 @@
       AND callback_path = #{callbackPath}
   </select>
 
-  <select id="findWebhooksByProviderCode" resultType="java.util.LinkedHashMap">
+  <select id="findWebhooksByProviderCode" resultMap="WebhookEndpointRowMap">
     SELECT id, tenant_id, provider_code, callback_path, signing_secret_reference,
            enabled, version, updated_at
     FROM integration_webhook_endpoint
