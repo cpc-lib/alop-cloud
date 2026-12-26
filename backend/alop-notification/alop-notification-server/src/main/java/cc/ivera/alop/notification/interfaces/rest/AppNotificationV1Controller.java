@@ -2,15 +2,14 @@ package cc.ivera.alop.notification.interfaces.rest;
 
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationMessageRowEntity;
 import cc.ivera.alop.notification.infrastructure.persistence.mapper.NotificationMapper;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -58,19 +57,19 @@ public class AppNotificationV1Controller {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(NotificationMapper.class)
+      List<NotificationMessageRowEntity> rows = session.getMapper(NotificationMapper.class)
           .listMyMessages(tenantId, actor.userId(), unreadOnly);
       List<Map<String, Object>> items = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
+      for (NotificationMessageRowEntity r : rows) {
         Map<String, Object> row = new LinkedHashMap<>();
-        row.put("notificationId", toLong(col(r, "id")));
-        row.put("messageNo", toStr(col(r, "message_no")));
-        row.put("category", toStr(col(r, "category")));
-        row.put("businessType", toStr(col(r, "business_type")));
-        row.put("businessId", toLong(col(r, "business_id")));
-        row.put("ruleCode", toStr(col(r, "rule_code")));
-        row.put("status", toStr(col(r, "status")));
-        row.put("createdAt", toInstant(col(r, "created_at")));
+        row.put("notificationId", r.getId());
+        row.put("messageNo", r.getMessageNo());
+        row.put("category", r.getCategory());
+        row.put("businessType", r.getBusinessType());
+        row.put("businessId", r.getBusinessId());
+        row.put("ruleCode", r.getRuleCode());
+        row.put("status", r.getStatus());
+        row.put("createdAt", toInstant(r.getCreatedAt()));
         items.add(row);
       }
       return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
@@ -107,25 +106,7 @@ public class AppNotificationV1Controller {
     return (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
   }
 
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static Instant toInstant(Object val) {
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    return val == null ? null : Instant.parse(String.valueOf(val));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 }

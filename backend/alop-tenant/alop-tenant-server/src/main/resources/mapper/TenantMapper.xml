@@ -4,7 +4,30 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.tenant.infrastructure.persistence.mapper.TenantMapper">
 
-  <select id="findTenantById" resultType="java.util.LinkedHashMap">
+  <resultMap id="TenantRowMap" type="cc.ivera.alop.tenant.infrastructure.persistence.entity.TenantRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_create_request_id" property="tenantCreateRequestId"/>
+    <result column="tenant_code" property="tenantCode"/>
+    <result column="tenant_name" property="tenantName"/>
+    <result column="tenant_type" property="tenantType"/>
+    <result column="status" property="status"/>
+    <result column="package_id" property="packageId"/>
+    <result column="timezone" property="timezone"/>
+    <result column="currency" property="currency"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="TenantRouteRowMap" type="cc.ivera.alop.tenant.infrastructure.persistence.entity.TenantRouteRowEntity">
+    <result column="route_type" property="routeType"/>
+    <result column="datasource_key" property="datasourceKey"/>
+    <result column="schema_name" property="schemaName"/>
+    <result column="region" property="region"/>
+    <result column="storage_namespace" property="storageNamespace"/>
+    <result column="search_namespace" property="searchNamespace"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <select id="findTenantById" resultMap="TenantRowMap">
     SELECT id, tenant_create_request_id, tenant_code, tenant_name, tenant_type, status,
            package_id, timezone, currency, version
       FROM tenant
@@ -83,7 +106,7 @@
     UPDATE tenant_feature SET enabled = 1 WHERE tenant_id = #{tenantId} AND feature_key = #{featureKey}
   </update>
 
-  <select id="findTenantRoute" resultType="java.util.LinkedHashMap">
+  <select id="findTenantRoute" resultMap="TenantRouteRowMap">
     SELECT route_type, datasource_key, schema_name, region, storage_namespace,
            search_namespace, status
       FROM tenant_route
@@ -114,11 +137,11 @@
        'Tenant provisioning requires manual review', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
   </insert>
 
-  <select id="findTenantStatusRow" resultType="java.util.LinkedHashMap">
+  <select id="findTenantStatusRow" resultMap="TenantRowMap">
     SELECT status FROM tenant WHERE id = #{tenantId}
   </select>
 
-  <select id="findTenantDirectoryByIds" resultType="java.util.LinkedHashMap">
+  <select id="findTenantDirectoryByIds" resultMap="TenantRowMap">
     SELECT id, tenant_code, tenant_name, status
       FROM tenant
      WHERE id IN
@@ -149,7 +172,7 @@
     UPDATE support_session SET status = 'REVOKED' WHERE id = #{id} AND status = 'ACTIVE'
   </update>
 
-  <select id="findOverdueActiveTenants" resultType="java.util.LinkedHashMap">
+  <select id="findOverdueActiveTenants" resultMap="TenantRowMap">
     SELECT id, version
       FROM tenant
      WHERE status = 'ACTIVE' AND expires_at IS NOT NULL AND expires_at &lt;= #{now}

@@ -5,6 +5,12 @@ import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationDeliveryAttemptRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationDeliveryRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationPreferenceRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationProviderConfigRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationRuleRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationTemplateRowEntity;
 import cc.ivera.alop.notification.infrastructure.persistence.mapper.NotificationMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -98,15 +104,16 @@ public class NotificationManagementService {
 
   public List<RuleView> listRules(long tenantId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(NotificationMapper.class).listRules(tenantId);
+      List<NotificationRuleRowEntity> rows = session.getMapper(NotificationMapper.class).listRules(tenantId);
       List<RuleView> list = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
+      for (NotificationRuleRowEntity r : rows) {
         list.add(new RuleView(
-            toLong(col(r, "id")), toLong(col(r, "tenant_id")), toStr(col(r, "rule_code")),
-            toStr(col(r, "business_event_type")), toStr(col(r, "category")),
-            toStr(col(r, "recipient_strategy")), toStr(col(r, "channel_json")),
-            toStr(col(r, "fallback_policy")), toStr(col(r, "quiet_hour_policy")),
-            toInt(col(r, "priority")), toStr(col(r, "status")), toInt(col(r, "version"))));
+            r.getId(), r.getTenantId(), r.getRuleCode(),
+            r.getBusinessEventType(), r.getCategory(),
+            r.getRecipientStrategy(), r.getChannelJson(),
+            r.getFallbackPolicy(), r.getQuietHourPolicy(),
+            r.getPriority() == null ? 0 : r.getPriority(), r.getStatus(),
+            r.getVersion() == null ? 0 : r.getVersion()));
       }
       return list;
     }
@@ -185,19 +192,19 @@ public class NotificationManagementService {
       throw new IllegalArgumentException("channel is required");
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(NotificationMapper.class)
+      NotificationTemplateRowEntity row = session.getMapper(NotificationMapper.class)
           .findLatestActiveTemplate(tenantId, templateCode.trim(), channel.trim().toUpperCase());
       if (row == null) {
         throw new BusinessException(NOTIFICATION_NOT_FOUND);
       }
-      requireTemplateVariables(toStr(col(row, "subject_template")), variables);
-      requireTemplateVariables(toStr(col(row, "body_template")), variables);
-      String subject = render(toStr(col(row, "subject_template")), variables);
-      String body = render(toStr(col(row, "body_template")), variables);
+      requireTemplateVariables(row.getSubjectTemplate(), variables);
+      requireTemplateVariables(row.getBodyTemplate(), variables);
+      String subject = render(row.getSubjectTemplate(), variables);
+      String body = render(row.getBodyTemplate(), variables);
       return Map.of(
           "templateCode", templateCode.trim(),
           "channel", channel.trim().toUpperCase(),
-          "versionNo", toInt(col(row, "version_no")),
+          "versionNo", row.getVersionNo() == null ? 0 : row.getVersionNo(),
           "renderedSubject", subject != null ? subject : "",
           "renderedBody", body != null ? body : "");
     }
@@ -205,14 +212,14 @@ public class NotificationManagementService {
 
   public List<ProviderConfigView> listProviderConfigs(long tenantId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(NotificationMapper.class).listProviderConfigs(tenantId);
+      List<NotificationProviderConfigRowEntity> rows = session.getMapper(NotificationMapper.class).listProviderConfigs(tenantId);
       List<ProviderConfigView> list = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
+      for (NotificationProviderConfigRowEntity r : rows) {
         list.add(new ProviderConfigView(
-            toLong(col(r, "id")), toLong(col(r, "tenant_id")), toStr(col(r, "channel")),
-            toStr(col(r, "provider_mode")), toStr(col(r, "provider_code")),
-            toStr(col(r, "sender_identity")), maskSecret(toStr(col(r, "credential_ref"))),
-            toStr(col(r, "status")), toInt(col(r, "version"))));
+            r.getId(), r.getTenantId(), r.getChannel(),
+            r.getProviderMode(), r.getProviderCode(),
+            r.getSenderIdentity(), maskSecret(r.getCredentialRef()),
+            r.getStatus(), r.getVersion() == null ? 0 : r.getVersion()));
       }
       return list;
     }
@@ -251,15 +258,17 @@ public class NotificationManagementService {
     String normChannel = (channel != null && !channel.isBlank()) ? channel.trim().toUpperCase() : null;
     String normBusinessType = (businessType != null && !businessType.isBlank()) ? businessType.trim() : null;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(NotificationMapper.class)
+      List<NotificationDeliveryRowEntity> rows = session.getMapper(NotificationMapper.class)
           .listDeliveries(tenantId, normStatus, normChannel, normBusinessType, businessId);
       List<DeliveryView> list = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
+      for (NotificationDeliveryRowEntity r : rows) {
         list.add(new DeliveryView(
-            toLong(col(r, "id")), toLong(col(r, "tenant_id")), toLong(col(r, "notification_message_id")),
-            toStr(col(r, "channel")), toStr(col(r, "template_code")), toInt(col(r, "template_version")),
-            toStr(col(r, "provider_code")), toStr(col(r, "provider_message_id")),
-            toStr(col(r, "status")), toInt(col(r, "retry_count")), toInt(col(r, "version"))));
+            r.getId(), r.getTenantId(), r.getNotificationMessageId(),
+            r.getChannel(), r.getTemplateCode(),
+            r.getTemplateVersion() == null ? 0 : r.getTemplateVersion(),
+            r.getProviderCode(), r.getProviderMessageId(),
+            r.getStatus(), r.getRetryCount() == null ? 0 : r.getRetryCount(),
+            r.getVersion() == null ? 0 : r.getVersion()));
       }
       return list;
     }
@@ -279,9 +288,9 @@ public class NotificationManagementService {
     String providerRequestNo = retryRequestNo(tenantId, idempotencyKey);
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       NotificationMapper mapper = session.getMapper(NotificationMapper.class);
-      Map<String, Object> previous = mapper.findDeliveryAttemptByRequestNo(tenantId, providerRequestNo);
+      NotificationDeliveryAttemptRowEntity previous = mapper.findDeliveryAttemptByRequestNo(tenantId, providerRequestNo);
       if (previous != null) {
-        long previousDeliveryId = toLong(col(previous, "delivery_id"));
+        long previousDeliveryId = previous.getDeliveryId();
         if (previousDeliveryId != deliveryId) {
           throw new BusinessException(CommonErrors.IDEMPOTENCY_KEY_CONFLICT);
         }
@@ -290,13 +299,13 @@ public class NotificationManagementService {
             .findFirst()
             .orElseThrow(() -> new BusinessException(NOTIFICATION_NOT_FOUND));
       }
-      Map<String, Object> row = mapper.findDeliveryForRetry(tenantId, deliveryId);
+      NotificationDeliveryRowEntity row = mapper.findDeliveryForRetry(tenantId, deliveryId);
       if (row == null) {
         throw new BusinessException(NOTIFICATION_NOT_FOUND);
       }
-      String status = toStr(col(row, "status"));
-      int retryCount = toInt(col(row, "retry_count"));
-      int version = toInt(col(row, "version"));
+      String status = row.getStatus();
+      int retryCount = row.getRetryCount() == null ? 0 : row.getRetryCount();
+      int version = row.getVersion() == null ? 0 : row.getVersion();
       if (!"FAILED".equals(status) && !"RETRYABLE".equals(status) && !"PENDING".equals(status)) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
@@ -325,19 +334,19 @@ public class NotificationManagementService {
   public PreferenceView getPreference(long tenantId, String subjectType, long subjectId) throws SQLException {
     String normType = subjectType.trim().toUpperCase();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(NotificationMapper.class)
+      NotificationPreferenceRowEntity row = session.getMapper(NotificationMapper.class)
           .findPreference(tenantId, normType, subjectId);
       if (row == null) {
         return new PreferenceView(tenantId, normType, subjectId, true, true, true, true, "EMAIL", 0);
       }
       return new PreferenceView(
           tenantId, normType, subjectId,
-          toInt(col(row, "marketing_email_enabled")) == 1,
-          toInt(col(row, "marketing_sms_enabled")) == 1,
-          toInt(col(row, "transactional_email_enabled")) == 1,
-          toInt(col(row, "transactional_sms_enabled")) == 1,
-          toStr(col(row, "preferred_channel")),
-          toInt(col(row, "version")));
+          Boolean.TRUE.equals(row.getMarketingEmailEnabled()),
+          Boolean.TRUE.equals(row.getMarketingSmsEnabled()),
+          Boolean.TRUE.equals(row.getTransactionalEmailEnabled()),
+          Boolean.TRUE.equals(row.getTransactionalSmsEnabled()),
+          row.getPreferredChannel(),
+          row.getVersion() == null ? 0 : row.getVersion());
     }
   }
 
@@ -436,24 +445,5 @@ public class NotificationManagementService {
 
   private static boolean isBlank(String value) {
     return value == null || value.isBlank();
-  }
-
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
   }
 }

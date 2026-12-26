@@ -5,11 +5,11 @@ import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.notification.domain.preference.RecipientPreference;
 import cc.ivera.alop.notification.domain.repository.RecipientPreferenceRepository;
 import cc.ivera.alop.notification.infrastructure.persistence.converter.NotificationPersistenceConverter;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationPreferenceRowEntity;
 import cc.ivera.alop.notification.infrastructure.persistence.mapper.NotificationMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.LongSupplier;
@@ -35,7 +35,7 @@ public final class MyBatisRecipientPreferenceRepository implements RecipientPref
   @Override
   public Optional<RecipientPreference> find(long tenantId, String subjectType, long subjectId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(NotificationMapper.class)
+      NotificationPreferenceRowEntity row = session.getMapper(NotificationMapper.class)
           .findPreference(tenantId, subjectType.trim().toUpperCase(), subjectId);
       if (row == null) {
         return Optional.empty();

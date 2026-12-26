@@ -2,15 +2,16 @@ package cc.ivera.alop.tenant.infrastructure.persistence.mapper;
 
 import cc.ivera.alop.tenant.infrastructure.persistence.entity.IdempotencyRecordEntity;
 import cc.ivera.alop.tenant.infrastructure.persistence.entity.SupportSessionEntity;
+import cc.ivera.alop.tenant.infrastructure.persistence.entity.TenantRouteRowEntity;
+import cc.ivera.alop.tenant.infrastructure.persistence.entity.TenantRowEntity;
 import java.sql.Timestamp;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for the tenant service schema. */
 public interface TenantMapper {
 
-  Map<String, Object> findTenantById(@Param("id") long tenantId);
+  TenantRowEntity findTenantById(@Param("id") long tenantId);
 
   int insertTenant(
       @Param("id") long id,
@@ -65,7 +66,7 @@ public interface TenantMapper {
   int enableTenantFeature(
       @Param("tenantId") long tenantId, @Param("featureKey") String featureKey);
 
-  Map<String, Object> findTenantRoute(@Param("tenantId") long tenantId);
+  TenantRouteRowEntity findTenantRoute(@Param("tenantId") long tenantId);
 
   int insertTenantRoute(
       @Param("tenantId") long tenantId,
@@ -86,9 +87,9 @@ public interface TenantMapper {
       @Param("traceId") String traceId,
       @Param("errorCode") String errorCode);
 
-  Map<String, Object> findTenantStatusRow(@Param("tenantId") long tenantId);
+  TenantRowEntity findTenantStatusRow(@Param("tenantId") long tenantId);
 
-  List<Map<String, Object>> findTenantDirectoryByIds(@Param("ids") List<Long> tenantIds);
+  List<TenantRowEntity> findTenantDirectoryByIds(@Param("ids") List<Long> tenantIds);
 
   int insertSupportSession(
       @Param("id") long id,
@@ -104,7 +105,7 @@ public interface TenantMapper {
 
   int revokeSupportSession(@Param("id") long id);
 
-  List<Map<String, Object>> findOverdueActiveTenants(
+  List<TenantRowEntity> findOverdueActiveTenants(
       @Param("now") Timestamp now, @Param("limit") int limit);
 
   int expireTenantCas(

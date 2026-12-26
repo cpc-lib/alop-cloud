@@ -9,6 +9,11 @@ import cc.ivera.alop.notification.domain.model.NotificationProviderConfig;
 import cc.ivera.alop.notification.domain.model.NotificationRule;
 import cc.ivera.alop.notification.domain.preference.RecipientPreference;
 import cc.ivera.alop.notification.domain.template.NotificationTemplate;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationDeliveryRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationPreferenceRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationProviderConfigRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationRuleRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationTemplateRowEntity;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -21,6 +26,23 @@ import java.util.stream.Collectors;
 public final class NotificationPersistenceConverter {
 
   private NotificationPersistenceConverter() {}
+
+  public static NotificationRule toRule(NotificationRuleRowEntity row) {
+    return new NotificationRule(
+        row.getId(),
+        row.getTenantId(),
+        row.getRuleCode(),
+        row.getBusinessEventType(),
+        NotificationCategory.valueOf(row.getCategory().toUpperCase(Locale.ROOT)),
+        RecipientStrategy.valueOf(row.getRecipientStrategy().toUpperCase(Locale.ROOT)),
+        parseChannels(row.getChannelJson()),
+        Map.of(),
+        FallbackPolicy.valueOf(defaultIfBlank(row.getFallbackPolicy(), "NONE").toUpperCase(Locale.ROOT)),
+        defaultIfBlank(row.getQuietHourPolicy(), "DEFAULT"),
+        row.getPriority() == null ? 0 : row.getPriority(),
+        defaultIfBlank(row.getStatus(), "ACTIVE"),
+        row.getVersion() == null ? 0 : row.getVersion());
+  }
 
   public static NotificationRule toRule(Map<String, Object> row) {
     return new NotificationRule(
@@ -43,6 +65,22 @@ public final class NotificationPersistenceConverter {
     return "[" + channels.stream()
         .map(c -> "\"" + c.name() + "\"")
         .collect(Collectors.joining(",")) + "]";
+  }
+
+  public static NotificationTemplate toTemplate(
+      long tenantId, String templateCode, NotificationChannel channel, NotificationTemplateRowEntity row) {
+    return new NotificationTemplate(
+        0L,
+        tenantId,
+        templateCode,
+        channel,
+        NotificationCategory.TRANSACTIONAL,
+        row.getVersionNo() == null ? 0 : row.getVersionNo(),
+        row.getSubjectTemplate(),
+        row.getBodyTemplate(),
+        null,
+        null,
+        "ACTIVE");
   }
 
   public static NotificationTemplate toTemplate(
@@ -69,6 +107,21 @@ public final class NotificationPersistenceConverter {
         defaultIfBlank(toStr(col(row, "status")), "ACTIVE"));
   }
 
+  public static NotificationProviderConfig toProviderConfig(NotificationProviderConfigRowEntity row) {
+    return new NotificationProviderConfig(
+        row.getId(),
+        row.getTenantId(),
+        NotificationChannel.valueOf(row.getChannel().toUpperCase(Locale.ROOT)),
+        NotificationProviderConfig.ProviderMode.valueOf(
+            row.getProviderMode().toUpperCase(Locale.ROOT)),
+        row.getProviderCode(),
+        row.getSenderIdentity(),
+        row.getCredentialRef(),
+        null,
+        defaultIfBlank(row.getStatus(), "ACTIVE"),
+        row.getVersion() == null ? 0 : row.getVersion());
+  }
+
   public static NotificationProviderConfig toProviderConfig(Map<String, Object> row) {
     return new NotificationProviderConfig(
         toLong(col(row, "id")),
@@ -82,6 +135,24 @@ public final class NotificationPersistenceConverter {
         toStr(col(row, "callback_secret_ref")),
         defaultIfBlank(toStr(col(row, "status")), "ACTIVE"),
         toInt(col(row, "version")));
+  }
+
+  public static RecipientPreference toPreference(
+      long tenantId, String subjectType, long subjectId, NotificationPreferenceRowEntity row) {
+    if (row == null) {
+      return RecipientPreference.defaults(tenantId, subjectType, subjectId);
+    }
+    String prefChanRaw = defaultIfBlank(row.getPreferredChannel(), "EMAIL");
+    return new RecipientPreference(
+        tenantId,
+        subjectType,
+        subjectId,
+        Boolean.TRUE.equals(row.getMarketingEmailEnabled()),
+        Boolean.TRUE.equals(row.getMarketingSmsEnabled()),
+        Boolean.TRUE.equals(row.getTransactionalEmailEnabled()),
+        Boolean.TRUE.equals(row.getTransactionalSmsEnabled()),
+        NotificationChannel.valueOf(prefChanRaw.toUpperCase(Locale.ROOT)),
+        row.getVersion() == null ? 0 : row.getVersion());
   }
 
   public static RecipientPreference toPreference(
@@ -100,6 +171,13 @@ public final class NotificationPersistenceConverter {
         toInt(col(row, "transactional_sms_enabled")) == 1,
         NotificationChannel.valueOf(prefChanRaw.toUpperCase(Locale.ROOT)),
         toInt(col(row, "version")));
+  }
+
+  public static NotificationDelivery toDelivery(NotificationDeliveryRowEntity row) {
+    return NotificationDelivery.pending(
+        row.getTenantId(),
+        row.getId(),
+        row.getChannel());
   }
 
   public static NotificationDelivery toDelivery(Map<String, Object> row) {

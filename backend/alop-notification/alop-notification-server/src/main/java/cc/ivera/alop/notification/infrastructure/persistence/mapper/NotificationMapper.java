@@ -1,8 +1,14 @@
 package cc.ivera.alop.notification.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationDeliveryAttemptRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationDeliveryRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationMessageRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationPreferenceRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationProviderConfigRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationRuleRowEntity;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationTemplateRowEntity;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -44,7 +50,7 @@ public interface NotificationMapper {
       @Param("createdAt") LocalDateTime createdAt,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  List<Map<String, Object>> listRules(@Param("tenantId") long tenantId);
+  List<NotificationRuleRowEntity> listRules(@Param("tenantId") long tenantId);
 
   int insertRule(
       @Param("id") long id,
@@ -78,12 +84,12 @@ public interface NotificationMapper {
       @Param("providerTemplateRef") String providerTemplateRef,
       @Param("createdAt") LocalDateTime createdAt);
 
-  Map<String, Object> findLatestActiveTemplate(
+  NotificationTemplateRowEntity findLatestActiveTemplate(
       @Param("tenantId") long tenantId,
       @Param("templateCode") String templateCode,
       @Param("channel") String channel);
 
-  List<Map<String, Object>> listProviderConfigs(@Param("tenantId") long tenantId);
+  List<NotificationProviderConfigRowEntity> listProviderConfigs(@Param("tenantId") long tenantId);
 
   Long findActiveProviderTenantId(
       @Param("channel") String channel,
@@ -101,14 +107,14 @@ public interface NotificationMapper {
       @Param("createdAt") LocalDateTime createdAt,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  List<Map<String, Object>> listDeliveries(
+  List<NotificationDeliveryRowEntity> listDeliveries(
       @Param("tenantId") long tenantId,
       @Param("status") String status,
       @Param("channel") String channel,
       @Param("businessType") String businessType,
       @Param("businessId") Long businessId);
 
-  Map<String, Object> findDeliveryForRetry(
+  NotificationDeliveryRowEntity findDeliveryForRetry(
       @Param("tenantId") long tenantId,
       @Param("deliveryId") long deliveryId);
 
@@ -127,11 +133,11 @@ public interface NotificationMapper {
       @Param("providerRequestNo") String providerRequestNo,
       @Param("attemptedAt") LocalDateTime attemptedAt);
 
-  Map<String, Object> findDeliveryAttemptByRequestNo(
+  NotificationDeliveryAttemptRowEntity findDeliveryAttemptByRequestNo(
       @Param("tenantId") long tenantId,
       @Param("providerRequestNo") String providerRequestNo);
 
-  Map<String, Object> findPreference(
+  NotificationPreferenceRowEntity findPreference(
       @Param("tenantId") long tenantId,
       @Param("subjectType") String subjectType,
       @Param("subjectId") long subjectId);
@@ -174,7 +180,7 @@ public interface NotificationMapper {
       @Param("providerCode") String providerCode,
       @Param("providerMessageId") String providerMessageId);
 
-  List<Map<String, Object>> listMyMessages(
+  List<NotificationMessageRowEntity> listMyMessages(
       @Param("tenantId") long tenantId,
       @Param("recipientRefId") long recipientRefId,
       @Param("unreadOnly") Boolean unreadOnly);

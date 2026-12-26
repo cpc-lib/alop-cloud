@@ -3,10 +3,10 @@ package cc.ivera.alop.tenant.infrastructure.persistence.repository;
 import cc.ivera.alop.tenant.application.provisioning.TenantBaselineConflictException;
 import cc.ivera.alop.tenant.application.provisioning.TenantProvisioningPolicy.Route;
 import cc.ivera.alop.tenant.domain.tenant.Tenant;
+import cc.ivera.alop.tenant.infrastructure.persistence.entity.TenantRouteRowEntity;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.LongSupplier;
@@ -114,19 +114,19 @@ public final class JdbcTenantProvisioningRepository {
     }
 
     private Route findRoute(Connection db, long tenantId) throws SQLException {
-        Map<String, Object> row = TenantMapperSupport.onConnection(
+        TenantRouteRowEntity row = TenantMapperSupport.onConnection(
                 db, sqlSessionFactory, mapper -> mapper.findTenantRoute(tenantId));
         if (row == null) {
             return null;
         }
         return new Route(
-                (String) TenantMapperSupport.col(row, "route_type"),
-                (String) TenantMapperSupport.col(row, "datasource_key"),
-                (String) TenantMapperSupport.col(row, "schema_name"),
-                (String) TenantMapperSupport.col(row, "region"),
-                (String) TenantMapperSupport.col(row, "storage_namespace"),
-                (String) TenantMapperSupport.col(row, "search_namespace"),
-                (String) TenantMapperSupport.col(row, "status"));
+                row.getRouteType(),
+                row.getDatasourceKey(),
+                row.getSchemaName(),
+                row.getRegion(),
+                row.getStorageNamespace(),
+                row.getSearchNamespace(),
+                row.getStatus());
     }
 
     public Optional<String> packageCapability(Connection db, long packageId) throws SQLException {

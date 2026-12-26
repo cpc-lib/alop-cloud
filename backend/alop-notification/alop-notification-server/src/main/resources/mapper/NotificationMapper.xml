@@ -3,6 +3,78 @@
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.notification.infrastructure.persistence.mapper.NotificationMapper">
 
+  <resultMap id="NotificationRuleRowMap" type="cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationRuleRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="rule_code" property="ruleCode"/>
+    <result column="business_event_type" property="businessEventType"/>
+    <result column="category" property="category"/>
+    <result column="recipient_strategy" property="recipientStrategy"/>
+    <result column="channel_json" property="channelJson"/>
+    <result column="fallback_policy" property="fallbackPolicy"/>
+    <result column="quiet_hour_policy" property="quietHourPolicy"/>
+    <result column="priority" property="priority"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="NotificationTemplateRowMap" type="cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationTemplateRowEntity">
+    <result column="subject_template" property="subjectTemplate"/>
+    <result column="body_template" property="bodyTemplate"/>
+    <result column="version_no" property="versionNo"/>
+  </resultMap>
+
+  <resultMap id="NotificationProviderConfigRowMap" type="cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationProviderConfigRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="channel" property="channel"/>
+    <result column="provider_mode" property="providerMode"/>
+    <result column="provider_code" property="providerCode"/>
+    <result column="sender_identity" property="senderIdentity"/>
+    <result column="credential_ref" property="credentialRef"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="NotificationDeliveryRowMap" type="cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationDeliveryRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="notification_message_id" property="notificationMessageId"/>
+    <result column="channel" property="channel"/>
+    <result column="template_code" property="templateCode"/>
+    <result column="template_version" property="templateVersion"/>
+    <result column="provider_code" property="providerCode"/>
+    <result column="provider_message_id" property="providerMessageId"/>
+    <result column="status" property="status"/>
+    <result column="retry_count" property="retryCount"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="NotificationDeliveryAttemptRowMap" type="cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationDeliveryAttemptRowEntity">
+    <result column="delivery_id" property="deliveryId"/>
+    <result column="attempt_no" property="attemptNo"/>
+  </resultMap>
+
+  <resultMap id="NotificationPreferenceRowMap" type="cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationPreferenceRowEntity">
+    <result column="marketing_email_enabled" property="marketingEmailEnabled"/>
+    <result column="marketing_sms_enabled" property="marketingSmsEnabled"/>
+    <result column="transactional_email_enabled" property="transactionalEmailEnabled"/>
+    <result column="transactional_sms_enabled" property="transactionalSmsEnabled"/>
+    <result column="preferred_channel" property="preferredChannel"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="NotificationMessageRowMap" type="cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationMessageRowEntity">
+    <id column="id" property="id"/>
+    <result column="message_no" property="messageNo"/>
+    <result column="category" property="category"/>
+    <result column="business_type" property="businessType"/>
+    <result column="business_id" property="businessId"/>
+    <result column="rule_code" property="ruleCode"/>
+    <result column="status" property="status"/>
+    <result column="created_at" property="createdAt"/>
+  </resultMap>
+
   <select id="findMessageIdByDedupKey" resultType="java.lang.Long">
     SELECT id FROM notification_message
     WHERE tenant_id = #{tenantId} AND dedup_key = #{dedupKey}
@@ -32,7 +104,7 @@
     )
   </insert>
 
-  <select id="listRules" resultType="java.util.LinkedHashMap">
+  <select id="listRules" resultMap="NotificationRuleRowMap">
     SELECT id, tenant_id, rule_code, business_event_type, category, recipient_strategy,
            channel_json, fallback_policy, quiet_hour_policy, priority, status, version
     FROM notification_rule
@@ -70,7 +142,7 @@
     )
   </insert>
 
-  <select id="findLatestActiveTemplate" resultType="java.util.LinkedHashMap">
+  <select id="findLatestActiveTemplate" resultMap="NotificationTemplateRowMap">
     SELECT subject_template, body_template, version_no
     FROM notification_template
     WHERE tenant_id = #{tenantId} AND template_code = #{templateCode} AND channel = #{channel}
@@ -79,7 +151,7 @@
     LIMIT 1
   </select>
 
-  <select id="listProviderConfigs" resultType="java.util.LinkedHashMap">
+  <select id="listProviderConfigs" resultMap="NotificationProviderConfigRowMap">
     SELECT id, tenant_id, channel, provider_mode, provider_code, sender_identity,
            credential_ref, status, version
     FROM notification_provider_config
@@ -109,7 +181,7 @@
     )
   </insert>
 
-  <select id="listDeliveries" resultType="java.util.LinkedHashMap">
+  <select id="listDeliveries" resultMap="NotificationDeliveryRowMap">
     SELECT d.id, d.tenant_id, d.notification_message_id, d.channel, d.template_code,
            d.template_version, d.provider_code, d.provider_message_id, d.status, d.retry_count, d.version
     FROM notification_delivery d
@@ -131,7 +203,7 @@
     ORDER BY d.id DESC
   </select>
 
-  <select id="findDeliveryForRetry" resultType="java.util.LinkedHashMap">
+  <select id="findDeliveryForRetry" resultMap="NotificationDeliveryRowMap">
     SELECT status, retry_count, version
     FROM notification_delivery
     WHERE tenant_id = #{tenantId} AND id = #{deliveryId}
@@ -155,13 +227,13 @@
     )
   </insert>
 
-  <select id="findDeliveryAttemptByRequestNo" resultType="java.util.LinkedHashMap">
+  <select id="findDeliveryAttemptByRequestNo" resultMap="NotificationDeliveryAttemptRowMap">
     SELECT delivery_id, attempt_no
     FROM notification_delivery_attempt
     WHERE tenant_id = #{tenantId} AND provider_request_no = #{providerRequestNo}
   </select>
 
-  <select id="findPreference" resultType="java.util.LinkedHashMap">
+  <select id="findPreference" resultMap="NotificationPreferenceRowMap">
     SELECT marketing_email_enabled, marketing_sms_enabled, transactional_email_enabled,
            transactional_sms_enabled, preferred_channel, version
     FROM notification_recipient_preference
@@ -214,7 +286,7 @@
       AND status = 'SENT'
   </update>
 
-  <select id="listMyMessages" resultType="java.util.LinkedHashMap">
+  <select id="listMyMessages" resultMap="NotificationMessageRowMap">
     SELECT id, message_no, category, business_type, business_id, rule_code, status, created_at
     FROM notification_message
     WHERE tenant_id = #{tenantId} AND recipient_ref_id = #{recipientRefId}

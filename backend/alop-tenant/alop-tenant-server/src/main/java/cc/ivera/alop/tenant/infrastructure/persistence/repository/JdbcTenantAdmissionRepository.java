@@ -2,8 +2,8 @@ package cc.ivera.alop.tenant.infrastructure.persistence.repository;
 
 import cc.ivera.alop.tenant.application.port.TenantAdmissionRepository;
 import cc.ivera.alop.tenant.domain.tenant.TenantStatus;
+import cc.ivera.alop.tenant.infrastructure.persistence.entity.TenantRowEntity;
 import java.sql.SQLException;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -30,17 +30,17 @@ public final class JdbcTenantAdmissionRepository implements TenantAdmissionRepos
         if (tenantId <= 0) {
             return Optional.empty();
         }
-        Map<String, Object> row = TenantMapperSupport.inAutoCommitSession(
+        TenantRowEntity row = TenantMapperSupport.inAutoCommitSession(
                 sqlSessionFactory, mapper -> mapper.findTenantStatusRow(tenantId));
         if (row == null) {
             return Optional.empty();
         }
-        Object rawStatus = TenantMapperSupport.col(row, "status");
+        String rawStatus = row.getStatus();
         if (rawStatus == null) {
             throw new SQLException("Tenant status is null");
         }
         try {
-            return Optional.of(TenantStatus.valueOf(rawStatus.toString()));
+            return Optional.of(TenantStatus.valueOf(rawStatus));
         } catch (IllegalArgumentException invalid) {
             throw new SQLException("Unknown Tenant status", invalid);
         }

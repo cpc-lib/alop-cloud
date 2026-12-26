@@ -2,10 +2,10 @@ package cc.ivera.alop.tenant.infrastructure.persistence.repository;
 
 import cc.ivera.alop.tenant.api.dto.TenantDirectoryItem;
 import cc.ivera.alop.tenant.application.port.TenantDirectoryRepository;
+import cc.ivera.alop.tenant.infrastructure.persistence.entity.TenantRowEntity;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -29,20 +29,19 @@ public class JdbcTenantDirectoryRepository implements TenantDirectoryRepository 
     if (tenantIds == null || tenantIds.isEmpty()) {
       return List.of();
     }
-    List<Map<String, Object>> rows = TenantMapperSupport.inAutoCommitSession(
+    List<TenantRowEntity> rows = TenantMapperSupport.inAutoCommitSession(
         sqlSessionFactory, mapper -> mapper.findTenantDirectoryByIds(tenantIds));
     List<TenantDirectoryItem> items = new ArrayList<>(rows.size());
-    for (Map<String, Object> row : rows) {
-      long tenantId = ((Number) TenantMapperSupport.col(row, "id")).longValue();
-      Object statusValue = TenantMapperSupport.col(row, "status");
-      String status = statusValue == null ? null : statusValue.toString();
+    for (TenantRowEntity row : rows) {
+      long tenantId = row.getId();
+      String status = row.getStatus();
       if (status == null || status.isBlank()) {
         throw new SQLException("Tenant status is null or blank for tenantId=" + tenantId);
       }
       items.add(new TenantDirectoryItem(
           tenantId,
-          (String) TenantMapperSupport.col(row, "tenant_code"),
-          (String) TenantMapperSupport.col(row, "tenant_name"),
+          row.getTenantCode(),
+          row.getTenantName(),
           status
       ));
     }

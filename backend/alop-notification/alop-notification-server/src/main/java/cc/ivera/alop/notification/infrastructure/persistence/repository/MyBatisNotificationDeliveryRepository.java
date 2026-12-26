@@ -3,9 +3,9 @@ package cc.ivera.alop.notification.infrastructure.persistence.repository;
 import cc.ivera.alop.notification.domain.delivery.NotificationDelivery;
 import cc.ivera.alop.notification.domain.repository.NotificationDeliveryRepository;
 import cc.ivera.alop.notification.infrastructure.persistence.converter.NotificationPersistenceConverter;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationDeliveryRowEntity;
 import cc.ivera.alop.notification.infrastructure.persistence.mapper.NotificationMapper;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -33,7 +33,7 @@ public final class MyBatisNotificationDeliveryRepository implements Notification
   public List<NotificationDelivery> findByFilter(
       long tenantId, String status, String channel, String businessType, Long businessId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(NotificationMapper.class)
+      List<NotificationDeliveryRowEntity> rows = session.getMapper(NotificationMapper.class)
           .listDeliveries(tenantId, status, channel, businessType, businessId);
       return rows.stream().map(NotificationPersistenceConverter::toDelivery).toList();
     }

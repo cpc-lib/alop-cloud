@@ -4,11 +4,11 @@ import cc.ivera.alop.notification.api.enums.NotificationChannel;
 import cc.ivera.alop.notification.domain.repository.NotificationTemplateRepository;
 import cc.ivera.alop.notification.domain.template.NotificationTemplate;
 import cc.ivera.alop.notification.infrastructure.persistence.converter.NotificationPersistenceConverter;
+import cc.ivera.alop.notification.infrastructure.persistence.entity.NotificationTemplateRowEntity;
 import cc.ivera.alop.notification.infrastructure.persistence.mapper.NotificationMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -31,7 +31,7 @@ public final class MyBatisNotificationTemplateRepository implements Notification
   public Optional<NotificationTemplate> findLatestActive(
       long tenantId, String templateCode, NotificationChannel channel) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(NotificationMapper.class)
+      NotificationTemplateRowEntity row = session.getMapper(NotificationMapper.class)
           .findLatestActiveTemplate(tenantId, templateCode.trim(), channel.name());
       if (row == null) {
         return Optional.empty();

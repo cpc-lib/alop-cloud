@@ -5,9 +5,9 @@ import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.tenant.application.port.TenantLifecycleRepository;
 import cc.ivera.alop.tenant.domain.tenant.Tenant;
 import cc.ivera.alop.tenant.domain.tenant.TenantStatus;
+import cc.ivera.alop.tenant.infrastructure.persistence.entity.TenantRowEntity;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -35,7 +35,7 @@ public final class JdbcTenantLifecycleRepository implements TenantLifecycleRepos
         if (tenantId <= 0) {
             throw new IllegalArgumentException("tenantId must be positive");
         }
-        Map<String, Object> row = TenantMapperSupport.onConnection(
+        TenantRowEntity row = TenantMapperSupport.onConnection(
                 connection, sqlSessionFactory, mapper -> mapper.findTenantById(tenantId));
         return row == null ? Optional.empty() : Optional.of(read(row));
     }
@@ -60,25 +60,23 @@ public final class JdbcTenantLifecycleRepository implements TenantLifecycleRepos
         }
     }
 
-    private static Tenant read(Map<String, Object> row) throws SQLException {
-        Object packageValue = TenantMapperSupport.col(row, "package_id");
-        Long packageId = packageValue == null ? null : ((Number) packageValue).longValue();
+    private static Tenant read(TenantRowEntity row) throws SQLException {
         TenantStatus status;
         try {
-            status = TenantStatus.valueOf((String) TenantMapperSupport.col(row, "status"));
+            status = TenantStatus.valueOf(row.getStatus());
         } catch (IllegalArgumentException invalid) {
             throw new SQLException("Unknown Tenant status", invalid);
         }
         return Tenant.rehydrate(
-                ((Number) TenantMapperSupport.col(row, "id")).longValue(),
-                (String) TenantMapperSupport.col(row, "tenant_create_request_id"),
-                (String) TenantMapperSupport.col(row, "tenant_code"),
-                (String) TenantMapperSupport.col(row, "tenant_name"),
-                (String) TenantMapperSupport.col(row, "tenant_type"),
-                packageId,
-                (String) TenantMapperSupport.col(row, "timezone"),
-                (String) TenantMapperSupport.col(row, "currency"),
+                row.getId(),
+                row.getTenantCreateRequestId(),
+                row.getTenantCode(),
+                row.getTenantName(),
+                row.getTenantType(),
+                row.getPackageId(),
+                row.getTimezone(),
+                row.getCurrency(),
                 status,
-                ((Number) TenantMapperSupport.col(row, "version")).longValue());
+                row.getVersion() == null ? 0L : row.getVersion());
     }
 }
