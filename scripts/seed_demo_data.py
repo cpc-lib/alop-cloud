@@ -58,6 +58,26 @@ INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   -- TENANT_CUSTOMER: read-only
   (3015, 4001);
 
+INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code) VALUES
+  (4041, 'agreement:approve', 'Approve Agreement', 'agreement'),
+  (4042, 'agreement:sign', 'Sign Agreement', 'agreement'),
+  (4043, 'agreement:terminate', 'Terminate Agreement', 'agreement'),
+  (4044, 'agreement:party:view', 'View Agreement Parties', 'agreement'),
+  (4045, 'agreement:party:manage', 'Manage Agreement Parties', 'agreement'),
+  (4046, 'agreement:party:change', 'Change Agreement Party', 'agreement'),
+  (4047, 'agreement:resource-transfer:create', 'Create Resource Transfer', 'agreement'),
+  (4048, 'agreement:resource-transfer:approve', 'Approve Resource Transfer', 'agreement'),
+  (4049, 'parking:vehicle:bind', 'Bind Parking Vehicle', 'agreement'),
+  (4050, 'invoice:apply', 'Apply Invoice', 'invoice'),
+  (4051, 'invoice:red-flush', 'Red Flush Invoice', 'invoice'),
+  (4052, 'invoice:email:send', 'Send Invoice Email', 'invoice'),
+  (4053, 'invoice:email:view-history', 'View Invoice Email History', 'invoice');
+
+INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
+  (3001, 4041), (3001, 4042), (3001, 4043), (3001, 4044), (3001, 4045),
+  (3001, 4046), (3001, 4047), (3001, 4048), (3001, 4049),
+  (3001, 4050), (3001, 4051), (3001, 4052), (3001, 4053);
+
 INSERT IGNORE INTO tenant_user_membership (id, tenant_id, user_id, employee_no, display_name, status, version) VALUES
   (5011, 100, 1002, 'EMP-1002', '林出纳（财务）',   'ACTIVE', 0),
   (5012, 100, 1003, 'EMP-1003', '陈复核（财务审核）', 'ACTIVE', 0),
@@ -382,6 +402,94 @@ VALUES
    '报修 龙头 漏水 卫生间 待确认报价 300', 'OPEN', 'seed-wo-1', 1, NOW()),
   (989005, 100, 'LISTING', 9103, '望京国际大厦 16F 整层办公空间',
    '望京 北京 办公 168平米 21600', 'PUBLISHED', 'seed-es-5', 1, NOW());
+
+-- =====================================================================
+-- 11. alop_agreement: sample lease agreements for Alice (userId=1001)
+-- =====================================================================
+USE alop_agreement;
+
+INSERT IGNORE INTO agreement
+  (id, tenant_id, agreement_no, agreement_type, customer_id,
+   source_opportunity_id, source_quotation_version_id, source_reservation_id, previous_agreement_id,
+   sign_time, start_time, end_time, currency, total_amount, deposit_amount,
+   status, expiry_stage, workflow_instance_id, version, created_at, updated_at)
+VALUES
+  (988001, 100, 'AGR-2026-DEMO-01', 'LEASE', 1001,
+   NULL, 1, 1, NULL,
+   NOW(3), '2026-01-01 00:00:00.000', '2026-12-31 23:59:59.000', 'CNY', 72000.00, 12000.00,
+   'ACTIVE', 'NONE', 'wf-agr-demo-01', 1, NOW(3), NOW(3)),
+  (988002, 100, 'AGR-2026-DEMO-02', 'LEASE', 1001,
+   NULL, 2, 2, NULL,
+   NULL, '2027-01-01 00:00:00.000', '2027-12-31 23:59:59.000', 'CNY', 96000.00, 16000.00,
+   'PENDING_APPROVAL', 'NONE', 'wf-agr-demo-02', 0, NOW(3), NOW(3));
+
+-- =====================================================================
+-- 12. alop_invoice: sample electronic invoice for Alice (userId=1001)
+-- =====================================================================
+USE alop_invoice;
+
+INSERT IGNORE INTO invoice_application
+  (id, tenant_id, application_no, customer_id, invoice_type, title,
+   tax_no_ciphertext, bank_name, bank_account_ciphertext, registered_address, registered_phone_ciphertext,
+   requested_amount, status, submitted_by, submitted_at, approved_by, approved_at,
+   provider_request_no, version, delivery_mode, delivery_email_ciphertext, delivery_email_hash)
+VALUES
+  (991001, 100, 'INVAPP-2026-DEMO-01', 1001, 'VAT_NORMAL_E', 'Acme Demo Corp',
+   NULL, 'CMB Shanghai Branch', NULL, 'Shanghai JingAn District', NULL,
+   6000.00, 'ISSUED', 1001, NOW(3), 1001, NOW(3),
+   'REQ-DEMO-INV-01', 1, 'NONE', NULL, NULL);
+
+INSERT IGNORE INTO invoice
+  (id, tenant_id, invoice_no, application_id, provider, provider_invoice_id,
+   invoice_type, blue_or_red, amount, tax_amount, status, issued_at,
+   pdf_file_id, ofd_file_id, version, created_at, updated_at, created_by, updated_by)
+VALUES
+  (992001, 100, 'INV-2026-DEMO-01', 991001, 'MOCK_NUONUO', 'NUO-DEMO-001',
+   'VAT_NORMAL_E', 'BLUE', 6000.00, 339.62, 'ISSUED', NOW(3),
+   NULL, NULL, 1, NOW(3), NOW(3), 1001, 1001);
+
+-- =====================================================================
+-- 13. alop_workflow: pending approval tasks for Admin approval center
+-- =====================================================================
+USE alop_workflow;
+
+INSERT IGNORE INTO workflow_instance
+  (id, tenant_id, instance_id, process_key, process_version,
+   business_type, business_id, starter_id, status, variables_json, version, started_at, completed_at)
+VALUES
+  (993001, 100, 'wf-leave-demo-02', 'hr-leave-approval', 1,
+   'HR_LEAVE', 995002, 1004, 'RUNNING', '{"days":2.0,"leaveType":"ANNUAL"}', 0, NOW(), NULL),
+  (993002, 100, 'wf-agr-demo-02', 'lease-approval', 1,
+   'AGREEMENT', 988002, 1004, 'RUNNING', '{"totalAmount":96000,"agreementNo":"AGR-2026-DEMO-02"}', 0, NOW(), NULL);
+
+INSERT IGNORE INTO workflow_task
+  (id, tenant_id, workflow_instance_id, task_key, task_name, assignee_role, assignee_id,
+   status, decision, comment, version, created_at, completed_at)
+VALUES
+  (994001, 100, 993001, 'approver', 'Leave Approval - Manager (2.0d)', 'TENANT_ADMIN', NULL,
+   'PENDING', NULL, NULL, 0, NOW(), NULL),
+  (994002, 100, 993002, 'approver', 'Agreement Approval - AGR-2026-DEMO-02', 'TENANT_ADMIN', NULL,
+   'PENDING', NULL, NULL, 0, NOW(), NULL);
+
+-- =====================================================================
+-- 14. alop_operations: sample HR leave requests (hr_leave_request)
+-- =====================================================================
+USE alop_operations;
+
+INSERT IGNORE INTO hr_leave_request
+  (id, tenant_id, request_no, applicant_user_id, leave_type,
+   start_time, end_time, days, reason, attachment_file_id,
+   status, workflow_instance_id, approver_id, approved_at, reject_reason,
+   version, created_at, updated_at)
+VALUES
+  (995001, 100, 'LV-2026-DEMO-01', 1001, 'PERSONAL',
+   '2026-12-28 09:00:00.000', '2026-12-28 18:00:00.000', 1.0, 'Family errands', NULL,
+   'DRAFT', NULL, NULL, NULL, NULL,
+   0, NOW(3), NOW(3)),
+  (995002, 100, 'LV-2026-DEMO-02', 1004, 'ANNUAL',
+   '2026-12-29 09:00:00.000', '2026-12-30 18:00:00.000', 2.0, 'Year-end annual leave', NULL,
+   'PENDING', 'wf-leave-demo-02', NULL, NULL, NULL,
+   0, NOW(3), NOW(3));
 """
 
 ES_LISTINGS = [

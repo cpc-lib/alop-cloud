@@ -161,6 +161,27 @@ def generate_init_sql() -> None:
         flyway / "integration" / "V1__init.sql",
     ])
     integration_sql = read_sqls([flyway / "integration" / "V1__init.sql"])
+    agreement_sql = read_sqls([
+        flyway / "agreement" / "V1__init.sql",
+        flyway / "agreement" / "V2__parking_vehicle_binding.sql",
+        flyway / "agreement" / "V3__agreement_party_resource_transfer.sql",
+        ROOT / "backend" / "alop-agreement" / "alop-agreement-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_presale_extension.sql",
+        ROOT / "backend" / "alop-agreement" / "alop-agreement-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__agreement_domain_extension.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
+    invoice_sql = read_sqls([
+        flyway / "invoice" / "V1__init.sql",
+        flyway / "invoice" / "V2__invoice_email_delivery.sql",
+        ROOT / "backend" / "alop-invoice" / "alop-invoice-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__tenant_invoice_provider_config.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
+    workflow_sql = read_sqls([
+        ROOT / "backend" / "alop-workflow" / "alop-workflow-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__workflow_domain_extension.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
+    operations_hr_sql = read_sqls([
+        ROOT / "backend" / "alop-operations" / "alop-operations-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__hr_leave_request.sql",
+    ])
 
     seed_sql = f"""
 CREATE DATABASE IF NOT EXISTS alop_iam CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -197,13 +218,29 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4035, 'iam:role:read', 'Read IAM Roles', 'iam'),
   (4036, 'iam:role:create', 'Create IAM Roles', 'iam'),
   (4037, 'iam:role:update', 'Update IAM Roles', 'iam'),
-  (4038, 'iam:permission:read', 'Read IAM Permissions', 'iam');
+  (4038, 'iam:permission:read', 'Read IAM Permissions', 'iam'),
+  (4041, 'agreement:approve', 'Approve Agreement', 'agreement'),
+  (4042, 'agreement:sign', 'Sign Agreement', 'agreement'),
+  (4043, 'agreement:terminate', 'Terminate Agreement', 'agreement'),
+  (4044, 'agreement:party:view', 'View Agreement Parties', 'agreement'),
+  (4045, 'agreement:party:manage', 'Manage Agreement Parties', 'agreement'),
+  (4046, 'agreement:party:change', 'Change Agreement Party', 'agreement'),
+  (4047, 'agreement:resource-transfer:create', 'Create Resource Transfer', 'agreement'),
+  (4048, 'agreement:resource-transfer:approve', 'Approve Resource Transfer', 'agreement'),
+  (4049, 'parking:vehicle:bind', 'Bind Parking Vehicle', 'agreement'),
+  (4050, 'invoice:apply', 'Apply Invoice', 'invoice'),
+  (4051, 'invoice:red-flush', 'Red Flush Invoice', 'invoice'),
+  (4052, 'invoice:email:send', 'Send Invoice Email', 'invoice'),
+  (4053, 'invoice:email:view-history', 'View Invoice Email History', 'invoice');
 INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4001), (3001, 4002), (3001, 4003), (3001, 4004), (3001, 4005),
   (3001, 4006), (3001, 4007), (3001, 4008), (3001, 4009), (3001, 4010), (3001, 4011),
   (3001, 4012), (3001, 4013), (3001, 4014),
   (3001, 4031), (3001, 4032), (3001, 4033), (3001, 4034),
   (3001, 4035), (3001, 4036), (3001, 4037), (3001, 4038),
+  (3001, 4041), (3001, 4042), (3001, 4043), (3001, 4044), (3001, 4045),
+  (3001, 4046), (3001, 4047), (3001, 4048), (3001, 4049),
+  (3001, 4050), (3001, 4051), (3001, 4052), (3001, 4053),
   (3002, 4001);
 INSERT IGNORE INTO user_role (tenant_id, membership_id, role_id) VALUES
   (100, 5001, 3001),
@@ -265,6 +302,52 @@ CREATE TABLE IF NOT EXISTS search_document (
   KEY idx_search_doc_tenant_type (tenant_id, doc_type, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 {integration_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_agreement CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_agreement;
+{agreement_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_invoice CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_invoice;
+{invoice_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_workflow CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_workflow;
+CREATE TABLE IF NOT EXISTS workflow_instance (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  instance_id VARCHAR(128) NOT NULL,
+  process_key VARCHAR(128) NOT NULL,
+  process_version INT NOT NULL,
+  business_type VARCHAR(64) NOT NULL,
+  business_id BIGINT NOT NULL,
+  starter_id BIGINT NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  variables_json TEXT NOT NULL,
+  version INT NOT NULL,
+  started_at TIMESTAMP NOT NULL,
+  completed_at TIMESTAMP NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS workflow_task (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  workflow_instance_id BIGINT NOT NULL,
+  task_key VARCHAR(64) NOT NULL,
+  task_name VARCHAR(128) NOT NULL,
+  assignee_role VARCHAR(64) NOT NULL,
+  assignee_id BIGINT NULL,
+  status VARCHAR(32) NOT NULL,
+  decision VARCHAR(32) NULL,
+  comment VARCHAR(512) NULL,
+  version INT NOT NULL,
+  created_at TIMESTAMP NOT NULL,
+  completed_at TIMESTAMP NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+{workflow_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_operations CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_operations;
+{operations_hr_sql}
 """
     (GEN_DIR / "init.sql").write_text(seed_sql, encoding="utf-8")
     print(f"[SQL] Built multi-schema init.sql under {GEN_DIR / 'init.sql'}")
@@ -280,8 +363,10 @@ def build_artifacts() -> None:
         "alop-asset/alop-asset-server,alop-reservation/alop-reservation-server,"
         "alop-crm/alop-crm-server,alop-billing/alop-billing-server,"
         "alop-payment/alop-payment-server,alop-notification/alop-notification-server,"
+        "alop-workflow/alop-workflow-server,alop-agreement/alop-agreement-server,"
+        "alop-invoice/alop-invoice-server,alop-operations/alop-operations-server,"
         "alop-search/alop-search-server",
-        "-am", "package", "-DskipTests", "-B",
+        "-am", "package", "-DskipTests", "-Dmaven.compiler.useIncrementalCompilation=false", "-B",
     ])
     run([npm_exe, "run", "build"], cwd=ROOT / "alop-admin-web")
     run([npm_exe, "run", "build:h5"], cwd=ROOT / "alop-miniapp")
