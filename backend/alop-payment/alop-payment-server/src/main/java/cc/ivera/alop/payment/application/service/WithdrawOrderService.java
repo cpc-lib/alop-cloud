@@ -3,6 +3,7 @@ package cc.ivera.alop.payment.application.service;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
+import cc.ivera.alop.framework.common.workflow.WorkflowApprovalPort;
 import cc.ivera.alop.payment.infrastructure.payout.PayoutChannelPort;
 import cc.ivera.alop.payment.infrastructure.persistence.entity.WithdrawOrderEntity;
 import cc.ivera.alop.payment.infrastructure.persistence.mapper.WithdrawOrderMapper;
@@ -44,6 +45,12 @@ public class WithdrawOrderService {
       new ErrorDefinition("WITHDRAW_INVALID_STATE", 409, false, "Withdraw order state transition is not allowed");
   private static final ErrorDefinition CHANNEL_UNSUPPORTED =
       new ErrorDefinition("WITHDRAW_CHANNEL_UNSUPPORTED", 400, false, "Unsupported payout channel");
+  public static final ErrorDefinition WITHDRAW_SELF_APPROVAL_FORBIDDEN =
+      new ErrorDefinition("WITHDRAW_SELF_APPROVAL_FORBIDDEN", 403, false,
+          "Dual approval required: applicant cannot approve their own high-value withdraw order");
+  public static final ErrorDefinition WITHDRAW_APPROVAL_PENDING =
+      new ErrorDefinition("WITHDRAW_APPROVAL_PENDING", 409, false,
+          "High-value withdraw order requires APPROVED withdraw-dual-approval workflow before dispatch");
 
   private static final Set<String> SOURCE_TYPES = Set.of(
       "DEPOSIT_REFUND", "OVERPAYMENT_REFUND", "TECHNICIAN_COMMISSION", "OWNER_SETTLEMENT");
@@ -54,6 +61,14 @@ public class WithdrawOrderService {
   private final LongSupplier idGenerator;
   private final Clock clock;
   private final Map<String, PayoutChannelPort> adapters;
+  private WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
+  private BigDecimal dualApprovalThreshold = DUAL_REVIEW_THRESHOLD;
+
+  public void setWorkflowApprovalGate(WorkflowApprovalPort port, BigDecimal threshold) {
+    this.workflowApprovalPort = port == null ? WorkflowApprovalPort.disabled() : port;
+    this.dualApprovalThreshold = (threshold == null || threshold.compareTo(BigDecimal.ZERO) <= 0)
+        ? DUAL_REVIEW_THRESHOLD : threshold;
+  }
 
   public WithdrawOrderService(
       SqlSessionFactory sqlSessionFactory,
@@ -214,6 +229,23 @@ public class WithdrawOrderService {
     }
     if (!"FROZEN".equals(order.status()) && !"PENDING_REVIEW".equals(order.status())) {
       throw new BusinessException(INVALID_STATE);
+    }
+    if (order.amount() != null && order.amount().compareTo(dualApprovalThreshold) >= 0) {
+      if (reviewerId == order.applicantUserId()) {
+        throw new BusinessException(WITHDRAW_SELF_APPROVAL_FORBIDDEN);
+      }
+      if (workflowApprovalPort.isEnabled()) {
+        var approval = workflowApprovalPort.findApproval(tenantId, "WITHDRAW_ORDER", withdrawId);
+        if (approval.isEmpty()) {
+          workflowApprovalPort.startApproval(new WorkflowApprovalPort.StartApprovalRequest(
+              tenantId, reviewerId, "withdraw-dual-approval", 1, "WITHDRAW_ORDER", withdrawId,
+              "HIGH", null, null));
+          throw new BusinessException(WITHDRAW_APPROVAL_PENDING);
+        }
+        if (!approval.get().isApproved()) {
+          throw new BusinessException(WITHDRAW_APPROVAL_PENDING);
+        }
+      }
     }
     PayoutChannelPort adapter = adapters.get(order.channel());
     if (adapter == null) {

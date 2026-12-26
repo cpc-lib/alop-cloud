@@ -10,6 +10,7 @@ import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
+import cc.ivera.alop.framework.common.workflow.WorkflowApprovalPort;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
@@ -169,13 +170,42 @@ public class AgreementLifecycleService {
     }
   }
 
+  public static final ErrorDefinition AGREEMENT_APPROVAL_REQUIRED = new ErrorDefinition(
+      "AGREEMENT_APPROVAL_REQUIRED", 409, false,
+      "Agreement must have an APPROVED agreement-approval workflow before signing");
+
+  private WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
+
+  public void setWorkflowApprovalPort(WorkflowApprovalPort port) {
+    this.workflowApprovalPort = port == null ? WorkflowApprovalPort.disabled() : port;
+  }
+
   public void submit(long tenantId, long agreementId, int expectedVersion) throws SQLException {
     transition(tenantId, agreementId, "DRAFT", "SUBMITTED", expectedVersion);
+  }
+
+  public WorkflowApprovalPort.ApprovalSnapshot submitWithWorkflow(
+      long tenantId, long agreementId, int expectedVersion, long starterId, String amountLevel)
+      throws SQLException {
+    transition(tenantId, agreementId, "DRAFT", "SUBMITTED", expectedVersion);
+    if (!workflowApprovalPort.isEnabled()) {
+      return new WorkflowApprovalPort.ApprovalSnapshot(
+          0L, "disabled", "agreement-approval", "APPROVED", null);
+    }
+    return workflowApprovalPort.startApproval(new WorkflowApprovalPort.StartApprovalRequest(
+        tenantId, starterId, "agreement-approval", 1, "AGREEMENT", agreementId,
+        amountLevel, null, null));
   }
 
   public void sign(long tenantId, long agreementId, int expectedVersion, String requestId) throws SQLException {
     AgreementRecord current = findAgreement(tenantId, agreementId)
         .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
+    if (workflowApprovalPort.isEnabled()) {
+      var approval = workflowApprovalPort.findApproval(tenantId, "AGREEMENT", agreementId);
+      if (approval.isEmpty() || !approval.get().isApproved()) {
+        throw new BusinessException(AGREEMENT_APPROVAL_REQUIRED);
+      }
+    }
     Instant now = clock.instant();
     LocalDateTime nowDt = toUtc(now);
     try (SqlSession session = sqlSessionFactory.openSession(false)) {

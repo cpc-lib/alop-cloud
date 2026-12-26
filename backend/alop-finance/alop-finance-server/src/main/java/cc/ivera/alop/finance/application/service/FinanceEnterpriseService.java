@@ -7,7 +7,9 @@ import cc.ivera.alop.framework.audit.AuditLogEntry;
 import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
+import cc.ivera.alop.framework.common.error.ErrorDefinition;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
+import cc.ivera.alop.framework.common.workflow.WorkflowApprovalPort;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
@@ -113,9 +115,25 @@ public class FinanceEnterpriseService {
     }
   }
 
+  public static final ErrorDefinition LEASE_SETTLEMENT_APPROVAL_REQUIRED = new ErrorDefinition(
+      "LEASE_SETTLEMENT_APPROVAL_REQUIRED", 409, false,
+      "Lease deposit settlement requires APPROVED lease-settlement-approval workflow");
+
+  private WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
+
+  public void setWorkflowApprovalPort(WorkflowApprovalPort port) {
+    this.workflowApprovalPort = port == null ? WorkflowApprovalPort.disabled() : port;
+  }
+
   public SecurityDepositAccountView settleSecurityDeposit(
       long tenantId, long agreementId, int expectedVersion, List<DepositDeductionItemCmd> deductions,
       boolean refundRemaining, String reason, long actorUserId) throws SQLException {
+    if (workflowApprovalPort.isEnabled()) {
+      var approval = workflowApprovalPort.findApproval(tenantId, "LEASE_SETTLEMENT", agreementId);
+      if (approval.isEmpty() || !approval.get().isApproved()) {
+        throw new BusinessException(LEASE_SETTLEMENT_APPROVAL_REQUIRED);
+      }
+    }
     LocalDateTime nowDt = toUtc(clock.instant());
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       boolean committed = false;

@@ -4,6 +4,7 @@ import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
+import cc.ivera.alop.framework.common.workflow.WorkflowApprovalPort;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.framework.outbox.OutboxEvent;
 import cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderChargeEntity;
@@ -195,7 +196,23 @@ public class WorkOrderBillingDispatchService {
     }
   }
 
+  public static final ErrorDefinition QUOTE_APPROVAL_REQUIRED = new ErrorDefinition(
+      "QUOTE_APPROVAL_REQUIRED", 409, false,
+      "Work-order quote must pass internal work-order-quote-approval workflow before user confirmation");
+
+  private WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
+
+  public void setWorkflowApprovalPort(WorkflowApprovalPort port) {
+    this.workflowApprovalPort = port == null ? WorkflowApprovalPort.disabled() : port;
+  }
+
   public ChargeView confirmQuote(long tenantId, long workOrderId, int expectedVersion) {
+    if (workflowApprovalPort.isEnabled()) {
+      var approval = workflowApprovalPort.findApproval(tenantId, "WORK_ORDER_CHARGE", workOrderId);
+      if (approval.isEmpty() || !approval.get().isApproved()) {
+        throw new BusinessException(QUOTE_APPROVAL_REQUIRED);
+      }
+    }
     LocalDateTime now = toUtc(clock.instant());
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       boolean committed = false;
