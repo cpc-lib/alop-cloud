@@ -4,6 +4,8 @@ import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentOrderRowEntity;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentTransactionRowEntity;
 import cc.ivera.alop.payment.infrastructure.persistence.mapper.PaymentMapper;
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -12,7 +14,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.LongSupplier;
@@ -75,15 +76,15 @@ public class PaymentService {
 
   public Optional<PaymentOrderRecord> findByPaymentNo(long tenantId, String paymentNo) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(PaymentMapper.class)
+      PaymentOrderRowEntity row = session.getMapper(PaymentMapper.class)
           .findPaymentOrderSimpleByTenantAndNo(tenantId, paymentNo);
       if (row == null) {
         return Optional.empty();
       }
       return Optional.of(new PaymentOrderRecord(
-          toLong(col(row, "id")), toLong(col(row, "tenant_id")), toStr(col(row, "payment_no")),
-          toLong(col(row, "customer_id")), toStr(col(row, "channel")), toStr(col(row, "currency")),
-          toDecimal(col(row, "amount")), toStr(col(row, "status")), toInt(col(row, "version"))));
+          row.getId(), row.getTenantId(), row.getPaymentNo(),
+          row.getCustomerId(), row.getChannel(), row.getCurrency(),
+          row.getAmount(), row.getStatus(), row.getVersion() == null ? 0 : row.getVersion()));
     }
   }
 
@@ -98,11 +99,11 @@ public class PaymentService {
     PaymentOrderRecord order = findByPaymentNo(tenantId, paymentNo)
         .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> existing = session.getMapper(PaymentMapper.class)
+      PaymentTransactionRowEntity existing = session.getMapper(PaymentMapper.class)
           .findPaymentTransactionByTrade(channel.trim().toUpperCase(Locale.ROOT), channelTradeNo);
       if (existing != null) {
-        long existingTenant = toLong(col(existing, "tenant_id"));
-        long existingOrder = toLong(col(existing, "payment_order_id"));
+        long existingTenant = existing.getTenantId();
+        long existingOrder = existing.getPaymentOrderId();
         if (existingTenant != tenantId || existingOrder != order.id()) {
           throw new BusinessException(PaymentLifecycleService.PAYMENT_PROVIDER_TRADE_CONFLICT);
         }
@@ -154,30 +155,5 @@ public class PaymentService {
       session.getMapper(PaymentMapper.class).insertCallbackLog(
           idGenerator.getAsLong(), tenantId, channel, paymentNo, bodyHash, sigValid ? 1 : 0, result, now);
     }
-  }
-
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
   }
 }

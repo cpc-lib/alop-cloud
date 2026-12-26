@@ -1,9 +1,14 @@
 package cc.ivera.alop.payment.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentAttemptRowEntity;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentBusinessRelationRowEntity;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentOrderRowEntity;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentTransactionRowEntity;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.RefundOrderRowEntity;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.TenantPaymentMerchantRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -37,15 +42,15 @@ public interface PaymentMapper {
       @Param("createdAt") LocalDateTime createdAt,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  Map<String, Object> findPaymentOrderSimpleByTenantAndNo(
+  PaymentOrderRowEntity findPaymentOrderSimpleByTenantAndNo(
       @Param("tenantId") long tenantId,
       @Param("paymentNo") String paymentNo);
 
-  Map<String, Object> findPaymentOrderByTenantAndNo(
+  PaymentOrderRowEntity findPaymentOrderByTenantAndNo(
       @Param("tenantId") long tenantId,
       @Param("paymentNo") String paymentNo);
 
-  Map<String, Object> findPaymentOrderByNo(@Param("paymentNo") String paymentNo);
+  PaymentOrderRowEntity findPaymentOrderByNo(@Param("paymentNo") String paymentNo);
 
   String findPaymentNoByIdempotencyKey(
       @Param("tenantId") long tenantId,
@@ -61,7 +66,7 @@ public interface PaymentMapper {
       @Param("businessId") long businessId,
       @Param("expectedAmount") BigDecimal expectedAmount);
 
-  List<Map<String, Object>> listBusinessRelations(
+  List<PaymentBusinessRelationRowEntity> listBusinessRelations(
       @Param("tenantId") long tenantId,
       @Param("paymentOrderId") long paymentOrderId);
 
@@ -78,11 +83,11 @@ public interface PaymentMapper {
       @Param("createdAt") LocalDateTime createdAt,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  Map<String, Object> findLatestPaymentAttempt(
+  PaymentAttemptRowEntity findLatestPaymentAttempt(
       @Param("tenantId") long tenantId,
       @Param("paymentOrderId") long paymentOrderId);
 
-  List<Map<String, Object>> listUnknownPayments(@Param("limit") int limit);
+  List<PaymentOrderRowEntity> listUnknownPayments(@Param("limit") int limit);
 
   int closeUnknownPayment(
       @Param("tenantId") long tenantId,
@@ -125,11 +130,11 @@ public interface PaymentMapper {
       @Param("occurredAt") LocalDateTime occurredAt,
       @Param("rawPayloadHash") String rawPayloadHash);
 
-  Map<String, Object> findPaymentTransactionByTrade(
+  PaymentTransactionRowEntity findPaymentTransactionByTrade(
       @Param("channel") String channel,
       @Param("channelTradeNo") String channelTradeNo);
 
-  List<Map<String, Object>> listTransactions(
+  List<PaymentTransactionRowEntity> listTransactions(
       @Param("tenantId") long tenantId,
       @Param("paymentOrderId") long paymentOrderId);
 
@@ -150,13 +155,13 @@ public interface PaymentMapper {
       @Param("refundAmount") BigDecimal refundAmount,
       @Param("reason") String reason);
 
-  Map<String, Object> findRefundDetailByTenantAndNo(
+  RefundOrderRowEntity findRefundDetailByTenantAndNo(
       @Param("tenantId") long tenantId,
       @Param("refundNo") String refundNo);
 
-  Map<String, Object> findRefundByNo(@Param("refundNo") String refundNo);
+  RefundOrderRowEntity findRefundByNo(@Param("refundNo") String refundNo);
 
-  List<Map<String, Object>> listUnknownRefunds(@Param("limit") int limit);
+  List<RefundOrderRowEntity> listUnknownRefunds(@Param("limit") int limit);
 
   int markUnknownRefundFailed(
       @Param("tenantId") long tenantId,
@@ -177,7 +182,7 @@ public interface PaymentMapper {
       @Param("providerRefundNo") String providerRefundNo,
       @Param("version") int version);
 
-  List<Map<String, Object>> listMerchants(@Param("tenantId") long tenantId);
+  List<TenantPaymentMerchantRowEntity> listMerchants(@Param("tenantId") long tenantId);
 
   int insertMerchant(
       @Param("id") long id,
@@ -199,11 +204,11 @@ public interface PaymentMapper {
       @Param("id") long id,
       @Param("escrowAccountId") long escrowAccountId);
 
-  Map<String, Object> findMerchantByTenantAndId(
+  TenantPaymentMerchantRowEntity findMerchantByTenantAndId(
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 
-  Map<String, Object> findActiveMerchant(
+  TenantPaymentMerchantRowEntity findActiveMerchant(
       @Param("tenantId") long tenantId,
       @Param("channel") String channel,
       @Param("now") LocalDateTime now);

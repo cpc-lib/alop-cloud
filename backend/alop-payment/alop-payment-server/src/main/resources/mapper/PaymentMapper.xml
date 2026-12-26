@@ -3,6 +3,80 @@
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.payment.infrastructure.persistence.mapper.PaymentMapper">
 
+  <resultMap id="PaymentOrderRowResultMap"
+             type="cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentOrderRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="payment_no" property="paymentNo"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="channel" property="channel"/>
+    <result column="currency" property="currency"/>
+    <result column="amount" property="amount"/>
+    <result column="status" property="status"/>
+    <result column="expire_at" property="expireAt"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="PaymentBusinessRelationRowResultMap"
+             type="cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentBusinessRelationRowEntity">
+    <result column="business_type" property="businessType"/>
+    <result column="business_id" property="businessId"/>
+    <result column="expected_amount" property="expectedAmount"/>
+  </resultMap>
+
+  <resultMap id="PaymentAttemptRowResultMap"
+             type="cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentAttemptRowEntity">
+    <id column="id" property="id"/>
+    <result column="attempt_no" property="attemptNo"/>
+    <result column="channel" property="channel"/>
+    <result column="payment_method" property="paymentMethod"/>
+    <result column="merchant_config_id" property="merchantConfigId"/>
+    <result column="status" property="status"/>
+    <result column="expire_at" property="expireAt"/>
+  </resultMap>
+
+  <resultMap id="PaymentTransactionRowResultMap"
+             type="cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentTransactionRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="payment_order_id" property="paymentOrderId"/>
+    <result column="channel" property="channel"/>
+    <result column="channel_trade_no" property="channelTradeNo"/>
+    <result column="transaction_type" property="transactionType"/>
+    <result column="amount" property="amount"/>
+    <result column="currency" property="currency"/>
+    <result column="status" property="status"/>
+    <result column="occurred_at" property="occurredAt"/>
+  </resultMap>
+
+  <resultMap id="RefundOrderRowResultMap"
+             type="cc.ivera.alop.payment.infrastructure.persistence.entity.RefundOrderRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="payment_order_id" property="paymentOrderId"/>
+    <result column="refund_no" property="refundNo"/>
+    <result column="refund_amount" property="refundAmount"/>
+    <result column="status" property="status"/>
+    <result column="provider_refund_no" property="providerRefundNo"/>
+    <result column="payment_no" property="paymentNo"/>
+    <result column="currency" property="currency"/>
+    <result column="channel" property="channel"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="TenantPaymentMerchantRowResultMap"
+             type="cc.ivera.alop.payment.infrastructure.persistence.entity.TenantPaymentMerchantRowEntity">
+    <id column="id" property="id"/>
+    <result column="channel" property="channel"/>
+    <result column="merchant_mode" property="merchantMode"/>
+    <result column="merchant_id" property="merchantId"/>
+    <result column="app_id" property="appId"/>
+    <result column="credential_ref" property="credentialRef"/>
+    <result column="status" property="status"/>
+    <result column="effective_from" property="effectiveFrom"/>
+    <result column="effective_to" property="effectiveTo"/>
+  </resultMap>
+
   <insert id="insertPaymentOrder">
     INSERT INTO payment_order (
       id, tenant_id, payment_no, customer_id, channel, currency, amount,
@@ -23,19 +97,19 @@
     )
   </insert>
 
-  <select id="findPaymentOrderSimpleByTenantAndNo" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentOrderSimpleByTenantAndNo" resultMap="PaymentOrderRowResultMap">
     SELECT id, tenant_id, payment_no, customer_id, channel, currency, amount, status, version
     FROM payment_order
     WHERE tenant_id = #{tenantId} AND payment_no = #{paymentNo}
   </select>
 
-  <select id="findPaymentOrderByTenantAndNo" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentOrderByTenantAndNo" resultMap="PaymentOrderRowResultMap">
     SELECT id, tenant_id, payment_no, customer_id, channel, currency, amount, status, expire_at, version
     FROM payment_order
     WHERE tenant_id = #{tenantId} AND payment_no = #{paymentNo}
   </select>
 
-  <select id="findPaymentOrderByNo" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentOrderByNo" resultMap="PaymentOrderRowResultMap">
     SELECT id, tenant_id, customer_id, amount, currency, status, version
     FROM payment_order
     WHERE payment_no = #{paymentNo}
@@ -58,7 +132,7 @@
     )
   </insert>
 
-  <select id="listBusinessRelations" resultType="java.util.LinkedHashMap">
+  <select id="listBusinessRelations" resultMap="PaymentBusinessRelationRowResultMap">
     SELECT business_type, business_id, expected_amount
     FROM payment_business_relation
     WHERE tenant_id = #{tenantId} AND payment_order_id = #{paymentOrderId}
@@ -75,7 +149,7 @@
     )
   </insert>
 
-  <select id="findLatestPaymentAttempt" resultType="java.util.LinkedHashMap">
+  <select id="findLatestPaymentAttempt" resultMap="PaymentAttemptRowResultMap">
     SELECT id, attempt_no, channel, payment_method, merchant_config_id, status, expire_at
     FROM payment_attempt
     WHERE tenant_id = #{tenantId} AND payment_order_id = #{paymentOrderId}
@@ -83,7 +157,7 @@
     LIMIT 1
   </select>
 
-  <select id="listUnknownPayments" resultType="java.util.LinkedHashMap">
+  <select id="listUnknownPayments" resultMap="PaymentOrderRowResultMap">
     SELECT id, tenant_id, channel, payment_no, version
     FROM payment_order
     WHERE status = 'UNKNOWN'
@@ -135,7 +209,7 @@
     )
   </insert>
 
-  <select id="findPaymentTransactionByTrade" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentTransactionByTrade" resultMap="PaymentTransactionRowResultMap">
     SELECT id, tenant_id, payment_order_id, channel, channel_trade_no, status
     FROM payment_transaction
     WHERE channel = #{channel} AND channel_trade_no = #{channelTradeNo}
@@ -143,7 +217,7 @@
     LIMIT 1
   </select>
 
-  <select id="listTransactions" resultType="java.util.LinkedHashMap">
+  <select id="listTransactions" resultMap="PaymentTransactionRowResultMap">
     SELECT id, channel, channel_trade_no, transaction_type, amount, currency, status, occurred_at
     FROM payment_transaction
     WHERE tenant_id = #{tenantId} AND payment_order_id = #{paymentOrderId}
@@ -175,20 +249,20 @@
     )
   </insert>
 
-  <select id="findRefundDetailByTenantAndNo" resultType="java.util.LinkedHashMap">
+  <select id="findRefundDetailByTenantAndNo" resultMap="RefundOrderRowResultMap">
     SELECT r.refund_no, r.refund_amount, r.status, r.provider_refund_no, o.payment_no, o.currency
     FROM refund_order r
     JOIN payment_order o ON r.payment_order_id = o.id AND r.tenant_id = o.tenant_id
     WHERE r.tenant_id = #{tenantId} AND r.refund_no = #{refundNo}
   </select>
 
-  <select id="findRefundByNo" resultType="java.util.LinkedHashMap">
-    SELECT id, tenant_id, refund_amount, status, version
+  <select id="findRefundByNo" resultMap="RefundOrderRowResultMap">
+    SELECT id, tenant_id, payment_order_id, refund_amount, status, version
     FROM refund_order
     WHERE refund_no = #{refundNo}
   </select>
 
-  <select id="listUnknownRefunds" resultType="java.util.LinkedHashMap">
+  <select id="listUnknownRefunds" resultMap="RefundOrderRowResultMap">
     SELECT r.id, r.tenant_id, o.channel, r.refund_no, r.version
     FROM refund_order r
     JOIN payment_order o ON r.payment_order_id = o.id AND r.tenant_id = o.tenant_id
@@ -218,7 +292,7 @@
       AND status IN ('PENDING_APPROVAL', 'APPROVED', 'PROCESSING', 'UNKNOWN') AND version = #{version}
   </update>
 
-  <select id="listMerchants" resultType="java.util.LinkedHashMap">
+  <select id="listMerchants" resultMap="TenantPaymentMerchantRowResultMap">
     SELECT id, channel, merchant_mode, merchant_id, app_id, status, effective_from, effective_to
     FROM tenant_payment_merchant
     WHERE tenant_id = #{tenantId}
@@ -243,13 +317,13 @@
     WHERE tenant_id = #{tenantId} AND id = #{id}
   </update>
 
-  <select id="findMerchantByTenantAndId" resultType="java.util.LinkedHashMap">
+  <select id="findMerchantByTenantAndId" resultMap="TenantPaymentMerchantRowResultMap">
     SELECT merchant_id, app_id, merchant_mode, credential_ref
     FROM tenant_payment_merchant
     WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>
 
-  <select id="findActiveMerchant" resultType="java.util.LinkedHashMap">
+  <select id="findActiveMerchant" resultMap="TenantPaymentMerchantRowResultMap">
     SELECT id, merchant_id, app_id
     FROM tenant_payment_merchant
     WHERE tenant_id = #{tenantId} AND channel = #{channel} AND status = 'ACTIVE'

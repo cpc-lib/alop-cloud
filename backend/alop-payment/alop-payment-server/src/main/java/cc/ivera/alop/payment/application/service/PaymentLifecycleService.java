@@ -10,6 +10,12 @@ import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.framework.outbox.OutboxEvent;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentAttemptRowEntity;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentBusinessRelationRowEntity;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentOrderRowEntity;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.PaymentTransactionRowEntity;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.RefundOrderRowEntity;
+import cc.ivera.alop.payment.infrastructure.persistence.entity.TenantPaymentMerchantRowEntity;
 import cc.ivera.alop.payment.infrastructure.persistence.mapper.PaymentMapper;
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -208,32 +214,32 @@ public class PaymentLifecycleService {
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       PaymentMapper mapper = session.getMapper(PaymentMapper.class);
-      Map<String, Object> order = mapper.findPaymentOrderByTenantAndNo(tenantId, paymentNo);
+      PaymentOrderRowEntity order = mapper.findPaymentOrderByTenantAndNo(tenantId, paymentNo);
       if (order == null) {
         throw new BusinessException(PAYMENT_NOT_FOUND);
       }
-      long orderId = toLong(col(order, "id"));
-      long resolvedTenantId = toLong(col(order, "tenant_id"));
-      long customerId = toLong(col(order, "customer_id"));
-      String currency = toStr(col(order, "currency"));
-      BigDecimal amount = toDecimal(col(order, "amount"));
-      String status = toStr(col(order, "status"));
-      Instant expireAt = toInstant(col(order, "expire_at"));
+      long orderId = order.getId();
+      long resolvedTenantId = order.getTenantId();
+      long customerId = order.getCustomerId();
+      String currency = order.getCurrency();
+      BigDecimal amount = order.getAmount();
+      String status = order.getStatus();
+      Instant expireAt = toInstant(order.getExpireAt());
 
       AttemptView activeAttempt = null;
-      Map<String, Object> att = mapper.findLatestPaymentAttempt(resolvedTenantId, orderId);
+      PaymentAttemptRowEntity att = mapper.findLatestPaymentAttempt(resolvedTenantId, orderId);
       if (att != null) {
-        String attemptNo = toStr(col(att, "attempt_no"));
+        String attemptNo = att.getAttemptNo();
         activeAttempt = new AttemptView(
-            attemptNo, toStr(col(att, "channel")), toStr(col(att, "payment_method")),
-            toStr(col(att, "status")), toInstant(col(att, "expire_at")),
+            attemptNo, att.getChannel(), att.getPaymentMethod(),
+            att.getStatus(), toInstant(att.getExpireAt()),
             Map.of("attemptNo", attemptNo));
       }
 
       List<BusinessTargetCmd> relations = new ArrayList<>();
-      for (Map<String, Object> r : mapper.listBusinessRelations(resolvedTenantId, orderId)) {
+      for (PaymentBusinessRelationRowEntity r : mapper.listBusinessRelations(resolvedTenantId, orderId)) {
         relations.add(new BusinessTargetCmd(
-            toStr(col(r, "business_type")), toLong(col(r, "business_id")), toDecimal(col(r, "expected_amount"))));
+            r.getBusinessType(), r.getBusinessId(), r.getExpectedAmount()));
       }
       String procState = "UNKNOWN".equals(status) ? "UNKNOWN" : "NORMAL";
       return new PaymentOrderDetailView(
@@ -253,18 +259,18 @@ public class PaymentLifecycleService {
     Instant expireAt = now.plusSeconds(1800);
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       PaymentMapper mapper = session.getMapper(PaymentMapper.class);
-      Map<String, Object> order = mapper.findPaymentOrderByTenantAndNo(tenantId, paymentNo);
+      PaymentOrderRowEntity order = mapper.findPaymentOrderByTenantAndNo(tenantId, paymentNo);
       if (order == null) {
         throw new BusinessException(PAYMENT_NOT_FOUND);
       }
-      long orderId = toLong(col(order, "id"));
-      String status = toStr(col(order, "status"));
+      long orderId = order.getId();
+      String status = order.getStatus();
       if ("SUCCEEDED".equals(status) || "SUCCESS".equals(status) || "CLOSED".equals(status) || "UNKNOWN".equals(status)) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      Map<String, Object> currentAttempt = mapper.findLatestPaymentAttempt(tenantId, orderId);
+      PaymentAttemptRowEntity currentAttempt = mapper.findLatestPaymentAttempt(tenantId, orderId);
       if (currentAttempt != null) {
-        String currentStatus = toStr(col(currentAttempt, "status"));
+        String currentStatus = currentAttempt.getStatus();
         if ("PREPAY_CREATED".equals(currentStatus)
             || "USER_PAYING".equals(currentStatus)
             || "UNKNOWN".equals(currentStatus)) {
@@ -296,10 +302,10 @@ public class PaymentLifecycleService {
     record UnknownPayment(long id, long tenantId, String channel, String paymentNo, int version) {}
     List<UnknownPayment> candidates = new ArrayList<>();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      for (Map<String, Object> r : session.getMapper(PaymentMapper.class).listUnknownPayments(limit)) {
+      for (PaymentOrderRowEntity r : session.getMapper(PaymentMapper.class).listUnknownPayments(limit)) {
         candidates.add(new UnknownPayment(
-            toLong(col(r, "id")), toLong(col(r, "tenant_id")), toStr(col(r, "channel")),
-            toStr(col(r, "payment_no")), toInt(col(r, "version"))));
+            r.getId(), r.getTenantId(), r.getChannel(),
+            r.getPaymentNo(), r.getVersion() == null ? 0 : r.getVersion()));
       }
     }
     int resolved = 0;
@@ -345,10 +351,10 @@ public class PaymentLifecycleService {
     record UnknownRefund(long id, long tenantId, String channel, String refundNo, int version) {}
     List<UnknownRefund> candidates = new ArrayList<>();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      for (Map<String, Object> r : session.getMapper(PaymentMapper.class).listUnknownRefunds(limit)) {
+      for (RefundOrderRowEntity r : session.getMapper(PaymentMapper.class).listUnknownRefunds(limit)) {
         candidates.add(new UnknownRefund(
-            toLong(col(r, "id")), toLong(col(r, "tenant_id")), toStr(col(r, "channel")),
-            toStr(col(r, "refund_no")), toInt(col(r, "version"))));
+            r.getId(), r.getTenantId(), r.getChannel(),
+            r.getRefundNo(), r.getVersion() == null ? 0 : r.getVersion()));
       }
     }
     int resolved = 0;
@@ -387,13 +393,13 @@ public class PaymentLifecycleService {
     LocalDateTime nowDt = toUtc(clock.instant());
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       PaymentMapper mapper = session.getMapper(PaymentMapper.class);
-      Map<String, Object> order = mapper.findPaymentOrderByTenantAndNo(tenantId, paymentNo);
+      PaymentOrderRowEntity order = mapper.findPaymentOrderByTenantAndNo(tenantId, paymentNo);
       if (order == null) {
         throw new BusinessException(PAYMENT_NOT_FOUND);
       }
-      long orderId = toLong(col(order, "id"));
-      String status = toStr(col(order, "status"));
-      int version = toInt(col(order, "version"));
+      long orderId = order.getId();
+      String status = order.getStatus();
+      int version = order.getVersion() == null ? 0 : order.getVersion();
       if ("CLOSED".equals(status)) {
         return getPaymentDetail(tenantId, paymentNo);
       }
@@ -410,18 +416,18 @@ public class PaymentLifecycleService {
   public List<TransactionView> listTransactions(long tenantId, String paymentNo) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       PaymentMapper mapper = session.getMapper(PaymentMapper.class);
-      Map<String, Object> order = mapper.findPaymentOrderByTenantAndNo(tenantId, paymentNo);
+      PaymentOrderRowEntity order = mapper.findPaymentOrderByTenantAndNo(tenantId, paymentNo);
       if (order == null) {
         throw new BusinessException(PAYMENT_NOT_FOUND);
       }
-      long orderId = toLong(col(order, "id"));
+      long orderId = order.getId();
       List<TransactionView> list = new ArrayList<>();
-      for (Map<String, Object> r : mapper.listTransactions(tenantId, orderId)) {
+      for (PaymentTransactionRowEntity r : mapper.listTransactions(tenantId, orderId)) {
         list.add(new TransactionView(
-            toLong(col(r, "id")), toStr(col(r, "channel")), toStr(col(r, "channel_trade_no")),
-            toStr(col(r, "transaction_type")), toDecimal(col(r, "amount")),
-            toStr(col(r, "currency")), toStr(col(r, "status")),
-            toInstant(col(r, "occurred_at"))));
+            r.getId(), r.getChannel(), r.getChannelTradeNo(),
+            r.getTransactionType(), r.getAmount(),
+            r.getCurrency(), r.getStatus(),
+            toInstant(r.getOccurredAt())));
       }
       return list;
     }
@@ -438,14 +444,14 @@ public class PaymentLifecycleService {
     long origTxId;
     try (SqlSession readSession = sqlSessionFactory.openSession(true)) {
       PaymentMapper mapper = readSession.getMapper(PaymentMapper.class);
-      Map<String, Object> order = mapper.findPaymentOrderByTenantAndNo(tenantId, paymentNo);
+      PaymentOrderRowEntity order = mapper.findPaymentOrderByTenantAndNo(tenantId, paymentNo);
       if (order == null) {
         throw new BusinessException(PAYMENT_NOT_FOUND);
       }
-      orderId = toLong(col(order, "id"));
-      orderAmt = toDecimal(col(order, "amount"));
-      currency = toStr(col(order, "currency"));
-      String orderStatus = toStr(col(order, "status"));
+      orderId = order.getId();
+      orderAmt = order.getAmount();
+      currency = order.getCurrency();
+      String orderStatus = order.getStatus();
       if (!"SUCCEEDED".equals(orderStatus) && !"SUCCESS".equals(orderStatus)) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
@@ -487,14 +493,14 @@ public class PaymentLifecycleService {
 
   public RefundOrderView getRefund(long tenantId, String refundNo) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(PaymentMapper.class)
+      RefundOrderRowEntity r = session.getMapper(PaymentMapper.class)
           .findRefundDetailByTenantAndNo(tenantId, refundNo);
       if (r == null) {
         throw new BusinessException(PAYMENT_NOT_FOUND);
       }
       return new RefundOrderView(
-          toStr(col(r, "refund_no")), toStr(col(r, "payment_no")), toDecimal(col(r, "refund_amount")),
-          toStr(col(r, "currency")), toStr(col(r, "status")), toStr(col(r, "provider_refund_no")));
+          r.getRefundNo(), r.getPaymentNo(), r.getRefundAmount(),
+          r.getCurrency(), r.getStatus(), r.getProviderRefundNo());
     }
   }
 
@@ -520,12 +526,12 @@ public class PaymentLifecycleService {
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       PaymentMapper mapper = session.getMapper(PaymentMapper.class);
-      Map<String, Object> order = mapper.findPaymentOrderByNo(paymentNo.trim());
+      PaymentOrderRowEntity order = mapper.findPaymentOrderByNo(paymentNo.trim());
       if (order == null) {
         return Optional.empty();
       }
-      long tenantId = toLong(col(order, "tenant_id"));
-      long orderId = toLong(col(order, "id"));
+      long tenantId = order.getTenantId();
+      long orderId = order.getId();
       return resolveOrderMerchantBinding(mapper, tenantId, orderId);
     }
   }
@@ -539,37 +545,37 @@ public class PaymentLifecycleService {
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       PaymentMapper mapper = session.getMapper(PaymentMapper.class);
-      Map<String, Object> refund = mapper.findRefundByNo(refundNo.trim());
-      if (refund == null) {
+      RefundOrderRowEntity refund = mapper.findRefundByNo(refundNo.trim());
+      if (refund == null || refund.getPaymentOrderId() == null) {
         return Optional.empty();
       }
-      long tenantId = toLong(col(refund, "tenant_id"));
-      long orderId = toLong(col(refund, "payment_order_id"));
+      long tenantId = refund.getTenantId();
+      long orderId = refund.getPaymentOrderId();
       return resolveOrderMerchantBinding(mapper, tenantId, orderId);
     }
   }
 
   private static Optional<MerchantCallbackBinding> resolveOrderMerchantBinding(
       PaymentMapper mapper, long tenantId, long orderId) {
-    Map<String, Object> attempt = mapper.findLatestPaymentAttempt(tenantId, orderId);
+    PaymentAttemptRowEntity attempt = mapper.findLatestPaymentAttempt(tenantId, orderId);
     if (attempt == null) {
       return Optional.empty();
     }
-    long merchantConfigId = toLong(col(attempt, "merchant_config_id"));
+    long merchantConfigId = attempt.getMerchantConfigId() == null ? 0L : attempt.getMerchantConfigId();
     if (merchantConfigId <= 0) {
       return Optional.empty();
     }
-    Map<String, Object> mc = mapper.findMerchantByTenantAndId(tenantId, merchantConfigId);
+    TenantPaymentMerchantRowEntity mc = mapper.findMerchantByTenantAndId(tenantId, merchantConfigId);
     if (mc == null) {
       return Optional.empty();
     }
     return Optional.of(new MerchantCallbackBinding(
         tenantId,
         merchantConfigId,
-        toStr(col(mc, "merchant_mode")),
-        toStr(col(mc, "merchant_id")),
-        toStr(col(mc, "app_id")),
-        toStr(col(mc, "credential_ref"))));
+        mc.getMerchantMode(),
+        mc.getMerchantId(),
+        mc.getAppId(),
+        mc.getCredentialRef()));
   }
 
   public Map<String, Object> handlePaymentCallback(
@@ -599,23 +605,23 @@ public class PaymentLifecycleService {
     String status;
     int version;
     try (SqlSession readSession = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> order = readSession.getMapper(PaymentMapper.class).findPaymentOrderByNo(paymentNo);
+      PaymentOrderRowEntity order = readSession.getMapper(PaymentMapper.class).findPaymentOrderByNo(paymentNo);
       if (order == null) {
         throw new BusinessException(PAYMENT_NOT_FOUND);
       }
-      orderId = toLong(col(order, "id"));
-      tenantId = toLong(col(order, "tenant_id"));
-      customerId = toLong(col(order, "customer_id"));
-      orderAmount = toDecimal(col(order, "amount"));
-      orderCurrency = toStr(col(order, "currency"));
-      status = toStr(col(order, "status"));
-      version = toInt(col(order, "version"));
+      orderId = order.getId();
+      tenantId = order.getTenantId();
+      customerId = order.getCustomerId();
+      orderAmount = order.getAmount();
+      orderCurrency = order.getCurrency();
+      status = order.getStatus();
+      version = order.getVersion() == null ? 0 : order.getVersion();
 
-      Map<String, Object> existingTransaction = readSession.getMapper(PaymentMapper.class)
+      PaymentTransactionRowEntity existingTransaction = readSession.getMapper(PaymentMapper.class)
           .findPaymentTransactionByTrade(normChannel, channelTradeNo);
       if (existingTransaction != null) {
-        long existingTenantId = toLong(col(existingTransaction, "tenant_id"));
-        long existingOrderId = toLong(col(existingTransaction, "payment_order_id"));
+        long existingTenantId = existingTransaction.getTenantId();
+        long existingOrderId = existingTransaction.getPaymentOrderId();
         if (existingTenantId != tenantId || existingOrderId != orderId) {
           logCb(tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true,
               "REJECTED_PROVIDER_TRADE_CONFLICT", nowDt);
@@ -628,13 +634,14 @@ public class PaymentLifecycleService {
       }
 
       if (callbackMerchantId != null || callbackAppId != null) {
-        Map<String, Object> attempt = readSession.getMapper(PaymentMapper.class)
+        PaymentAttemptRowEntity attempt = readSession.getMapper(PaymentMapper.class)
             .findLatestPaymentAttempt(tenantId, orderId);
-        long merchantConfigId = attempt == null ? 0L : toLong(col(attempt, "merchant_config_id"));
-        Map<String, Object> merchant = merchantConfigId <= 0
+        long merchantConfigId = (attempt == null || attempt.getMerchantConfigId() == null)
+            ? 0L : attempt.getMerchantConfigId();
+        TenantPaymentMerchantRowEntity merchant = merchantConfigId <= 0
             ? null : readSession.getMapper(PaymentMapper.class).findMerchantByTenantAndId(tenantId, merchantConfigId);
-        String boundMerchantId = merchant == null ? null : toStr(col(merchant, "merchant_id"));
-        String boundAppId = merchant == null ? null : toStr(col(merchant, "app_id"));
+        String boundMerchantId = merchant == null ? null : merchant.getMerchantId();
+        String boundAppId = merchant == null ? null : merchant.getAppId();
         if (!Objects.equals(boundMerchantId, callbackMerchantId)
             || !Objects.equals(boundAppId, callbackAppId)) {
           logCb(tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true,
@@ -712,15 +719,15 @@ public class PaymentLifecycleService {
     String status;
     int version;
     try (SqlSession readSession = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = readSession.getMapper(PaymentMapper.class).findRefundByNo(refundNo);
+      RefundOrderRowEntity r = readSession.getMapper(PaymentMapper.class).findRefundByNo(refundNo);
       if (r == null) {
         throw new BusinessException(PAYMENT_NOT_FOUND);
       }
-      refundId = toLong(col(r, "id"));
-      tenantId = toLong(col(r, "tenant_id"));
-      expectedRefundAmount = toDecimal(col(r, "refund_amount"));
-      status = toStr(col(r, "status"));
-      version = toInt(col(r, "version"));
+      refundId = r.getId();
+      tenantId = r.getTenantId();
+      expectedRefundAmount = r.getRefundAmount();
+      status = r.getStatus();
+      version = r.getVersion() == null ? 0 : r.getVersion();
     }
     if ("SUCCESS".equals(status)) {
       return Map.of("ack", "SUCCESS", "result", "IDEMPOTENT_REPLAY", "refundNo", refundNo);
@@ -769,34 +776,33 @@ public class PaymentLifecycleService {
     String attemptNo = paymentNo + "-ATT-1";
     String paymentMethod = channel;
     long merchantConfigId = 0L;
-    Map<String, Object> att = mapper.findLatestPaymentAttempt(tenantId, orderId);
+    PaymentAttemptRowEntity att = mapper.findLatestPaymentAttempt(tenantId, orderId);
     if (att != null) {
-      attemptId = toLong(col(att, "id"));
-      attemptNo = toStr(col(att, "attempt_no"));
-      paymentMethod = toStr(col(att, "payment_method"));
-      Object mc = col(att, "merchant_config_id");
-      merchantConfigId = mc == null ? 0L : toLong(mc);
+      attemptId = att.getId();
+      attemptNo = att.getAttemptNo();
+      paymentMethod = att.getPaymentMethod();
+      merchantConfigId = att.getMerchantConfigId() == null ? 0L : att.getMerchantConfigId();
     }
     String providerMerchantId = "";
     String providerAppId = null;
     if (merchantConfigId > 0) {
-      Map<String, Object> mcRow = mapper.findMerchantByTenantAndId(tenantId, merchantConfigId);
+      TenantPaymentMerchantRowEntity mcRow = mapper.findMerchantByTenantAndId(tenantId, merchantConfigId);
       if (mcRow != null) {
-        providerMerchantId = toStr(col(mcRow, "merchant_id"));
-        providerAppId = toStr(col(mcRow, "app_id"));
+        providerMerchantId = mcRow.getMerchantId();
+        providerAppId = mcRow.getAppId();
       }
     } else {
-      Map<String, Object> mcRow = mapper.findActiveMerchant(tenantId, channel, toUtc(now));
+      TenantPaymentMerchantRowEntity mcRow = mapper.findActiveMerchant(tenantId, channel, toUtc(now));
       if (mcRow != null) {
-        providerMerchantId = toStr(col(mcRow, "merchant_id"));
-        providerAppId = toStr(col(mcRow, "app_id"));
+        providerMerchantId = mcRow.getMerchantId();
+        providerAppId = mcRow.getAppId();
       }
     }
     List<String> relJson = new ArrayList<>();
-    for (Map<String, Object> r : mapper.listBusinessRelations(tenantId, orderId)) {
-      relJson.add("{\"businessType\":\"" + escapeJson(toStr(col(r, "business_type")))
-          + "\",\"businessId\":" + toLong(col(r, "business_id"))
-          + ",\"expectedAmount\":\"" + toDecimal(col(r, "expected_amount")).toPlainString() + "\"}");
+    for (PaymentBusinessRelationRowEntity r : mapper.listBusinessRelations(tenantId, orderId)) {
+      relJson.add("{\"businessType\":\"" + escapeJson(r.getBusinessType())
+          + "\",\"businessId\":" + r.getBusinessId()
+          + ",\"expectedAmount\":\"" + r.getExpectedAmount().toPlainString() + "\"}");
     }
     String eventId = "evt-" + UUID.randomUUID();
     String appIdField = providerAppId == null ? "null" : ("\"" + escapeJson(providerAppId) + "\"");
@@ -831,12 +837,12 @@ public class PaymentLifecycleService {
   public List<PaymentMerchantView> listMerchants(long tenantId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       List<PaymentMerchantView> list = new ArrayList<>();
-      for (Map<String, Object> r : session.getMapper(PaymentMapper.class).listMerchants(tenantId)) {
+      for (TenantPaymentMerchantRowEntity r : session.getMapper(PaymentMapper.class).listMerchants(tenantId)) {
         list.add(new PaymentMerchantView(
-            toLong(col(r, "id")), toStr(col(r, "channel")), toStr(col(r, "merchant_mode")),
-            maskMerchantId(toStr(col(r, "merchant_id"))), toStr(col(r, "app_id")),
-            toStr(col(r, "status")), toInstant(col(r, "effective_from")),
-            toInstant(col(r, "effective_to"))));
+            r.getId(), r.getChannel(), r.getMerchantMode(),
+            maskMerchantId(r.getMerchantId()), r.getAppId(),
+            r.getStatus(), toInstant(r.getEffectiveFrom()),
+            toInstant(r.getEffectiveTo())));
       }
       return list;
     }
@@ -909,8 +915,8 @@ public class PaymentLifecycleService {
 
   private static long resolveActiveMerchantConfigId(
       PaymentMapper mapper, long tenantId, String channel, Instant now) {
-    Map<String, Object> row = mapper.findActiveMerchant(tenantId, channel, toUtc(now));
-    return row == null ? 0L : toLong(col(row, "id"));
+    TenantPaymentMerchantRowEntity row = mapper.findActiveMerchant(tenantId, channel, toUtc(now));
+    return row == null ? 0L : row.getId();
   }
 
   private void recordMismatchTask(
@@ -958,36 +964,7 @@ public class PaymentLifecycleService {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
-  }
-
-  private static Instant toInstant(Object val) {
-    if (val == null) return null;
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    return Instant.parse(String.valueOf(val));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 }

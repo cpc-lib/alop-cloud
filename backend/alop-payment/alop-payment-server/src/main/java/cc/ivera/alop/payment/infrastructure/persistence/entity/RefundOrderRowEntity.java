@@ -22,6 +22,8 @@ public class RefundOrderRowEntity {
   private LocalDateTime createdAt;
   private LocalDateTime updatedAt;
   private String currency;
+  private String paymentNo;
+  private String channel;
 
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
@@ -57,4 +59,8 @@ public class RefundOrderRowEntity {
   public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
   public String getCurrency() { return currency; }
   public void setCurrency(String currency) { this.currency = currency; }
+  public String getPaymentNo() { return paymentNo; }
+  public void setPaymentNo(String paymentNo) { this.paymentNo = paymentNo; }
+  public String getChannel() { return channel; }
+  public void setChannel(String channel) { this.channel = channel; }
 }
