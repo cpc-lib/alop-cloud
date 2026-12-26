@@ -2,14 +2,15 @@ package cc.ivera.alop.organization.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.organization.application.service.OrganizationDataScopeService;
 import cc.ivera.alop.organization.domain.policy.DataScopeType;
+import cc.ivera.alop.organization.infrastructure.persistence.repository.JdbcOrganizationRepository;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -45,9 +46,13 @@ public class OrganizationV1Controller {
   public record EvaluateScopeReq(Long userOrgId, DataScopeType dataScope, String resourceType,
                                  long resourceId, Long resourceOrgId, String permissionCode) {}
 
+  public record TeamIdResponse(long teamId) {}
+  public record AclIdResponse(long aclId) {}
+  public record AllowedResponse(boolean allowed) {}
+
   @RequirePermission("organization:team:manage")
   @PostMapping("/organizations")
-  public ResponseEntity<Map<String, Object>> createOrg(
+  public ResponseEntity<ApiEnvelope<JdbcOrganizationRepository.OrgUnit>> createOrg(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateOrgReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -57,7 +62,7 @@ public class OrganizationV1Controller {
 
   @RequirePermission("organization:team:manage")
   @GetMapping("/organizations")
-  public ResponseEntity<Map<String, Object>> listOrgs(
+  public ResponseEntity<ApiEnvelope<List<JdbcOrganizationRepository.OrgUnit>>> listOrgs(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.listOrganizationTree(actor.tenantId()));
@@ -65,21 +70,21 @@ public class OrganizationV1Controller {
 
   @RequirePermission("organization:team:manage")
   @PostMapping("/management-teams")
-  public ResponseEntity<Map<String, Object>> createTeam(
+  public ResponseEntity<ApiEnvelope<TeamIdResponse>> createTeam(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateTeamReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("teamId",
+    return execute(traceId, () -> new TeamIdResponse(
         service.createManagementTeam(actor.tenantId(), req.teamCode(), req.teamName())));
   }
 
   @RequirePermission("organization:team:manage")
   @PostMapping("/resource-acls")
-  public ResponseEntity<Map<String, Object>> grantAcl(
+  public ResponseEntity<ApiEnvelope<AclIdResponse>> grantAcl(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody GrantAclReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("aclId",
+    return execute(traceId, () -> new AclIdResponse(
         service.grantResourceAcl(actor.tenantId(), req.principalType(), req.principalId(),
             req.resourceType(), req.resourceId(), req.permissionCode(),
             req.effectiveFrom() != null ? req.effectiveFrom() : Instant.now(), req.effectiveTo())));
@@ -87,11 +92,11 @@ public class OrganizationV1Controller {
 
   @RequirePermission("organization:team:manage")
   @PostMapping("/data-scope/evaluate")
-  public ResponseEntity<Map<String, Object>> evaluateScope(
+  public ResponseEntity<ApiEnvelope<AllowedResponse>> evaluateScope(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody EvaluateScopeReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("allowed",
+    return execute(traceId, () -> new AllowedResponse(
         service.canAccessResource(actor.tenantId(), actor.membershipId(), req.userOrgId(),
             req.dataScope(), req.resourceType(), req.resourceId(), req.resourceOrgId(),
             req.permissionCode(), Instant.now())));
@@ -102,24 +107,17 @@ public class OrganizationV1Controller {
     T run() throws SQLException;
   }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) {
-        body.put("data", data);
-      }
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "ORGANIZATION_UNAVAILABLE", "message", "Organization dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("ORGANIZATION_UNAVAILABLE", "Organization dependency unavailable", tid));
     }
   }
 }

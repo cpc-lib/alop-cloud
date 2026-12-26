@@ -37,8 +37,8 @@ class SupportSessionInternalControllerTest {
 
     var created = controller.create("tok-1", req);
     assertEquals(HttpStatus.OK, created.getStatusCode());
-    String sid = (String) created.getBody().get("sessionId");
-    assertEquals("ACTIVE", created.getBody().get("status"));
+    String sid = created.getBody().sessionId();
+    assertEquals("ACTIVE", created.getBody().status());
 
     assertEquals(HttpStatus.OK, controller.revoke("tok-1", sid).getStatusCode());
     assertEquals(HttpStatus.CONFLICT, controller.revoke("tok-1", sid).getStatusCode());

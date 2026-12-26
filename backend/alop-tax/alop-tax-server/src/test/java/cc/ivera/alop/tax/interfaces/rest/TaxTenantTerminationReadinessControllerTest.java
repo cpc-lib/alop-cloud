@@ -30,7 +30,7 @@ class TaxTenantTerminationReadinessControllerTest {
     var ctrl = new TaxTenantTerminationReadinessController(ds, "secret-tok");
     assertEquals(HttpStatus.FORBIDDEN, ctrl.check("bad", 10L).getStatusCode());
 
-    assertFalse((Boolean) ctrl.check("secret-tok", 10L).getBody().get("ready"));
-    assertTrue((Boolean) ctrl.check("secret-tok", 20L).getBody().get("ready"));
+    assertFalse(ctrl.check("secret-tok", 10L).getBody().ready());
+    assertTrue(ctrl.check("secret-tok", 20L).getBody().ready());
   }
 }

@@ -2,14 +2,14 @@ package cc.ivera.alop.ownersettlement.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.ownersettlement.application.service.OwnerSettlementService;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.LocalDate;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -44,17 +44,21 @@ public class OwnerSettlementV1Controller {
       String batchNo, long ownerId, LocalDate periodStart, LocalDate periodEnd,
       BigDecimal grossAmount, BigDecimal deductionAmount, String currency) {}
 
+  public record PropertyOwnerListResponse(List<OwnerSettlementService.PropertyOwnerView> items) {}
+  public record SettlementBatchListResponse(List<OwnerSettlementService.OwnerSettlementBatchView> items) {}
+  public record ApproveBatchResponse(long batchId, String status) {}
+
   @RequirePermission("owner:view")
   @GetMapping("/property-owners")
-  public ResponseEntity<Map<String, Object>> listPropertyOwners(
+  public ResponseEntity<ApiEnvelope<PropertyOwnerListResponse>> listPropertyOwners(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items", service.listPropertyOwners(actor.tenantId())));
+    return execute(traceId, () -> new PropertyOwnerListResponse(service.listPropertyOwners(actor.tenantId())));
   }
 
   @RequirePermission("owner:manage")
   @PostMapping("/property-owners")
-  public ResponseEntity<Map<String, Object>> createPropertyOwner(
+  public ResponseEntity<ApiEnvelope<OwnerSettlementService.PropertyOwnerView>> createPropertyOwner(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreatePropertyOwnerReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -64,17 +68,18 @@ public class OwnerSettlementV1Controller {
 
   @RequirePermission("owner:settlement:view")
   @GetMapping("/owner-settlements")
-  public ResponseEntity<Map<String, Object>> listSettlements(
+  public ResponseEntity<ApiEnvelope<SettlementBatchListResponse>> listSettlements(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "ownerId", required = false) Long ownerId,
       @RequestParam(value = "status", required = false) String status,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("items", service.listSettlementBatches(actor.tenantId(), ownerId, status)));
+    return execute(traceId, () -> new SettlementBatchListResponse(
+        service.listSettlementBatches(actor.tenantId(), ownerId, status)));
   }
 
   @RequirePermission("owner:settlement:calculate")
   @PostMapping("/owner-settlements")
-  public ResponseEntity<Map<String, Object>> createSettlement(
+  public ResponseEntity<ApiEnvelope<OwnerSettlementService.OwnerSettlementBatchView>> createSettlement(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateOwnerSettlementReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -85,39 +90,34 @@ public class OwnerSettlementV1Controller {
 
   @RequirePermission("owner:settlement:approve")
   @PostMapping("/owner-settlements/{batchId}/approve")
-  public ResponseEntity<Map<String, Object>> approve(
+  public ResponseEntity<ApiEnvelope<ApproveBatchResponse>> approve(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("batchId") long batchId,
       @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.approveBatch(actor.tenantId(), batchId, version);
-      return Map.of("batchId", batchId, "status", "APPROVED");
+      return new ApproveBatchResponse(batchId, "APPROVED");
     });
   }
 
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
-      if (data != null) {
-        body.put("data", data);
-      }
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "OWNER_SETTLEMENT_UNAVAILABLE", "message", "Owner settlement dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("OWNER_SETTLEMENT_UNAVAILABLE", "Owner settlement dependency unavailable", tid));
     }
   }
 }

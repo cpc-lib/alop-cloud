@@ -5,7 +5,6 @@ import cc.ivera.alop.ap.application.service.ApPayableService;
 import cc.ivera.alop.ap.infrastructure.client.DefaultApInternalClient;
 import cc.ivera.alop.framework.security.InternalTokenVerifier;
 import java.math.BigDecimal;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,17 +43,20 @@ public class ApInternalController {
     this.tokenVerifier = new InternalTokenVerifier(internalAuthToken);
   }
 
+  public record ErrorResponse(String code, String message) {}
+  public record OutstandingResponse(long payableId, BigDecimal outstandingAmount) {}
+
   @PostMapping("/payables")
   public ResponseEntity<?> createSourcePayable(
       @RequestHeader(value = InternalTokenVerifier.HEADER_NAME, required = false) String token,
       @RequestBody ApInternalClient.CreateSourcePayableRequest request) {
-    ResponseEntity<Map<String, String>> authError = verify(token);
+    ResponseEntity<ErrorResponse> authError = verify(token);
     if (authError != null) {
       return authError;
     }
     if (request == null || request.tenantId() <= 0) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST", "message", "tenantId must be positive"));
+          .body(new ErrorResponse("INVALID_REQUEST", "tenantId must be positive"));
     }
     ApInternalClient.SourcePayableResult result = internalClient.createSourcePayable(request);
     return ResponseEntity.status(HttpStatus.CREATED).body(result);
@@ -65,18 +67,18 @@ public class ApInternalController {
       @RequestHeader(value = InternalTokenVerifier.HEADER_NAME, required = false) String token,
       @RequestParam("tenantId") long tenantId,
       @PathVariable("payableId") long payableId) {
-    ResponseEntity<Map<String, String>> authError = verify(token);
+    ResponseEntity<ErrorResponse> authError = verify(token);
     if (authError != null) {
       return authError;
     }
     if (tenantId <= 0 || payableId <= 0) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST", "message", "tenantId and payableId must be positive"));
+          .body(new ErrorResponse("INVALID_REQUEST", "tenantId and payableId must be positive"));
     }
     Optional<ApInternalClient.PayableSummaryDto> found = internalClient.findPayableById(tenantId, payableId);
     return found.<ResponseEntity<?>>map(ResponseEntity::ok)
         .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "AP_PAYABLE_NOT_FOUND", "message", "payable not found")));
+            .body(new ErrorResponse("AP_PAYABLE_NOT_FOUND", "payable not found")));
   }
 
   @GetMapping("/payables/{payableId}/outstanding")
@@ -84,29 +86,29 @@ public class ApInternalController {
       @RequestHeader(value = InternalTokenVerifier.HEADER_NAME, required = false) String token,
       @RequestParam("tenantId") long tenantId,
       @PathVariable("payableId") long payableId) {
-    ResponseEntity<Map<String, String>> authError = verify(token);
+    ResponseEntity<ErrorResponse> authError = verify(token);
     if (authError != null) {
       return authError;
     }
     if (tenantId <= 0 || payableId <= 0) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST", "message", "tenantId and payableId must be positive"));
+          .body(new ErrorResponse("INVALID_REQUEST", "tenantId and payableId must be positive"));
     }
     Optional<BigDecimal> outstanding = internalClient.findOutstandingAmount(tenantId, payableId);
-    return outstanding.<ResponseEntity<?>>map(val -> ResponseEntity.ok(Map.of("payableId", payableId, "outstandingAmount", val)))
+    return outstanding.<ResponseEntity<?>>map(val -> ResponseEntity.ok(new OutstandingResponse(payableId, val)))
         .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "AP_PAYABLE_NOT_FOUND", "message", "payable not found")));
+            .body(new ErrorResponse("AP_PAYABLE_NOT_FOUND", "payable not found")));
   }
 
-  private ResponseEntity<Map<String, String>> verify(String token) {
+  private ResponseEntity<ErrorResponse> verify(String token) {
     InternalTokenVerifier.Result auth = tokenVerifier.verify(token);
     if (auth == InternalTokenVerifier.Result.NOT_CONFIGURED) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "INTERNAL_AUTH_NOT_CONFIGURED", "message", "Internal auth token is not configured"));
+          .body(new ErrorResponse("INTERNAL_AUTH_NOT_CONFIGURED", "Internal auth token is not configured"));
     }
     if (auth == InternalTokenVerifier.Result.DENIED) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INTERNAL_ACCESS_DENIED", "message", "Invalid internal auth token"));
+          .body(new ErrorResponse("INTERNAL_ACCESS_DENIED", "Invalid internal auth token"));
     }
     return null;
   }

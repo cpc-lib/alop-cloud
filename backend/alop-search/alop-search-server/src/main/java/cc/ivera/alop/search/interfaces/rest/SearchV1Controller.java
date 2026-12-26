@@ -1,16 +1,15 @@
 package cc.ivera.alop.search.interfaces.rest;
 
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.search.application.service.TenantSearchIndexService;
 import cc.ivera.alop.search.infrastructure.integration.SearchListingGateway;
 import java.math.BigDecimal;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,23 +43,18 @@ public class SearchV1Controller {
 
   @RequirePermission("asset:view")
   @GetMapping
-  public ResponseEntity<Map<String, Object>> search(
+  public ResponseEntity<ApiEnvelope<List<TenantSearchIndexService.SearchDocument>>> search(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "docType", required = false) String docType,
       @RequestParam(value = "q", required = false) String q,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
-    Map<String, Object> body = new LinkedHashMap<>();
-    body.put("code", "0");
-    body.put("message", "success");
-    body.put("traceId", tid);
-    body.put("data", service.search(actor.tenantId(), docType, q));
-    return ResponseEntity.ok(body);
+    return ResponseEntity.ok(ApiEnvelope.ok(service.search(actor.tenantId(), docType, q), tid));
   }
 
   @RequirePermission("asset:view")
   @GetMapping("/listings")
-  public ResponseEntity<Map<String, Object>> searchListings(
+  public ResponseEntity<ApiEnvelope<List<SearchListingGateway.ListingSearchHit>>> searchListings(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "cityCode", required = false) String cityCode,
       @RequestParam(value = "resourceType", required = false) String resourceType,
@@ -87,24 +81,24 @@ public class SearchV1Controller {
         : listingGateway.searchPublished(new SearchListingGateway.ListingSearchQuery(
             actor.tenantId(), cityCode, resourceType, priceMin, priceMax, orientations,
             minDistanceMeters, maxDistanceMeters, userLat, userLng, keyword, sortBy, pageNo, pageSize));
-    return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", hits));
+    return ResponseEntity.ok(ApiEnvelope.ok(hits, tid));
   }
 
   @RequirePermission("asset:view")
   @GetMapping("/listings/cities")
-  public ResponseEntity<Map<String, Object>> aggregateListingCities(
+  public ResponseEntity<ApiEnvelope<List<SearchListingGateway.CityCount>>> aggregateListingCities(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     List<SearchListingGateway.CityCount> cities = listingGateway == null
         ? List.of()
         : listingGateway.aggregateCities(actor.tenantId());
-    return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", cities));
+    return ResponseEntity.ok(ApiEnvelope.ok(cities, tid));
   }
 
   @RequirePermission("asset:view")
   @GetMapping("/listings/dashboard")
-  public ResponseEntity<Map<String, Object>> getListingDashboard(
+  public ResponseEntity<ApiEnvelope<SearchListingGateway.ListingDashboardStats>> getListingDashboard(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "cityCode", required = false) String cityCode,
       @RequestParam(value = "resourceType", required = false) String resourceType,
@@ -115,6 +109,6 @@ public class SearchV1Controller {
             new SearchListingGateway.DashboardKpi(0L, 0L, 0.0, 0.0, 0.0, 0),
             List.of(), List.of(), List.of(), List.of(), List.of())
         : listingGateway.aggregateDashboard(actor.tenantId(), cityCode, resourceType);
-    return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", stats));
+    return ResponseEntity.ok(ApiEnvelope.ok(stats, tid));
   }
 }

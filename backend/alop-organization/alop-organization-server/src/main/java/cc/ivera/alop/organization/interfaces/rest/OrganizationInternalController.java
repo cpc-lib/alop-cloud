@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.time.Clock;
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -49,41 +49,50 @@ public class OrganizationInternalController {
 
   public record ResolveDataScopeRequest(long tenantId, long membershipId, Long orgId, String scopeType) {}
 
+  public record ResolveDataScopeResponse(
+      List<Long> allowedOrgIds, List<Long> allowedTeamIds, String code, String message) {
+    static ResolveDataScopeResponse error(String code, String message) {
+      return new ResolveDataScopeResponse(null, null, code, message);
+    }
+  }
+
   @PostMapping("/data-scope/resolve")
-  public ResponseEntity<Map<String, Object>> resolveDataScope(
+  public ResponseEntity<ResolveDataScopeResponse> resolveDataScope(
       @RequestHeader(value = INTERNAL_TOKEN_HEADER, required = false) String token,
       @RequestBody(required = false) ResolveDataScopeRequest req) {
     if (internalAuthToken.isEmpty()) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "INTERNAL_AUTH_NOT_CONFIGURED",
-              "message", "Internal auth token is not configured"));
+          .body(ResolveDataScopeResponse.error("INTERNAL_AUTH_NOT_CONFIGURED",
+              "Internal auth token is not configured"));
     }
     if (token == null || !MessageDigest.isEqual(
         internalAuthToken.getBytes(StandardCharsets.UTF_8),
         token.trim().getBytes(StandardCharsets.UTF_8))) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INTERNAL_ACCESS_DENIED", "message", "Invalid internal auth token"));
+          .body(ResolveDataScopeResponse.error("INTERNAL_ACCESS_DENIED", "Invalid internal auth token"));
     }
     if (req == null || req.tenantId() <= 0 || req.scopeType() == null || req.scopeType().isBlank()) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST", "message", "tenantId and scopeType are required"));
+          .body(ResolveDataScopeResponse.error("INVALID_REQUEST", "tenantId and scopeType are required"));
     }
     DataScopeType scopeType;
     try {
       scopeType = DataScopeType.valueOf(req.scopeType().trim().toUpperCase());
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST", "message", "Unsupported scopeType"));
+          .body(ResolveDataScopeResponse.error("INVALID_REQUEST", "Unsupported scopeType"));
     }
     try {
       OrganizationDataScopeService.ResolvedScope resolved = service.resolveScopeTargets(
           req.tenantId(), req.membershipId(), req.orgId(), scopeType, clock.instant());
-      return ResponseEntity.ok(Map.of(
-          "allowedOrgIds", resolved.allowedOrgIds(),
-          "allowedTeamIds", resolved.allowedTeamIds()));
+      return ResponseEntity.ok(new ResolveDataScopeResponse(
+          resolved.allowedOrgIds(),
+          resolved.allowedTeamIds(),
+          null,
+          null));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "ORGANIZATION_UNAVAILABLE", "message", "DataScope resolution unavailable"));
+          .body(ResolveDataScopeResponse.error("ORGANIZATION_UNAVAILABLE", "DataScope resolution unavailable"));
     }
   }
 }

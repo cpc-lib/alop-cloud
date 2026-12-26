@@ -2,12 +2,12 @@ package cc.ivera.alop.infra.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.infra.application.service.SystemInfraService;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -40,27 +40,29 @@ public class InfraV1Controller {
   public record RegisterSecretReq(String secretKey, String provider, String vaultPath, String maskedPreview) {}
   public record RotateSecretReq(String newVaultPath, int version) {}
 
+  public record MetadataResponse(long tenantId, SystemInfraService.RuntimeMetadata runtime) {}
+
   @GetMapping("/health")
-  public ResponseEntity<Map<String, Object>> health(
+  public ResponseEntity<ApiEnvelope<SystemInfraService.HealthProbeResult>> health(
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     SystemInfraService.HealthProbeResult probe = service.checkHealth();
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     HttpStatus http = probe.dbReachable() ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE;
     return ResponseEntity.status(http)
-        .body(Map.of("code", probe.dbReachable() ? "0" : "INFRA_DOWN", "message", probe.status(), "traceId", tid, "data", probe));
+        .body(new ApiEnvelope<>(probe.dbReachable() ? "0" : "INFRA_DOWN", probe.status(), probe, tid));
   }
 
   @RequirePermission("asset:view")
   @GetMapping("/metadata")
-  public ResponseEntity<Map<String, Object>> metadata(
+  public ResponseEntity<ApiEnvelope<MetadataResponse>> metadata(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("tenantId", actor.tenantId(), "runtime", service.runtimeMetadata()));
+    return execute(traceId, () -> new MetadataResponse(actor.tenantId(), service.runtimeMetadata()));
   }
 
   @RequirePermission("tenant:role:manage")
   @PutMapping("/configs/{configKey}")
-  public ResponseEntity<Map<String, Object>> upsertConfig(
+  public ResponseEntity<ApiEnvelope<SystemInfraService.ConfigEntry>> upsertConfig(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("configKey") String configKey,
       @RequestBody UpsertConfigReq req,
@@ -71,7 +73,7 @@ public class InfraV1Controller {
 
   @RequirePermission("asset:view")
   @GetMapping("/configs")
-  public ResponseEntity<Map<String, Object>> listConfigs(
+  public ResponseEntity<ApiEnvelope<List<SystemInfraService.ConfigEntry>>> listConfigs(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.listConfigs(actor.tenantId()));
@@ -79,7 +81,7 @@ public class InfraV1Controller {
 
   @RequirePermission("tenant:role:manage")
   @PostMapping("/dicts")
-  public ResponseEntity<Map<String, Object>> createDict(
+  public ResponseEntity<ApiEnvelope<SystemInfraService.DictItem>> createDict(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateDictReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -89,7 +91,7 @@ public class InfraV1Controller {
 
   @RequirePermission("asset:view")
   @GetMapping("/dicts/{dictType}")
-  public ResponseEntity<Map<String, Object>> listDict(
+  public ResponseEntity<ApiEnvelope<List<SystemInfraService.DictItem>>> listDict(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("dictType") String dictType,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -98,7 +100,7 @@ public class InfraV1Controller {
 
   @RequirePermission("tenant:role:manage")
   @PostMapping("/secrets")
-  public ResponseEntity<Map<String, Object>> registerSecret(
+  public ResponseEntity<ApiEnvelope<SystemInfraService.SecretRefRecord>> registerSecret(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody RegisterSecretReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -108,7 +110,7 @@ public class InfraV1Controller {
 
   @RequirePermission("tenant:role:manage")
   @PostMapping("/secrets/{secretKey}/rotate")
-  public ResponseEntity<Map<String, Object>> rotateSecret(
+  public ResponseEntity<ApiEnvelope<SystemInfraService.SecretRefRecord>> rotateSecret(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("secretKey") String secretKey,
       @RequestBody RotateSecretReq req,
@@ -120,20 +122,17 @@ public class InfraV1Controller {
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "INFRA_UNAVAILABLE", "message", "Infra dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("INFRA_UNAVAILABLE", "Infra dependency unavailable", tid));
     }
   }
 }

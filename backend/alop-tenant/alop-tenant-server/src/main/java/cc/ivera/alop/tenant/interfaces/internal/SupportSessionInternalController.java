@@ -6,7 +6,6 @@ import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.Map;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -49,11 +48,25 @@ public class SupportSessionInternalController {
   public record CreateRequest(
       long platformUserId, long tenantId, String reason, String permissionsJson, Instant expireTime) {}
 
+  public record SupportSessionResponse(
+      String sessionId, long tenantId, long platformUserId, String status, String reason,
+      String permissionsJson, String expireTime, String createdAt, String code, String message) {
+    static SupportSessionResponse error(String code, String message) {
+      return new SupportSessionResponse(null, 0, 0, null, null, null, null, null, code, message);
+    }
+  }
+
+  public record RevokeSessionResponse(String sessionId, String status, String code, String message) {
+    static RevokeSessionResponse error(String code, String message) {
+      return new RevokeSessionResponse(null, null, code, message);
+    }
+  }
+
   @PostMapping
-  public ResponseEntity<Map<String, Object>> create(
+  public ResponseEntity<SupportSessionResponse> create(
       @RequestHeader(value = INTERNAL_TOKEN_HEADER, required = false) String token,
       @RequestBody(required = false) CreateRequest req) {
-    ResponseEntity<Map<String, Object>> denied = checkToken(token);
+    ResponseEntity<SupportSessionResponse> denied = checkToken(token, SupportSessionResponse::error);
     if (denied != null) {
       return denied;
     }
@@ -62,37 +75,39 @@ public class SupportSessionInternalController {
         || req.reason() == null || req.reason().isBlank()
         || req.expireTime() == null || !req.expireTime().isAfter(now)) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST", "message", "Valid platformUserId, tenantId, reason, future expireTime required"));
+          .body(SupportSessionResponse.error("INVALID_REQUEST", "Valid platformUserId, tenantId, reason, future expireTime required"));
     }
     try {
       var saved = repository.create(
           req.platformUserId(), req.tenantId(), req.reason().trim(), req.permissionsJson(), now, req.expireTime());
-      return ResponseEntity.ok(Map.of(
-          "sessionId", Long.toString(saved.id()),
-          "tenantId", saved.tenantId(),
-          "platformUserId", saved.platformUserId(),
-          "status", saved.status(),
-          "reason", saved.reason(),
-          "permissionsJson", saved.permissionsJson(),
-          "expireTime", saved.expireTime().toString(),
-          "createdAt", saved.createdAt().toString()));
+      return ResponseEntity.ok(new SupportSessionResponse(
+          Long.toString(saved.id()),
+          saved.tenantId(),
+          saved.platformUserId(),
+          saved.status(),
+          saved.reason(),
+          saved.permissionsJson(),
+          saved.expireTime().toString(),
+          saved.createdAt().toString(),
+          null,
+          null));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "TENANT_UNAVAILABLE", "message", "Support session persistence unavailable"));
+          .body(SupportSessionResponse.error("TENANT_UNAVAILABLE", "Support session persistence unavailable"));
     }
   }
 
   @PostMapping("/{sessionId}/revoke")
-  public ResponseEntity<Map<String, Object>> revoke(
+  public ResponseEntity<RevokeSessionResponse> revoke(
       @RequestHeader(value = INTERNAL_TOKEN_HEADER, required = false) String token,
       @PathVariable("sessionId") String sessionId) {
-    ResponseEntity<Map<String, Object>> denied = checkToken(token);
+    ResponseEntity<RevokeSessionResponse> denied = checkToken(token, RevokeSessionResponse::error);
     if (denied != null) {
       return denied;
     }
     if (sessionId == null || !sessionId.matches("[1-9][0-9]*")) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST", "message", "sessionId must be a positive numeric ID"));
+          .body(RevokeSessionResponse.error("INVALID_REQUEST", "sessionId must be a positive numeric ID"));
     }
     long id = Long.parseLong(sessionId);
     try {
@@ -100,27 +115,28 @@ public class SupportSessionInternalController {
       if (!revoked) {
         return repository.findById(id).isEmpty()
             ? ResponseEntity.status(HttpStatus.NOT_FOUND)
-                .body(Map.of("code", "SUPPORT_SESSION_NOT_FOUND", "message", "Support session not found"))
+                .body(RevokeSessionResponse.error("SUPPORT_SESSION_NOT_FOUND", "Support session not found"))
             : ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(Map.of("code", "SUPPORT_SESSION_NOT_ACTIVE", "message", "Support session is not active"));
+                .body(RevokeSessionResponse.error("SUPPORT_SESSION_NOT_ACTIVE", "Support session is not active"));
       }
-      return ResponseEntity.ok(Map.of("sessionId", sessionId, "status", "REVOKED"));
+      return ResponseEntity.ok(new RevokeSessionResponse(sessionId, "REVOKED", null, null));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "TENANT_UNAVAILABLE", "message", "Support session revocation unavailable"));
+          .body(RevokeSessionResponse.error("TENANT_UNAVAILABLE", "Support session revocation unavailable"));
     }
   }
 
-  private ResponseEntity<Map<String, Object>> checkToken(String token) {
+  private <T> ResponseEntity<T> checkToken(
+      String token, java.util.function.BiFunction<String, String, T> errorFactory) {
     if (internalAuthToken.isEmpty()) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "INTERNAL_AUTH_NOT_CONFIGURED", "message", "Internal auth token is not configured"));
+          .body(errorFactory.apply("INTERNAL_AUTH_NOT_CONFIGURED", "Internal auth token is not configured"));
     }
     if (token == null || !MessageDigest.isEqual(
         internalAuthToken.getBytes(StandardCharsets.UTF_8),
         token.trim().getBytes(StandardCharsets.UTF_8))) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INTERNAL_ACCESS_DENIED", "message", "Invalid internal auth token"));
+          .body(errorFactory.apply("INTERNAL_ACCESS_DENIED", "Invalid internal auth token"));
     }
     return null;
   }

@@ -3,6 +3,7 @@ package cc.ivera.alop.reservation.interfaces.rest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.reservation.application.service.ReservationService;
 import cc.ivera.alop.reservation.infrastructure.client.AssetVerificationClient;
 import java.math.BigDecimal;
@@ -11,7 +12,6 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -43,7 +43,7 @@ class AppReservationV1ControllerTest {
 
     TenantContext t10 = new TenantContext(10L, 100L, 501L);
     TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
-    ResponseEntity<Map<String, Object>> created = controller.create(
+    ResponseEntity<ApiEnvelope<ReservationService.ReservationResult>> created = controller.create(
         t10,
         new AppReservationV1Controller.AppCreateReservationReq(
             "RES-APP-01", 501L, 601L, 60,
@@ -52,23 +52,21 @@ class AppReservationV1ControllerTest {
                 new BigDecimal("5000.00"), Set.of()))),
         "t1");
     assertEquals(HttpStatus.OK, created.getStatusCode());
-    ReservationService.ReservationResult rr = (ReservationService.ReservationResult) created.getBody().get("data");
+    ReservationService.ReservationResult rr = created.getBody().data();
     assertEquals("HELD", rr.status());
 
-    ResponseEntity<Map<String, Object>> mine = controller.listMine(t10, "t2");
+    ResponseEntity<ApiEnvelope<List<ReservationService.ReservationSummary>>> mine = controller.listMine(t10, "t2");
     assertEquals(HttpStatus.OK, mine.getStatusCode());
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> list = (List<Map<String, Object>>) mine.getBody().get("data");
+    List<ReservationService.ReservationSummary> list = mine.getBody().data();
     assertEquals(1, list.size());
 
     // Same-tenant different customer MUST NOT list or cancel another customer's reservation
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> otherMine = (List<Map<String, Object>>) controller.listMine(otherSameTenant, "t2b").getBody().get("data");
+    List<ReservationService.ReservationSummary> otherMine = controller.listMine(otherSameTenant, "t2b").getBody().data();
     assertEquals(0, otherMine.size());
     assertEquals(HttpStatus.NOT_FOUND, controller.cancelMine(
         otherSameTenant, rr.reservationId(), new AppReservationV1Controller.AppCancelReq("idor", 0), "t2c").getStatusCode());
 
-    ResponseEntity<Map<String, Object>> cancelled = controller.cancelMine(
+    ResponseEntity<ApiEnvelope<AppReservationV1Controller.CancelResponse>> cancelled = controller.cancelMine(
         t10, rr.reservationId(), new AppReservationV1Controller.AppCancelReq("changed mind", 0), "t3");
     assertEquals(HttpStatus.OK, cancelled.getStatusCode());
 
@@ -91,7 +89,7 @@ class AppReservationV1ControllerTest {
         "t5").getStatusCode());
 
     // P0 regression: client-supplied quotedPrice and conflictPeerResourceIds are overridden by AssetVerificationClient
-    ResponseEntity<Map<String, Object>> sanitized = controller.create(
+    ResponseEntity<ApiEnvelope<ReservationService.ReservationResult>> sanitized = controller.create(
         t10,
         new AppReservationV1Controller.AppCreateReservationReq(
             "RES-SPOOF-PRICE", 501L, 601L, 30,
@@ -100,7 +98,7 @@ class AppReservationV1ControllerTest {
                 new BigDecimal("0.01"), Set.of()))),
         "t6");
     assertEquals(HttpStatus.OK, sanitized.getStatusCode());
-    ReservationService.ReservationResult srr = (ReservationService.ReservationResult) sanitized.getBody().get("data");
+    ReservationService.ReservationResult srr = sanitized.getBody().data();
     ReservationService.ReservationDetail sDetail = service.findReservation(10L, srr.reservationId()).orElseThrow();
     assertEquals(0, new BigDecimal("5555.00").compareTo(sDetail.items().get(0).quotedPrice()));
     // Verify authoritative conflict peer 104 was guarded via CAS bump in resource_schedule_guard (not client empty set)

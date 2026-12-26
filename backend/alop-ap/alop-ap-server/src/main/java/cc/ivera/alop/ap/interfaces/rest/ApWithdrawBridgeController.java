@@ -3,11 +3,10 @@ package cc.ivera.alop.ap.interfaces.rest;
 import cc.ivera.alop.ap.application.service.PaymentWithdrawBridgePort;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import java.math.BigDecimal;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -51,7 +50,7 @@ public class ApWithdrawBridgeController {
 
   @RequirePermission("ap:payout:execute")
   @PostMapping("/{requestId}/create-withdraw")
-  public ResponseEntity<Map<String, Object>> createWithdraw(
+  public ResponseEntity<ApiEnvelope<PaymentWithdrawBridgePort.CreateWithdrawBridgeRes>> createWithdraw(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("requestId") long requestId,
       @RequestBody CreateWithdrawFromApReq req,
@@ -74,18 +73,13 @@ public class ApWithdrawBridgeController {
               req.payeeName(),
               req.payeeAccount(),
               req.payeeBankName()));
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      body.put("data", res);
-      return ResponseEntity.ok(body);
+      return ResponseEntity.ok(ApiEnvelope.ok(res, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     }
   }
 }

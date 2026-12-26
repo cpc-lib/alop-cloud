@@ -2,13 +2,13 @@ package cc.ivera.alop.tenant.interfaces.rest;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.tenant.application.security.PlatformActor;
 import cc.ivera.alop.tenant.application.service.CreateTenantService;
 import cc.ivera.alop.tenant.infrastructure.messaging.JdbcTenantProvisioningRequestedPublisher;
 import cc.ivera.alop.tenant.infrastructure.persistence.repository.JdbcTenantCreateIdempotencyRepository;
 import cc.ivera.alop.tenant.infrastructure.persistence.repository.JdbcTenantPackageRepository;
 import cc.ivera.alop.tenant.provisioning.TenantProvisioningFixture;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,7 +48,7 @@ class TenantCreateV1ControllerTest {
         (auth, perm) -> new PlatformActor(99L),
         createTenantService);
 
-    ResponseEntity<Map<String, Object>> resp = controller.create(
+    ResponseEntity<ApiEnvelope<CreateTenantAcceptedResponse>> resp = controller.create(
         "idem-v1-001",
         "Bearer platform-token",
         "trace-v1-01",
@@ -56,9 +56,9 @@ class TenantCreateV1ControllerTest {
             null, "TEN_V1_01", "V1 Park Ltd", "ENTERPRISE", "standard", 1001L, "Asia/Shanghai", "CNY"));
 
     assertEquals(HttpStatus.OK, resp.getStatusCode());
-    assertEquals("0", resp.getBody().get("code"));
-    CreateTenantAcceptedResponse data = assertInstanceOf(
-        CreateTenantAcceptedResponse.class, resp.getBody().get("data"));
+    assertEquals("0", resp.getBody().code());
+    CreateTenantAcceptedResponse data = resp.getBody().data();
+    assertNotNull(data);
     assertTrue(data.tenantId() > 0);
     assertEquals("CREATING", data.status());
   }
@@ -69,7 +69,7 @@ class TenantCreateV1ControllerTest {
         (auth, perm) -> new PlatformActor(99L),
         createTenantService);
 
-    ResponseEntity<Map<String, Object>> resp = controller.create(
+    ResponseEntity<ApiEnvelope<CreateTenantAcceptedResponse>> resp = controller.create(
         null,
         "Bearer platform-token",
         "trace-v1-02",
@@ -77,6 +77,6 @@ class TenantCreateV1ControllerTest {
             null, "TEN_V1_02", "Bad", "OPERATOR", "STANDARD", 1001L, "Asia/Shanghai", "CNY"));
 
     assertEquals(HttpStatus.BAD_REQUEST, resp.getStatusCode());
-    assertEquals("TENANT_INVALID_REQUEST", resp.getBody().get("code"));
+    assertEquals("TENANT_INVALID_REQUEST", resp.getBody().code());
   }
 }

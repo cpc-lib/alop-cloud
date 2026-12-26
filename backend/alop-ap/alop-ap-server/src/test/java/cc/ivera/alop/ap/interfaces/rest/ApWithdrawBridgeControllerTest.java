@@ -5,8 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import cc.ivera.alop.ap.application.service.PaymentWithdrawBridgePort;
 import cc.ivera.alop.ap.infrastructure.integration.HttpPaymentWithdrawBridgeAdapter;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.math.BigDecimal;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
@@ -25,7 +25,7 @@ class ApWithdrawBridgeControllerTest {
     // Unconfigured HTTP adapter must fail closed with 503
     ApWithdrawBridgeController unconfigured =
         new ApWithdrawBridgeController(new HttpPaymentWithdrawBridgeAdapter("", ""));
-    ResponseEntity<Map<String, Object>> denied = unconfigured.createWithdraw(actor, 77L, req, "trace-1");
+    ResponseEntity<ApiEnvelope<PaymentWithdrawBridgePort.CreateWithdrawBridgeRes>> denied = unconfigured.createWithdraw(actor, 77L, req, "trace-1");
     assertEquals(503, denied.getStatusCode().value());
 
     // Configured port receives exact TENANT_DIRECT credentialRef & AP-WD-{requestId}
@@ -34,7 +34,7 @@ class ApWithdrawBridgeControllerTest {
       captured.set(r);
       return new PaymentWithdrawBridgePort.CreateWithdrawBridgeRes(r.withdrawNo(), "SUBMITTED_TO_PAYMENT", null);
     });
-    ResponseEntity<Map<String, Object>> ok = wired.createWithdraw(actor, 77L, req, "trace-2");
+    ResponseEntity<ApiEnvelope<PaymentWithdrawBridgePort.CreateWithdrawBridgeRes>> ok = wired.createWithdraw(actor, 77L, req, "trace-2");
     assertEquals(200, ok.getStatusCode().value());
     assertEquals("AP-WD-77", captured.get().withdrawNo());
     assertEquals("secret://tenant/100/wechat", captured.get().credentialRef());

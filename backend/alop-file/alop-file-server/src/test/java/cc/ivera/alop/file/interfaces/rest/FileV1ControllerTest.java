@@ -13,7 +13,6 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.h2.jdbcx.JdbcDataSource;
@@ -40,9 +39,9 @@ class FileV1ControllerTest {
     FileV1Controller uncfg = new FileV1Controller(storage);
     assertEquals(HttpStatus.NOT_IMPLEMENTED,
         uncfg.presignUpload(actor, file.id(), 300, "t1").getStatusCode());
-    @SuppressWarnings("unchecked")
-    Map<String, Object> pendingData = (Map<String, Object>) uncfg.triggerScan(actor, file.id(), "t2").getBody().get("data");
-    assertEquals("PENDING", pendingData.get("virusScanStatus"));
+    FileV1Controller.PendingScanResponse pendingData =
+        (FileV1Controller.PendingScanResponse) uncfg.triggerScan(actor, file.id(), "t2").getBody().data();
+    assertEquals("PENDING", pendingData.virusScanStatus());
 
     // Wired controller with SigV4 presigner and scanner blocks download until CLEAN
     StaticListableBeanFactory bf = new StaticListableBeanFactory();
@@ -58,7 +57,7 @@ class FileV1ControllerTest {
     assertEquals(HttpStatus.OK, wired.triggerScan(actor, file.id(), "t5").getStatusCode());
     var dl = wired.presignDownload(actor, file.id(), 300, "t6");
     assertEquals(HttpStatus.OK, dl.getStatusCode());
-    ObjectStoragePresignPort.PresignedUrl url = (ObjectStoragePresignPort.PresignedUrl) dl.getBody().get("data");
+    ObjectStoragePresignPort.PresignedUrl url = dl.getBody().data();
     assertEquals("GET", url.method());
     assertTrue(url.url().contains("X-Amz-Algorithm=AWS4-HMAC-SHA256"));
   }

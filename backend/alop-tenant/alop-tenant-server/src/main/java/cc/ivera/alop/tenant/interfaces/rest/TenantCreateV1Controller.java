@@ -2,6 +2,7 @@ package cc.ivera.alop.tenant.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.tenant.application.command.CreateTenantCommand;
 import cc.ivera.alop.tenant.application.error.TenantCreateErrors;
 import cc.ivera.alop.tenant.application.security.PlatformActor;
@@ -9,8 +10,6 @@ import cc.ivera.alop.tenant.application.security.PlatformAuthorizationPort;
 import cc.ivera.alop.tenant.application.service.CreateTenantResult;
 import cc.ivera.alop.tenant.application.service.CreateTenantService;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -46,7 +45,7 @@ public final class TenantCreateV1Controller {
       String currency) {}
 
   @PostMapping("/api/platform/v1/tenants")
-  public ResponseEntity<Map<String, Object>> create(
+  public ResponseEntity<ApiEnvelope<CreateTenantAcceptedResponse>> create(
       @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
       @RequestHeader(value = "Authorization", required = false) String authorization,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId,
@@ -72,28 +71,23 @@ public final class TenantCreateV1Controller {
           request.currency());
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", TenantCreateErrors.TENANT_INVALID_REQUEST.code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(TenantCreateErrors.TENANT_INVALID_REQUEST.code(), ex.getMessage(), tid));
     }
 
     try {
       PlatformActor actor = authorizationPort.authorize(authorization, TenantCreateV2Controller.CREATE_PERMISSION);
       if (actor == null || actor.userId() <= 0) {
         return ResponseEntity.status(CommonErrors.TENANT_ACCESS_DENIED.httpStatus())
-            .body(Map.of("code", CommonErrors.TENANT_ACCESS_DENIED.code(), "message", "Access denied", "traceId", tid));
+            .body(ApiEnvelope.error(CommonErrors.TENANT_ACCESS_DENIED.code(), "Access denied", tid));
       }
       CreateTenantResult result = createTenantService.create(command);
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      body.put("data", CreateTenantAcceptedResponse.from(result));
-      return ResponseEntity.ok(body);
+      return ResponseEntity.ok(ApiEnvelope.ok(CreateTenantAcceptedResponse.from(result), tid));
     } catch (BusinessException failure) {
       return ResponseEntity.status(failure.error().httpStatus())
-          .body(Map.of("code", failure.error().code(), "message", failure.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(failure.error().code(), failure.getMessage(), tid));
     } catch (SQLException | RuntimeException failure) {
       return ResponseEntity.status(TenantCreateErrors.TENANT_CREATE_NOT_READY.httpStatus())
-          .body(Map.of("code", TenantCreateErrors.TENANT_CREATE_NOT_READY.code(), "message", "Tenant create unavailable", "traceId", tid));
+          .body(ApiEnvelope.error(TenantCreateErrors.TENANT_CREATE_NOT_READY.code(), "Tenant create unavailable", tid));
     }
   }
 }

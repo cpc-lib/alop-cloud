@@ -2,13 +2,12 @@ package cc.ivera.alop.reservation.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.reservation.application.service.ReservationService;
 import cc.ivera.alop.reservation.infrastructure.client.AssetVerificationClient;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,21 +51,23 @@ public class AppReservationV1Controller {
 
   public record AppCancelReq(String reason, Integer version) {}
 
+  public record CancelResponse(long reservationId, String status) {}
+
   @PostMapping
-  public ResponseEntity<Map<String, Object>> create(
+  public ResponseEntity<ApiEnvelope<ReservationService.ReservationResult>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody AppCreateReservationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     if (req == null || req.items() == null || req.items().isEmpty()) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST", "message", "items must not be empty", "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_REQUEST", "items must not be empty", tid));
     }
     int mins = req.holdMinutes() != null ? req.holdMinutes() : DEFAULT_HOLD_MINUTES;
     if (mins <= 0 || mins > MAX_HOLD_MINUTES) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_REQUEST",
-              "message", "holdMinutes must be between 1 and " + MAX_HOLD_MINUTES, "traceId", tid));
+          .body(ApiEnvelope.error("INVALID_REQUEST",
+              "holdMinutes must be between 1 and " + MAX_HOLD_MINUTES, tid));
     }
     // Never trust client-supplied quotedPrice or conflictPeerResourceIds on the C-end portal.
     // Validate items against alop-asset to obtain authoritative offering pricing, active conflict-group
@@ -77,9 +78,9 @@ public class AppReservationV1Controller {
           || item.startTime() == null || item.endTime() == null
           || !item.endTime().isAfter(item.startTime())) {
         return ResponseEntity.badRequest()
-            .body(Map.of("code", "INVALID_REQUEST",
-                "message", "Each item requires positive resourceUnitId, offeringId and valid [startTime, endTime) window",
-                "traceId", tid));
+            .body(ApiEnvelope.error("INVALID_REQUEST",
+                "Each item requires positive resourceUnitId, offeringId and valid [startTime, endTime) window",
+                tid));
       }
       requestedItems.add(new ReservationService.ReservationItemCmd(
           item.resourceUnitId(), item.offeringId(), item.startTime(), item.endTime(),
@@ -100,7 +101,7 @@ public class AppReservationV1Controller {
   }
 
   @GetMapping("/me")
-  public ResponseEntity<Map<String, Object>> listMine(
+  public ResponseEntity<ApiEnvelope<List<ReservationService.ReservationSummary>>> listMine(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     long tenantId = actor.tenantId();
@@ -108,7 +109,7 @@ public class AppReservationV1Controller {
   }
 
   @PostMapping("/{reservationId}/cancel")
-  public ResponseEntity<Map<String, Object>> cancelMine(
+  public ResponseEntity<ApiEnvelope<CancelResponse>> cancelMine(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("reservationId") long reservationId,
       @RequestBody(required = false) AppCancelReq req,
@@ -120,37 +121,33 @@ public class AppReservationV1Controller {
       ReservationService.ReservationDetail detail = service.findReservation(tenantId, reservationId).orElse(null);
       if (detail == null || detail.reservation().customerId() != actor.userId()) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "RESERVATION_NOT_FOUND", "message", "Reservation not found", "traceId", tid));
+            .body(ApiEnvelope.error("RESERVATION_NOT_FOUND", "Reservation not found", tid));
       }
       service.cancelReservation(tenantId, reservationId, version);
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid,
-          "data", Map.of("reservationId", reservationId, "status", "CANCELLED")));
+      return ResponseEntity.ok(ApiEnvelope.ok(new CancelResponse(reservationId, "CANCELLED"), tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "RESERVATION_UNAVAILABLE", "message", "App reservation unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("RESERVATION_UNAVAILABLE", "App reservation unavailable", tid));
     }
   }
 
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "RESERVATION_UNAVAILABLE", "message", "App reservation unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("RESERVATION_UNAVAILABLE", "App reservation unavailable", tid));
     }
   }
 }

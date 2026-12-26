@@ -7,7 +7,6 @@ import cc.ivera.alop.ownersettlement.application.command.ConfirmApPayableCommand
 import cc.ivera.alop.ownersettlement.application.saga.StatementPayableSagaCoordinator;
 import cc.ivera.alop.ownersettlement.domain.model.OwnerSettlementDomainException;
 import cc.ivera.alop.ownersettlement.domain.statement.OwnerStatement;
-import java.util.Map;
 import java.util.Objects;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -39,8 +38,18 @@ public class OwnerSettlementInternalController {
     this.assembler = Objects.requireNonNull(assembler);
   }
 
+  public record PayableConfirmResponse(String code, String message, OwnerStatementDto data) {
+    static PayableConfirmResponse ok(OwnerStatementDto data) {
+      return new PayableConfirmResponse("0", null, data);
+    }
+
+    static PayableConfirmResponse error(String code, String message) {
+      return new PayableConfirmResponse(code, message, null);
+    }
+  }
+
   @PostMapping("/statements/{statementId}/payable-confirmation")
-  public ResponseEntity<Map<String, Object>> confirmPayable(
+  public ResponseEntity<PayableConfirmResponse> confirmPayable(
       @RequestParam("tenantId") long tenantId,
       @PathVariable("statementId") long statementId,
       @RequestBody PayableConfirmRequest request) {
@@ -51,13 +60,13 @@ public class OwnerSettlementInternalController {
       OwnerStatement updated = sagaCoordinator.confirmPayable(new ConfirmApPayableCommand(
           tenantId, statementId, request.apPayableId(), status, request.idempotencyKey()));
       OwnerStatementDto dto = assembler.toDto(updated);
-      return ResponseEntity.ok(Map.of("code", "0", "data", dto));
+      return ResponseEntity.ok(PayableConfirmResponse.ok(dto));
     } catch (OwnerSettlementDomainException ex) {
       return ResponseEntity.status(HttpStatus.CONFLICT)
-          .body(Map.of("code", ex.errorCode(), "message", ex.getMessage()));
+          .body(PayableConfirmResponse.error(ex.errorCode(), ex.getMessage()));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_ARGUMENT", "message", ex.getMessage()));
+          .body(PayableConfirmResponse.error("INVALID_ARGUMENT", ex.getMessage()));
     }
   }
 }

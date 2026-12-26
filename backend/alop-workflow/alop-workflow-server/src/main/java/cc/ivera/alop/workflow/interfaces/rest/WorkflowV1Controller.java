@@ -3,12 +3,12 @@ package cc.ivera.alop.workflow.interfaces.rest;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.workflow.application.service.WorkflowApprovalService;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -44,7 +44,7 @@ public class WorkflowV1Controller {
 
   @RequirePermission("asset:edit")
   @PostMapping("/instances")
-  public ResponseEntity<Map<String, Object>> startProcess(
+  public ResponseEntity<ApiEnvelope<WorkflowApprovalService.StartResult>> startProcess(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody StartProcessReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -55,7 +55,7 @@ public class WorkflowV1Controller {
 
   @RequirePermission("asset:approve")
   @PostMapping("/tasks/{taskId}/complete")
-  public ResponseEntity<Map<String, Object>> completeTask(
+  public ResponseEntity<ApiEnvelope<WorkflowApprovalService.WorkflowInstanceRecord>> completeTask(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("taskId") long taskId,
       @RequestBody CompleteTaskReq req,
@@ -66,7 +66,7 @@ public class WorkflowV1Controller {
 
   @RequirePermission("asset:view")
   @GetMapping("/tasks/pending")
-  public ResponseEntity<Map<String, Object>> listPendingTasks(
+  public ResponseEntity<ApiEnvelope<List<WorkflowApprovalService.WorkflowTaskRecord>>> listPendingTasks(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.listPendingTasks(actor.tenantId()));
@@ -74,7 +74,7 @@ public class WorkflowV1Controller {
 
   @RequirePermission("asset:view")
   @GetMapping("/instances")
-  public ResponseEntity<Map<String, Object>> getInstance(
+  public ResponseEntity<ApiEnvelope<WorkflowApprovalService.WorkflowInstanceRecord>> getInstance(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam("businessType") String businessType,
       @RequestParam("businessId") long businessId,
@@ -86,20 +86,17 @@ public class WorkflowV1Controller {
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "WORKFLOW_UNAVAILABLE", "message", "Workflow dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("WORKFLOW_UNAVAILABLE", "Workflow dependency unavailable", tid));
     }
   }
 }

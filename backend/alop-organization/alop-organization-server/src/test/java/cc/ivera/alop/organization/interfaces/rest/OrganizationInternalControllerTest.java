@@ -51,16 +51,14 @@ class OrganizationInternalControllerTest {
     var orgResp = controller.resolveDataScope(
         "org-secret", new OrganizationInternalController.ResolveDataScopeRequest(10L, 50L, hq.id(), "ORG_AND_SUB"));
     assertEquals(HttpStatus.OK, orgResp.getStatusCode());
-    @SuppressWarnings("unchecked")
-    List<Long> orgIds = (List<Long>) orgResp.getBody().get("allowedOrgIds");
+    List<Long> orgIds = orgResp.getBody().allowedOrgIds();
     assertEquals(2, orgIds.size());
     assertTrue(orgIds.containsAll(List.of(hq.id(), east.id())));
 
     var teamResp = controller.resolveDataScope(
         "org-secret", new OrganizationInternalController.ResolveDataScopeRequest(10L, 50L, null, "TEAM"));
     assertEquals(HttpStatus.OK, teamResp.getStatusCode());
-    @SuppressWarnings("unchecked")
-    List<Long> teamIds = (List<Long>) teamResp.getBody().get("allowedTeamIds");
+    List<Long> teamIds = teamResp.getBody().allowedTeamIds();
     assertEquals(List.of(activeTeam), teamIds);
   }
 }

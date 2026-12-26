@@ -4,9 +4,7 @@ import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import cc.ivera.alop.framework.security.InternalTokenVerifier;
 import cc.ivera.alop.ownersettlement.infrastructure.persistence.mapper.OwnerSettlementMapper;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSession;
@@ -45,22 +43,29 @@ public class OwnerSettlementTenantTerminationReadinessController {
     this.tokenVerifier = new InternalTokenVerifier(internalAuthToken);
   }
 
+  public record ReadinessResponse(
+      String service, Long tenantId, Boolean ready, List<String> blockers, String code, String message) {
+    static ReadinessResponse error(String code, String message) {
+      return new ReadinessResponse(null, null, null, null, code, message);
+    }
+  }
+
   @GetMapping("/tenant-termination-readiness")
-  public ResponseEntity<Map<String, Object>> check(
+  public ResponseEntity<ReadinessResponse> check(
       @RequestHeader(value = InternalTokenVerifier.HEADER_NAME, required = false) String token,
       @RequestParam(value = "tenantId", defaultValue = "0") long tenantId) {
     InternalTokenVerifier.Result auth = tokenVerifier.verify(token);
     if (auth == InternalTokenVerifier.Result.NOT_CONFIGURED) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "INTERNAL_AUTH_NOT_CONFIGURED", "message", "Internal auth token is not configured"));
+          .body(ReadinessResponse.error("INTERNAL_AUTH_NOT_CONFIGURED", "Internal auth token is not configured"));
     }
     if (auth == InternalTokenVerifier.Result.DENIED) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INTERNAL_ACCESS_DENIED", "message", "Invalid internal auth token"));
+          .body(ReadinessResponse.error("INTERNAL_ACCESS_DENIED", "Invalid internal auth token"));
     }
     if (tenantId <= 0) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_TENANT_ID", "message", "tenantId must be positive"));
+          .body(ReadinessResponse.error("INVALID_TENANT_ID", "tenantId must be positive"));
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       OwnerSettlementMapper mapper = session.getMapper(OwnerSettlementMapper.class);
@@ -71,15 +76,11 @@ public class OwnerSettlementTenantTerminationReadinessController {
       if (mapper.countOpenSettlementBatches(tenantId) > 0) {
         blockers.add("open_settlement_batches");
       }
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("service", "alop-owner-settlement");
-      body.put("tenantId", tenantId);
-      body.put("ready", blockers.isEmpty());
-      body.put("blockers", blockers);
-      return ResponseEntity.ok(body);
+      return ResponseEntity.ok(new ReadinessResponse(
+          "alop-owner-settlement", tenantId, blockers.isEmpty(), blockers, null, null));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "READINESS_CHECK_UNAVAILABLE", "message", "Owner settlement readiness probe unavailable"));
+          .body(ReadinessResponse.error("READINESS_CHECK_UNAVAILABLE", "Owner settlement readiness probe unavailable"));
     }
   }
 }

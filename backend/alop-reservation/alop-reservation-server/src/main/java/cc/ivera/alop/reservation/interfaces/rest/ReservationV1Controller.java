@@ -2,14 +2,13 @@ package cc.ivera.alop.reservation.interfaces.rest;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.reservation.application.service.ReservationService;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -45,9 +44,11 @@ public class ReservationV1Controller {
 
   public record ReleaseReservationReq(String reason, Integer version) {}
 
+  public record CancelResponse(long reservationId, String status) {}
+
   @RequirePermission("asset:view")
   @GetMapping
-  public ResponseEntity<Map<String, Object>> list(
+  public ResponseEntity<ApiEnvelope<ReservationService.ReservationPage>> list(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "customerId", required = false) Long customerId,
       @RequestParam(value = "status", required = false) String status,
@@ -59,7 +60,7 @@ public class ReservationV1Controller {
 
   @RequirePermission("asset:view")
   @GetMapping("/{reservationId}")
-  public ResponseEntity<Map<String, Object>> detail(
+  public ResponseEntity<ApiEnvelope<ReservationService.ReservationDetail>> detail(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("reservationId") long reservationId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -69,7 +70,7 @@ public class ReservationV1Controller {
 
   @RequirePermission("reservation:create")
   @PostMapping
-  public ResponseEntity<Map<String, Object>> create(
+  public ResponseEntity<ApiEnvelope<ReservationService.ReservationResult>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateReservationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -80,7 +81,7 @@ public class ReservationV1Controller {
 
   @RequirePermission("reservation:confirm")
   @PostMapping("/{reservationId}/confirm")
-  public ResponseEntity<Map<String, Object>> confirm(
+  public ResponseEntity<ApiEnvelope<ReservationService.ReservationResult>> confirm(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("reservationId") long reservationId,
       @RequestBody(required = false) ConfirmReservationReq req,
@@ -92,20 +93,20 @@ public class ReservationV1Controller {
 
   @RequirePermission("reservation:confirm")
   @PostMapping("/{reservationId}/cancel")
-  public ResponseEntity<Map<String, Object>> cancel(
+  public ResponseEntity<ApiEnvelope<CancelResponse>> cancel(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("reservationId") long reservationId,
       @RequestParam(value = "version", defaultValue = "0") int version,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.cancelReservation(actor.tenantId(), reservationId, version);
-      return Map.of("reservationId", reservationId, "status", "CANCELLED");
+      return new CancelResponse(reservationId, "CANCELLED");
     });
   }
 
   @RequirePermission("reservation:confirm")
   @PostMapping("/{reservationId}/release")
-  public ResponseEntity<Map<String, Object>> release(
+  public ResponseEntity<ApiEnvelope<ReservationService.ReservationResult>> release(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("reservationId") long reservationId,
       @RequestBody ReleaseReservationReq req,
@@ -116,22 +117,17 @@ public class ReservationV1Controller {
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "RESERVATION_UNAVAILABLE", "message", "Reservation dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("RESERVATION_UNAVAILABLE", "Reservation dependency unavailable", tid));
     }
   }
 }

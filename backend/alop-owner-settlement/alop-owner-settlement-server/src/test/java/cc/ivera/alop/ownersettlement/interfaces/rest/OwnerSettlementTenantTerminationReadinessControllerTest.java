@@ -33,10 +33,10 @@ class OwnerSettlementTenantTerminationReadinessControllerTest {
 
     var blocked = ctrl.check("secret-tok", 10L);
     assertEquals(HttpStatus.OK, blocked.getStatusCode());
-    assertFalse((Boolean) blocked.getBody().get("ready"));
+    assertFalse(blocked.getBody().ready());
 
     var ready = ctrl.check("secret-tok", 20L);
     assertEquals(HttpStatus.OK, ready.getStatusCode());
-    assertTrue((Boolean) ready.getBody().get("ready"));
+    assertTrue(ready.getBody().ready());
   }
 }

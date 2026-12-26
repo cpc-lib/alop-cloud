@@ -6,11 +6,11 @@ import cc.ivera.alop.file.application.service.VirusScanPort;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
@@ -56,9 +56,11 @@ public class FileV1Controller {
   public record CompleteUploadReq(String scanResult, int version) {}
   public record BindFileReq(String businessType, long businessId, String tag) {}
 
+  public record PendingScanResponse(long fileId, String status, String virusScanStatus, String detail) {}
+
   @RequirePermission("asset:edit")
   @PostMapping("/initiate")
-  public ResponseEntity<Map<String, Object>> initiate(
+  public ResponseEntity<ApiEnvelope<FileStorageService.FileObjectRecord>> initiate(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody InitiateUploadReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -69,7 +71,7 @@ public class FileV1Controller {
 
   @RequirePermission("asset:edit")
   @PostMapping("/{fileId}/complete")
-  public ResponseEntity<Map<String, Object>> complete(
+  public ResponseEntity<ApiEnvelope<FileStorageService.FileObjectRecord>> complete(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("fileId") long fileId,
       @RequestBody CompleteUploadReq req,
@@ -80,7 +82,7 @@ public class FileV1Controller {
 
   @RequirePermission("asset:edit")
   @PostMapping("/{fileId}/bind")
-  public ResponseEntity<Map<String, Object>> bind(
+  public ResponseEntity<ApiEnvelope<FileStorageService.FileBindingRecord>> bind(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("fileId") long fileId,
       @RequestBody BindFileReq req,
@@ -91,7 +93,7 @@ public class FileV1Controller {
 
   @RequirePermission("asset:view")
   @GetMapping("/bindings")
-  public ResponseEntity<Map<String, Object>> listBindings(
+  public ResponseEntity<ApiEnvelope<List<FileStorageService.FileBindingRecord>>> listBindings(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam("businessType") String businessType,
       @RequestParam("businessId") long businessId,
@@ -101,7 +103,7 @@ public class FileV1Controller {
 
   @RequirePermission("asset:edit")
   @PostMapping("/{fileId}/presign-upload")
-  public ResponseEntity<Map<String, Object>> presignUpload(
+  public ResponseEntity<ApiEnvelope<ObjectStoragePresignPort.PresignedUrl>> presignUpload(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("fileId") long fileId,
       @RequestParam(value = "expiresSeconds", defaultValue = "900") int expiresSeconds,
@@ -117,7 +119,7 @@ public class FileV1Controller {
 
   @RequirePermission("asset:view")
   @GetMapping("/{fileId}/presign-download")
-  public ResponseEntity<Map<String, Object>> presignDownload(
+  public ResponseEntity<ApiEnvelope<ObjectStoragePresignPort.PresignedUrl>> presignDownload(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("fileId") long fileId,
       @RequestParam(value = "expiresSeconds", defaultValue = "300") int expiresSeconds,
@@ -136,7 +138,7 @@ public class FileV1Controller {
 
   @RequirePermission("asset:edit")
   @PostMapping("/{fileId}/scan")
-  public ResponseEntity<Map<String, Object>> triggerScan(
+  public ResponseEntity<ApiEnvelope<Object>> triggerScan(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("fileId") long fileId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -149,28 +151,25 @@ public class FileV1Controller {
       if ("CLEAN".equalsIgnoreCase(outcome.status()) || "INFECTED".equalsIgnoreCase(outcome.status())) {
         return service.completeUpload(actor.tenantId(), fileId, outcome.status(), file.version());
       }
-      return Map.of("fileId", fileId, "status", file.status(), "virusScanStatus", "PENDING",
-          "detail", outcome.detail() == null ? "" : outcome.detail());
+      return new PendingScanResponse(fileId, file.status(), "PENDING",
+          outcome.detail() == null ? "" : outcome.detail());
     });
   }
 
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0"); body.put("message", "success"); body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "FILE_UNAVAILABLE", "message", "File dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("FILE_UNAVAILABLE", "File dependency unavailable", tid));
     }
   }
 }
