@@ -1,6 +1,14 @@
 package cc.ivera.alop.agreement.application.sale;
 
 import cc.ivera.alop.agreement.domain.sale.SalePresaleDomain;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleCancellationEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleCommissionRecordEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleContractEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleInventoryGuardEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleMortgageApplicationEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleOnlineFilingEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleSubscriptionEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleSubscriptionItemEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.mapper.SalePresaleMapper;
 import cc.ivera.alop.framework.audit.AuditLogEntry;
 import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
@@ -12,7 +20,6 @@ import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.framework.outbox.OutboxEvent;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.sql.Date;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
@@ -22,7 +29,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.LongSupplier;
@@ -206,8 +212,8 @@ public class SalePresaleService {
     LocalDateTime nowDt = toUtc(clock.instant());
     List<long[]> candidates = new ArrayList<>();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      for (Map<String, Object> r : session.getMapper(SalePresaleMapper.class).listExpiredPendingSubscriptions(nowDt, limit)) {
-        candidates.add(new long[]{toLong(col(r, "tenant_id")), toLong(col(r, "id")), toInt(col(r, "version"))});
+      for (SaleSubscriptionEntity r : session.getMapper(SalePresaleMapper.class).listExpiredPendingSubscriptions(nowDt, limit)) {
+        candidates.add(new long[]{r.getTenantId(), r.getId(), r.getVersion()});
       }
     }
     int expired = 0;
@@ -239,30 +245,30 @@ public class SalePresaleService {
     Instant now = clock.instant();
     LocalDateTime nowDt = toUtc(now);
     inTx((session, mapper) -> {
-      Map<String, Object> sub = mapper.findSubscriptionForContract(tenantId, subscriptionId);
+      SaleSubscriptionEntity sub = mapper.findSubscriptionForContract(tenantId, subscriptionId);
       if (sub == null) {
         throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
       }
-      if (!"ACTIVE".equals(toStr(col(sub, "status")))) {
+      if (!"ACTIVE".equals(sub.getStatus())) {
         throw new BusinessException(SalePresaleDomain.SALE_INVALID_STATE);
       }
-      long permitId = toLong(col(sub, "permit_id"));
-      long assetId = toLong(col(sub, "asset_id"));
-      long customerId = toLong(col(sub, "customer_id"));
-      String deliveryMode = toStr(col(sub, "delivery_mode"));
-      BigDecimal totalAmount = toDecimal(col(sub, "agreed_total_price"));
-      BigDecimal depositAmount = toDecimal(col(sub, "deposit_amount"));
-      String depositRule = toStr(col(sub, "deposit_rule"));
-      Long orgId = toLongObj(col(sub, "org_id"));
-      Long teamId = toLongObj(col(sub, "team_id"));
-      int subVer = toInt(col(sub, "version"));
+      long permitId = sub.getPermitId();
+      long assetId = sub.getAssetId();
+      long customerId = sub.getCustomerId();
+      String deliveryMode = sub.getDeliveryMode();
+      BigDecimal totalAmount = sub.getAgreedTotalPrice();
+      BigDecimal depositAmount = sub.getDepositAmount();
+      String depositRule = sub.getDepositRule();
+      Long orgId = sub.getOrgId();
+      Long teamId = sub.getTeamId();
+      int subVer = sub.getVersion();
 
       BigDecimal estAreaSum = BigDecimal.ZERO;
       List<Object[]> subItems = new ArrayList<>();
-      for (Map<String, Object> r : mapper.listSubscriptionItems(tenantId, subscriptionId)) {
-        BigDecimal area = toDecimal(col(r, "estimated_area"));
+      for (SaleSubscriptionItemEntity r : mapper.listSubscriptionItems(tenantId, subscriptionId)) {
+        BigDecimal area = r.getEstimatedArea();
         estAreaSum = estAreaSum.add(area);
-        subItems.add(new Object[]{toLong(col(r, "resource_unit_id")), area, toDecimal(col(r, "agreed_amount"))});
+        subItems.add(new Object[]{r.getResourceUnitId(), area, r.getAgreedAmount()});
       }
       if (subItems.isEmpty() || estAreaSum.compareTo(BigDecimal.ZERO) <= 0) {
         throw new BusinessException(SalePresaleDomain.SALE_INVALID_STATE);
@@ -344,12 +350,12 @@ public class SalePresaleService {
     Instant now = clock.instant();
     LocalDateTime nowDt = toUtc(now);
     return inTx((session, mapper) -> {
-      Map<String, Object> f = mapper.findOnlineFiling(tenantId, filingId);
+      SaleOnlineFilingEntity f = mapper.findOnlineFiling(tenantId, filingId);
       if (f == null) {
         throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
       }
-      long contractId = toLong(col(f, "contract_id"));
-      String reqNo = toStr(col(f, "filing_request_no"));
+      long contractId = f.getContractId();
+      String reqNo = f.getFilingRequestNo();
       if (mapper.updateOnlineFilingResult(tenantId, filingId, expectedVersion, norm, govFilingNo, nowDt) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
@@ -373,14 +379,14 @@ public class SalePresaleService {
     long settleId = idGenerator.getAsLong();
     String settleNo = "AREA-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
     return inTx((session, mapper) -> {
-      Map<String, Object> c = mapper.findContractForAreaSettlement(tenantId, contractId);
+      SaleContractEntity c = mapper.findContractForAreaSettlement(tenantId, contractId);
       if (c == null) {
         throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
       }
-      BigDecimal estimatedArea = toDecimal(col(c, "estimated_area"));
-      BigDecimal unitPrice = toDecimal(col(c, "unit_price"));
-      long escrowId = toLong(col(c, "escrow_account_id"));
-      long customerId = toLong(col(c, "customer_id"));
+      BigDecimal estimatedArea = c.getEstimatedArea();
+      BigDecimal unitPrice = c.getUnitPrice();
+      long escrowId = c.getEscrowAccountId();
+      long customerId = c.getCustomerId();
       SalePresaleDomain.AreaSettlementResult calc = SalePresaleDomain.calculateAreaSettlement(
           estimatedArea, measuredArea, unitPrice, rule, excessRefundMultiplier);
       mapper.insertAreaSettlement(
@@ -449,14 +455,14 @@ public class SalePresaleService {
     Instant now = clock.instant();
     LocalDateTime nowDt = toUtc(now);
     inTx((session, mapper) -> {
-      Map<String, Object> c = mapper.findContractForTitleTransfer(tenantId, contractId);
+      SaleContractEntity c = mapper.findContractForTitleTransfer(tenantId, contractId);
       if (c == null) {
         throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
       }
-      String paymentMethod = toStr(col(c, "payment_method"));
-      String contractNo = toStr(col(c, "contract_no"));
-      long buyerCustomerId = toLong(col(c, "customer_id"));
-      int contractVer = toInt(col(c, "version"));
+      String paymentMethod = c.getPaymentMethod();
+      String contractNo = c.getContractNo();
+      long buyerCustomerId = c.getCustomerId();
+      int contractVer = c.getVersion();
 
       boolean allMilestonesSettled = mapper.countUnsettledMilestones(tenantId, contractId) == 0;
       boolean mortgageRequired = "MORTGAGE".equals(paymentMethod);
@@ -512,13 +518,13 @@ public class SalePresaleService {
     Instant now = clock.instant();
     LocalDateTime nowDt = toUtc(now);
     inTx((session, mapper) -> {
-      Map<String, Object> c = mapper.findCancellation(tenantId, cancelId);
+      SaleCancellationEntity c = mapper.findCancellation(tenantId, cancelId);
       if (c == null) {
         throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
       }
-      long applicantId = toLong(col(c, "applicant_id"));
-      String sourceType = toStr(col(c, "source_type"));
-      long sourceId = toLong(col(c, "source_id"));
+      long applicantId = c.getApplicantId();
+      String sourceType = c.getSourceType();
+      long sourceId = c.getSourceId();
       SalePresaleDomain.validateCancellationSod(applicantId, approverId);
       if (mapper.approveCancellation(tenantId, cancelId, approverId, expectedVersion, nowDt) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
@@ -556,12 +562,12 @@ public class SalePresaleService {
       throws SQLException {
     Instant now = clock.instant();
     inTx((session, mapper) -> {
-      Map<String, Object> c = mapper.findAccruedCommission(tenantId, commissionId);
+      SaleCommissionRecordEntity c = mapper.findAccruedCommission(tenantId, commissionId);
       if (c == null) {
         throw new BusinessException(SalePresaleDomain.SALE_INVALID_STATE);
       }
-      long supplierId = toLong(col(c, "beneficiary_supplier_id"));
-      BigDecimal gross = toDecimal(col(c, "gross_commission"));
+      long supplierId = c.getBeneficiarySupplierId();
+      BigDecimal gross = c.getGrossCommission();
       if (mapper.markCommissionEligible(tenantId, commissionId, expectedVersion) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
@@ -577,16 +583,16 @@ public class SalePresaleService {
     List<AppSaleProgressView> items = new ArrayList<>();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       SalePresaleMapper mapper = session.getMapper(SalePresaleMapper.class);
-      for (Map<String, Object> r : mapper.listCustomerContracts(tenantId, customerUserId)) {
-        long cid = toLong(col(r, "id"));
-        long escrowId = toLong(col(r, "escrow_account_id"));
+      for (SaleContractEntity r : mapper.listCustomerContracts(tenantId, customerUserId)) {
+        long cid = r.getId();
+        long escrowId = r.getEscrowAccountId();
         String filing = mapper.findLatestFilingStatus(tenantId, cid);
         String area = mapper.findLatestAreaSettlementStatus(tenantId, cid);
         String escrow = mapper.findEscrowAccountStatus(tenantId, escrowId);
-        LocalDate delivery = toLocalDate(col(r, "planned_delivery_date"));
+        LocalDate delivery = r.getPlannedDeliveryDate();
         items.add(new AppSaleProgressView(
-            toStr(col(r, "contract_no")),
-            toStr(col(r, "status")),
+            r.getContractNo(),
+            r.getStatus(),
             filing == null ? "NOT_SUBMITTED" : filing,
             area == null ? "PENDING" : area,
             escrow == null ? "UNKNOWN" : escrow,
@@ -602,10 +608,8 @@ public class SalePresaleService {
     int limit = Math.max(1, Math.min(batchSize, 200));
     List<Object[]> rows = new ArrayList<>();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      for (Map<String, Object> r : session.getMapper(SalePresaleMapper.class).listUnknownFilings(limit)) {
-        rows.add(new Object[]{
-            toLong(col(r, "tenant_id")), toLong(col(r, "id")),
-            toStr(col(r, "filing_request_no")), toInt(col(r, "version"))});
+      for (SaleOnlineFilingEntity r : session.getMapper(SalePresaleMapper.class).listUnknownFilings(limit)) {
+        rows.add(new Object[]{r.getTenantId(), r.getId(), r.getFilingRequestNo(), r.getVersion()});
       }
     }
     int resolved = 0;
@@ -637,10 +641,9 @@ public class SalePresaleService {
     int limit = Math.max(1, Math.min(batchSize, 200));
     List<Object[]> rows = new ArrayList<>();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      for (Map<String, Object> r : session.getMapper(SalePresaleMapper.class).listUnknownMortgages(limit)) {
+      for (SaleMortgageApplicationEntity r : session.getMapper(SalePresaleMapper.class).listUnknownMortgages(limit)) {
         rows.add(new Object[]{
-            toLong(col(r, "tenant_id")), toLong(col(r, "id")),
-            toStr(col(r, "mortgage_no")), toStr(col(r, "provider_ref")), toInt(col(r, "version"))});
+            r.getTenantId(), r.getId(), r.getMortgageNo(), r.getProviderRef(), r.getVersion()});
       }
     }
     int resolved = 0;
@@ -760,7 +763,7 @@ public class SalePresaleService {
 
   private static void lockInventoryGuard(
       SalePresaleMapper mapper, long tenantId, long unitId, long subId, LocalDateTime nowDt) throws SQLException {
-    Map<String, Object> guard = mapper.findInventoryGuard(tenantId, unitId);
+    SaleInventoryGuardEntity guard = mapper.findInventoryGuard(tenantId, unitId);
     if (guard == null) {
       try {
         mapper.insertInventoryGuardReserved(tenantId, unitId, subId, nowDt);
@@ -773,8 +776,8 @@ public class SalePresaleService {
       }
       return;
     }
-    String status = toStr(col(guard, "sale_status"));
-    int version = toInt(col(guard, "version"));
+    String status = guard.getSaleStatus();
+    int version = guard.getVersion();
     if (!"FOR_SALE".equals(status)) {
       throw new BusinessException(SalePresaleDomain.SALE_UNIT_ALREADY_RESERVED);
     }
@@ -819,43 +822,5 @@ public class SalePresaleService {
 
   private static LocalDateTime toUtc(Instant instant) {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-  }
-
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static Long toLongObj(Object val) {
-    if (val == null) return null;
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
-  }
-
-  private static LocalDate toLocalDate(Object val) {
-    if (val == null) return null;
-    if (val instanceof LocalDate ld) return ld;
-    if (val instanceof Date d) return d.toLocalDate();
-    if (val instanceof java.util.Date d) return d.toInstant().atZone(ZoneOffset.UTC).toLocalDate();
-    return LocalDate.parse(String.valueOf(val));
   }
 }

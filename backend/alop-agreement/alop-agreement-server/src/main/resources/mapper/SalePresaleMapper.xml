@@ -3,6 +3,81 @@
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.agreement.infrastructure.persistence.mapper.SalePresaleMapper">
 
+  <resultMap id="SaleSubscriptionResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleSubscriptionEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="permit_id" property="permitId"/>
+    <result column="asset_id" property="assetId"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="delivery_mode" property="deliveryMode"/>
+    <result column="agreed_total_price" property="agreedTotalPrice"/>
+    <result column="deposit_amount" property="depositAmount"/>
+    <result column="deposit_rule" property="depositRule"/>
+    <result column="org_id" property="orgId"/>
+    <result column="team_id" property="teamId"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="SaleSubscriptionItemResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleSubscriptionItemEntity">
+    <result column="resource_unit_id" property="resourceUnitId"/>
+    <result column="estimated_area" property="estimatedArea"/>
+    <result column="agreed_amount" property="agreedAmount"/>
+  </resultMap>
+
+  <resultMap id="SaleInventoryGuardResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleInventoryGuardEntity">
+    <result column="sale_status" property="saleStatus"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="SaleContractResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleContractEntity">
+    <id column="id" property="id"/>
+    <result column="contract_no" property="contractNo"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="payment_method" property="paymentMethod"/>
+    <result column="estimated_area" property="estimatedArea"/>
+    <result column="unit_price" property="unitPrice"/>
+    <result column="escrow_account_id" property="escrowAccountId"/>
+    <result column="planned_delivery_date" property="plannedDeliveryDate"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="SaleOnlineFilingResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleOnlineFilingEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="contract_id" property="contractId"/>
+    <result column="filing_request_no" property="filingRequestNo"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="SaleMortgageApplicationResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleMortgageApplicationEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="mortgage_no" property="mortgageNo"/>
+    <result column="provider_ref" property="providerRef"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="SaleCancellationResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleCancellationEntity">
+    <result column="applicant_id" property="applicantId"/>
+    <result column="source_type" property="sourceType"/>
+    <result column="source_id" property="sourceId"/>
+  </resultMap>
+
+  <resultMap id="SaleCommissionRecordResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleCommissionRecordEntity">
+    <result column="beneficiary_supplier_id" property="beneficiarySupplierId"/>
+    <result column="gross_commission" property="grossCommission"/>
+  </resultMap>
+
   <insert id="insertPermit">
     INSERT INTO sale_project_permit (
       id, tenant_id, asset_id, permit_no, issuing_authority,
@@ -75,7 +150,7 @@
       AND status = 'DEPOSIT_PENDING' AND version = #{expectedVersion}
   </update>
 
-  <select id="listExpiredPendingSubscriptions" resultType="java.util.LinkedHashMap">
+  <select id="listExpiredPendingSubscriptions" resultMap="SaleSubscriptionResultMap">
     SELECT tenant_id, id, version
     FROM sale_subscription
     WHERE status = 'DEPOSIT_PENDING' AND expire_at &lt; #{now}
@@ -90,14 +165,14 @@
       AND status = 'DEPOSIT_PENDING' AND version = #{expectedVersion}
   </update>
 
-  <select id="findSubscriptionForContract" resultType="java.util.LinkedHashMap">
+  <select id="findSubscriptionForContract" resultMap="SaleSubscriptionResultMap">
     SELECT permit_id, asset_id, customer_id, delivery_mode, agreed_total_price, deposit_amount,
            deposit_rule, org_id, team_id, status, version
     FROM sale_subscription
     WHERE tenant_id = #{tenantId} AND id = #{subscriptionId}
   </select>
 
-  <select id="listSubscriptionItems" resultType="java.util.LinkedHashMap">
+  <select id="listSubscriptionItems" resultMap="SaleSubscriptionItemResultMap">
     SELECT resource_unit_id, estimated_area, agreed_amount
     FROM sale_subscription_item
     WHERE tenant_id = #{tenantId} AND subscription_id = #{subscriptionId}
@@ -110,7 +185,7 @@
       AND status = 'ACTIVE' AND version = #{expectedVersion}
   </update>
 
-  <select id="findInventoryGuard" resultType="java.util.LinkedHashMap">
+  <select id="findInventoryGuard" resultMap="SaleInventoryGuardResultMap">
     SELECT sale_status, version
     FROM sale_inventory_guard
     WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
@@ -181,13 +256,13 @@
     WHERE tenant_id = #{tenantId} AND contract_id = #{contractId}
   </select>
 
-  <select id="findContractForAreaSettlement" resultType="java.util.LinkedHashMap">
+  <select id="findContractForAreaSettlement" resultMap="SaleContractResultMap">
     SELECT estimated_area, unit_price, escrow_account_id, customer_id
     FROM sale_contract
     WHERE tenant_id = #{tenantId} AND id = #{contractId}
   </select>
 
-  <select id="findContractForTitleTransfer" resultType="java.util.LinkedHashMap">
+  <select id="findContractForTitleTransfer" resultMap="SaleContractResultMap">
     SELECT payment_method, contract_no, customer_id, version
     FROM sale_contract
     WHERE tenant_id = #{tenantId} AND id = #{contractId}
@@ -199,7 +274,7 @@
     WHERE tenant_id = #{tenantId} AND id = #{contractId} AND version = #{expectedVersion}
   </update>
 
-  <select id="listCustomerContracts" resultType="java.util.LinkedHashMap">
+  <select id="listCustomerContracts" resultMap="SaleContractResultMap">
     SELECT id, contract_no, status, escrow_account_id, planned_delivery_date
     FROM sale_contract
     WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
@@ -245,7 +320,7 @@
     )
   </insert>
 
-  <select id="findOnlineFiling" resultType="java.util.LinkedHashMap">
+  <select id="findOnlineFiling" resultMap="SaleOnlineFilingResultMap">
     SELECT contract_id, filing_request_no
     FROM sale_online_filing
     WHERE tenant_id = #{tenantId} AND id = #{filingId}
@@ -268,7 +343,7 @@
     WHERE tenant_id = #{tenantId} AND id = #{filingId} AND version = #{expectedVersion}
   </update>
 
-  <select id="listUnknownFilings" resultType="java.util.LinkedHashMap">
+  <select id="listUnknownFilings" resultMap="SaleOnlineFilingResultMap">
     SELECT tenant_id, id, filing_request_no, version
     FROM sale_online_filing
     WHERE status = 'UNKNOWN'
@@ -315,7 +390,7 @@
     WHERE tenant_id = #{tenantId} AND contract_id = #{contractId} AND status = 'DISBURSED'
   </select>
 
-  <select id="listUnknownMortgages" resultType="java.util.LinkedHashMap">
+  <select id="listUnknownMortgages" resultMap="SaleMortgageApplicationResultMap">
     SELECT tenant_id, id, mortgage_no, provider_ref, version
     FROM sale_mortgage_application
     WHERE status = 'UNKNOWN'
@@ -358,7 +433,7 @@
     )
   </insert>
 
-  <select id="findCancellation" resultType="java.util.LinkedHashMap">
+  <select id="findCancellation" resultMap="SaleCancellationResultMap">
     SELECT applicant_id, source_type, source_id
     FROM sale_cancellation
     WHERE tenant_id = #{tenantId} AND id = #{cancelId}
@@ -389,7 +464,7 @@
     )
   </insert>
 
-  <select id="findAccruedCommission" resultType="java.util.LinkedHashMap">
+  <select id="findAccruedCommission" resultMap="SaleCommissionRecordResultMap">
     SELECT beneficiary_supplier_id, gross_commission
     FROM sale_commission_record
     WHERE tenant_id = #{tenantId} AND id = #{commissionId} AND status = 'ACCRUED'

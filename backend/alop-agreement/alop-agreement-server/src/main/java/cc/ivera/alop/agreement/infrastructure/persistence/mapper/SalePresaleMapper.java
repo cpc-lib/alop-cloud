@@ -1,10 +1,17 @@
 package cc.ivera.alop.agreement.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleCancellationEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleCommissionRecordEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleContractEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleInventoryGuardEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleMortgageApplicationEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleOnlineFilingEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleSubscriptionEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleSubscriptionItemEntity;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -82,7 +89,7 @@ public interface SalePresaleMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("now") LocalDateTime now);
 
-  List<Map<String, Object>> listExpiredPendingSubscriptions(
+  List<SaleSubscriptionEntity> listExpiredPendingSubscriptions(
       @Param("now") LocalDateTime now,
       @Param("limit") int limit);
 
@@ -92,11 +99,11 @@ public interface SalePresaleMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findSubscriptionForContract(
+  SaleSubscriptionEntity findSubscriptionForContract(
       @Param("tenantId") long tenantId,
       @Param("subscriptionId") long subscriptionId);
 
-  List<Map<String, Object>> listSubscriptionItems(
+  List<SaleSubscriptionItemEntity> listSubscriptionItems(
       @Param("tenantId") long tenantId,
       @Param("subscriptionId") long subscriptionId);
 
@@ -107,7 +114,7 @@ public interface SalePresaleMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findInventoryGuard(
+  SaleInventoryGuardEntity findInventoryGuard(
       @Param("tenantId") long tenantId,
       @Param("resourceUnitId") long resourceUnitId);
 
@@ -175,11 +182,11 @@ public interface SalePresaleMapper {
       @Param("tenantId") long tenantId,
       @Param("contractId") long contractId);
 
-  Map<String, Object> findContractForAreaSettlement(
+  SaleContractEntity findContractForAreaSettlement(
       @Param("tenantId") long tenantId,
       @Param("contractId") long contractId);
 
-  Map<String, Object> findContractForTitleTransfer(
+  SaleContractEntity findContractForTitleTransfer(
       @Param("tenantId") long tenantId,
       @Param("contractId") long contractId);
 
@@ -189,7 +196,7 @@ public interface SalePresaleMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("now") LocalDateTime now);
 
-  List<Map<String, Object>> listCustomerContracts(
+  List<SaleContractEntity> listCustomerContracts(
       @Param("tenantId") long tenantId,
       @Param("customerId") long customerId);
 
@@ -229,7 +236,7 @@ public interface SalePresaleMapper {
       @Param("status") String status,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findOnlineFiling(
+  SaleOnlineFilingEntity findOnlineFiling(
       @Param("tenantId") long tenantId,
       @Param("filingId") long filingId);
 
@@ -245,7 +252,7 @@ public interface SalePresaleMapper {
       @Param("govFilingNo") String govFilingNo,
       @Param("now") LocalDateTime now);
 
-  List<Map<String, Object>> listUnknownFilings(@Param("limit") int limit);
+  List<SaleOnlineFilingEntity> listUnknownFilings(@Param("limit") int limit);
 
   int insertAreaSettlement(
       @Param("id") long id,
@@ -289,7 +296,7 @@ public interface SalePresaleMapper {
       @Param("tenantId") long tenantId,
       @Param("contractId") long contractId);
 
-  List<Map<String, Object>> listUnknownMortgages(@Param("limit") int limit);
+  List<SaleMortgageApplicationEntity> listUnknownMortgages(@Param("limit") int limit);
 
   int resolveUnknownMortgage(
       @Param("tenantId") long tenantId,
@@ -325,7 +332,7 @@ public interface SalePresaleMapper {
       @Param("penaltyAmount") BigDecimal penaltyAmount,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findCancellation(
+  SaleCancellationEntity findCancellation(
       @Param("tenantId") long tenantId,
       @Param("cancelId") long cancelId);
 
@@ -353,7 +360,7 @@ public interface SalePresaleMapper {
       @Param("triggerStage") String triggerStage,
       @Param("status") String status);
 
-  Map<String, Object> findAccruedCommission(
+  SaleCommissionRecordEntity findAccruedCommission(
       @Param("tenantId") long tenantId,
       @Param("commissionId") long commissionId);
 
