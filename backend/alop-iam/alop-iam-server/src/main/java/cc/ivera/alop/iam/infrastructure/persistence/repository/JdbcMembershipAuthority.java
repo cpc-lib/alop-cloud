@@ -4,8 +4,8 @@ import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.iam.application.service.MembershipAuthority;
+import cc.ivera.alop.iam.infrastructure.persistence.entity.TenantUserMembershipRowEntity;
 import java.sql.SQLException;
-import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -31,14 +31,14 @@ public final class JdbcMembershipAuthority implements MembershipAuthority {
         if (userId <= 0 || tenantId <= 0 || membershipId <= 0) {
             throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
         }
-        Map<String, Object> row = IamMapperSupport.inAutoCommitSession(sqlSessionFactory,
+        TenantUserMembershipRowEntity row = IamMapperSupport.inAutoCommitSession(sqlSessionFactory,
                 mapper -> mapper.findActiveMembershipAuthority(membershipId, tenantId, userId));
         if (row == null) {
             throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
         }
         return new TenantContext(
-                ((Number) IamMapperSupport.col(row, "tenant_id")).longValue(),
-                ((Number) IamMapperSupport.col(row, "id")).longValue(),
-                ((Number) IamMapperSupport.col(row, "user_id")).longValue());
+                row.getTenantId(),
+                row.getId(),
+                row.getUserId());
     }
 }

@@ -8,9 +8,9 @@ import cc.ivera.alop.infra.domain.model.InfraErrors;
 import cc.ivera.alop.infra.domain.repository.AuditLogRepository;
 import cc.ivera.alop.infra.infrastructure.persistence.converter.InfraEntityConverter;
 import cc.ivera.alop.infra.infrastructure.persistence.entity.AuditLogEntity;
+import cc.ivera.alop.infra.infrastructure.persistence.entity.AuditLogRowEntity;
 import cc.ivera.alop.infra.infrastructure.persistence.mapper.InfraDomainMapper;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -64,7 +64,7 @@ public class MyBatisAuditLogRepository implements AuditLogRepository {
         if (!InfraRowMapper.isDuplicateKey(ex)) {
           throw ex;
         }
-        Map<String, Object> existing = mapper.findAuditLogById(entity.tenantId(), entity.id());
+        AuditLogRowEntity existing = mapper.findAuditLogById(entity.tenantId(), entity.id());
         if (existing == null) {
           throw new BusinessException(InfraErrors.INFRA_TENANT_MISMATCH);
         }
@@ -79,7 +79,7 @@ public class MyBatisAuditLogRepository implements AuditLogRepository {
       return Optional.empty();
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(InfraDomainMapper.class).findAuditLogById(tenantId, auditId);
+      AuditLogRowEntity row = session.getMapper(InfraDomainMapper.class).findAuditLogById(tenantId, auditId);
       return row == null ? Optional.empty() : Optional.of(InfraEntityConverter.toDomain(InfraRowMapper.toAuditLogEntity(row)));
     }
   }

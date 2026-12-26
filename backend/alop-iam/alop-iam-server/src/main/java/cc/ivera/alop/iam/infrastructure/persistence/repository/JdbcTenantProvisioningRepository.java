@@ -2,6 +2,9 @@ package cc.ivera.alop.iam.infrastructure.persistence.repository;
 
 import cc.ivera.alop.iam.application.service.TenantProvisioningEventParser.Request;
 import cc.ivera.alop.iam.application.service.TenantProvisioningRejected;
+import cc.ivera.alop.iam.infrastructure.persistence.entity.PermissionRowEntity;
+import cc.ivera.alop.iam.infrastructure.persistence.entity.RoleRowEntity;
+import cc.ivera.alop.iam.infrastructure.persistence.entity.TenantUserMembershipRowEntity;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.HashMap;
@@ -79,13 +82,11 @@ public final class JdbcTenantProvisioningRepository {
         if (!"ACTIVE".equals(role.status())) reject("TENANT_ADMIN_ROLE_CONFLICT");
         final Row persistedRole = role;
         if (created) {
-            List<Map<String, Object>> permissionRows = IamMapperSupport.onConnection(
+            List<PermissionRowEntity> permissionRows = IamMapperSupport.onConnection(
                     db, sqlSessionFactory, mapper -> mapper.findPermissionsByCodes(ADMIN_PERMISSIONS));
             Map<String, Long> permissions = new HashMap<>();
-            for (Map<String, Object> row : permissionRows) {
-                permissions.put(
-                        (String) IamMapperSupport.col(row, "permission_code"),
-                        ((Number) IamMapperSupport.col(row, "id")).longValue());
+            for (PermissionRowEntity row : permissionRows) {
+                permissions.put(row.getPermissionCode(), row.getId());
             }
             if (!permissions.keySet().equals(ADMIN_PERMISSIONS)) reject("TENANT_ADMIN_PERMISSION_UNAVAILABLE");
             for (long permissionId : permissions.values()) {
@@ -118,20 +119,16 @@ public final class JdbcTenantProvisioningRepository {
     }
 
     private Row membership(Connection db, Request request) throws SQLException {
-        Map<String, Object> row = IamMapperSupport.onConnection(
+        TenantUserMembershipRowEntity row = IamMapperSupport.onConnection(
                 db, sqlSessionFactory,
                 mapper -> mapper.findMembershipByTenantAndUser(request.tenantId(), request.adminUserId()));
-        return row == null ? null : new Row(
-                ((Number) IamMapperSupport.col(row, "id")).longValue(),
-                (String) IamMapperSupport.col(row, "status"));
+        return row == null ? null : new Row(row.getId(), row.getStatus());
     }
 
     private Row role(Connection db, long tenantId) throws SQLException {
-        Map<String, Object> row = IamMapperSupport.onConnection(
+        RoleRowEntity row = IamMapperSupport.onConnection(
                 db, sqlSessionFactory, mapper -> mapper.findTenantAdminRole(tenantId));
-        return row == null ? null : new Row(
-                ((Number) IamMapperSupport.col(row, "id")).longValue(),
-                (String) IamMapperSupport.col(row, "status"));
+        return row == null ? null : new Row(row.getId(), row.getStatus());
     }
 
     private static void transaction(Connection db) throws SQLException {

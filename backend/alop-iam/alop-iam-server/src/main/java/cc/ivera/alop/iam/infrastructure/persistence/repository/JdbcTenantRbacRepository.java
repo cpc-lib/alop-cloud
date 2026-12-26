@@ -1,11 +1,13 @@
 package cc.ivera.alop.iam.infrastructure.persistence.repository;
 
 import cc.ivera.alop.iam.application.service.TenantRbacRepository;
+import cc.ivera.alop.iam.infrastructure.persistence.entity.PermissionRowEntity;
+import cc.ivera.alop.iam.infrastructure.persistence.entity.RoleRowEntity;
+import cc.ivera.alop.iam.infrastructure.persistence.entity.TenantUserViewRowEntity;
 import cc.ivera.alop.iam.infrastructure.persistence.mapper.IamMapper;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -36,10 +38,10 @@ public class JdbcTenantRbacRepository implements TenantRbacRepository {
     String normalizedStatus = status != null && !status.isBlank() ? status.trim() : null;
     String keywordPattern =
         keyword != null && !keyword.isBlank() ? "%" + keyword.trim() + "%" : null;
-    List<Map<String, Object>> rows = IamMapperSupport.inAutoCommitSession(sqlSessionFactory,
+    List<TenantUserViewRowEntity> rows = IamMapperSupport.inAutoCommitSession(sqlSessionFactory,
         mapper -> mapper.listTenantUsers(tenantId, normalizedStatus, keywordPattern, limit, offset));
     List<TenantUserView> list = new ArrayList<>(rows.size());
-    for (Map<String, Object> row : rows) {
+    for (TenantUserViewRowEntity row : rows) {
       list.add(mapUserView(row));
     }
     return List.copyOf(list);
@@ -47,7 +49,7 @@ public class JdbcTenantRbacRepository implements TenantRbacRepository {
 
   @Override
   public Optional<TenantUserView> findUserInTenant(long tenantId, long userId) throws SQLException {
-    Map<String, Object> row = IamMapperSupport.inAutoCommitSession(
+    TenantUserViewRowEntity row = IamMapperSupport.inAutoCommitSession(
         sqlSessionFactory, mapper -> mapper.findTenantUser(tenantId, userId));
     return row == null ? Optional.empty() : Optional.of(mapUserView(row));
   }
@@ -98,17 +100,17 @@ public class JdbcTenantRbacRepository implements TenantRbacRepository {
 
   @Override
   public List<RoleRecord> listRoles(long tenantId) throws SQLException {
-    List<Map<String, Object>> rows = IamMapperSupport.inAutoCommitSession(
+    List<RoleRowEntity> rows = IamMapperSupport.inAutoCommitSession(
         sqlSessionFactory, mapper -> mapper.listRoles(tenantId));
     List<RoleRecord> list = new ArrayList<>(rows.size());
-    for (Map<String, Object> row : rows) {
+    for (RoleRowEntity row : rows) {
       list.add(new RoleRecord(
-          ((Number) IamMapperSupport.col(row, "id")).longValue(),
-          ((Number) IamMapperSupport.col(row, "tenant_id")).longValue(),
-          (String) IamMapperSupport.col(row, "role_code"),
-          (String) IamMapperSupport.col(row, "role_name"),
-          (String) IamMapperSupport.col(row, "status"),
-          ((Number) IamMapperSupport.col(row, "risk_level")).intValue()));
+          row.getId(),
+          row.getTenantId(),
+          row.getRoleCode(),
+          row.getRoleName(),
+          row.getStatus(),
+          row.getRiskLevel() == null ? 0 : row.getRiskLevel()));
     }
     return List.copyOf(list);
   }
@@ -142,15 +144,15 @@ public class JdbcTenantRbacRepository implements TenantRbacRepository {
 
   @Override
   public List<PermissionRecord> listAllPermissions() throws SQLException {
-    List<Map<String, Object>> rows = IamMapperSupport.inAutoCommitSession(
+    List<PermissionRowEntity> rows = IamMapperSupport.inAutoCommitSession(
         sqlSessionFactory, mapper -> mapper.listAllPermissions());
     List<PermissionRecord> list = new ArrayList<>(rows.size());
-    for (Map<String, Object> row : rows) {
+    for (PermissionRowEntity row : rows) {
       list.add(new PermissionRecord(
-          ((Number) IamMapperSupport.col(row, "id")).longValue(),
-          (String) IamMapperSupport.col(row, "permission_code"),
-          (String) IamMapperSupport.col(row, "permission_name"),
-          (String) IamMapperSupport.col(row, "module_code")));
+          row.getId(),
+          row.getPermissionCode(),
+          row.getPermissionName(),
+          row.getModuleCode()));
     }
     return List.copyOf(list);
   }
@@ -197,16 +199,14 @@ public class JdbcTenantRbacRepository implements TenantRbacRepository {
     }
   }
 
-  private static TenantUserView mapUserView(Map<String, Object> row) {
-    Object orgValue = IamMapperSupport.col(row, "primary_org_id");
-    Long primaryOrgId = orgValue == null ? null : ((Number) orgValue).longValue();
+  private static TenantUserView mapUserView(TenantUserViewRowEntity row) {
     return new TenantUserView(
-        ((Number) IamMapperSupport.col(row, "user_id")).longValue(),
-        ((Number) IamMapperSupport.col(row, "membership_id")).longValue(),
-        (String) IamMapperSupport.col(row, "username"),
-        (String) IamMapperSupport.col(row, "display_name"),
-        (String) IamMapperSupport.col(row, "status"),
-        primaryOrgId,
-        ((Number) IamMapperSupport.col(row, "version")).intValue());
+        row.getUserId(),
+        row.getMembershipId(),
+        row.getUsername(),
+        row.getDisplayName(),
+        row.getStatus(),
+        row.getPrimaryOrgId(),
+        row.getVersion() == null ? 0 : row.getVersion());
   }
 }

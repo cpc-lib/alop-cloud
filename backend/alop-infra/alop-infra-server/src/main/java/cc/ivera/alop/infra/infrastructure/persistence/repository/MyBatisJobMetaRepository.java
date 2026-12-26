@@ -7,9 +7,9 @@ import cc.ivera.alop.infra.domain.jobmeta.JobMeta;
 import cc.ivera.alop.infra.domain.repository.JobMetaRepository;
 import cc.ivera.alop.infra.infrastructure.persistence.converter.InfraEntityConverter;
 import cc.ivera.alop.infra.infrastructure.persistence.entity.JobMetaEntity;
+import cc.ivera.alop.infra.infrastructure.persistence.entity.JobMetaRowEntity;
 import cc.ivera.alop.infra.infrastructure.persistence.mapper.InfraDomainMapper;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -80,7 +80,7 @@ public class MyBatisJobMetaRepository implements JobMetaRepository {
         session.rollback();
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      Map<String, Object> saved = mapper.findJobMetaByName(entity.tenantId(), entity.jobName());
+      JobMetaRowEntity saved = mapper.findJobMetaByName(entity.tenantId(), entity.jobName());
       session.commit();
       if (saved == null) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
@@ -95,7 +95,7 @@ public class MyBatisJobMetaRepository implements JobMetaRepository {
       return Optional.empty();
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(InfraDomainMapper.class).findJobMetaByName(tenantId, jobName.trim());
+      JobMetaRowEntity row = session.getMapper(InfraDomainMapper.class).findJobMetaByName(tenantId, jobName.trim());
       return row == null
           ? Optional.empty()
           : Optional.of(InfraEntityConverter.toDomain(InfraRowMapper.toJobMetaEntity(row)));

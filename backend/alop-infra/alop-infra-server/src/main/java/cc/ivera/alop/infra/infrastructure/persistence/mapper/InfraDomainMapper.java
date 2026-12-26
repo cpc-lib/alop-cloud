@@ -1,8 +1,10 @@
 package cc.ivera.alop.infra.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.infra.infrastructure.persistence.entity.AuditLogRowEntity;
+import cc.ivera.alop.infra.infrastructure.persistence.entity.IntegrationTaskRowEntity;
+import cc.ivera.alop.infra.infrastructure.persistence.entity.JobMetaRowEntity;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /**
@@ -27,11 +29,11 @@ public interface InfraDomainMapper {
       @Param("immutable") int immutable,
       @Param("occurredAt") LocalDateTime occurredAt);
 
-  Map<String, Object> findAuditLogById(
+  AuditLogRowEntity findAuditLogById(
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 
-  List<Map<String, Object>> listAuditLogs(
+  List<AuditLogRowEntity> listAuditLogs(
       @Param("tenantId") long tenantId,
       @Param("category") String category);
 
@@ -67,11 +69,11 @@ public interface InfraDomainMapper {
       @Param("resolutionNote") String resolutionNote,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  Map<String, Object> findIntegrationTaskById(
+  IntegrationTaskRowEntity findIntegrationTaskById(
       @Param("tenantId") long tenantId,
       @Param("id") long id);
 
-  List<Map<String, Object>> listIntegrationTasks(
+  List<IntegrationTaskRowEntity> listIntegrationTasks(
       @Param("tenantId") long tenantId,
       @Param("status") String status);
 
@@ -101,9 +103,9 @@ public interface InfraDomainMapper {
       @Param("nextRunAt") LocalDateTime nextRunAt,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  Map<String, Object> findJobMetaByName(
+  JobMetaRowEntity findJobMetaByName(
       @Param("tenantId") long tenantId,
       @Param("jobName") String jobName);
 
-  List<Map<String, Object>> listJobMeta(@Param("tenantId") long tenantId);
+  List<JobMetaRowEntity> listJobMeta(@Param("tenantId") long tenantId);
 }

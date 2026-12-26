@@ -4,6 +4,38 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.infra.infrastructure.persistence.mapper.SystemInfraMapper">
 
+  <resultMap id="SystemConfigRowMap" type="cc.ivera.alop.infra.infrastructure.persistence.entity.SystemConfigRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="config_key" property="configKey"/>
+    <result column="config_value" property="configValue"/>
+    <result column="value_type" property="valueType"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="SystemDictRowMap" type="cc.ivera.alop.infra.infrastructure.persistence.entity.SystemDictRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="dict_type" property="dictType"/>
+    <result column="item_code" property="itemCode"/>
+    <result column="item_label" property="itemLabel"/>
+    <result column="sort_order" property="sortOrder"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="SecretRefRowMap" type="cc.ivera.alop.infra.infrastructure.persistence.entity.SecretRefRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="secret_key" property="secretKey"/>
+    <result column="provider" property="provider"/>
+    <result column="vault_path" property="vaultPath"/>
+    <result column="key_version" property="keyVersion"/>
+    <result column="masked_preview" property="maskedPreview"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
   <insert id="insertConfig">
     INSERT INTO system_config (id, tenant_id, config_key, config_value, value_type, status, version, updated_at)
     VALUES (#{id}, #{tenantId}, #{configKey}, #{configValue}, #{valueType}, 'ACTIVE', 0, #{updatedAt})
@@ -20,13 +52,13 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="findConfig" resultType="java.util.LinkedHashMap">
+  <select id="findConfig" resultMap="SystemConfigRowMap">
     SELECT id, tenant_id, config_key, config_value, value_type, status, version
     FROM system_config
     WHERE tenant_id = #{tenantId} AND config_key = #{configKey}
   </select>
 
-  <select id="listConfigs" resultType="java.util.LinkedHashMap">
+  <select id="listConfigs" resultMap="SystemConfigRowMap">
     SELECT id, tenant_id, config_key, config_value, value_type, status, version
     FROM system_config
     WHERE tenant_id = #{tenantId}
@@ -38,7 +70,7 @@
     VALUES (#{id}, #{tenantId}, #{dictType}, #{itemCode}, #{itemLabel}, #{sortOrder}, 'ACTIVE')
   </insert>
 
-  <select id="listDictItems" resultType="java.util.LinkedHashMap">
+  <select id="listDictItems" resultMap="SystemDictRowMap">
     SELECT id, tenant_id, dict_type, item_code, item_label, sort_order, status
     FROM system_dict
     WHERE tenant_id = #{tenantId} AND dict_type = #{dictType} AND status = 'ACTIVE'
@@ -65,7 +97,7 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="findSecretRef" resultType="java.util.LinkedHashMap">
+  <select id="findSecretRef" resultMap="SecretRefRowMap">
     SELECT id, tenant_id, secret_key, provider, vault_path, key_version, masked_preview, status, version
     FROM secret_ref
     WHERE tenant_id = #{tenantId} AND secret_key = #{secretKey}

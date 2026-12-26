@@ -8,9 +8,9 @@ import cc.ivera.alop.infra.domain.integrationtask.IntegrationTask;
 import cc.ivera.alop.infra.domain.repository.IntegrationTaskRepository;
 import cc.ivera.alop.infra.infrastructure.persistence.converter.InfraEntityConverter;
 import cc.ivera.alop.infra.infrastructure.persistence.entity.IntegrationTaskEntity;
+import cc.ivera.alop.infra.infrastructure.persistence.entity.IntegrationTaskRowEntity;
 import cc.ivera.alop.infra.infrastructure.persistence.mapper.InfraDomainMapper;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -87,7 +87,7 @@ public class MyBatisIntegrationTaskRepository implements IntegrationTaskReposito
         session.rollback();
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      Map<String, Object> saved = mapper.findIntegrationTaskById(entity.tenantId(), entity.id());
+      IntegrationTaskRowEntity saved = mapper.findIntegrationTaskById(entity.tenantId(), entity.id());
       session.commit();
       if (saved == null) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
@@ -102,7 +102,7 @@ public class MyBatisIntegrationTaskRepository implements IntegrationTaskReposito
       return Optional.empty();
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(InfraDomainMapper.class).findIntegrationTaskById(tenantId, taskId);
+      IntegrationTaskRowEntity row = session.getMapper(InfraDomainMapper.class).findIntegrationTaskById(tenantId, taskId);
       return row == null
           ? Optional.empty()
           : Optional.of(InfraEntityConverter.toDomain(InfraRowMapper.toIntegrationTaskEntity(row)));

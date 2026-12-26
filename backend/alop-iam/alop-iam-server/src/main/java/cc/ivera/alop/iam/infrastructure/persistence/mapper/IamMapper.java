@@ -2,35 +2,39 @@ package cc.ivera.alop.iam.infrastructure.persistence.mapper;
 
 import cc.ivera.alop.iam.infrastructure.persistence.entity.CredentialStateEntity;
 import cc.ivera.alop.iam.infrastructure.persistence.entity.IamSigningKeyEntity;
+import cc.ivera.alop.iam.infrastructure.persistence.entity.PermissionRowEntity;
+import cc.ivera.alop.iam.infrastructure.persistence.entity.PlatformUserRowEntity;
+import cc.ivera.alop.iam.infrastructure.persistence.entity.RoleRowEntity;
+import cc.ivera.alop.iam.infrastructure.persistence.entity.TenantUserMembershipRowEntity;
+import cc.ivera.alop.iam.infrastructure.persistence.entity.TenantUserViewRowEntity;
 import java.sql.Timestamp;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for the IAM service schema. */
 public interface IamMapper {
 
-  Map<String, Object> findPlatformUserByUsername(@Param("username") String username);
+  PlatformUserRowEntity findPlatformUserByUsername(@Param("username") String username);
 
-  Map<String, Object> findPlatformUserById(@Param("userId") long userId);
+  PlatformUserRowEntity findPlatformUserById(@Param("userId") long userId);
 
-  List<Map<String, Object>> findActiveMembershipsByUserId(@Param("userId") long userId);
+  List<TenantUserMembershipRowEntity> findActiveMembershipsByUserId(@Param("userId") long userId);
 
-  List<Map<String, Object>> findActiveRolesByMembership(
+  List<RoleRowEntity> findActiveRolesByMembership(
       @Param("tenantId") long tenantId, @Param("membershipId") long membershipId);
 
   List<String> findEffectivePermissions(
       @Param("tenantId") long tenantId, @Param("membershipId") long membershipId);
 
-  List<Map<String, Object>> listTenantUsers(
+  List<TenantUserViewRowEntity> listTenantUsers(
       @Param("tenantId") long tenantId,
       @Param("status") String status,
       @Param("keyword") String keyword,
       @Param("limit") int limit,
       @Param("offset") int offset);
 
-  Map<String, Object> findTenantUser(
+  TenantUserViewRowEntity findTenantUser(
       @Param("tenantId") long tenantId, @Param("userId") long userId);
 
   int insertPlatformUser(
@@ -59,7 +63,7 @@ public interface IamMapper {
   Long findMembershipId(
       @Param("tenantId") long tenantId, @Param("userId") long userId);
 
-  Map<String, Object> findMembershipByTenantAndUser(
+  TenantUserMembershipRowEntity findMembershipByTenantAndUser(
       @Param("tenantId") long tenantId, @Param("userId") long userId);
 
   int updateMembership(
@@ -92,7 +96,7 @@ public interface IamMapper {
       @Param("membershipId") long membershipId,
       @Param("roleId") long roleId);
 
-  List<Map<String, Object>> listRoles(@Param("tenantId") long tenantId);
+  List<RoleRowEntity> listRoles(@Param("tenantId") long tenantId);
 
   int insertRole(
       @Param("id") long id,
@@ -100,7 +104,7 @@ public interface IamMapper {
       @Param("roleCode") String roleCode,
       @Param("roleName") String roleName);
 
-  Map<String, Object> findTenantAdminRole(@Param("tenantId") long tenantId);
+  RoleRowEntity findTenantAdminRole(@Param("tenantId") long tenantId);
 
   int updateRole(
       @Param("roleId") long roleId,
@@ -113,9 +117,9 @@ public interface IamMapper {
   int insertRolePermission(
       @Param("roleId") long roleId, @Param("permissionId") long permissionId);
 
-  List<Map<String, Object>> listAllPermissions();
+  List<PermissionRowEntity> listAllPermissions();
 
-  List<Map<String, Object>> findPermissionsByCodes(
+  List<PermissionRowEntity> findPermissionsByCodes(
       @Param("codes") Collection<String> codes);
 
   List<String> listGrantedPermissionCodes(@Param("roleId") long roleId);
@@ -203,7 +207,7 @@ public interface IamMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("updatedAt") Timestamp updatedAt);
 
-  Map<String, Object> findActiveMembershipAuthority(
+  TenantUserMembershipRowEntity findActiveMembershipAuthority(
       @Param("membershipId") long membershipId,
       @Param("tenantId") long tenantId,
       @Param("userId") long userId);

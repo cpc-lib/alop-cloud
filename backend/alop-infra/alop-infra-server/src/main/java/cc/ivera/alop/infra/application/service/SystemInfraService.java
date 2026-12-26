@@ -4,6 +4,8 @@ import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.infra.infrastructure.persistence.entity.SecretRefRowEntity;
+import cc.ivera.alop.infra.infrastructure.persistence.entity.SystemConfigRowEntity;
 import cc.ivera.alop.infra.infrastructure.persistence.mapper.SystemInfraMapper;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -12,8 +14,6 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -125,13 +125,13 @@ public class SystemInfraService {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(SystemInfraMapper.class).listDictItems(tenantId, dictType).stream()
           .map(r -> new DictItem(
-              ((Number) col(r, "id")).longValue(),
-              ((Number) col(r, "tenant_id")).longValue(),
-              (String) col(r, "dict_type"),
-              (String) col(r, "item_code"),
-              (String) col(r, "item_label"),
-              ((Number) col(r, "sort_order")).intValue(),
-              (String) col(r, "status")))
+              r.getId(),
+              r.getTenantId(),
+              r.getDictType(),
+              r.getItemCode(),
+              r.getItemLabel(),
+              r.getSortOrder(),
+              r.getStatus()))
           .toList();
     }
   }
@@ -168,20 +168,20 @@ public class SystemInfraService {
           tenantId, secretKey.trim(), newVaultPath.trim(), expectedVersion, toUtc(clock.instant())) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      Map<String, Object> row = mapper.findSecretRef(tenantId, secretKey.trim());
+      SecretRefRowEntity row = mapper.findSecretRef(tenantId, secretKey.trim());
       if (row == null) {
         throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
       }
       return new SecretRefRecord(
-          ((Number) col(row, "id")).longValue(),
-          ((Number) col(row, "tenant_id")).longValue(),
-          (String) col(row, "secret_key"),
-          (String) col(row, "provider"),
-          (String) col(row, "vault_path"),
-          ((Number) col(row, "key_version")).intValue(),
-          (String) col(row, "masked_preview"),
-          (String) col(row, "status"),
-          ((Number) col(row, "version")).intValue());
+          row.getId(),
+          row.getTenantId(),
+          row.getSecretKey(),
+          row.getProvider(),
+          row.getVaultPath(),
+          row.getKeyVersion(),
+          row.getMaskedPreview(),
+          row.getStatus(),
+          row.getVersion());
     }
   }
 
@@ -211,25 +211,21 @@ public class SystemInfraService {
         now);
   }
 
-  private static ConfigEntry mapConfig(Map<String, Object> r) {
+  private static ConfigEntry mapConfig(SystemConfigRowEntity r) {
     if (r == null) {
       throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
     }
     return new ConfigEntry(
-        ((Number) col(r, "id")).longValue(),
-        ((Number) col(r, "tenant_id")).longValue(),
-        (String) col(r, "config_key"),
-        (String) col(r, "config_value"),
-        (String) col(r, "value_type"),
-        (String) col(r, "status"),
-        ((Number) col(r, "version")).intValue());
+        r.getId(),
+        r.getTenantId(),
+        r.getConfigKey(),
+        r.getConfigValue(),
+        r.getValueType(),
+        r.getStatus(),
+        r.getVersion());
   }
 
   private static LocalDateTime toUtc(Instant instant) {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }

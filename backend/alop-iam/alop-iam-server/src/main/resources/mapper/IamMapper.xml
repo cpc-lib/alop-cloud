@@ -4,22 +4,63 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.iam.infrastructure.persistence.mapper.IamMapper">
 
-  <select id="findPlatformUserByUsername" resultType="java.util.LinkedHashMap">
+  <resultMap id="PlatformUserRowMap" type="cc.ivera.alop.iam.infrastructure.persistence.entity.PlatformUserRowEntity">
+    <id column="id" property="id"/>
+    <result column="username" property="username"/>
+    <result column="password_hash" property="passwordHash"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="TenantUserMembershipRowMap" type="cc.ivera.alop.iam.infrastructure.persistence.entity.TenantUserMembershipRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="user_id" property="userId"/>
+    <result column="display_name" property="displayName"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="TenantUserViewRowMap" type="cc.ivera.alop.iam.infrastructure.persistence.entity.TenantUserViewRowEntity">
+    <result column="user_id" property="userId"/>
+    <result column="membership_id" property="membershipId"/>
+    <result column="username" property="username"/>
+    <result column="display_name" property="displayName"/>
+    <result column="status" property="status"/>
+    <result column="primary_org_id" property="primaryOrgId"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="RoleRowMap" type="cc.ivera.alop.iam.infrastructure.persistence.entity.RoleRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="role_code" property="roleCode"/>
+    <result column="role_name" property="roleName"/>
+    <result column="status" property="status"/>
+    <result column="risk_level" property="riskLevel"/>
+  </resultMap>
+
+  <resultMap id="PermissionRowMap" type="cc.ivera.alop.iam.infrastructure.persistence.entity.PermissionRowEntity">
+    <id column="id" property="id"/>
+    <result column="permission_code" property="permissionCode"/>
+    <result column="permission_name" property="permissionName"/>
+    <result column="module_code" property="moduleCode"/>
+  </resultMap>
+
+  <select id="findPlatformUserByUsername" resultMap="PlatformUserRowMap">
     SELECT id, username, password_hash, status FROM platform_user WHERE username = #{username}
   </select>
 
-  <select id="findPlatformUserById" resultType="java.util.LinkedHashMap">
+  <select id="findPlatformUserById" resultMap="PlatformUserRowMap">
     SELECT id, username, password_hash, status FROM platform_user WHERE id = #{userId}
   </select>
 
-  <select id="findActiveMembershipsByUserId" resultType="java.util.LinkedHashMap">
+  <select id="findActiveMembershipsByUserId" resultMap="TenantUserMembershipRowMap">
     SELECT id, tenant_id, user_id, display_name, status
       FROM tenant_user_membership
      WHERE user_id = #{userId} AND status = 'ACTIVE'
      ORDER BY id ASC
   </select>
 
-  <select id="findActiveRolesByMembership" resultType="java.util.LinkedHashMap">
+  <select id="findActiveRolesByMembership" resultMap="RoleRowMap">
     SELECT r.id, r.role_code, r.role_name, r.status
       FROM user_role ur
       INNER JOIN role r ON r.id = ur.role_id AND r.tenant_id = ur.tenant_id
@@ -37,7 +78,7 @@
      ORDER BY p.permission_code ASC
   </select>
 
-  <select id="listTenantUsers" resultType="java.util.LinkedHashMap">
+  <select id="listTenantUsers" resultMap="TenantUserViewRowMap">
     SELECT u.id AS user_id, m.id AS membership_id, u.username, m.display_name, m.status,
            m.primary_org_id, m.version
       FROM tenant_user_membership m
@@ -52,7 +93,7 @@
      ORDER BY m.id ASC LIMIT #{limit} OFFSET #{offset}
   </select>
 
-  <select id="findTenantUser" resultType="java.util.LinkedHashMap">
+  <select id="findTenantUser" resultMap="TenantUserViewRowMap">
     SELECT u.id AS user_id, m.id AS membership_id, u.username, m.display_name, m.status,
            m.primary_org_id, m.version
       FROM tenant_user_membership m
@@ -90,7 +131,7 @@
     SELECT id FROM tenant_user_membership WHERE tenant_id = #{tenantId} AND user_id = #{userId}
   </select>
 
-  <select id="findMembershipByTenantAndUser" resultType="java.util.LinkedHashMap">
+  <select id="findMembershipByTenantAndUser" resultMap="TenantUserMembershipRowMap">
     SELECT id, status FROM tenant_user_membership
      WHERE tenant_id = #{tenantId} AND user_id = #{userId}
   </select>
@@ -139,7 +180,7 @@
     ON DUPLICATE KEY UPDATE membership_id = membership_id
   </insert>
 
-  <select id="listRoles" resultType="java.util.LinkedHashMap">
+  <select id="listRoles" resultMap="RoleRowMap">
     SELECT id, tenant_id, role_code, role_name, status, risk_level
       FROM role
      WHERE tenant_id = #{tenantId}
@@ -151,7 +192,7 @@
     VALUES (#{id}, #{tenantId}, #{roleCode}, #{roleName}, 'ACTIVE', 1)
   </insert>
 
-  <select id="findTenantAdminRole" resultType="java.util.LinkedHashMap">
+  <select id="findTenantAdminRole" resultMap="RoleRowMap">
     SELECT id, status FROM role WHERE tenant_id = #{tenantId} AND role_code = 'TENANT_ADMIN'
   </select>
 
@@ -170,13 +211,13 @@
     INSERT INTO role_permission (role_id, permission_id) VALUES (#{roleId}, #{permissionId})
   </insert>
 
-  <select id="listAllPermissions" resultType="java.util.LinkedHashMap">
+  <select id="listAllPermissions" resultMap="PermissionRowMap">
     SELECT id, permission_code, permission_name, module_code
       FROM permission
      ORDER BY module_code ASC, id ASC
   </select>
 
-  <select id="findPermissionsByCodes" resultType="java.util.LinkedHashMap">
+  <select id="findPermissionsByCodes" resultMap="PermissionRowMap">
     SELECT permission_code, id FROM permission
      WHERE permission_code IN
      <foreach collection="codes" item="code" open="(" separator="," close=")">
@@ -313,7 +354,7 @@
        AND user_id = #{userId} AND status = 'ACTIVE' AND version = #{expectedVersion}
   </update>
 
-  <select id="findActiveMembershipAuthority" resultType="java.util.LinkedHashMap">
+  <select id="findActiveMembershipAuthority" resultMap="TenantUserMembershipRowMap">
     SELECT m.id, m.tenant_id, m.user_id
       FROM tenant_user_membership AS m
       JOIN platform_user AS u ON u.id = m.user_id AND u.status = 'ACTIVE'

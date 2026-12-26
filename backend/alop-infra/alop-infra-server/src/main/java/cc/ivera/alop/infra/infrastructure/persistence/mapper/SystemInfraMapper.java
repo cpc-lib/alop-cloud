@@ -1,8 +1,10 @@
 package cc.ivera.alop.infra.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.infra.infrastructure.persistence.entity.SecretRefRowEntity;
+import cc.ivera.alop.infra.infrastructure.persistence.entity.SystemConfigRowEntity;
+import cc.ivera.alop.infra.infrastructure.persistence.entity.SystemDictRowEntity;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for system configs, dictionaries, secret references, and DB health probe. */
@@ -24,9 +26,9 @@ public interface SystemInfraMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  Map<String, Object> findConfig(@Param("tenantId") long tenantId, @Param("configKey") String configKey);
+  SystemConfigRowEntity findConfig(@Param("tenantId") long tenantId, @Param("configKey") String configKey);
 
-  List<Map<String, Object>> listConfigs(@Param("tenantId") long tenantId);
+  List<SystemConfigRowEntity> listConfigs(@Param("tenantId") long tenantId);
 
   int insertDictItem(
       @Param("id") long id,
@@ -36,7 +38,7 @@ public interface SystemInfraMapper {
       @Param("itemLabel") String itemLabel,
       @Param("sortOrder") int sortOrder);
 
-  List<Map<String, Object>> listDictItems(
+  List<SystemDictRowEntity> listDictItems(
       @Param("tenantId") long tenantId,
       @Param("dictType") String dictType);
 
@@ -56,7 +58,7 @@ public interface SystemInfraMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  Map<String, Object> findSecretRef(@Param("tenantId") long tenantId, @Param("secretKey") String secretKey);
+  SecretRefRowEntity findSecretRef(@Param("tenantId") long tenantId, @Param("secretKey") String secretKey);
 
   Integer ping();
 }

@@ -4,6 +4,53 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.infra.infrastructure.persistence.mapper.InfraDomainMapper">
 
+  <resultMap id="AuditLogRowMap" type="cc.ivera.alop.infra.infrastructure.persistence.entity.AuditLogRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="actor_id" property="actorId"/>
+    <result column="category" property="category"/>
+    <result column="action" property="action"/>
+    <result column="resource_type" property="resourceType"/>
+    <result column="resource_id" property="resourceId"/>
+    <result column="before_digest" property="beforeDigest"/>
+    <result column="after_digest" property="afterDigest"/>
+    <result column="trace_id" property="traceId"/>
+    <result column="immutable" property="immutable"/>
+    <result column="occurred_at" property="occurredAt"/>
+  </resultMap>
+
+  <resultMap id="IntegrationTaskRowMap" type="cc.ivera.alop.infra.infrastructure.persistence.entity.IntegrationTaskRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="task_type" property="taskType"/>
+    <result column="business_ref" property="businessRef"/>
+    <result column="status" property="status"/>
+    <result column="retry_count" property="retryCount"/>
+    <result column="max_retries" property="maxRetries"/>
+    <result column="next_retry_at" property="nextRetryAt"/>
+    <result column="last_error_code" property="lastErrorCode"/>
+    <result column="last_error_message" property="lastErrorMessage"/>
+    <result column="owner_id" property="ownerId"/>
+    <result column="resolution_note" property="resolutionNote"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="JobMetaRowMap" type="cc.ivera.alop.infra.infrastructure.persistence.entity.JobMetaRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="job_name" property="jobName"/>
+    <result column="cron_expression" property="cronExpression"/>
+    <result column="owner_service" property="ownerService"/>
+    <result column="status" property="status"/>
+    <result column="last_run_at" property="lastRunAt"/>
+    <result column="last_run_status" property="lastRunStatus"/>
+    <result column="next_run_at" property="nextRunAt"/>
+    <result column="version" property="version"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
   <!-- audit_log: append-only, intentionally NO update or delete statements -->
   <insert id="insertAuditLog">
     INSERT INTO audit_log (
@@ -15,7 +62,7 @@
     )
   </insert>
 
-  <select id="findAuditLogById" resultType="java.util.LinkedHashMap">
+  <select id="findAuditLogById" resultMap="AuditLogRowMap">
     SELECT id, tenant_id, actor_id, category, action, resource_type, resource_id,
            before_digest, after_digest, trace_id, immutable, occurred_at
     FROM audit_log
@@ -23,7 +70,7 @@
       AND id = #{id}
   </select>
 
-  <select id="listAuditLogs" resultType="java.util.LinkedHashMap">
+  <select id="listAuditLogs" resultMap="AuditLogRowMap">
     SELECT id, tenant_id, actor_id, category, action, resource_type, resource_id,
            before_digest, after_digest, trace_id, immutable, occurred_at
     FROM audit_log
@@ -63,7 +110,7 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="findIntegrationTaskById" resultType="java.util.LinkedHashMap">
+  <select id="findIntegrationTaskById" resultMap="IntegrationTaskRowMap">
     SELECT id, tenant_id, task_type, business_ref, status, retry_count, max_retries,
            next_retry_at, last_error_code, last_error_message, owner_id, resolution_note,
            version, created_at, updated_at
@@ -72,7 +119,7 @@
       AND id = #{id}
   </select>
 
-  <select id="listIntegrationTasks" resultType="java.util.LinkedHashMap">
+  <select id="listIntegrationTasks" resultMap="IntegrationTaskRowMap">
     SELECT id, tenant_id, task_type, business_ref, status, retry_count, max_retries,
            next_retry_at, last_error_code, last_error_message, owner_id, resolution_note,
            version, created_at, updated_at
@@ -109,7 +156,7 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="findJobMetaByName" resultType="java.util.LinkedHashMap">
+  <select id="findJobMetaByName" resultMap="JobMetaRowMap">
     SELECT id, tenant_id, job_name, cron_expression, owner_service, status,
            last_run_at, last_run_status, next_run_at, version, updated_at
     FROM job_meta
@@ -117,7 +164,7 @@
       AND job_name = #{jobName}
   </select>
 
-  <select id="listJobMeta" resultType="java.util.LinkedHashMap">
+  <select id="listJobMeta" resultMap="JobMetaRowMap">
     SELECT id, tenant_id, job_name, cron_expression, owner_service, status,
            last_run_at, last_run_status, next_run_at, version, updated_at
     FROM job_meta
