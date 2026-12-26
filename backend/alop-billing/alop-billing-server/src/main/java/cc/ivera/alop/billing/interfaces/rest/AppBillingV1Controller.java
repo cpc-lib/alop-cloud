@@ -4,14 +4,9 @@ import cc.ivera.alop.billing.application.service.BillingService;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.math.BigDecimal;
-import java.sql.Date;
 import java.sql.SQLException;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -57,19 +52,11 @@ public class AppBillingV1Controller {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
     try {
-      List<Map<String, Object>> rows = billingService.listCustomerBills(tenantId, actor.userId(), status);
-      List<CustomerBillItem> items = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
-        items.add(new CustomerBillItem(
-            toLong(col(r, "id")),
-            toStr(col(r, "bill_no")),
-            toLong(col(r, "agreement_id")),
-            toLong(col(r, "customer_id")),
-            toDecimal(col(r, "payable_amount")),
-            toLocalDate(col(r, "due_date")),
-            toStr(col(r, "status")),
-            toInt(col(r, "version"))));
-      }
+      List<CustomerBillItem> items = billingService.listCustomerBills(tenantId, actor.userId(), status).stream()
+          .map(r -> new CustomerBillItem(
+              r.id(), r.billNo(), r.agreementId(), r.customerId(),
+              r.payableAmount(), r.dueDate(), r.status(), r.version()))
+          .toList();
       return ResponseEntity.ok(ApiEnvelope.ok(items, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -99,38 +86,5 @@ public class AppBillingV1Controller {
 
   private static String normalizeTraceId(String traceId) {
     return (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
-  }
-
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
-  }
-
-  private static LocalDate toLocalDate(Object val) {
-    if (val == null) return null;
-    if (val instanceof LocalDate ld) return ld;
-    if (val instanceof Date d) return d.toLocalDate();
-    if (val instanceof java.util.Date d) return d.toInstant().atZone(ZoneOffset.UTC).toLocalDate();
-    return LocalDate.parse(String.valueOf(val));
   }
 }

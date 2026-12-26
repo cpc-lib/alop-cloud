@@ -94,7 +94,18 @@ public class AssetGovernanceService {
       LocalDate effectiveFrom,
       LocalDate effectiveTo) {}
 
-  public Map<String, Object> addCertificate(long tenantId, CreateCertificateCmd cmd) {
+  public record CertificateView(
+      long id, long assetId, Long resourceUnitId, String certType, String certNo,
+      String ownerUnitName, String issuingAuthority, BigDecimal certArea, String usageType,
+      LocalDate issuedDate, LocalDate expireDate, String encumbranceStatus, String status,
+      Long fileId, String remark, int version) {}
+
+  public record OwnershipUnitView(
+      long id, long assetId, Long resourceUnitId, String ownerRefType, Long ownerRefId,
+      String ownerUnitName, String ownerCreditCode, BigDecimal ownershipRatio, boolean isPrimary,
+      LocalDate effectiveFrom, LocalDate effectiveTo, String status, int version) {}
+
+  public CertificateView addCertificate(long tenantId, CreateCertificateCmd cmd) {
     if (tenantId <= 0 || cmd == null || cmd.assetId() <= 0
         || cmd.certNo() == null || cmd.certNo().isBlank()) {
       throw new BusinessException(INVALID_GOVERNANCE_INPUT);
@@ -114,19 +125,15 @@ public class AssetGovernanceService {
           cmd.issuedDate(), cmd.expireDate(), enc, "ACTIVE",
           cmd.fileId(), trimOrNull(cmd.remark()), now);
     }
-    Map<String, Object> result = new LinkedHashMap<>();
-    result.put("id", id);
-    result.put("assetId", cmd.assetId());
-    result.put("resourceUnitId", cmd.resourceUnitId());
-    result.put("certType", type);
-    result.put("certNo", cmd.certNo().trim());
-    result.put("encumbranceStatus", enc);
-    result.put("status", "ACTIVE");
-    result.put("version", 0);
-    return result;
+    return new CertificateView(
+        id, cmd.assetId(), cmd.resourceUnitId(), type, cmd.certNo().trim(),
+        trimOrNull(cmd.ownerUnitName()), trimOrNull(cmd.issuingAuthority()),
+        cmd.certArea(), trimOrNull(cmd.usageType()),
+        cmd.issuedDate(), cmd.expireDate(), enc, "ACTIVE",
+        cmd.fileId(), trimOrNull(cmd.remark()), 0);
   }
 
-  public List<Map<String, Object>> listCertificates(long tenantId, long assetId, Long resourceUnitId) {
+  public List<CertificateView> listCertificates(long tenantId, long assetId, Long resourceUnitId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(AssetGovernanceMapper.class)
           .listCertificates(tenantId, assetId, resourceUnitId)
@@ -134,7 +141,7 @@ public class AssetGovernanceService {
     }
   }
 
-  public List<Map<String, Object>> listExpiringCertificates(long tenantId, int withinDays) {
+  public List<CertificateView> listExpiringCertificates(long tenantId, int withinDays) {
     int safeDays = Math.max(1, Math.min(365, withinDays));
     LocalDate deadline = LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC).plusDays(safeDays);
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
@@ -181,7 +188,7 @@ public class AssetGovernanceService {
     }
   }
 
-  public Map<String, Object> addOwnershipUnit(long tenantId, CreateOwnershipUnitCmd cmd) {
+  public OwnershipUnitView addOwnershipUnit(long tenantId, CreateOwnershipUnitCmd cmd) {
     if (tenantId <= 0 || cmd == null || cmd.assetId() <= 0
         || cmd.ownerUnitName() == null || cmd.ownerUnitName().isBlank()) {
       throw new BusinessException(INVALID_GOVERNANCE_INPUT);
@@ -217,21 +224,14 @@ public class AssetGovernanceService {
           cmd.ownerUnitName().trim(), trimOrNull(cmd.ownerCreditCode()),
           ratio, cmd.primary() ? 1 : 0, effFrom, cmd.effectiveTo(), "ACTIVE", now);
 
-      Map<String, Object> result = new LinkedHashMap<>();
-      result.put("id", id);
-      result.put("assetId", cmd.assetId());
-      result.put("resourceUnitId", cmd.resourceUnitId());
-      result.put("ownerRefType", refType);
-      result.put("ownerUnitName", cmd.ownerUnitName().trim());
-      result.put("ownershipRatio", ratio);
-      result.put("isPrimary", cmd.primary());
-      result.put("status", "ACTIVE");
-      result.put("version", 0);
-      return result;
+      return new OwnershipUnitView(
+          id, cmd.assetId(), cmd.resourceUnitId(), refType, cmd.ownerRefId(),
+          cmd.ownerUnitName().trim(), trimOrNull(cmd.ownerCreditCode()),
+          ratio, cmd.primary(), effFrom, cmd.effectiveTo(), "ACTIVE", 0);
     }
   }
 
-  public List<Map<String, Object>> listOwnershipUnits(long tenantId, long assetId, Long resourceUnitId) {
+  public List<OwnershipUnitView> listOwnershipUnits(long tenantId, long assetId, Long resourceUnitId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(AssetGovernanceMapper.class)
           .listOwnershipUnits(tenantId, assetId, resourceUnitId)
@@ -250,43 +250,41 @@ public class AssetGovernanceService {
     }
   }
 
-  private static Map<String, Object> toCertView(AssetCertificateEntity r) {
-    Map<String, Object> m = new LinkedHashMap<>();
-    m.put("id", r.getId());
-    m.put("assetId", r.getAssetId());
-    m.put("resourceUnitId", r.getResourceUnitId());
-    m.put("certType", r.getCertType());
-    m.put("certNo", r.getCertNo());
-    m.put("ownerUnitName", r.getOwnerUnitName());
-    m.put("issuingAuthority", r.getIssuingAuthority());
-    m.put("certArea", r.getCertArea());
-    m.put("usageType", r.getUsageType());
-    m.put("issuedDate", r.getIssuedDate());
-    m.put("expireDate", r.getExpireDate());
-    m.put("encumbranceStatus", r.getEncumbranceStatus());
-    m.put("status", r.getStatus());
-    m.put("fileId", r.getFileId());
-    m.put("remark", r.getRemark());
-    m.put("version", r.getVersion());
-    return m;
+  private static CertificateView toCertView(AssetCertificateEntity r) {
+    return new CertificateView(
+        r.getId(),
+        r.getAssetId(),
+        r.getResourceUnitId(),
+        r.getCertType(),
+        r.getCertNo(),
+        r.getOwnerUnitName(),
+        r.getIssuingAuthority(),
+        r.getCertArea(),
+        r.getUsageType(),
+        r.getIssuedDate(),
+        r.getExpireDate(),
+        r.getEncumbranceStatus(),
+        r.getStatus(),
+        r.getFileId(),
+        r.getRemark(),
+        r.getVersion() == null ? 0 : r.getVersion());
   }
 
-  private static Map<String, Object> toOwnerView(AssetOwnershipUnitEntity r) {
-    Map<String, Object> m = new LinkedHashMap<>();
-    m.put("id", r.getId());
-    m.put("assetId", r.getAssetId());
-    m.put("resourceUnitId", r.getResourceUnitId());
-    m.put("ownerRefType", r.getOwnerRefType());
-    m.put("ownerRefId", r.getOwnerRefId());
-    m.put("ownerUnitName", r.getOwnerUnitName());
-    m.put("ownerCreditCode", r.getOwnerCreditCode());
-    m.put("ownershipRatio", r.getOwnershipRatio());
-    m.put("isPrimary", r.getIsPrimary() != null && r.getIsPrimary() == 1);
-    m.put("effectiveFrom", r.getEffectiveFrom());
-    m.put("effectiveTo", r.getEffectiveTo());
-    m.put("status", r.getStatus());
-    m.put("version", r.getVersion());
-    return m;
+  private static OwnershipUnitView toOwnerView(AssetOwnershipUnitEntity r) {
+    return new OwnershipUnitView(
+        r.getId(),
+        r.getAssetId(),
+        r.getResourceUnitId(),
+        r.getOwnerRefType(),
+        r.getOwnerRefId(),
+        r.getOwnerUnitName(),
+        r.getOwnerCreditCode(),
+        r.getOwnershipRatio(),
+        r.getIsPrimary() != null && r.getIsPrimary() == 1,
+        r.getEffectiveFrom(),
+        r.getEffectiveTo(),
+        r.getStatus(),
+        r.getVersion() == null ? 0 : r.getVersion());
   }
 
   private static String normalizeEnum(String raw, String fallback, Set<String> allowed) {

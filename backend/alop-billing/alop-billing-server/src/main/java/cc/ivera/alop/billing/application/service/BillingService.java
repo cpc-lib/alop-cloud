@@ -304,22 +304,23 @@ public class BillingService {
     }
   }
 
-  public List<Map<String, Object>> listCustomerBills(long tenantId, long customerId, String status) {
+  public record CustomerBillSummary(
+      long id, String billNo, long agreementId, long customerId,
+      BigDecimal payableAmount, LocalDate dueDate, String status, int version) {}
+
+  public List<CustomerBillSummary> listCustomerBills(long tenantId, long customerId, String status) {
     String normStatus = (status != null && !status.isBlank()) ? status.trim() : null;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(BillingMapper.class).listMyBills(tenantId, customerId, normStatus).stream()
-          .map(r -> {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", r.getId());
-            item.put("bill_no", r.getBillNo());
-            item.put("agreement_id", r.getAgreementId());
-            item.put("customer_id", r.getCustomerId());
-            item.put("payable_amount", r.getPayableAmount());
-            item.put("due_date", r.getDueDate());
-            item.put("status", r.getStatus());
-            item.put("version", r.getVersion());
-            return item;
-          })
+          .map(r -> new CustomerBillSummary(
+              r.getId(),
+              r.getBillNo(),
+              r.getAgreementId(),
+              r.getCustomerId(),
+              r.getPayableAmount(),
+              r.getDueDate(),
+              r.getStatus(),
+              r.getVersion() == null ? 0 : r.getVersion()))
           .toList();
     }
   }

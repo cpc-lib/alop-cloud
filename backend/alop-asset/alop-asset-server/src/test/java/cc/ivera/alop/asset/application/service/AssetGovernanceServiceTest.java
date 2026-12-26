@@ -66,7 +66,7 @@ class AssetGovernanceServiceTest {
         new BigDecimal("1250.50"), "办公/公寓",
         LocalDate.of(2020, 1, 1), LocalDate.of(2027, 2, 1),
         "CLEAR", 9001L, "主楼不动产证"));
-    long certId = ((Number) cert.get("id")).longValue();
+    long certId = cert.id();
 
     assertFalse(svc.hasSealedCertificate(100L, 10L, null));
     assertEquals(1, svc.listExpiringCertificates(100L, 90).size());
@@ -97,7 +97,7 @@ class AssetGovernanceServiceTest {
     var u1 = svc.addOwnershipUnit(100L, new AssetGovernanceService.CreateOwnershipUnitCmd(
         10L, null, "ORG_UNIT", 1L, "上海云杉置业有限公司", "91310106MA1TEST001",
         new BigDecimal("60.00"), true, LocalDate.of(2025, 1, 1), null));
-    long u1Id = ((Number) u1.get("id")).longValue();
+    long u1Id = u1.id();
 
     // Exceeds 100% -> 409 OWNERSHIP_RATIO_EXCEEDED
     BusinessException capEx = assertThrows(BusinessException.class,

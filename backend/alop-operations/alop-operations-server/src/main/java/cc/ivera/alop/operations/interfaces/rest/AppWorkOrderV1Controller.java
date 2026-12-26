@@ -11,7 +11,6 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -61,7 +60,7 @@ public class AppWorkOrderV1Controller {
 
   public record WorkOrderCreatedResponse(long workOrderId, String workOrderNo, String status) {}
   public record CustomerWorkOrderItem(
-      long workOrderId, String workOrderNo, String workOrderType, Object resourceUnitId,
+      long workOrderId, String workOrderNo, String workOrderType, Long resourceUnitId,
       String priority, String status, String description) {}
   public record CustomerChargeSummary(
       long workOrderId, String chargeMode, String payerType, String responsibilityReason,
@@ -121,7 +120,8 @@ public class AppWorkOrderV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     try {
-      Map<String, Object> row = workOrderService.findCustomerWorkOrder(actor.tenantId(), workOrderId, actor.userId());
+      OperationsWorkOrderService.CustomerWorkOrderSummary row =
+          workOrderService.findCustomerWorkOrder(actor.tenantId(), workOrderId, actor.userId());
       if (row == null) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(ApiEnvelope.error("WORK_ORDER_NOT_FOUND", "Work order not found", tid));
@@ -222,19 +222,15 @@ public class AppWorkOrderV1Controller {
         c.version());
   }
 
-  private static CustomerWorkOrderItem mapRow(Map<String, Object> r) {
+  private static CustomerWorkOrderItem mapRow(OperationsWorkOrderService.CustomerWorkOrderSummary r) {
     return new CustomerWorkOrderItem(
-        ((Number) col(r, "id")).longValue(),
-        (String) col(r, "work_order_no"),
-        (String) col(r, "work_order_type"),
-        col(r, "resource_unit_id"),
-        (String) col(r, "priority"),
-        (String) col(r, "status"),
-        (String) col(r, "description"));
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
+        r.id(),
+        r.workOrderNo(),
+        r.workOrderType(),
+        r.resourceUnitId(),
+        r.priority(),
+        r.status(),
+        r.description());
   }
 
   private static String normalizeTraceId(String traceId) {

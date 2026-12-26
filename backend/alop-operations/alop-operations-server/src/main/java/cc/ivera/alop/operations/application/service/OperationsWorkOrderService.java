@@ -75,33 +75,36 @@ public class OperationsWorkOrderService {
     }
   }
 
-  public List<Map<String, Object>> listCustomerWorkOrders(long tenantId, long customerId) {
+  public record CustomerWorkOrderSummary(
+      long id, String workOrderNo, String workOrderType, Long resourceUnitId,
+      String priority, String status, LocalDateTime slaDueAt, String description) {}
+
+  public List<CustomerWorkOrderSummary> listCustomerWorkOrders(long tenantId, long customerId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(OperationsWorkOrderMapper.class).listCustomerWorkOrders(tenantId, customerId).stream()
-          .map(OperationsWorkOrderService::toWorkOrderMap)
+          .map(OperationsWorkOrderService::toWorkOrderSummary)
           .toList();
     }
   }
 
-  public Map<String, Object> findCustomerWorkOrder(long tenantId, long workOrderId, long customerId) {
+  public CustomerWorkOrderSummary findCustomerWorkOrder(long tenantId, long workOrderId, long customerId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       WorkOrderRowEntity r = session.getMapper(OperationsWorkOrderMapper.class)
           .findCustomerWorkOrder(tenantId, workOrderId, customerId);
-      return r == null ? null : toWorkOrderMap(r);
+      return r == null ? null : toWorkOrderSummary(r);
     }
   }
 
-  private static Map<String, Object> toWorkOrderMap(WorkOrderRowEntity r) {
-    Map<String, Object> m = new LinkedHashMap<>();
-    m.put("id", r.getId());
-    m.put("work_order_no", r.getWorkOrderNo());
-    m.put("work_order_type", r.getWorkOrderType());
-    m.put("resource_unit_id", r.getResourceUnitId());
-    m.put("priority", r.getPriority());
-    m.put("status", r.getStatus());
-    m.put("sla_due_at", r.getSlaDueAt());
-    m.put("description", r.getDescription());
-    return m;
+  private static CustomerWorkOrderSummary toWorkOrderSummary(WorkOrderRowEntity r) {
+    return new CustomerWorkOrderSummary(
+        r.getId(),
+        r.getWorkOrderNo(),
+        r.getWorkOrderType(),
+        r.getResourceUnitId(),
+        r.getPriority(),
+        r.getStatus(),
+        r.getSlaDueAt(),
+        r.getDescription());
   }
 
   private static LocalDateTime toUtc(Instant instant) {

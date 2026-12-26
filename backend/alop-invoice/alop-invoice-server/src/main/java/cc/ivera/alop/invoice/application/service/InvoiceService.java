@@ -398,22 +398,23 @@ public class InvoiceService {
     return resolved;
   }
 
-  public List<Map<String, Object>> listCustomerInvoices(long tenantId, long customerId) {
+  public record CustomerInvoiceSummary(
+      long id, String invoiceNo, long applicationId, String invoiceType,
+      String blueOrRed, BigDecimal amount, BigDecimal taxAmount, String status, LocalDateTime issuedAt) {}
+
+  public List<CustomerInvoiceSummary> listCustomerInvoices(long tenantId, long customerId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(InvoiceMapper.class).listCustomerInvoices(tenantId, customerId).stream()
-          .map(r -> {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", r.getId());
-            item.put("invoice_no", r.getInvoiceNo());
-            item.put("application_id", r.getApplicationId());
-            item.put("invoice_type", r.getInvoiceType());
-            item.put("blue_or_red", r.getBlueOrRed());
-            item.put("amount", r.getAmount());
-            item.put("tax_amount", r.getTaxAmount());
-            item.put("status", r.getStatus());
-            item.put("issued_at", r.getIssuedAt());
-            return item;
-          })
+          .map(r -> new CustomerInvoiceSummary(
+              r.getId(),
+              r.getInvoiceNo(),
+              r.getApplicationId(),
+              r.getInvoiceType(),
+              r.getBlueOrRed(),
+              r.getAmount(),
+              r.getTaxAmount(),
+              r.getStatus(),
+              r.getIssuedAt()))
           .toList();
     }
   }

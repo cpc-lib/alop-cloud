@@ -6,8 +6,6 @@ import cc.ivera.alop.invoice.application.service.InvoiceService;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -49,7 +47,7 @@ public class AppInvoiceV1Controller {
   public record ApplicationCreatedResponse(long applicationId, String applicationNo, String status) {}
   public record CustomerInvoiceItem(
       long invoiceId, String invoiceNo, long applicationId, String invoiceType,
-      String blueOrRed, Object amount, Object taxAmount, String status) {}
+      String blueOrRed, BigDecimal amount, BigDecimal taxAmount, String status) {}
 
   @PostMapping("/applications")
   public ResponseEntity<ApiEnvelope<ApplicationCreatedResponse>> applyInvoice(
@@ -89,24 +87,20 @@ public class AppInvoiceV1Controller {
       List<CustomerInvoiceItem> items = invoiceService
           .listCustomerInvoices(actor.tenantId(), actor.userId()).stream()
           .map(r -> new CustomerInvoiceItem(
-              ((Number) col(r, "id")).longValue(),
-              (String) col(r, "invoice_no"),
-              ((Number) col(r, "application_id")).longValue(),
-              (String) col(r, "invoice_type"),
-              (String) col(r, "blue_or_red"),
-              col(r, "amount"),
-              col(r, "tax_amount"),
-              (String) col(r, "status")))
+              r.id(),
+              r.invoiceNo(),
+              r.applicationId(),
+              r.invoiceType(),
+              r.blueOrRed(),
+              r.amount(),
+              r.taxAmount(),
+              r.status()))
           .toList();
       return ResponseEntity.ok(ApiEnvelope.ok(items, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ApiEnvelope.error("INVOICE_UNAVAILABLE", "App invoice list unavailable", tid));
     }
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 
   private static String normalizeTraceId(String traceId) {

@@ -6,14 +6,10 @@ import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.math.BigDecimal;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -57,7 +53,7 @@ public class AppAgreementV1Controller {
   public record AppSignResponse(long agreementId, String status) {}
   public record AppHandoverItem(
       long handoverId, String handoverNo, long agreementId, String handoverType,
-      String status, Object signedFileId) {}
+      String status, Long signedFileId) {}
 
   @GetMapping("/agreements/me")
   public ResponseEntity<ApiEnvelope<List<AppAgreementItem>>> listMyAgreements(
@@ -66,22 +62,20 @@ public class AppAgreementV1Controller {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
     try {
-      List<Map<String, Object>> rows = lifecycleService.listCustomerAgreements(tenantId, actor.userId());
-      List<AppAgreementItem> items = new ArrayList<>(rows.size());
-      for (Map<String, Object> r : rows) {
-        items.add(new AppAgreementItem(
-            toLong(col(r, "id")),
-            toStr(col(r, "agreement_no")),
-            toStr(col(r, "agreement_type")),
-            toLong(col(r, "customer_id")),
-            toInstant(col(r, "start_time")),
-            toInstant(col(r, "end_time")),
-            toStr(col(r, "currency")),
-            toDecimal(col(r, "total_amount")),
-            toDecimal(col(r, "deposit_amount")),
-            toStr(col(r, "status")),
-            toInt(col(r, "version"))));
-      }
+      List<AppAgreementItem> items = lifecycleService.listCustomerAgreements(tenantId, actor.userId()).stream()
+          .map(r -> new AppAgreementItem(
+              r.id(),
+              r.agreementNo(),
+              r.agreementType(),
+              r.customerId(),
+              toInstant(r.startTime()),
+              toInstant(r.endTime()),
+              r.currency(),
+              r.totalAmount(),
+              r.depositAmount(),
+              r.status(),
+              r.version()))
+          .toList();
       return ResponseEntity.ok(ApiEnvelope.ok(items, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -147,18 +141,14 @@ public class AppAgreementV1Controller {
     String tid = normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
     try {
-      Map<String, Object> r = lifecycleService.findCustomerHandover(tenantId, handoverId, actor.userId());
-      if (r == null) {
+      AgreementLifecycleService.CustomerHandoverSummary h =
+          lifecycleService.findCustomerHandover(tenantId, handoverId, actor.userId());
+      if (h == null) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(ApiEnvelope.error("HANDOVER_NOT_FOUND", "Handover not found", tid));
       }
       AppHandoverItem data = new AppHandoverItem(
-          toLong(col(r, "id")),
-          toStr(col(r, "handover_no")),
-          toLong(col(r, "agreement_id")),
-          toStr(col(r, "handover_type")),
-          toStr(col(r, "status")),
-          col(r, "signed_file_id"));
+          h.id(), h.handoverNo(), h.agreementId(), h.handoverType(), h.status(), h.signedFileId());
       return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -170,36 +160,7 @@ public class AppAgreementV1Controller {
     return (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
   }
 
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
-  }
-
-  private static Instant toInstant(Object val) {
-    if (val == null) return null;
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    return Instant.parse(String.valueOf(val));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 }

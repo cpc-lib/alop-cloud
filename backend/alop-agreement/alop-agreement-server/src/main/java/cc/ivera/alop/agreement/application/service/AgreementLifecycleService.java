@@ -138,19 +138,34 @@ public class AgreementLifecycleService {
     }
   }
 
-  public List<Map<String, Object>> listCustomerAgreements(long tenantId, long customerId) {
+  public record CustomerAgreementSummary(
+      long id, String agreementNo, String agreementType, long customerId,
+      LocalDateTime startTime, LocalDateTime endTime, String currency,
+      BigDecimal totalAmount, BigDecimal depositAmount, String status, int version) {}
+
+  public record CustomerHandoverSummary(
+      long id, String handoverNo, long agreementId, String handoverType,
+      LocalDateTime plannedAt, LocalDateTime completedAt, String status, Long signedFileId) {}
+
+  public List<CustomerAgreementSummary> listCustomerAgreements(long tenantId, long customerId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(AgreementMapper.class).listMyAgreements(tenantId, customerId).stream()
-          .map(AgreementLifecycleService::toAgreementSummaryMap)
+          .map(r -> new CustomerAgreementSummary(
+              r.getId(), r.getAgreementNo(), r.getAgreementType(), r.getCustomerId(),
+              r.getStartTime(), r.getEndTime(), r.getCurrency(),
+              r.getTotalAmount(), r.getDepositAmount(), r.getStatus(),
+              r.getVersion() == null ? 0 : r.getVersion()))
           .toList();
     }
   }
 
-  public Map<String, Object> findCustomerHandover(long tenantId, long handoverId, long customerId) {
+  public CustomerHandoverSummary findCustomerHandover(long tenantId, long handoverId, long customerId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       HandoverOrderRowEntity h = session.getMapper(AgreementMapper.class)
           .findMyHandover(tenantId, handoverId, customerId);
-      return h == null ? null : toHandoverMap(h);
+      return h == null ? null : new CustomerHandoverSummary(
+          h.getId(), h.getHandoverNo(), h.getAgreementId(), h.getHandoverType(),
+          h.getPlannedAt(), h.getCompletedAt(), h.getStatus(), h.getSignedFileId());
     }
   }
 
@@ -327,35 +342,6 @@ public class AgreementLifecycleService {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
     }
-  }
-
-  private static Map<String, Object> toAgreementSummaryMap(AgreementRowEntity r) {
-    Map<String, Object> m = new LinkedHashMap<>();
-    m.put("id", r.getId());
-    m.put("agreement_no", r.getAgreementNo());
-    m.put("agreement_type", r.getAgreementType());
-    m.put("customer_id", r.getCustomerId());
-    m.put("start_time", r.getStartTime());
-    m.put("end_time", r.getEndTime());
-    m.put("currency", r.getCurrency());
-    m.put("total_amount", r.getTotalAmount());
-    m.put("deposit_amount", r.getDepositAmount());
-    m.put("status", r.getStatus());
-    m.put("version", r.getVersion());
-    return m;
-  }
-
-  private static Map<String, Object> toHandoverMap(HandoverOrderRowEntity h) {
-    Map<String, Object> m = new LinkedHashMap<>();
-    m.put("id", h.getId());
-    m.put("handover_no", h.getHandoverNo());
-    m.put("agreement_id", h.getAgreementId());
-    m.put("handover_type", h.getHandoverType());
-    m.put("planned_at", h.getPlannedAt());
-    m.put("completed_at", h.getCompletedAt());
-    m.put("status", h.getStatus());
-    m.put("signed_file_id", h.getSignedFileId());
-    return m;
   }
 
   private static String escapeJson(String s) {
