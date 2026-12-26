@@ -130,7 +130,7 @@ public class MyBatisSearchDocumentRepository implements SearchDocumentRepository
   }
 
   private static String escapeLike(String input) {
-    return input.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    return input.replace("!", "!!").replace("%", "!%").replace("_", "!_");
   }
 
   private static boolean isDuplicateKey(Throwable ex) {

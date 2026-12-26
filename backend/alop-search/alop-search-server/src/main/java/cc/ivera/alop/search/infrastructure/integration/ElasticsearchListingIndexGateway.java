@@ -172,6 +172,11 @@ public class ElasticsearchListingIndexGateway implements SearchListingGateway {
 
     try {
       HttpResponse<String> resp = send("POST", url, MAPPER.writeValueAsString(root));
+      if (resp.statusCode() == 404 && resp.body() != null && resp.body().contains("index_not_found_exception")) {
+        return new ListingDashboardStats(
+            new DashboardKpi(0L, 0L, 0.0, 0.0, 0.0, 0),
+            List.of(), List.of(), List.of(), List.of(), List.of());
+      }
       if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
         throw new IllegalStateException("ES dashboard agg failed with HTTP " + resp.statusCode() + ": " + resp.body());
       }

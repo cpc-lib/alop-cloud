@@ -189,11 +189,21 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4011, 'tenant:role:manage', 'Manage Tenant Roles', 'iam'),
   (4012, 'crm:lead:manage', 'Manage CRM Leads', 'crm'),
   (4013, 'crm:customer:view', 'View CRM Customers', 'crm'),
-  (4014, 'crm:customer:edit', 'Edit CRM Customers', 'crm');
+  (4014, 'crm:customer:edit', 'Edit CRM Customers', 'crm'),
+  (4031, 'iam:user:read', 'Read IAM Users', 'iam'),
+  (4032, 'iam:user:create', 'Create IAM Users', 'iam'),
+  (4033, 'iam:user:update', 'Update IAM Users', 'iam'),
+  (4034, 'iam:user:disable', 'Disable IAM Users', 'iam'),
+  (4035, 'iam:role:read', 'Read IAM Roles', 'iam'),
+  (4036, 'iam:role:create', 'Create IAM Roles', 'iam'),
+  (4037, 'iam:role:update', 'Update IAM Roles', 'iam'),
+  (4038, 'iam:permission:read', 'Read IAM Permissions', 'iam');
 INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4001), (3001, 4002), (3001, 4003), (3001, 4004), (3001, 4005),
   (3001, 4006), (3001, 4007), (3001, 4008), (3001, 4009), (3001, 4010), (3001, 4011),
   (3001, 4012), (3001, 4013), (3001, 4014),
+  (3001, 4031), (3001, 4032), (3001, 4033), (3001, 4034),
+  (3001, 4035), (3001, 4036), (3001, 4037), (3001, 4038),
   (3002, 4001);
 INSERT IGNORE INTO user_role (tenant_id, membership_id, role_id) VALUES
   (100, 5001, 3001),

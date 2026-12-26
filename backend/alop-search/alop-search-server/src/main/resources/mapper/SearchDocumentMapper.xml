@@ -61,7 +61,7 @@
       AND doc_type = #{docType}
     </if>
     <if test="likePattern != null and likePattern != ''">
-      AND (LOWER(title) LIKE #{likePattern} ESCAPE '\' OR LOWER(COALESCE(keywords, '')) LIKE #{likePattern} ESCAPE '\')
+      AND (LOWER(title) LIKE #{likePattern} ESCAPE '!' OR LOWER(COALESCE(keywords, '')) LIKE #{likePattern} ESCAPE '!')
     </if>
     ORDER BY updated_at DESC, id DESC
     LIMIT #{limit}
