@@ -28,7 +28,7 @@
 |---|---|---|
 | `alop-asset` | 修正 `ON_SHELF` 偏差、预测/实测面积、售卖核验 `/internal/asset/v1/sales/verify`、`SALE_RESERVED`/`SOLD` 乐观 CAS 与租赁预约阻断 | `db/extensions/V100__sales_asset_extension.sql` |
 | `alop-tax` | 差额增值税（一般/简易/预征）、阶梯契税、印花税、土增税预征估算（fail-closed `409`） | `db/extensions/V100__sales_tax_extension.sql` + `SaleTaxBundleService` |
-| `alop-agreement` | `sale/` 子包承载预售许可证、监管专户、防超卖护栏、认购（1:N 明细）、预售合同与不可变快照、网签备案（`UNKNOWN`）、收款里程碑、面积补退差（`TIERED_3PCT`）、按揭节点（`UNKNOWN`）、交房过户 5 门禁、退房违约（SoD）、佣金台账、`VACANT_DELIVERY` 未来租约核验 | `db/extensions/V100__sales_presale_extension.sql` + `com.company.alop.agreement.*.sale` |
+| `alop-agreement` | `sale/` 子包承载预售许可证、监管专户、防超卖护栏、认购（1:N 明细）、预售合同与不可变快照、网签备案（`UNKNOWN`）、收款里程碑、面积补退差（`TIERED_3PCT`）、按揭节点（`UNKNOWN`）、交房过户 5 门禁、退房违约（SoD）、佣金台账、`VACANT_DELIVERY` 未来租约核验 | `db/extensions/V100__sales_presale_extension.sql` + `cc.ivera.alop.agreement.*.sale` |
 | `alop-billing` | 账单归属扩展列（`source_type`/`milestone_id`/`escrow_account_id`） | `db/extensions/V100__sales_billing_extension.sql` |
 | `alop-payment` | 商户监管标签（`account_purpose`/`escrow_account_id`）与监管户下单 fail-closed 护栏 | `db/extensions/V100__sales_payment_extension.sql` |
 | `alop-finance` | 应收归属扩展列与 `escrow_bank_instruction` 对公按揭/退房指令表 | `db/extensions/V100__sales_finance_extension.sql` |

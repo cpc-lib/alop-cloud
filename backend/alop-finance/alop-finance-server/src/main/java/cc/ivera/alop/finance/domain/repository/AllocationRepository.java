@@ -1,0 +1,14 @@
+package cc.ivera.alop.finance.domain.repository;
+
+import cc.ivera.alop.finance.domain.allocation.PaymentAllocation;
+import cc.ivera.alop.finance.domain.allocationreversal.AllocationReversal;
+import java.util.Optional;
+
+public interface AllocationRepository {
+
+  Optional<PaymentAllocation> findAllocation(long tenantId, long allocationId);
+
+  void insert(PaymentAllocation allocation);
+
+  void reverse(PaymentAllocation allocation, AllocationReversal reversal);
+}

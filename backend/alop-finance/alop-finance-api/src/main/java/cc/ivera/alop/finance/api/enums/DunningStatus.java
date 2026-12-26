@@ -1,0 +1,9 @@
+package cc.ivera.alop.finance.api.enums;
+
+public enum DunningStatus {
+  OPEN,
+  IN_PROGRESS,
+  PROMISED,
+  ESCALATED,
+  CLOSED
+}

@@ -1,9 +1,59 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.company.alop.operations.infrastructure.persistence.mapper.WorkOrderBillingDispatchMapper">
+<mapper namespace="cc.ivera.alop.operations.infrastructure.persistence.mapper.WorkOrderBillingDispatchMapper">
 
-  <select id="findChargeByWorkOrder" resultType="java.util.LinkedHashMap">
+  <resultMap id="WorkOrderChargeResultMap"
+             type="cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderChargeEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="work_order_id" property="workOrderId"/>
+    <result column="charge_mode" property="chargeMode"/>
+    <result column="payer_type" property="payerType"/>
+    <result column="responsibility_reason" property="responsibilityReason"/>
+    <result column="material_fee" property="materialFee"/>
+    <result column="labor_fee" property="laborFee"/>
+    <result column="total_amount" property="totalAmount"/>
+    <result column="vendor_settle_amount" property="vendorSettleAmount"/>
+    <result column="currency" property="currency"/>
+    <result column="payment_status" property="paymentStatus"/>
+    <result column="bill_id" property="billId"/>
+    <result column="ap_payable_id" property="apPayableId"/>
+    <result column="user_confirmed_at" property="userConfirmedAt"/>
+    <result column="version" property="version"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="WorkOrderDispatchResultMap"
+             type="cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderDispatchEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="work_order_id" property="workOrderId"/>
+    <result column="dispatch_mode" property="dispatchMode"/>
+    <result column="assignee_type" property="assigneeType"/>
+    <result column="assignee_id" property="assigneeId"/>
+    <result column="supplier_id" property="supplierId"/>
+    <result column="status" property="status"/>
+    <result column="respond_deadline_at" property="respondDeadlineAt"/>
+    <result column="accepted_at" property="acceptedAt"/>
+    <result column="arrived_at" property="arrivedAt"/>
+    <result column="completed_at" property="completedAt"/>
+    <result column="checkin_lat" property="checkinLat"/>
+    <result column="checkin_lng" property="checkinLng"/>
+    <result column="before_file_ids" property="beforeFileIds"/>
+    <result column="after_file_ids" property="afterFileIds"/>
+    <result column="warranty_days" property="warrantyDays"/>
+    <result column="version" property="version"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <sql id="DispatchColumns">
+    id, tenant_id, work_order_id, dispatch_mode, assignee_type, assignee_id, supplier_id,
+    status, respond_deadline_at, accepted_at, arrived_at, completed_at,
+    checkin_lat, checkin_lng, before_file_ids, after_file_ids, warranty_days, version, updated_at
+  </sql>
+
+  <select id="findChargeByWorkOrder" resultMap="WorkOrderChargeResultMap">
     SELECT id, tenant_id, work_order_id, charge_mode, payer_type, responsibility_reason,
            material_fee, labor_fee, total_amount, vendor_settle_amount, currency,
            payment_status, bill_id, ap_payable_id, user_confirmed_at, version, updated_at
@@ -63,24 +113,20 @@
     )
   </insert>
 
-  <select id="findDispatchById" resultType="java.util.LinkedHashMap">
-    SELECT id, tenant_id, work_order_id, dispatch_mode, assignee_type, assignee_id, supplier_id,
-           status, respond_deadline_at, accepted_at, arrived_at, completed_at,
-           checkin_lat, checkin_lng, before_file_ids, after_file_ids, warranty_days, version, updated_at
+  <select id="findDispatchById" resultMap="WorkOrderDispatchResultMap">
+    SELECT <include refid="DispatchColumns"/>
     FROM work_order_dispatch
     WHERE tenant_id = #{tenantId} AND id = #{dispatchId}
   </select>
 
-  <select id="listDispatchesByWorkOrder" resultType="java.util.LinkedHashMap">
-    SELECT id, tenant_id, work_order_id, dispatch_mode, assignee_type, assignee_id, supplier_id,
-           status, respond_deadline_at, accepted_at, arrived_at, completed_at,
-           checkin_lat, checkin_lng, before_file_ids, after_file_ids, warranty_days, version, updated_at
+  <select id="listDispatchesByWorkOrder" resultMap="WorkOrderDispatchResultMap">
+    SELECT <include refid="DispatchColumns"/>
     FROM work_order_dispatch
     WHERE tenant_id = #{tenantId} AND work_order_id = #{workOrderId}
     ORDER BY id DESC
   </select>
 
-  <select id="listOpenPoolDispatches" resultType="java.util.LinkedHashMap">
+  <select id="listOpenPoolDispatches" resultMap="WorkOrderDispatchResultMap">
     SELECT id, tenant_id, work_order_id, dispatch_mode, assignee_type, status,
            respond_deadline_at, warranty_days, version, updated_at
     FROM work_order_dispatch
@@ -91,10 +137,8 @@
     LIMIT #{limit}
   </select>
 
-  <select id="listDispatchesByAssignee" resultType="java.util.LinkedHashMap">
-    SELECT id, tenant_id, work_order_id, dispatch_mode, assignee_type, assignee_id, supplier_id,
-           status, respond_deadline_at, accepted_at, arrived_at, completed_at,
-           checkin_lat, checkin_lng, before_file_ids, after_file_ids, warranty_days, version, updated_at
+  <select id="listDispatchesByAssignee" resultMap="WorkOrderDispatchResultMap">
+    SELECT <include refid="DispatchColumns"/>
     FROM work_order_dispatch
     WHERE tenant_id = #{tenantId}
       AND assignee_id = #{assigneeId}

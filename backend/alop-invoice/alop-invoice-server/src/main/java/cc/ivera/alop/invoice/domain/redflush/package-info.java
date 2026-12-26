@@ -1,0 +1,2 @@
+/** redflush domain slice for alop-invoice. */
+package cc.ivera.alop.invoice.domain.redflush;

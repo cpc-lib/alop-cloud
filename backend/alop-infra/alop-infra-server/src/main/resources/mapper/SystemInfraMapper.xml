@@ -2,7 +2,7 @@
 <!DOCTYPE mapper
   PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.company.alop.infra.infrastructure.persistence.mapper.SystemInfraMapper">
+<mapper namespace="cc.ivera.alop.infra.infrastructure.persistence.mapper.SystemInfraMapper">
 
   <insert id="insertConfig">
     INSERT INTO system_config (id, tenant_id, config_key, config_value, value_type, status, version, updated_at)

@@ -8,7 +8,7 @@
 
 ## 1. 多租户对账隔离模型
 
-对账批次按 **`(tenant_id, channel, merchant_id, bill_date)`** 唯一隔离（复用现有 [ReconciliationPolicy.java](../../backend/alop-finance/alop-finance-server/src/main/java/com/company/alop/finance/domain/policy/ReconciliationPolicy.java)）：
+对账批次按 **`(tenant_id, channel, merchant_id, bill_date)`** 唯一隔离（复用现有 [ReconciliationPolicy.java](../../backend/alop-finance/alop-finance-server/src/main/java/cc/ivera/alop/finance/domain/policy/ReconciliationPolicy.java)）：
 
 | 收款/开票模式 | 对账单来源 | 拆账方式 |
 | --- | --- | --- |

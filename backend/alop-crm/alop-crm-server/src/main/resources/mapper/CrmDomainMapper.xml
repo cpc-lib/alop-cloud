@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.company.alop.crm.infrastructure.persistence.mapper.CrmDomainMapper">
+<mapper namespace="cc.ivera.alop.crm.infrastructure.persistence.mapper.CrmDomainMapper">
 
-  <insert id="insertLead" parameterType="com.company.alop.crm.infrastructure.persistence.entity.LeadEntity">
+  <insert id="insertLead" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.LeadEntity">
     INSERT INTO crm_lead (id, tenant_id, lead_no, source, name, phone_ciphertext, phone_hash,
       email, company, requirement, owner_user_id, owner_team_id, status, first_contact_due_at,
       first_contact_at, version, created_at, updated_at)
@@ -12,7 +12,7 @@
       #{firstContactDueAt}, #{firstContactAt}, #{version}, #{createdAt}, #{updatedAt})
   </insert>
 
-  <update id="updateLead" parameterType="com.company.alop.crm.infrastructure.persistence.entity.LeadEntity">
+  <update id="updateLead" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.LeadEntity">
     UPDATE crm_lead SET name = #{name}, phone_ciphertext = #{phoneCiphertext},
       phone_hash = #{phoneHash}, email = #{email}, company = #{company}, requirement = #{requirement},
       owner_user_id = #{ownerUserId}, owner_team_id = #{ownerTeamId}, status = #{status},
@@ -21,21 +21,21 @@
     WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
   </update>
 
-  <select id="findLeadById" resultType="com.company.alop.crm.infrastructure.persistence.entity.LeadEntity">
+  <select id="findLeadById" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.LeadEntity">
     SELECT id, tenant_id, lead_no, source, name, phone_ciphertext, phone_hash, email, company,
            requirement, owner_user_id, owner_team_id, status, first_contact_due_at,
            first_contact_at, version, created_at, updated_at
     FROM crm_lead WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>
 
-  <select id="findLeadByNo" resultType="com.company.alop.crm.infrastructure.persistence.entity.LeadEntity">
+  <select id="findLeadByNo" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.LeadEntity">
     SELECT id, tenant_id, lead_no, source, name, phone_ciphertext, phone_hash, email, company,
            requirement, owner_user_id, owner_team_id, status, first_contact_due_at,
            first_contact_at, version, created_at, updated_at
     FROM crm_lead WHERE tenant_id = #{tenantId} AND lead_no = #{leadNo}
   </select>
 
-  <select id="listLeadsByOwner" resultType="com.company.alop.crm.infrastructure.persistence.entity.LeadEntity">
+  <select id="listLeadsByOwner" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.LeadEntity">
     SELECT id, tenant_id, lead_no, source, name, phone_ciphertext, phone_hash, email, company,
            requirement, owner_user_id, owner_team_id, status, first_contact_due_at,
            first_contact_at, version, created_at, updated_at
@@ -43,7 +43,7 @@
     ORDER BY id DESC
   </select>
 
-  <insert id="insertCustomer" parameterType="com.company.alop.crm.infrastructure.persistence.entity.CustomerEntity">
+  <insert id="insertCustomer" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerEntity">
     INSERT INTO customer (id, tenant_id, customer_no, customer_type, customer_name,
       phone_ciphertext, phone_hash, email, company_name, source, customer_level, credit_level,
       owner_user_id, owner_team_id, status, merged_to_customer_id, version, created_at,
@@ -54,7 +54,7 @@
       #{version}, #{createdAt}, #{updatedAt}, #{emailVerifiedAt}, #{phoneVerifiedAt})
   </insert>
 
-  <update id="updateCustomer" parameterType="com.company.alop.crm.infrastructure.persistence.entity.CustomerEntity">
+  <update id="updateCustomer" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerEntity">
     UPDATE customer SET customer_name = #{customerName}, phone_ciphertext = #{phoneCiphertext},
       phone_hash = #{phoneHash}, email = #{email}, company_name = #{companyName},
       customer_level = #{customerLevel}, credit_level = #{creditLevel},
@@ -65,7 +65,7 @@
     WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
   </update>
 
-  <select id="findCustomerById" resultType="com.company.alop.crm.infrastructure.persistence.entity.CustomerEntity">
+  <select id="findCustomerById" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerEntity">
     SELECT id, tenant_id, customer_no, customer_type, customer_name, phone_ciphertext,
            phone_hash, email, company_name, source, customer_level, credit_level,
            owner_user_id, owner_team_id, status, merged_to_customer_id, version, created_at,
@@ -73,7 +73,7 @@
     FROM customer WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>
 
-  <select id="findCustomerByNo" resultType="com.company.alop.crm.infrastructure.persistence.entity.CustomerEntity">
+  <select id="findCustomerByNo" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerEntity">
     SELECT id, tenant_id, customer_no, customer_type, customer_name, phone_ciphertext,
            phone_hash, email, company_name, source, customer_level, credit_level,
            owner_user_id, owner_team_id, status, merged_to_customer_id, version, created_at,
@@ -81,7 +81,7 @@
     FROM customer WHERE tenant_id = #{tenantId} AND customer_no = #{customerNo}
   </select>
 
-  <select id="listCustomersByOwner" resultType="com.company.alop.crm.infrastructure.persistence.entity.CustomerEntity">
+  <select id="listCustomersByOwner" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerEntity">
     SELECT id, tenant_id, customer_no, customer_type, customer_name, phone_ciphertext,
            phone_hash, email, company_name, source, customer_level, credit_level,
            owner_user_id, owner_team_id, status, merged_to_customer_id, version, created_at,
@@ -90,33 +90,33 @@
     ORDER BY id DESC
   </select>
 
-  <insert id="insertOwnershipHistory" parameterType="com.company.alop.crm.infrastructure.persistence.entity.OwnershipHistoryEntity">
+  <insert id="insertOwnershipHistory" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.OwnershipHistoryEntity">
     INSERT INTO customer_ownership_history (id, tenant_id, customer_id, old_owner_id,
       new_owner_id, reason, changed_by, changed_at)
     VALUES (#{id}, #{tenantId}, #{customerId}, #{oldOwnerId}, #{newOwnerId}, #{reason},
       #{changedBy}, #{changedAt})
   </insert>
 
-  <select id="listOwnershipHistory" resultType="com.company.alop.crm.infrastructure.persistence.entity.OwnershipHistoryEntity">
+  <select id="listOwnershipHistory" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.OwnershipHistoryEntity">
     SELECT id, tenant_id, customer_id, old_owner_id, new_owner_id, reason, changed_by, changed_at
     FROM customer_ownership_history WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
     ORDER BY id ASC
   </select>
 
-  <insert id="insertMergeRecord" parameterType="com.company.alop.crm.infrastructure.persistence.entity.CustomerMergeRecordEntity">
+  <insert id="insertMergeRecord" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerMergeRecordEntity">
     INSERT INTO customer_merge_record (id, tenant_id, source_customer_id, target_customer_id,
       merge_snapshot, merged_by, merged_at)
     VALUES (#{id}, #{tenantId}, #{sourceCustomerId}, #{targetCustomerId}, #{mergeSnapshot},
       #{mergedBy}, #{mergedAt})
   </insert>
 
-  <select id="listMergeRecords" resultType="com.company.alop.crm.infrastructure.persistence.entity.CustomerMergeRecordEntity">
+  <select id="listMergeRecords" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerMergeRecordEntity">
     SELECT id, tenant_id, source_customer_id, target_customer_id, merge_snapshot, merged_by, merged_at
     FROM customer_merge_record WHERE tenant_id = #{tenantId} AND source_customer_id = #{sourceCustomerId}
     ORDER BY id ASC
   </select>
 
-  <insert id="insertOpportunity" parameterType="com.company.alop.crm.infrastructure.persistence.entity.OpportunityEntity">
+  <insert id="insertOpportunity" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.OpportunityEntity">
     INSERT INTO opportunity (id, tenant_id, opportunity_no, customer_id, opportunity_type,
       budget_min, budget_max, required_area_min, required_area_max, expected_start,
       expected_end, preferred_region, owner_user_id, stage, stage_enter_at, lost_reason_code,
@@ -127,21 +127,21 @@
       #{lostReasonCode}, #{lostReason}, #{version})
   </insert>
 
-  <update id="updateOpportunity" parameterType="com.company.alop.crm.infrastructure.persistence.entity.OpportunityEntity">
+  <update id="updateOpportunity" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.OpportunityEntity">
     UPDATE opportunity SET owner_user_id = #{ownerUserId}, stage = #{stage},
       stage_enter_at = #{stageEnterAt}, lost_reason_code = #{lostReasonCode},
       lost_reason = #{lostReason}, version = #{version}
     WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
   </update>
 
-  <select id="findOpportunityById" resultType="com.company.alop.crm.infrastructure.persistence.entity.OpportunityEntity">
+  <select id="findOpportunityById" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.OpportunityEntity">
     SELECT id, tenant_id, opportunity_no, customer_id, opportunity_type, budget_min, budget_max,
            required_area_min, required_area_max, expected_start, expected_end, preferred_region,
            owner_user_id, stage, stage_enter_at, lost_reason_code, lost_reason, version
     FROM opportunity WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>
 
-  <select id="listOpportunitiesByCustomer" resultType="com.company.alop.crm.infrastructure.persistence.entity.OpportunityEntity">
+  <select id="listOpportunitiesByCustomer" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.OpportunityEntity">
     SELECT id, tenant_id, opportunity_no, customer_id, opportunity_type, budget_min, budget_max,
            required_area_min, required_area_max, expected_start, expected_end, preferred_region,
            owner_user_id, stage, stage_enter_at, lost_reason_code, lost_reason, version
@@ -149,21 +149,21 @@
     ORDER BY id DESC
   </select>
 
-  <insert id="insertStageHistory" parameterType="com.company.alop.crm.infrastructure.persistence.entity.OpportunityStageHistoryEntity">
+  <insert id="insertStageHistory" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.OpportunityStageHistoryEntity">
     INSERT INTO opportunity_stage_history (id, tenant_id, opportunity_id, from_stage, to_stage,
       changed_by, changed_at, duration_seconds, reason)
     VALUES (#{id}, #{tenantId}, #{opportunityId}, #{fromStage}, #{toStage}, #{changedBy},
       #{changedAt}, #{durationSeconds}, #{reason})
   </insert>
 
-  <select id="listStageHistory" resultType="com.company.alop.crm.infrastructure.persistence.entity.OpportunityStageHistoryEntity">
+  <select id="listStageHistory" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.OpportunityStageHistoryEntity">
     SELECT id, tenant_id, opportunity_id, from_stage, to_stage, changed_by, changed_at,
            duration_seconds, reason
     FROM opportunity_stage_history WHERE tenant_id = #{tenantId} AND opportunity_id = #{opportunityId}
     ORDER BY id ASC
   </select>
 
-  <insert id="insertViewing" parameterType="com.company.alop.crm.infrastructure.persistence.entity.ViewingEntity">
+  <insert id="insertViewing" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.ViewingEntity">
     INSERT INTO viewing_appointment (id, tenant_id, viewing_no, customer_id, opportunity_id,
       appointment_time, advisor_id, status, arrived_at, completed_at, customer_feedback,
       intention_level, advisor_comment, next_follow_at)
@@ -172,7 +172,7 @@
       #{intentionLevel}, #{advisorComment}, #{nextFollowAt})
   </insert>
 
-  <update id="updateViewing" parameterType="com.company.alop.crm.infrastructure.persistence.entity.ViewingEntity">
+  <update id="updateViewing" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.ViewingEntity">
     UPDATE viewing_appointment SET appointment_time = #{appointmentTime}, status = #{status},
       arrived_at = #{arrivedAt}, completed_at = #{completedAt},
       customer_feedback = #{customerFeedback}, intention_level = #{intentionLevel},
@@ -180,14 +180,14 @@
     WHERE tenant_id = #{tenantId} AND id = #{id}
   </update>
 
-  <select id="findViewingById" resultType="com.company.alop.crm.infrastructure.persistence.entity.ViewingEntity">
+  <select id="findViewingById" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.ViewingEntity">
     SELECT id, tenant_id, viewing_no, customer_id, opportunity_id, appointment_time, advisor_id,
            status, arrived_at, completed_at, customer_feedback, intention_level,
            advisor_comment, next_follow_at
     FROM viewing_appointment WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>
 
-  <select id="listViewingsByCustomer" resultType="com.company.alop.crm.infrastructure.persistence.entity.ViewingEntity">
+  <select id="listViewingsByCustomer" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.ViewingEntity">
     SELECT id, tenant_id, viewing_no, customer_id, opportunity_id, appointment_time, advisor_id,
            status, arrived_at, completed_at, customer_feedback, intention_level,
            advisor_comment, next_follow_at
@@ -195,37 +195,37 @@
     ORDER BY id DESC
   </select>
 
-  <insert id="insertQuotation" parameterType="com.company.alop.crm.infrastructure.persistence.entity.QuotationEntity">
+  <insert id="insertQuotation" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationEntity">
     INSERT INTO quotation (id, tenant_id, quotation_no, customer_id, opportunity_id,
       current_version_no, status, version)
     VALUES (#{id}, #{tenantId}, #{quotationNo}, #{customerId}, #{opportunityId},
       #{currentVersionNo}, #{status}, #{version})
   </insert>
 
-  <update id="updateQuotation" parameterType="com.company.alop.crm.infrastructure.persistence.entity.QuotationEntity">
+  <update id="updateQuotation" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationEntity">
     UPDATE quotation SET current_version_no = #{currentVersionNo}, status = #{status},
       version = #{version}
     WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
   </update>
 
-  <select id="findQuotationById" resultType="com.company.alop.crm.infrastructure.persistence.entity.QuotationEntity">
+  <select id="findQuotationById" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationEntity">
     SELECT id, tenant_id, quotation_no, customer_id, opportunity_id, current_version_no, status, version
     FROM quotation WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>
 
-  <select id="listQuotationsByCustomer" resultType="com.company.alop.crm.infrastructure.persistence.entity.QuotationEntity">
+  <select id="listQuotationsByCustomer" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationEntity">
     SELECT id, tenant_id, quotation_no, customer_id, opportunity_id, current_version_no, status, version
     FROM quotation WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
     ORDER BY id DESC
   </select>
 
-  <select id="listQuotationsByOpportunity" resultType="com.company.alop.crm.infrastructure.persistence.entity.QuotationEntity">
+  <select id="listQuotationsByOpportunity" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationEntity">
     SELECT id, tenant_id, quotation_no, customer_id, opportunity_id, current_version_no, status, version
     FROM quotation WHERE tenant_id = #{tenantId} AND opportunity_id = #{opportunityId}
     ORDER BY id DESC
   </select>
 
-  <insert id="insertQuotationVersion" parameterType="com.company.alop.crm.infrastructure.persistence.entity.QuotationVersionEntity">
+  <insert id="insertQuotationVersion" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationVersionEntity">
     INSERT INTO quotation_version (id, tenant_id, quotation_id, version_no, currency, valid_from,
       valid_until, subtotal_amount, discount_amount, total_amount, deposit_amount,
       billing_cycle_months, status, approval_instance_id, created_by, created_at)
@@ -234,19 +234,19 @@
       #{billingCycleMonths}, #{status}, #{approvalInstanceId}, #{createdBy}, #{createdAt})
   </insert>
 
-  <update id="updateQuotationVersion" parameterType="com.company.alop.crm.infrastructure.persistence.entity.QuotationVersionEntity">
+  <update id="updateQuotationVersion" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationVersionEntity">
     UPDATE quotation_version SET status = #{status}, approval_instance_id = #{approvalInstanceId}
     WHERE tenant_id = #{tenantId} AND id = #{id}
   </update>
 
-  <select id="findQuotationVersionById" resultType="com.company.alop.crm.infrastructure.persistence.entity.QuotationVersionEntity">
+  <select id="findQuotationVersionById" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationVersionEntity">
     SELECT id, tenant_id, quotation_id, version_no, currency, valid_from, valid_until,
            subtotal_amount, discount_amount, total_amount, deposit_amount, billing_cycle_months,
            status, approval_instance_id, created_by, created_at
     FROM quotation_version WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>
 
-  <select id="listQuotationVersions" resultType="com.company.alop.crm.infrastructure.persistence.entity.QuotationVersionEntity">
+  <select id="listQuotationVersions" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationVersionEntity">
     SELECT id, tenant_id, quotation_id, version_no, currency, valid_from, valid_until,
            subtotal_amount, discount_amount, total_amount, deposit_amount, billing_cycle_months,
            status, approval_instance_id, created_by, created_at
@@ -254,7 +254,7 @@
     ORDER BY version_no ASC
   </select>
 
-  <insert id="insertQuotationItem" parameterType="com.company.alop.crm.infrastructure.persistence.entity.QuotationItemEntity">
+  <insert id="insertQuotationItem" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationItemEntity">
     INSERT INTO quotation_item (id, tenant_id, quotation_version_id, resource_unit_id,
       offering_id, start_time, end_time, quantity, unit_price, guidance_price, floor_price,
       discount_amount, final_amount)
@@ -263,7 +263,7 @@
       #{discountAmount}, #{finalAmount})
   </insert>
 
-  <select id="listQuotationItems" resultType="com.company.alop.crm.infrastructure.persistence.entity.QuotationItemEntity">
+  <select id="listQuotationItems" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationItemEntity">
     SELECT id, tenant_id, quotation_version_id, resource_unit_id, offering_id, start_time,
            end_time, quantity, unit_price, guidance_price, floor_price, discount_amount,
            final_amount
@@ -271,39 +271,39 @@
     ORDER BY id ASC
   </select>
 
-  <insert id="insertActivity" parameterType="com.company.alop.crm.infrastructure.persistence.entity.CrmActivityEntity">
+  <insert id="insertActivity" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.CrmActivityEntity">
     INSERT INTO crm_activity (id, tenant_id, customer_id, opportunity_id, activity_type,
       content, operator_id, occurred_at, next_follow_at)
     VALUES (#{id}, #{tenantId}, #{customerId}, #{opportunityId}, #{activityType}, #{content},
       #{operatorId}, #{occurredAt}, #{nextFollowAt})
   </insert>
 
-  <select id="listActivitiesByCustomer" resultType="com.company.alop.crm.infrastructure.persistence.entity.CrmActivityEntity">
+  <select id="listActivitiesByCustomer" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.CrmActivityEntity">
     SELECT id, tenant_id, customer_id, opportunity_id, activity_type, content, operator_id,
            occurred_at, next_follow_at
     FROM crm_activity WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
     ORDER BY occurred_at ASC, id ASC
   </select>
 
-  <insert id="insertTask" parameterType="com.company.alop.crm.infrastructure.persistence.entity.CrmTaskEntity">
+  <insert id="insertTask" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.CrmTaskEntity">
     INSERT INTO crm_task (id, tenant_id, task_no, customer_id, opportunity_id, task_type,
       title, due_at, owner_user_id, status)
     VALUES (#{id}, #{tenantId}, #{taskNo}, #{customerId}, #{opportunityId}, #{taskType},
       #{title}, #{dueAt}, #{ownerUserId}, #{status})
   </insert>
 
-  <update id="updateTask" parameterType="com.company.alop.crm.infrastructure.persistence.entity.CrmTaskEntity">
+  <update id="updateTask" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.CrmTaskEntity">
     UPDATE crm_task SET status = #{status}
     WHERE tenant_id = #{tenantId} AND id = #{id}
   </update>
 
-  <select id="findTaskById" resultType="com.company.alop.crm.infrastructure.persistence.entity.CrmTaskEntity">
+  <select id="findTaskById" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.CrmTaskEntity">
     SELECT id, tenant_id, task_no, customer_id, opportunity_id, task_type, title, due_at,
            owner_user_id, status
     FROM crm_task WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>
 
-  <select id="listOpenTasksByOwner" resultType="com.company.alop.crm.infrastructure.persistence.entity.CrmTaskEntity">
+  <select id="listOpenTasksByOwner" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.CrmTaskEntity">
     SELECT id, tenant_id, task_no, customer_id, opportunity_id, task_type, title, due_at,
            owner_user_id, status
     FROM crm_task WHERE tenant_id = #{tenantId} AND owner_user_id = #{ownerUserId} AND status = 'OPEN'

@@ -1,0 +1,40 @@
+package cc.ivera.alop.crm.application.saga;
+
+import cc.ivera.alop.crm.domain.lead.Lead;
+import cc.ivera.alop.crm.domain.model.CrmErrors;
+import cc.ivera.alop.crm.domain.repository.LeadRepository;
+import cc.ivera.alop.framework.common.error.BusinessException;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Objects;
+
+/**
+ * Converts a qualified lead by provisioning customer/opportunity first, then marking the lead
+ * CONVERTED. Failures before conversion leave the lead QUALIFIED for safe retry.
+ */
+public class LeadConversionSagaCoordinator {
+
+  private final LeadRepository leads;
+  private final CustomerConversionPort conversionPort;
+  private final Clock clock;
+
+  public LeadConversionSagaCoordinator(
+      LeadRepository leads, CustomerConversionPort conversionPort, Clock clock) {
+    this.leads = Objects.requireNonNull(leads, "leads must not be null");
+    this.conversionPort = Objects.requireNonNull(conversionPort, "conversionPort must not be null");
+    this.clock = Objects.requireNonNull(clock, "clock must not be null");
+  }
+
+  public CustomerConversionPort.ConversionResult convert(long tenantId, long leadId) {
+    Lead lead = leads.findLead(tenantId, leadId)
+        .orElseThrow(() -> new BusinessException(CrmErrors.NOT_FOUND));
+    if (lead.status != cc.ivera.alop.crm.api.enums.LeadStatus.QUALIFIED) {
+      throw new BusinessException(CrmErrors.INVALID_STATE_TRANSITION);
+    }
+    CustomerConversionPort.ConversionResult result = conversionPort.provision(lead);
+    Instant now = clock.instant();
+    lead.convert(now);
+    leads.save(lead);
+    return result;
+  }
+}

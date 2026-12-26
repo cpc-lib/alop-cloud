@@ -4,7 +4,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent>
-    <groupId>com.company.alop</groupId>
+    <groupId>cc.ivera.alop</groupId>
     <artifactId>alop-iam</artifactId>
     <version>${revision}</version>
     <relativePath>../pom.xml</relativePath>
@@ -16,27 +16,27 @@
       <artifactId>spring-boot-starter-amqp</artifactId>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-mq</artifactId>
       <version>${revision}</version>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-inbox</artifactId>
       <version>${revision}</version>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-outbox</artifactId>
       <version>${revision}</version>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-security</artifactId>
       <version>${revision}</version>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-audit</artifactId>
       <version>${revision}</version>
     </dependency>
@@ -45,7 +45,7 @@
       <artifactId>spring-boot-starter-jdbc</artifactId>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-mybatis</artifactId>
       <version>${revision}</version>
     </dependency>
@@ -60,12 +60,12 @@
       <scope>test</scope>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-iam-api</artifactId>
       <version>${revision}</version>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-tenant-api</artifactId>
       <version>${revision}</version>
     </dependency>
@@ -96,7 +96,7 @@
       <scope>test</scope>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-datascope</artifactId>
       <version>${revision}</version>
     </dependency>
@@ -109,7 +109,7 @@
       <artifactId>micrometer-registry-prometheus</artifactId>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-observability</artifactId>
       <version>${revision}</version>
     </dependency>

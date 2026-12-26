@@ -4,7 +4,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent>
-    <groupId>com.company.alop</groupId>
+    <groupId>cc.ivera.alop</groupId>
     <artifactId>alop-workflow</artifactId>
     <version>${revision}</version>
     <relativePath>../pom.xml</relativePath>
@@ -12,12 +12,12 @@
   <artifactId>alop-workflow-server</artifactId>
   <dependencies>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-workflow-api</artifactId>
       <version>${revision}</version>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-common</artifactId>
       <version>${revision}</version>
     </dependency>
@@ -39,17 +39,17 @@
       <artifactId>spring-boot-starter-web</artifactId>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-security</artifactId>
       <version>${revision}</version>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-datascope</artifactId>
       <version>${revision}</version>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-mybatis</artifactId>
       <version>${revision}</version>
     </dependency>
@@ -77,7 +77,7 @@
       <artifactId>micrometer-registry-prometheus</artifactId>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-observability</artifactId>
       <version>${revision}</version>
     </dependency>

@@ -1,1 +1,1 @@
-com.company.alop.framework.observability.AlopZipkinTracingAutoConfiguration
+cc.ivera.alop.framework.observability.AlopZipkinTracingAutoConfiguration

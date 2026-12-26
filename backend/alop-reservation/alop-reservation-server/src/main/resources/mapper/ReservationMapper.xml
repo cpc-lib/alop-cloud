@@ -2,7 +2,7 @@
 <!DOCTYPE mapper
   PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.company.alop.reservation.infrastructure.persistence.mapper.ReservationMapper">
+<mapper namespace="cc.ivera.alop.reservation.infrastructure.persistence.mapper.ReservationMapper">
 
   <select id="queryGuardVersion" resultType="java.lang.Long">
     SELECT schedule_version

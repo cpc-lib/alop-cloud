@@ -4,7 +4,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent>
-    <groupId>com.company.alop</groupId>
+    <groupId>cc.ivera.alop</groupId>
     <artifactId>alop-framework</artifactId>
     <version>${revision}</version>
     <relativePath>../pom.xml</relativePath>
@@ -12,12 +12,12 @@
   <artifactId>alop-spring-boot-starter-mq</artifactId>
   <dependencies>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-common</artifactId>
       <version>${revision}</version>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-inbox</artifactId>
       <version>${revision}</version>
     </dependency>

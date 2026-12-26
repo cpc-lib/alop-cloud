@@ -2,7 +2,7 @@
 <!DOCTYPE mapper
   PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.company.alop.infra.infrastructure.persistence.mapper.InfraDomainMapper">
+<mapper namespace="cc.ivera.alop.infra.infrastructure.persistence.mapper.InfraDomainMapper">
 
   <!-- audit_log: append-only, intentionally NO update or delete statements -->
   <insert id="insertAuditLog">

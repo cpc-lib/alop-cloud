@@ -2,7 +2,7 @@
 <!DOCTYPE mapper
   PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.company.alop.iam.infrastructure.persistence.mapper.IamMapper">
+<mapper namespace="cc.ivera.alop.iam.infrastructure.persistence.mapper.IamMapper">
 
   <select id="findPlatformUserByUsername" resultType="java.util.LinkedHashMap">
     SELECT id, username, password_hash, status FROM platform_user WHERE username = #{username}
@@ -202,7 +202,7 @@
   </update>
 
   <select id="findCredentialState"
-          resultType="com.company.alop.iam.infrastructure.persistence.entity.CredentialStateEntity">
+          resultType="cc.ivera.alop.iam.infrastructure.persistence.entity.CredentialStateEntity">
     SELECT password_changed_at, must_change
       FROM user_credential_state
      WHERE user_id = #{userId}
@@ -252,7 +252,7 @@
   </insert>
 
   <select id="findLatestActiveSigningKey"
-          resultType="com.company.alop.iam.infrastructure.persistence.entity.IamSigningKeyEntity">
+          resultType="cc.ivera.alop.iam.infrastructure.persistence.entity.IamSigningKeyEntity">
     SELECT kid, algorithm, public_key_pem, private_key_ciphertext, status, created_at,
            activated_at, retired_at, version
       FROM iam_signing_key
@@ -262,7 +262,7 @@
   </select>
 
   <select id="findSigningKeyByKid"
-          resultType="com.company.alop.iam.infrastructure.persistence.entity.IamSigningKeyEntity">
+          resultType="cc.ivera.alop.iam.infrastructure.persistence.entity.IamSigningKeyEntity">
     SELECT kid, algorithm, public_key_pem, private_key_ciphertext, status, created_at,
            activated_at, retired_at, version
       FROM iam_signing_key
@@ -270,7 +270,7 @@
   </select>
 
   <select id="findPublishableSigningKeys"
-          resultType="com.company.alop.iam.infrastructure.persistence.entity.IamSigningKeyEntity">
+          resultType="cc.ivera.alop.iam.infrastructure.persistence.entity.IamSigningKeyEntity">
     SELECT kid, algorithm, public_key_pem, private_key_ciphertext, status, created_at,
            activated_at, retired_at, version
       FROM iam_signing_key

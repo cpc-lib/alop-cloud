@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.company.alop.billing.infrastructure.persistence.mapper.BillingDomainMapper">
+<mapper namespace="cc.ivera.alop.billing.infrastructure.persistence.mapper.BillingDomainMapper">
 
-  <resultMap id="billEntityMap" type="com.company.alop.billing.infrastructure.persistence.entity.BillEntity">
+  <resultMap id="billEntityMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.BillEntity">
     <constructor>
       <idArg column="id" javaType="_long"/>
       <arg column="tenant_id" javaType="_long"/>
@@ -20,7 +20,7 @@
     </constructor>
   </resultMap>
 
-  <resultMap id="billItemEntityMap" type="com.company.alop.billing.infrastructure.persistence.entity.BillItemEntity">
+  <resultMap id="billItemEntityMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.BillItemEntity">
     <constructor>
       <idArg column="id" javaType="_long"/>
       <arg column="tenant_id" javaType="_long"/>
@@ -37,7 +37,7 @@
     </constructor>
   </resultMap>
 
-  <resultMap id="billingPlanEntityMap" type="com.company.alop.billing.infrastructure.persistence.entity.BillingPlanEntity">
+  <resultMap id="billingPlanEntityMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.BillingPlanEntity">
     <constructor>
       <idArg column="id" javaType="_long"/>
       <arg column="tenant_id" javaType="_long"/>
@@ -48,7 +48,7 @@
     </constructor>
   </resultMap>
 
-  <resultMap id="utilityTariffPlanEntityMap" type="com.company.alop.billing.infrastructure.persistence.entity.UtilityTariffPlanEntity">
+  <resultMap id="utilityTariffPlanEntityMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityTariffPlanEntity">
     <constructor>
       <idArg column="id" javaType="_long"/>
       <arg column="tenant_id" javaType="_long"/>
@@ -64,7 +64,7 @@
     </constructor>
   </resultMap>
 
-  <resultMap id="tariffTierMap" type="com.company.alop.billing.domain.tariff.TariffTier">
+  <resultMap id="tariffTierMap" type="cc.ivera.alop.billing.domain.tariff.TariffTier">
     <constructor>
       <arg column="time_bucket" javaType="java.lang.String"/>
       <arg column="threshold_to" javaType="java.math.BigDecimal"/>

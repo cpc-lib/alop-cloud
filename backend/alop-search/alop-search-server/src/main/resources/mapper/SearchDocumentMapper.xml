@@ -2,10 +2,10 @@
 <!DOCTYPE mapper
   PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.company.alop.search.infrastructure.persistence.mapper.SearchDocumentMapper">
+<mapper namespace="cc.ivera.alop.search.infrastructure.persistence.mapper.SearchDocumentMapper">
 
   <resultMap id="SearchDocumentResultMap"
-             type="com.company.alop.search.infrastructure.persistence.entity.SearchDocumentEntity">
+             type="cc.ivera.alop.search.infrastructure.persistence.entity.SearchDocumentEntity">
     <id property="id" column="id"/>
     <result property="tenantId" column="tenant_id"/>
     <result property="docType" column="doc_type"/>
@@ -19,7 +19,7 @@
   </resultMap>
 
   <insert id="insertDocument"
-          parameterType="com.company.alop.search.infrastructure.persistence.entity.SearchDocumentEntity">
+          parameterType="cc.ivera.alop.search.infrastructure.persistence.entity.SearchDocumentEntity">
     INSERT INTO search_document (
       id, tenant_id, doc_type, doc_id, title, keywords, status, source_event_id, source_version, updated_at
     ) VALUES (

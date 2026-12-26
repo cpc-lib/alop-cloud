@@ -1,2 +1,2 @@
 org.springframework.boot.env.EnvironmentPostProcessor=\
-com.company.alop.framework.observability.AlopTracingDefaultsEnvironmentPostProcessor
+cc.ivera.alop.framework.observability.AlopTracingDefaultsEnvironmentPostProcessor

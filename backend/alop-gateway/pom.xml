@@ -4,7 +4,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent>
-    <groupId>com.company.alop</groupId>
+    <groupId>cc.ivera.alop</groupId>
     <artifactId>alop-cloud</artifactId>
     <version>${revision}</version>
     <relativePath>../pom.xml</relativePath>
@@ -12,17 +12,17 @@
   <artifactId>alop-gateway</artifactId>
   <dependencies>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-common</artifactId>
       <version>${revision}</version>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-iam-api</artifactId>
       <version>${revision}</version>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-tenant-api</artifactId>
       <version>${revision}</version>
     </dependency>
@@ -61,7 +61,7 @@
       <scope>test</scope>
     </dependency>
     <dependency>
-      <groupId>com.company.alop</groupId>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-observability</artifactId>
       <version>${revision}</version>
     </dependency>

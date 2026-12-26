@@ -2,7 +2,7 @@
 <!DOCTYPE mapper
   PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.company.alop.crm.infrastructure.persistence.mapper.CrmMapper">
+<mapper namespace="cc.ivera.alop.crm.infrastructure.persistence.mapper.CrmMapper">
 
   <insert id="insertLead">
     INSERT INTO crm_lead (id, tenant_id, lead_no, source, name, owner_user_id, status, version, created_at, updated_at)

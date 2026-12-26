@@ -19,9 +19,9 @@ kubectl debug -it <pod-name> -n alop \
   - `thread -b`（检测死锁与阻塞线程）
   - `thread -n 10`（CPU 最高的 10 个线程）
 - **定位慢调用（务必带 `#cost` 和 `-n`）**：
-  - `trace com.company.alop.billing.* * '#cost > 200' -n 5`
+  - `trace cc.ivera.alop.billing.* * '#cost > 200' -n 5`
 - **异常入参采样（严禁打印明文敏感信息/秘钥）**：
-  - `watch com.company.alop.payment.* * '{params,throwExp}' -e -x 2 -n 3`
+  - `watch cc.ivera.alop.payment.* * '{params,throwExp}' -e -x 2 -n 3`
 - **CPU / 内存分配火焰图**：
   - `profiler start` → 等待 30s → `profiler stop --format html --file /tmp/profile.html`
 

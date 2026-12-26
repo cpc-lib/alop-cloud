@@ -2,7 +2,7 @@
 <!DOCTYPE mapper
   PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.company.alop.tenant.infrastructure.persistence.mapper.TenantMapper">
+<mapper namespace="cc.ivera.alop.tenant.infrastructure.persistence.mapper.TenantMapper">
 
   <select id="findTenantById" resultType="java.util.LinkedHashMap">
     SELECT id, tenant_create_request_id, tenant_code, tenant_name, tenant_type, status,
@@ -47,7 +47,7 @@
   </insert>
 
   <select id="findIdempotencyByKey"
-          resultType="com.company.alop.tenant.infrastructure.persistence.entity.IdempotencyRecordEntity">
+          resultType="cc.ivera.alop.tenant.infrastructure.persistence.entity.IdempotencyRecordEntity">
     SELECT request_hash, status, response_code, response_body
       FROM idempotency_record
      WHERE tenant_id = 0 AND user_id = 0 AND api_code = 'TENANT_CREATE_V2'
@@ -138,7 +138,7 @@
   </insert>
 
   <select id="findSupportSessionById"
-          resultType="com.company.alop.tenant.infrastructure.persistence.entity.SupportSessionEntity">
+          resultType="cc.ivera.alop.tenant.infrastructure.persistence.entity.SupportSessionEntity">
     SELECT id, platform_user_id, tenant_id, reason, permissions_json, start_time,
            expire_time, status, created_at
       FROM support_session

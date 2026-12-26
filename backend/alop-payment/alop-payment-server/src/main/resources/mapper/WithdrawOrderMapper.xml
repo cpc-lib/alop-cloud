@@ -1,46 +1,66 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.company.alop.payment.infrastructure.persistence.mapper.WithdrawOrderMapper">
+<mapper namespace="cc.ivera.alop.payment.infrastructure.persistence.mapper.WithdrawOrderMapper">
 
-  <select id="findByWithdrawNo" resultType="java.util.LinkedHashMap">
-    SELECT id, tenant_id, withdraw_no, applicant_user_id, source_type, source_id,
-           channel, merchant_mode, credential_ref, amount, currency,
-           payee_name, payee_account_masked, payee_bank_name, original_payment_no,
-           status, provider_bill_no, fail_reason, reviewed_by, reviewed_at,
-           finished_at, version, created_at, updated_at
+  <resultMap id="WithdrawOrderResultMap"
+             type="cc.ivera.alop.payment.infrastructure.persistence.entity.WithdrawOrderEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="withdraw_no" property="withdrawNo"/>
+    <result column="applicant_user_id" property="applicantUserId"/>
+    <result column="source_type" property="sourceType"/>
+    <result column="source_id" property="sourceId"/>
+    <result column="channel" property="channel"/>
+    <result column="merchant_mode" property="merchantMode"/>
+    <result column="credential_ref" property="credentialRef"/>
+    <result column="amount" property="amount"/>
+    <result column="currency" property="currency"/>
+    <result column="payee_name" property="payeeName"/>
+    <result column="payee_account_masked" property="payeeAccountMasked"/>
+    <result column="payee_bank_name" property="payeeBankName"/>
+    <result column="original_payment_no" property="originalPaymentNo"/>
+    <result column="status" property="status"/>
+    <result column="provider_bill_no" property="providerBillNo"/>
+    <result column="fail_reason" property="failReason"/>
+    <result column="reviewed_by" property="reviewedBy"/>
+    <result column="reviewed_at" property="reviewedAt"/>
+    <result column="finished_at" property="finishedAt"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <sql id="AllColumns">
+    id, tenant_id, withdraw_no, applicant_user_id, source_type, source_id,
+    channel, merchant_mode, credential_ref, amount, currency,
+    payee_name, payee_account_masked, payee_bank_name, original_payment_no,
+    status, provider_bill_no, fail_reason, reviewed_by, reviewed_at,
+    finished_at, version, created_at, updated_at
+  </sql>
+
+  <select id="findByWithdrawNo" resultMap="WithdrawOrderResultMap">
+    SELECT <include refid="AllColumns"/>
     FROM withdraw_order
     WHERE tenant_id = #{tenantId} AND withdraw_no = #{withdrawNo}
   </select>
 
-  <select id="findById" resultType="java.util.LinkedHashMap">
-    SELECT id, tenant_id, withdraw_no, applicant_user_id, source_type, source_id,
-           channel, merchant_mode, credential_ref, amount, currency,
-           payee_name, payee_account_masked, payee_bank_name, original_payment_no,
-           status, provider_bill_no, fail_reason, reviewed_by, reviewed_at,
-           finished_at, version, created_at, updated_at
+  <select id="findById" resultMap="WithdrawOrderResultMap">
+    SELECT <include refid="AllColumns"/>
     FROM withdraw_order
     WHERE tenant_id = #{tenantId} AND id = #{id}
   </select>
 
-  <select id="listByApplicant" resultType="java.util.LinkedHashMap">
-    SELECT id, tenant_id, withdraw_no, applicant_user_id, source_type, source_id,
-           channel, merchant_mode, credential_ref, amount, currency,
-           payee_name, payee_account_masked, payee_bank_name, original_payment_no,
-           status, provider_bill_no, fail_reason, reviewed_by, reviewed_at,
-           finished_at, version, created_at, updated_at
+  <select id="listByApplicant" resultMap="WithdrawOrderResultMap">
+    SELECT <include refid="AllColumns"/>
     FROM withdraw_order
     WHERE tenant_id = #{tenantId} AND applicant_user_id = #{applicantUserId}
     ORDER BY id DESC
     LIMIT #{limit}
   </select>
 
-  <select id="listAll" resultType="java.util.LinkedHashMap">
-    SELECT id, tenant_id, withdraw_no, applicant_user_id, source_type, source_id,
-           channel, merchant_mode, credential_ref, amount, currency,
-           payee_name, payee_account_masked, payee_bank_name, original_payment_no,
-           status, provider_bill_no, fail_reason, reviewed_by, reviewed_at,
-           finished_at, version, created_at, updated_at
+  <select id="listAll" resultMap="WithdrawOrderResultMap">
+    SELECT <include refid="AllColumns"/>
     FROM withdraw_order
     WHERE tenant_id = #{tenantId}
     <if test="status != null">
@@ -50,7 +70,7 @@
     LIMIT #{limit}
   </select>
 
-  <select id="listUnknownWithdraws" resultType="java.util.LinkedHashMap">
+  <select id="listUnknownWithdraws" resultMap="WithdrawOrderResultMap">
     SELECT id, tenant_id, withdraw_no, channel, merchant_mode, credential_ref, status, version
     FROM withdraw_order
     WHERE status = 'UNKNOWN'

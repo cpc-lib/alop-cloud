@@ -2,7 +2,7 @@
 <!DOCTYPE mapper
   PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.company.alop.framework.outbox.OutboxMapper">
+<mapper namespace="cc.ivera.alop.framework.outbox.OutboxMapper">
 
   <insert id="insertOutbox">
     INSERT INTO mq_outbox
@@ -14,7 +14,7 @@
   </insert>
 
   <select id="selectClaimCandidates"
-          resultType="com.company.alop.framework.outbox.OutboxClaimRow">
+          resultType="cc.ivera.alop.framework.outbox.OutboxClaimRow">
     SELECT id,tenant_id,event_id,event_type,event_version,payload AS payload_json,retry_count
     FROM mq_outbox
     WHERE ((status IN ('PENDING','RETRY') AND
