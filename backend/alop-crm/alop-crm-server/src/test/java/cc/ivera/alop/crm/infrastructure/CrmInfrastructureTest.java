@@ -247,7 +247,7 @@ class CrmInfrastructureTest {
         10L, "C-INT-1", "PERSONAL", "Alice", null, null, "a@x.com", null, "MINIAPP", 42L, 7L));
     assertEquals(HttpStatus.OK, controller.getCustomer(10L, created.id(), "t1").getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.getCustomer(20L, created.id(), "t2").getStatusCode());
-    ResponseEntity<Map<String, Object>> c360 = controller.getCustomer360(10L, created.id(), "t3");
+    var c360 = controller.getCustomer360(10L, created.id(), "t3");
     assertEquals(HttpStatus.OK, c360.getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.getQuotation(10L, 999L, "t4").getStatusCode());
 

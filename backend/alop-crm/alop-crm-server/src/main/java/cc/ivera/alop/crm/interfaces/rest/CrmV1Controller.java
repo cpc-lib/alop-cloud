@@ -3,14 +3,13 @@ package cc.ivera.alop.crm.interfaces.rest;
 import cc.ivera.alop.crm.application.service.CrmCustomerService;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -48,30 +47,34 @@ public class CrmV1Controller {
       String currency, BigDecimal discountAmount, BigDecimal depositAmount,
       Integer billingCycleMonths, List<CrmCustomerService.QuotationItemCmd> items) {}
 
+  public record LeadIdResponse(long leadId) {}
+  public record ConvertLeadResponse(long leadId, CrmCustomerService.CustomerRecord customer) {}
+  public record TransferOwnerResponse(long customerId, long newOwnerId) {}
+
   @RequirePermission("crm:lead:manage")
   @PostMapping("/leads")
-  public ResponseEntity<Map<String, Object>> createLead(
+  public ResponseEntity<ApiEnvelope<LeadIdResponse>> createLead(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateLeadReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("leadId",
+    return execute(traceId, () -> new LeadIdResponse(
         service.createLead(actor.tenantId(), req.leadNo(), req.source(), req.name(), req.ownerUserId())));
   }
 
   @RequirePermission("crm:lead:manage")
   @PostMapping("/leads/{leadId}/convert")
-  public ResponseEntity<Map<String, Object>> convertLead(
+  public ResponseEntity<ApiEnvelope<ConvertLeadResponse>> convertLead(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("leadId") long leadId,
       @RequestBody CreateCustomerReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> Map.of("leadId", leadId, "customer",
+    return execute(traceId, () -> new ConvertLeadResponse(leadId,
         service.createCustomer(actor.tenantId(), req.customerNo(), req.customerType(), req.customerName(), req.ownerUserId())));
   }
 
   @RequirePermission("crm:customer:edit")
   @PostMapping("/customers")
-  public ResponseEntity<Map<String, Object>> createCustomer(
+  public ResponseEntity<ApiEnvelope<CrmCustomerService.CustomerRecord>> createCustomer(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateCustomerReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -81,7 +84,7 @@ public class CrmV1Controller {
 
   @RequirePermission("crm:customer:view")
   @GetMapping("/customers/{customerId}")
-  public ResponseEntity<Map<String, Object>> getCustomer(
+  public ResponseEntity<ApiEnvelope<CrmCustomerService.CustomerRecord>> getCustomer(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("customerId") long customerId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -91,20 +94,20 @@ public class CrmV1Controller {
 
   @RequirePermission("crm:customer:edit")
   @PostMapping("/customers/{customerId}/transfer-owner")
-  public ResponseEntity<Map<String, Object>> transferOwner(
+  public ResponseEntity<ApiEnvelope<TransferOwnerResponse>> transferOwner(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("customerId") long customerId,
       @RequestBody TransferOwnerReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       service.transferCustomerOwnership(actor.tenantId(), customerId, req.version(), req.newOwnerId(), req.reason(), actor.userId());
-      return Map.of("customerId", customerId, "newOwnerId", req.newOwnerId());
+      return new TransferOwnerResponse(customerId, req.newOwnerId());
     });
   }
 
   @RequirePermission("crm:customer:edit")
   @PostMapping("/opportunities")
-  public ResponseEntity<Map<String, Object>> createOpportunity(
+  public ResponseEntity<ApiEnvelope<CrmCustomerService.OpportunityRecord>> createOpportunity(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateOpportunityReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -115,7 +118,7 @@ public class CrmV1Controller {
 
   @RequirePermission("crm:quotation:create")
   @PostMapping("/quotations")
-  public ResponseEntity<Map<String, Object>> createQuotation(
+  public ResponseEntity<ApiEnvelope<CrmCustomerService.QuotationResult>> createQuotation(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateQuotationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -127,7 +130,7 @@ public class CrmV1Controller {
 
   @RequirePermission("crm:quotation:create")
   @PostMapping("/quotations/{quotationId}/versions/{versionNo}/send")
-  public ResponseEntity<Map<String, Object>> sendQuotation(
+  public ResponseEntity<ApiEnvelope<CrmCustomerService.QuotationVersionState>> sendQuotation(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("quotationId") long quotationId,
       @PathVariable("versionNo") int versionNo,
@@ -137,7 +140,7 @@ public class CrmV1Controller {
 
   @RequirePermission("crm:quotation:approve")
   @PostMapping("/quotations/{quotationId}/versions/{versionNo}/accept")
-  public ResponseEntity<Map<String, Object>> acceptQuotation(
+  public ResponseEntity<ApiEnvelope<CrmCustomerService.QuotationVersionState>> acceptQuotation(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("quotationId") long quotationId,
       @PathVariable("versionNo") int versionNo,
@@ -148,22 +151,17 @@ public class CrmV1Controller {
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
-  private static ResponseEntity<Map<String, Object>> execute(String traceId, SqlAction<?> action) {
+  private static <T> ResponseEntity<ApiEnvelope<T>> execute(String traceId, SqlAction<T> action) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
     try {
-      Object data = action.run();
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      if (data != null) body.put("data", data);
-      return ResponseEntity.ok(body);
+      T data = action.run();
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "CRM_UNAVAILABLE", "message", "CRM dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("CRM_UNAVAILABLE", "CRM dependency unavailable", tid));
     }
   }
 }

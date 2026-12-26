@@ -61,39 +61,39 @@ class NuonuoMultiTenantInvoiceTest {
         orderNo -> Optional.ofNullable(bindings.get(orderNo)),
         resolver,
         "platform-isv-secret",
-        (binding, payload) -> Map.of("code", "200", "tenantId", binding.tenantId(), "status", "ACCEPTED"));
+        (binding, payload) -> new InvoiceCallbackV1Controller.CallbackResult("200", "accepted", binding.tenantId(), "ACCEPTED"));
 
     String bodyA = "{\"orderNo\":\"INV-A-1\",\"salerTaxNum\":\"91310000AAA\",\"invoiceNo\":\"263100000001\"}";
 
     // 1. Cross-tenant forgery (Tenant B secret) -> 403
     String sigB = InvoiceCallbackV1Controller.hmacSha256Hex("tenant-b-invoice-secret", bodyA);
-    ResponseEntity<Map<String, Object>> forged = controller.nuonuoCallback(sigB, bodyA);
+    ResponseEntity<InvoiceCallbackV1Controller.CallbackResult> forged = controller.nuonuoCallback(sigB, bodyA);
     assertEquals(HttpStatus.FORBIDDEN, forged.getStatusCode());
-    assertEquals("INVALID_SIGNATURE", forged.getBody().get("code"));
+    assertEquals("INVALID_SIGNATURE", forged.getBody().code());
 
     // 2. Platform secret fallback blocked on TENANT_DIRECT order -> 403
     String sigPlat = InvoiceCallbackV1Controller.hmacSha256Hex("platform-isv-secret", bodyA);
-    ResponseEntity<Map<String, Object>> fallback = controller.nuonuoCallback(sigPlat, bodyA);
+    ResponseEntity<InvoiceCallbackV1Controller.CallbackResult> fallback = controller.nuonuoCallback(sigPlat, bodyA);
     assertEquals(HttpStatus.FORBIDDEN, fallback.getStatusCode());
 
     // 3. Unconfigured tenant callbackSecretRef fails closed -> 503
     String bodyC = "{\"orderNo\":\"INV-C-1\",\"salerTaxNum\":\"91310000CCC\"}";
-    ResponseEntity<Map<String, Object>> unconf = controller.nuonuoCallback(sigPlat, bodyC);
+    ResponseEntity<InvoiceCallbackV1Controller.CallbackResult> unconf = controller.nuonuoCallback(sigPlat, bodyC);
     assertEquals(HttpStatus.SERVICE_UNAVAILABLE, unconf.getStatusCode());
-    assertEquals("CALLBACK_VERIFIER_NOT_CONFIGURED", unconf.getBody().get("code"));
+    assertEquals("CALLBACK_VERIFIER_NOT_CONFIGURED", unconf.getBody().code());
 
     // 4. Mismatched salerTaxNum even with valid signature -> 403 TAX_NUM_MISMATCH
     String wrongTaxBody = "{\"orderNo\":\"INV-A-1\",\"salerTaxNum\":\"91310000BBB\",\"invoiceNo\":\"263100000001\"}";
     String sigWrongTax = InvoiceCallbackV1Controller.hmacSha256Hex("tenant-a-invoice-secret", wrongTaxBody);
-    ResponseEntity<Map<String, Object>> taxMismatch = controller.nuonuoCallback(sigWrongTax, wrongTaxBody);
+    ResponseEntity<InvoiceCallbackV1Controller.CallbackResult> taxMismatch = controller.nuonuoCallback(sigWrongTax, wrongTaxBody);
     assertEquals(HttpStatus.FORBIDDEN, taxMismatch.getStatusCode());
-    assertEquals("TAX_NUM_MISMATCH", taxMismatch.getBody().get("code"));
+    assertEquals("TAX_NUM_MISMATCH", taxMismatch.getBody().code());
 
     // 5. Valid Tenant A callback -> 200 OK
     String sigA = InvoiceCallbackV1Controller.hmacSha256Hex("tenant-a-invoice-secret", bodyA);
-    ResponseEntity<Map<String, Object>> ok = controller.nuonuoCallback(sigA, bodyA);
+    ResponseEntity<InvoiceCallbackV1Controller.CallbackResult> ok = controller.nuonuoCallback(sigA, bodyA);
     assertEquals(HttpStatus.OK, ok.getStatusCode());
-    assertEquals(100L, ok.getBody().get("tenantId"));
+    assertEquals(100L, ok.getBody().tenantId());
   }
 
   @Test

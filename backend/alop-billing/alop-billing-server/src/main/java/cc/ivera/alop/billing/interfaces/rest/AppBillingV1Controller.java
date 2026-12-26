@@ -2,13 +2,13 @@ package cc.ivera.alop.billing.interfaces.rest;
 
 import cc.ivera.alop.billing.application.service.BillingService;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -45,8 +45,12 @@ public class AppBillingV1Controller {
     Objects.requireNonNull(dataSource, "dataSource must not be null");
   }
 
+  public record CustomerBillItem(
+      long billId, String billNo, long agreementId, long customerId,
+      BigDecimal payableAmount, LocalDate dueDate, String status, int version) {}
+
   @GetMapping("/me")
-  public ResponseEntity<Map<String, Object>> listMyBills(
+  public ResponseEntity<ApiEnvelope<List<CustomerBillItem>>> listMyBills(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestParam(value = "status", required = false) String status,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -54,28 +58,27 @@ public class AppBillingV1Controller {
     long tenantId = actor.tenantId();
     try {
       List<Map<String, Object>> rows = billingService.listCustomerBills(tenantId, actor.userId(), status);
-      List<Map<String, Object>> items = new ArrayList<>(rows.size());
+      List<CustomerBillItem> items = new ArrayList<>(rows.size());
       for (Map<String, Object> r : rows) {
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("billId", toLong(col(r, "id")));
-        row.put("billNo", toStr(col(r, "bill_no")));
-        row.put("agreementId", toLong(col(r, "agreement_id")));
-        row.put("customerId", toLong(col(r, "customer_id")));
-        row.put("payableAmount", toDecimal(col(r, "payable_amount")));
-        row.put("dueDate", toLocalDate(col(r, "due_date")));
-        row.put("status", toStr(col(r, "status")));
-        row.put("version", toInt(col(r, "version")));
-        items.add(row);
+        items.add(new CustomerBillItem(
+            toLong(col(r, "id")),
+            toStr(col(r, "bill_no")),
+            toLong(col(r, "agreement_id")),
+            toLong(col(r, "customer_id")),
+            toDecimal(col(r, "payable_amount")),
+            toLocalDate(col(r, "due_date")),
+            toStr(col(r, "status")),
+            toInt(col(r, "version"))));
       }
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
+      return ResponseEntity.ok(ApiEnvelope.ok(items, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "BILLING_UNAVAILABLE", "message", "App bill list unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("BILLING_UNAVAILABLE", "App bill list unavailable", tid));
     }
   }
 
   @GetMapping("/{billId}")
-  public ResponseEntity<Map<String, Object>> getMyBill(
+  public ResponseEntity<ApiEnvelope<BillingService.BillRecord>> getMyBill(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("billId") long billId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -85,12 +88,12 @@ public class AppBillingV1Controller {
       BillingService.BillRecord bill = billingService.findBill(tenantId, billId).orElse(null);
       if (bill == null || bill.customerId() != actor.userId()) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "BILL_NOT_FOUND", "message", "Bill not found", "traceId", tid));
+            .body(ApiEnvelope.error("BILL_NOT_FOUND", "Bill not found", tid));
       }
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", bill));
+      return ResponseEntity.ok(ApiEnvelope.ok(bill, tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "BILLING_UNAVAILABLE", "message", "App bill detail unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("BILLING_UNAVAILABLE", "App bill detail unavailable", tid));
     }
   }
 

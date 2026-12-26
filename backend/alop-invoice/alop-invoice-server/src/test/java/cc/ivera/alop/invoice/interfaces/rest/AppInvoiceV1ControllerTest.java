@@ -3,13 +3,13 @@ package cc.ivera.alop.invoice.interfaces.rest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.invoice.application.service.InvoiceService;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Clock;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.h2.jdbcx.JdbcDataSource;
@@ -34,26 +34,24 @@ class AppInvoiceV1ControllerTest {
     AppInvoiceV1Controller controller = new AppInvoiceV1Controller(service, ds);
 
     TenantContext t10 = new TenantContext(10L, 100L, 300L);
-    ResponseEntity<Map<String, Object>> applied = controller.applyInvoice(
+    ResponseEntity<ApiEnvelope<AppInvoiceV1Controller.ApplicationCreatedResponse>> applied = controller.applyInvoice(
         t10,
         new AppInvoiceV1Controller.AppInvoiceApplicationReq(
             "INVAPP-APP-01", 300L, "VAT_NORMAL", "Acme Ltd", null,
             List.of(new AppInvoiceV1Controller.AppInvoiceItemReq(1L, new BigDecimal("1000.00")))),
         "t1");
     assertEquals(HttpStatus.OK, applied.getStatusCode());
-    assertEquals("0", applied.getBody().get("code"));
+    assertEquals("0", applied.getBody().code());
 
-    ResponseEntity<Map<String, Object>> list = controller.listMyInvoices(t10, "t2");
+    ResponseEntity<ApiEnvelope<List<AppInvoiceV1Controller.CustomerInvoiceItem>>> list = controller.listMyInvoices(t10, "t2");
     assertEquals(HttpStatus.OK, list.getStatusCode());
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> items = (List<Map<String, Object>>) list.getBody().get("data");
+    List<AppInvoiceV1Controller.CustomerInvoiceItem> items = list.getBody().data();
     assertEquals(1, items.size());
-    assertEquals("INV-801", items.get(0).get("invoiceNo"));
+    assertEquals("INV-801", items.get(0).invoiceNo());
 
     // Same-tenant different customer MUST NOT see another customer's invoices
     TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> otherItems = (List<Map<String, Object>>) controller.listMyInvoices(otherSameTenant, "t3").getBody().get("data");
+    List<AppInvoiceV1Controller.CustomerInvoiceItem> otherItems = controller.listMyInvoices(otherSameTenant, "t3").getBody().data();
     assertEquals(0, otherItems.size());
   }
 }

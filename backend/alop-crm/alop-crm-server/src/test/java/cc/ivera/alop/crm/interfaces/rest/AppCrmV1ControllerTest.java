@@ -3,11 +3,11 @@ package cc.ivera.alop.crm.interfaces.rest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
@@ -43,29 +43,26 @@ class AppCrmV1ControllerTest {
     TenantContext t10 = new TenantContext(10L, 100L, 501L);
     TenantContext otherSameTenant = new TenantContext(10L, 101L, 999L);
     TenantContext t20 = new TenantContext(20L, 200L, 502L);
-    ResponseEntity<Map<String, Object>> created = controller.createViewing(
+    ResponseEntity<ApiEnvelope<AppCrmV1Controller.ViewingCreatedResponse>> created = controller.createViewing(
         t10,
         new AppCrmV1Controller.CreateViewingReq(501L, 601L, Instant.parse("2026-12-22T02:00:00Z"), 9L, "HIGH", List.of(701L)),
         "t1");
     assertEquals(HttpStatus.OK, created.getStatusCode());
-    assertEquals("0", created.getBody().get("code"));
+    assertEquals("0", created.getBody().code());
 
-    ResponseEntity<Map<String, Object>> listed = controller.listMyViewings(t10, "t2");
+    ResponseEntity<ApiEnvelope<List<AppCrmV1Controller.ViewingSummaryItem>>> listed = controller.listMyViewings(t10, "t2");
     assertEquals(HttpStatus.OK, listed.getStatusCode());
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> rows = (List<Map<String, Object>>) listed.getBody().get("data");
+    List<AppCrmV1Controller.ViewingSummaryItem> rows = listed.getBody().data();
     assertEquals(1, rows.size());
 
-    ResponseEntity<Map<String, Object>> qt = controller.getQuotation(t10, 301L, "t3");
+    ResponseEntity<ApiEnvelope<AppCrmV1Controller.QuotationSummaryResponse>> qt = controller.getQuotation(t10, 301L, "t3");
     assertEquals(HttpStatus.OK, qt.getStatusCode());
-    @SuppressWarnings("unchecked")
-    Map<String, Object> qData = (Map<String, Object>) qt.getBody().get("data");
-    assertEquals("QT-301", qData.get("quotationNo"));
+    AppCrmV1Controller.QuotationSummaryResponse qData = qt.getBody().data();
+    assertEquals("QT-301", qData.quotationNo());
 
     assertEquals(HttpStatus.NOT_FOUND, controller.getQuotation(t20, 301L, "t4").getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.getQuotation(otherSameTenant, 301L, "t5").getStatusCode());
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> otherViewings = (List<Map<String, Object>>) controller.listMyViewings(otherSameTenant, "t6").getBody().get("data");
+    List<AppCrmV1Controller.ViewingSummaryItem> otherViewings = controller.listMyViewings(otherSameTenant, "t6").getBody().data();
     assertEquals(0, otherViewings.size());
   }
 }

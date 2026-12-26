@@ -4,13 +4,13 @@ import cc.ivera.alop.crm.infrastructure.persistence.entity.AppQuotationRowEntity
 import cc.ivera.alop.crm.infrastructure.persistence.mapper.CrmMapper;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -60,8 +60,17 @@ public class AppCrmV1Controller {
       Long customerId, Long opportunityId, Instant appointmentTime,
       Long advisorId, String intentionLevel, List<Long> resourceUnitIds) {}
 
+  public record ViewingCreatedResponse(long viewingId, String viewingNo, String status, Instant appointmentTime) {}
+  public record ViewingSummaryItem(
+      long viewingId, String viewingNo, long customerId, Instant appointmentTime,
+      long advisorId, String status, String intentionLevel) {}
+  public record QuotationSummaryResponse(
+      long quotationId, String quotationNo, long customerId, Long opportunityId,
+      int currentVersionNo, Long quotationVersionId, String status,
+      String currency, BigDecimal totalAmount, BigDecimal depositAmount) {}
+
   @PostMapping("/viewings")
-  public ResponseEntity<Map<String, Object>> createViewing(
+  public ResponseEntity<ApiEnvelope<ViewingCreatedResponse>> createViewing(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateViewingReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -84,48 +93,44 @@ public class AppCrmV1Controller {
           }
         }
         session.commit();
-        return ResponseEntity.ok(Map.of(
-            "code", "0", "message", "success", "traceId", tid,
-            "data", Map.of("viewingId", viewingId, "viewingNo", viewingNo, "status", "BOOKED", "appointmentTime", appt)));
+        return ResponseEntity.ok(ApiEnvelope.ok(
+            new ViewingCreatedResponse(viewingId, viewingNo, "BOOKED", appt), tid));
       } catch (RuntimeException ex) {
         session.rollback();
         throw ex;
       }
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "CRM_UNAVAILABLE", "message", "App viewing create unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("CRM_UNAVAILABLE", "App viewing create unavailable", tid));
     }
   }
 
   @GetMapping("/viewings/me")
-  public ResponseEntity<Map<String, Object>> listMyViewings(
+  public ResponseEntity<ApiEnvelope<List<ViewingSummaryItem>>> listMyViewings(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> items = session.getMapper(CrmMapper.class)
+      List<ViewingSummaryItem> items = session.getMapper(CrmMapper.class)
           .listMyViewings(actor.tenantId(), actor.userId()).stream()
-          .map(r -> {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("viewingId", r.getId());
-            m.put("viewingNo", r.getViewingNo());
-            m.put("customerId", r.getCustomerId());
-            m.put("appointmentTime", toInstant(r.getAppointmentTime()));
-            m.put("advisorId", r.getAdvisorId());
-            m.put("status", r.getStatus());
-            m.put("intentionLevel", r.getIntentionLevel());
-            return m;
-          })
+          .map(r -> new ViewingSummaryItem(
+              r.getId(),
+              r.getViewingNo(),
+              r.getCustomerId(),
+              toInstant(r.getAppointmentTime()),
+              r.getAdvisorId(),
+              r.getStatus(),
+              r.getIntentionLevel()))
           .toList();
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
+      return ResponseEntity.ok(ApiEnvelope.ok(items, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "CRM_UNAVAILABLE", "message", "App viewings list unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("CRM_UNAVAILABLE", "App viewings list unavailable", tid));
     }
   }
 
   @GetMapping("/quotations/{quotationId}")
-  public ResponseEntity<Map<String, Object>> getQuotation(
+  public ResponseEntity<ApiEnvelope<QuotationSummaryResponse>> getQuotation(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("quotationId") long quotationId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -135,23 +140,23 @@ public class AppCrmV1Controller {
           .findAppQuotation(actor.tenantId(), quotationId, actor.userId());
       if (r == null) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-            .body(Map.of("code", "QUOTATION_NOT_FOUND", "message", "Quotation not found", "traceId", tid));
+            .body(ApiEnvelope.error("QUOTATION_NOT_FOUND", "Quotation not found", tid));
       }
-      Map<String, Object> data = new LinkedHashMap<>();
-      data.put("quotationId", r.getId());
-      data.put("quotationNo", r.getQuotationNo());
-      data.put("customerId", r.getCustomerId());
-      data.put("opportunityId", r.getOpportunityId());
-      data.put("currentVersionNo", r.getCurrentVersionNo() == null ? 0 : r.getCurrentVersionNo());
-      data.put("quotationVersionId", r.getVersionId());
-      data.put("status", r.getStatus());
-      data.put("currency", r.getCurrency());
-      data.put("totalAmount", r.getTotalAmount());
-      data.put("depositAmount", r.getDepositAmount());
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", data));
+      QuotationSummaryResponse data = new QuotationSummaryResponse(
+          r.getId(),
+          r.getQuotationNo(),
+          r.getCustomerId(),
+          r.getOpportunityId(),
+          r.getCurrentVersionNo() == null ? 0 : r.getCurrentVersionNo(),
+          r.getVersionId(),
+          r.getStatus(),
+          r.getCurrency(),
+          r.getTotalAmount(),
+          r.getDepositAmount());
+      return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "CRM_UNAVAILABLE", "message", "App quotation query unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("CRM_UNAVAILABLE", "App quotation query unavailable", tid));
     }
   }
 

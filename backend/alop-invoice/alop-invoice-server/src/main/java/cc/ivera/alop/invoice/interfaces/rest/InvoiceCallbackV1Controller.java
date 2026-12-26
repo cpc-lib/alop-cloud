@@ -7,7 +7,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import javax.crypto.Mac;
@@ -54,9 +53,19 @@ public class InvoiceCallbackV1Controller {
     Optional<InvoiceCallbackBinding> findByOrderNo(String orderNo);
   }
 
+  public record CallbackResult(String code, String message, Long tenantId, String status) {
+    public CallbackResult(String code, String message) {
+      this(code, message, null, null);
+    }
+
+    public static CallbackResult accepted() {
+      return new CallbackResult("200", "accepted", null, null);
+    }
+  }
+
   @FunctionalInterface
   public interface CallbackHandler {
-    Map<String, Object> onVerifiedCallback(InvoiceCallbackBinding binding, JsonNode payload);
+    CallbackResult onVerifiedCallback(InvoiceCallbackBinding binding, JsonNode payload);
   }
 
   private final BindingLookup bindingLookup;
@@ -67,7 +76,7 @@ public class InvoiceCallbackV1Controller {
   @Autowired(required = false)
   public InvoiceCallbackV1Controller() {
     this(orderNo -> Optional.empty(), NuonuoCallbackKeyResolver.noop(), "",
-        (binding, payload) -> Map.of("code", "200", "message", "accepted"));
+        (binding, payload) -> CallbackResult.accepted());
   }
 
   public InvoiceCallbackV1Controller(
@@ -82,24 +91,24 @@ public class InvoiceCallbackV1Controller {
   }
 
   @PostMapping("/nuonuo")
-  public ResponseEntity<Map<String, Object>> nuonuoCallback(
+  public ResponseEntity<CallbackResult> nuonuoCallback(
       @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
       @RequestBody String rawBody) {
     if (rawBody == null || rawBody.isBlank()) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_PAYLOAD", "message", "Empty callback body"));
+          .body(new CallbackResult("INVALID_PAYLOAD", "Empty callback body"));
     }
     JsonNode root;
     try {
       root = MAPPER.readTree(rawBody);
     } catch (Exception ex) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_PAYLOAD", "message", "Malformed callback JSON"));
+          .body(new CallbackResult("INVALID_PAYLOAD", "Malformed callback JSON"));
     }
     String orderNo = root.path("orderNo").asText("").trim();
     if (orderNo.isEmpty()) {
       return ResponseEntity.badRequest()
-          .body(Map.of("code", "INVALID_PAYLOAD", "message", "Missing orderNo"));
+          .body(new CallbackResult("INVALID_PAYLOAD", "Missing orderNo"));
     }
 
     Optional<InvoiceCallbackBinding> bindingOpt = bindingLookup.findByOrderNo(orderNo);
@@ -109,35 +118,35 @@ public class InvoiceCallbackV1Controller {
       Optional<String> tenantSecret = keyResolver.resolveSecret(bindingOpt.get().callbackSecretRef());
       if (tenantSecret.isEmpty()) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-            .body(Map.of(
-                "code", "CALLBACK_VERIFIER_NOT_CONFIGURED",
-                "message", "Tenant direct invoice callback verifier is not configured"));
+            .body(new CallbackResult(
+                "CALLBACK_VERIFIER_NOT_CONFIGURED",
+                "Tenant direct invoice callback verifier is not configured"));
       }
       secretToUse = tenantSecret.get();
     } else {
       if (platformCallbackSecret.isBlank()) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-            .body(Map.of(
-                "code", "CALLBACK_VERIFIER_NOT_CONFIGURED",
-                "message", "Invoice callback verifier secret is not configured"));
+            .body(new CallbackResult(
+                "CALLBACK_VERIFIER_NOT_CONFIGURED",
+                "Invoice callback verifier secret is not configured"));
       }
       secretToUse = platformCallbackSecret;
     }
 
     if (signature == null || signature.isBlank()) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INVALID_SIGNATURE", "message", "Missing callback signature"));
+          .body(new CallbackResult("INVALID_SIGNATURE", "Missing callback signature"));
     }
     String expectedSig = hmacSha256Hex(secretToUse, rawBody);
     byte[] actualBytes = signature.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8);
     if (!MessageDigest.isEqual(expectedSig.getBytes(StandardCharsets.UTF_8), actualBytes)) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "INVALID_SIGNATURE", "message", "Callback signature verification failed"));
+          .body(new CallbackResult("INVALID_SIGNATURE", "Callback signature verification failed"));
     }
 
     if (bindingOpt.isEmpty()) {
       return ResponseEntity.status(HttpStatus.NOT_FOUND)
-          .body(Map.of("code", "INVOICE_ORDER_NOT_FOUND", "message", "Invoice order binding not found"));
+          .body(new CallbackResult("INVOICE_ORDER_NOT_FOUND", "Invoice order binding not found"));
     }
 
     InvoiceCallbackBinding binding = bindingOpt.get();
@@ -145,10 +154,10 @@ public class InvoiceCallbackV1Controller {
     if (binding.expectedSalerTaxNum() != null && !binding.expectedSalerTaxNum().isBlank()
         && !callbackTaxNum.equals(binding.expectedSalerTaxNum().trim().toUpperCase(Locale.ROOT))) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
-          .body(Map.of("code", "TAX_NUM_MISMATCH", "message", "Callback salerTaxNum does not match bound tenant"));
+          .body(new CallbackResult("TAX_NUM_MISMATCH", "Callback salerTaxNum does not match bound tenant"));
     }
 
-    Map<String, Object> result = handler.onVerifiedCallback(binding, root);
+    CallbackResult result = handler.onVerifiedCallback(binding, root);
     return ResponseEntity.ok(result);
   }
 

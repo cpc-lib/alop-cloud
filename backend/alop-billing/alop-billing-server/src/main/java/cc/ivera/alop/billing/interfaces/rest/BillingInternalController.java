@@ -2,9 +2,8 @@ package cc.ivera.alop.billing.interfaces.rest;
 
 import cc.ivera.alop.billing.application.service.BillingService;
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -30,7 +29,7 @@ public class BillingInternalController {
   public record MaterializeReq(int agreementSnapshotVersion, Boolean forceRebuild) {}
 
   @PostMapping("/{agreementId}/billing-rules/materialize")
-  public ResponseEntity<Map<String, Object>> materialize(
+  public ResponseEntity<ApiEnvelope<BillingService.MaterializePlanResult>> materialize(
       @RequestHeader("X-Tenant-Id") long tenantId,
       @PathVariable("agreementId") long agreementId,
       @RequestBody MaterializeReq req,
@@ -40,18 +39,13 @@ public class BillingInternalController {
       boolean rebuild = Boolean.TRUE.equals(req.forceRebuild());
       BillingService.MaterializePlanResult res = service.materializeBillingRules(
           tenantId, agreementId, req.agreementSnapshotVersion(), rebuild);
-      Map<String, Object> body = new LinkedHashMap<>();
-      body.put("code", "0");
-      body.put("message", "success");
-      body.put("traceId", tid);
-      body.put("data", res);
-      return ResponseEntity.ok(body);
+      return ResponseEntity.ok(ApiEnvelope.ok(res, tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
-          .body(Map.of("code", ex.error().code(), "message", ex.getMessage(), "traceId", tid));
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "BILLING_UNAVAILABLE", "message", "Billing dependency unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("BILLING_UNAVAILABLE", "Billing dependency unavailable", tid));
     }
   }
 }

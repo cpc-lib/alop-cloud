@@ -1,10 +1,10 @@
 package cc.ivera.alop.invoice.interfaces.rest;
 
 import cc.ivera.alop.framework.common.tenant.TenantContext;
+import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.invoice.application.service.InvoiceService;
 import java.math.BigDecimal;
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -46,8 +46,13 @@ public class AppInvoiceV1Controller {
       String applicationNo, Long customerId, String invoiceType, String title,
       BigDecimal requestedAmount, List<AppInvoiceItemReq> items) {}
 
+  public record ApplicationCreatedResponse(long applicationId, String applicationNo, String status) {}
+  public record CustomerInvoiceItem(
+      long invoiceId, String invoiceNo, long applicationId, String invoiceType,
+      String blueOrRed, Object amount, Object taxAmount, String status) {}
+
   @PostMapping("/applications")
-  public ResponseEntity<Map<String, Object>> applyInvoice(
+  public ResponseEntity<ApiEnvelope<ApplicationCreatedResponse>> applyInvoice(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody AppInvoiceApplicationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -67,40 +72,36 @@ public class AppInvoiceV1Controller {
     try {
       long appId = invoiceService.createApplication(
           tenantId, appNo, customerId, req.invoiceType(), req.title(), resolvedAmount);
-      return ResponseEntity.ok(Map.of(
-          "code", "0", "message", "success", "traceId", tid,
-          "data", Map.of("applicationId", appId, "applicationNo", appNo, "status", "SUBMITTED")));
+      return ResponseEntity.ok(ApiEnvelope.ok(
+          new ApplicationCreatedResponse(appId, appNo, "SUBMITTED"), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "INVOICE_UNAVAILABLE", "message", "App invoice apply unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("INVOICE_UNAVAILABLE", "App invoice apply unavailable", tid));
     }
   }
 
   @GetMapping("/me")
-  public ResponseEntity<Map<String, Object>> listMyInvoices(
+  public ResponseEntity<ApiEnvelope<List<CustomerInvoiceItem>>> listMyInvoices(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     try {
-      List<Map<String, Object>> items = invoiceService
+      List<CustomerInvoiceItem> items = invoiceService
           .listCustomerInvoices(actor.tenantId(), actor.userId()).stream()
-          .map(r -> {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("invoiceId", ((Number) col(r, "id")).longValue());
-            row.put("invoiceNo", col(r, "invoice_no"));
-            row.put("applicationId", ((Number) col(r, "application_id")).longValue());
-            row.put("invoiceType", col(r, "invoice_type"));
-            row.put("blueOrRed", col(r, "blue_or_red"));
-            row.put("amount", col(r, "amount"));
-            row.put("taxAmount", col(r, "tax_amount"));
-            row.put("status", col(r, "status"));
-            return row;
-          })
+          .map(r -> new CustomerInvoiceItem(
+              ((Number) col(r, "id")).longValue(),
+              (String) col(r, "invoice_no"),
+              ((Number) col(r, "application_id")).longValue(),
+              (String) col(r, "invoice_type"),
+              (String) col(r, "blue_or_red"),
+              col(r, "amount"),
+              col(r, "tax_amount"),
+              (String) col(r, "status")))
           .toList();
-      return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", items));
+      return ResponseEntity.ok(ApiEnvelope.ok(items, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-          .body(Map.of("code", "INVOICE_UNAVAILABLE", "message", "App invoice list unavailable", "traceId", tid));
+          .body(ApiEnvelope.error("INVOICE_UNAVAILABLE", "App invoice list unavailable", tid));
     }
   }
 
