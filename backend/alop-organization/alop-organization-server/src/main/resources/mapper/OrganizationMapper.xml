@@ -4,6 +4,18 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.organization.infrastructure.persistence.mapper.OrganizationMapper">
 
+  <resultMap id="OrganizationUnitRowMap" type="cc.ivera.alop.organization.infrastructure.persistence.entity.OrganizationUnitRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="parent_id" property="parentId"/>
+    <result column="org_code" property="orgCode"/>
+    <result column="org_name" property="orgName"/>
+    <result column="org_type" property="orgType"/>
+    <result column="path" property="path"/>
+    <result column="level_no" property="levelNo"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
   <insert id="insertOrgUnit">
     INSERT INTO organization_unit
       (id, tenant_id, parent_id, org_code, org_name, org_type, path, level_no, status)
@@ -11,13 +23,13 @@
       (#{id}, #{tenantId}, #{parentId}, #{orgCode}, #{orgName}, #{orgType}, #{path}, #{levelNo}, #{status})
   </insert>
 
-  <select id="findOrgUnit" resultType="java.util.LinkedHashMap">
+  <select id="findOrgUnit" resultMap="OrganizationUnitRowMap">
     SELECT id, tenant_id, parent_id, org_code, org_name, org_type, path, level_no, status
     FROM organization_unit
     WHERE tenant_id = #{tenantId} AND id = #{orgId}
   </select>
 
-  <select id="listOrgUnits" resultType="java.util.LinkedHashMap">
+  <select id="listOrgUnits" resultMap="OrganizationUnitRowMap">
     SELECT id, tenant_id, parent_id, org_code, org_name, org_type, path, level_no, status
     FROM organization_unit
     WHERE tenant_id = #{tenantId}

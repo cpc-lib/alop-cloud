@@ -1,5 +1,7 @@
 package cc.ivera.alop.file.application.service;
 
+import cc.ivera.alop.file.infrastructure.persistence.entity.FileObjectRowEntity;
+import cc.ivera.alop.file.infrastructure.persistence.entity.FileQuotaRowEntity;
 import cc.ivera.alop.file.infrastructure.persistence.mapper.FileStorageMapper;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
@@ -11,8 +13,6 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -72,11 +72,11 @@ public class FileStorageService {
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       FileStorageMapper mapper = session.getMapper(FileStorageMapper.class);
       try {
-        Map<String, Object> quota = mapper.findQuota(tenantId);
+        FileQuotaRowEntity quota = mapper.findQuota(tenantId);
         if (quota != null) {
-          long maxBytes = ((Number) col(quota, "max_storage_bytes")).longValue();
-          long usedBytes = ((Number) col(quota, "used_storage_bytes")).longValue();
-          int version = ((Number) col(quota, "version")).intValue();
+          long maxBytes = quota.getMaxStorageBytes();
+          long usedBytes = quota.getUsedStorageBytes();
+          int version = quota.getVersion() == null ? 0 : quota.getVersion();
           if (usedBytes + sizeBytes > maxBytes) {
             throw new BusinessException(CommonErrors.TENANT_QUOTA_EXCEEDED);
           }
@@ -133,13 +133,13 @@ public class FileStorageService {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(FileStorageMapper.class).listBindings(tenantId, businessType, businessId).stream()
           .map(r -> new FileBindingRecord(
-              ((Number) col(r, "id")).longValue(),
-              ((Number) col(r, "tenant_id")).longValue(),
-              ((Number) col(r, "file_id")).longValue(),
-              (String) col(r, "business_type"),
-              ((Number) col(r, "business_id")).longValue(),
-              (String) col(r, "tag"),
-              ((Number) col(r, "bound_by")).longValue()))
+              r.getId(),
+              r.getTenantId(),
+              r.getFileId(),
+              r.getBusinessType(),
+              r.getBusinessId(),
+              r.getTag(),
+              r.getBoundBy()))
           .toList();
     }
   }
@@ -150,29 +150,25 @@ public class FileStorageService {
     }
   }
 
-  private static FileObjectRecord mapFile(Map<String, Object> r) {
+  private static FileObjectRecord mapFile(FileObjectRowEntity r) {
     if (r == null) {
       throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
     }
     return new FileObjectRecord(
-        ((Number) col(r, "id")).longValue(),
-        ((Number) col(r, "tenant_id")).longValue(),
-        (String) col(r, "object_key"),
-        (String) col(r, "bucket"),
-        (String) col(r, "original_name"),
-        (String) col(r, "content_type"),
-        ((Number) col(r, "size_bytes")).longValue(),
-        (String) col(r, "sha256"),
-        (String) col(r, "virus_scan_status"),
-        (String) col(r, "status"),
-        ((Number) col(r, "version")).intValue());
+        r.getId(),
+        r.getTenantId(),
+        r.getObjectKey(),
+        r.getBucket(),
+        r.getOriginalName(),
+        r.getContentType(),
+        r.getSizeBytes(),
+        r.getSha256(),
+        r.getVirusScanStatus(),
+        r.getStatus(),
+        r.getVersion() == null ? 0 : r.getVersion());
   }
 
   private static LocalDateTime toUtc(Instant instant) {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }

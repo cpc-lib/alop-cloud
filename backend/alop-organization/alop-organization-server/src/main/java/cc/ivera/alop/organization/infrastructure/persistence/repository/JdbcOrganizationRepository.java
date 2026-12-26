@@ -1,14 +1,13 @@
 package cc.ivera.alop.organization.infrastructure.persistence.repository;
 
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.organization.infrastructure.persistence.entity.OrganizationUnitRowEntity;
 import cc.ivera.alop.organization.infrastructure.persistence.mapper.OrganizationMapper;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
@@ -49,7 +48,7 @@ public class JdbcOrganizationRepository {
 
   public Optional<OrgUnit> findOrgUnit(long tenantId, long orgId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(OrganizationMapper.class).findOrgUnit(tenantId, orgId);
+      OrganizationUnitRowEntity row = session.getMapper(OrganizationMapper.class).findOrgUnit(tenantId, orgId);
       return row == null ? Optional.empty() : Optional.of(mapOrg(row));
     }
   }
@@ -146,24 +145,16 @@ public class JdbcOrganizationRepository {
     return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Object col(Map<String, Object> row, String key) {
-    if (row.containsKey(key)) {
-      return row.get(key);
-    }
-    return row.get(key.toUpperCase(Locale.ROOT));
-  }
-
-  private static OrgUnit mapOrg(Map<String, Object> row) {
-    Object parent = col(row, "parent_id");
+  private static OrgUnit mapOrg(OrganizationUnitRowEntity row) {
     return new OrgUnit(
-        ((Number) col(row, "id")).longValue(),
-        ((Number) col(row, "tenant_id")).longValue(),
-        parent == null ? null : ((Number) parent).longValue(),
-        (String) col(row, "org_code"),
-        (String) col(row, "org_name"),
-        (String) col(row, "org_type"),
-        (String) col(row, "path"),
-        ((Number) col(row, "level_no")).intValue(),
-        (String) col(row, "status"));
+        row.getId(),
+        row.getTenantId(),
+        row.getParentId(),
+        row.getOrgCode(),
+        row.getOrgName(),
+        row.getOrgType(),
+        row.getPath(),
+        row.getLevelNo() == null ? 0 : row.getLevelNo(),
+        row.getStatus());
   }
 }

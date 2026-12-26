@@ -1,8 +1,8 @@
 package cc.ivera.alop.operations.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderRowEntity;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for operations work orders. */
@@ -36,11 +36,11 @@ public interface OperationsWorkOrderMapper {
 
   String findStatus(@Param("tenantId") long tenantId, @Param("workOrderId") long workOrderId);
 
-  List<Map<String, Object>> listCustomerWorkOrders(
+  List<WorkOrderRowEntity> listCustomerWorkOrders(
       @Param("tenantId") long tenantId,
       @Param("customerId") long customerId);
 
-  Map<String, Object> findCustomerWorkOrder(
+  WorkOrderRowEntity findCustomerWorkOrder(
       @Param("tenantId") long tenantId,
       @Param("workOrderId") long workOrderId,
       @Param("customerId") long customerId);

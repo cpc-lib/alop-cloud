@@ -8,7 +8,10 @@ import cc.ivera.alop.file.domain.metadata.FileMetadata;
 import cc.ivera.alop.file.domain.model.ObjectKey;
 import cc.ivera.alop.file.domain.quota.TenantStorageQuota;
 import cc.ivera.alop.file.infrastructure.persistence.entity.FileBindingEntity;
+import cc.ivera.alop.file.infrastructure.persistence.entity.FileBindingRowEntity;
 import cc.ivera.alop.file.infrastructure.persistence.entity.FileObjectEntity;
+import cc.ivera.alop.file.infrastructure.persistence.entity.FileObjectRowEntity;
+import cc.ivera.alop.file.infrastructure.persistence.entity.FileQuotaRowEntity;
 import cc.ivera.alop.file.infrastructure.persistence.entity.TenantStorageQuotaEntity;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -21,6 +24,27 @@ import java.util.Map;
 public final class FilePersistenceConverter {
 
   private FilePersistenceConverter() {
+  }
+
+  public static FileObjectEntity toFileObjectEntity(FileObjectRowEntity row) {
+    if (row == null) {
+      return null;
+    }
+    return new FileObjectEntity(
+        row.getId(),
+        row.getTenantId(),
+        row.getObjectKey(),
+        row.getBucket(),
+        row.getOriginalName(),
+        row.getContentType(),
+        row.getSizeBytes(),
+        row.getSha256(),
+        row.getVirusScanStatus(),
+        row.getStatus(),
+        1L,
+        row.getVersion() == null ? 0 : row.getVersion(),
+        null,
+        null);
   }
 
   public static FileObjectEntity toFileObjectEntity(Map<String, Object> row) {
@@ -82,6 +106,21 @@ public final class FilePersistenceConverter {
         updated);
   }
 
+  public static FileBindingEntity toFileBindingEntity(FileBindingRowEntity row) {
+    if (row == null) {
+      return null;
+    }
+    return new FileBindingEntity(
+        row.getId(),
+        row.getTenantId(),
+        row.getFileId(),
+        row.getBusinessType(),
+        row.getBusinessId(),
+        row.getTag(),
+        row.getBoundBy(),
+        null);
+  }
+
   public static FileBindingEntity toFileBindingEntity(Map<String, Object> row) {
     if (row == null) {
       return null;
@@ -111,6 +150,17 @@ public final class FilePersistenceConverter {
         entity.tag(),
         entity.boundBy(),
         created);
+  }
+
+  public static TenantStorageQuotaEntity toQuotaEntity(long tenantId, FileQuotaRowEntity row) {
+    if (row == null) {
+      return null;
+    }
+    return new TenantStorageQuotaEntity(
+        tenantId,
+        row.getMaxStorageBytes(),
+        row.getUsedStorageBytes(),
+        row.getVersion() == null ? 0 : row.getVersion());
   }
 
   public static TenantStorageQuotaEntity toQuotaEntity(long tenantId, Map<String, Object> row) {

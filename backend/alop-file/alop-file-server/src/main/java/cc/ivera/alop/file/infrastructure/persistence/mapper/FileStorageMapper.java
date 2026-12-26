@@ -1,14 +1,16 @@
 package cc.ivera.alop.file.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.file.infrastructure.persistence.entity.FileBindingRowEntity;
+import cc.ivera.alop.file.infrastructure.persistence.entity.FileObjectRowEntity;
+import cc.ivera.alop.file.infrastructure.persistence.entity.FileQuotaRowEntity;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for file objects, bindings, and tenant storage quota. */
 public interface FileStorageMapper {
 
-  Map<String, Object> findQuota(@Param("tenantId") long tenantId);
+  FileQuotaRowEntity findQuota(@Param("tenantId") long tenantId);
 
   int consumeQuotaCas(
       @Param("tenantId") long tenantId,
@@ -35,7 +37,7 @@ public interface FileStorageMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findFile(@Param("tenantId") long tenantId, @Param("fileId") long fileId);
+  FileObjectRowEntity findFile(@Param("tenantId") long tenantId, @Param("fileId") long fileId);
 
   int insertBinding(
       @Param("id") long id,
@@ -47,7 +49,7 @@ public interface FileStorageMapper {
       @Param("boundBy") long boundBy,
       @Param("now") LocalDateTime now);
 
-  List<Map<String, Object>> listBindings(
+  List<FileBindingRowEntity> listBindings(
       @Param("tenantId") long tenantId,
       @Param("businessType") String businessType,
       @Param("businessId") long businessId);

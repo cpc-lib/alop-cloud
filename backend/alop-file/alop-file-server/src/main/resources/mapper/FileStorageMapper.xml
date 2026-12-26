@@ -4,7 +4,37 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.file.infrastructure.persistence.mapper.FileStorageMapper">
 
-  <select id="findQuota" resultType="java.util.LinkedHashMap">
+  <resultMap id="FileQuotaRowMap" type="cc.ivera.alop.file.infrastructure.persistence.entity.FileQuotaRowEntity">
+    <result column="max_storage_bytes" property="maxStorageBytes"/>
+    <result column="used_storage_bytes" property="usedStorageBytes"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="FileObjectRowMap" type="cc.ivera.alop.file.infrastructure.persistence.entity.FileObjectRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="object_key" property="objectKey"/>
+    <result column="bucket" property="bucket"/>
+    <result column="original_name" property="originalName"/>
+    <result column="content_type" property="contentType"/>
+    <result column="size_bytes" property="sizeBytes"/>
+    <result column="sha256" property="sha256"/>
+    <result column="virus_scan_status" property="virusScanStatus"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="FileBindingRowMap" type="cc.ivera.alop.file.infrastructure.persistence.entity.FileBindingRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="file_id" property="fileId"/>
+    <result column="business_type" property="businessType"/>
+    <result column="business_id" property="businessId"/>
+    <result column="tag" property="tag"/>
+    <result column="bound_by" property="boundBy"/>
+  </resultMap>
+
+  <select id="findQuota" resultMap="FileQuotaRowMap">
     SELECT max_storage_bytes, used_storage_bytes, version
     FROM tenant_storage_quota
     WHERE tenant_id = #{tenantId}
@@ -41,7 +71,7 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="findFile" resultType="java.util.LinkedHashMap">
+  <select id="findFile" resultMap="FileObjectRowMap">
     SELECT id, tenant_id, object_key, bucket, original_name, content_type,
            size_bytes, sha256, virus_scan_status, status, version
     FROM file_object
@@ -56,7 +86,7 @@
     )
   </insert>
 
-  <select id="listBindings" resultType="java.util.LinkedHashMap">
+  <select id="listBindings" resultMap="FileBindingRowMap">
     SELECT id, tenant_id, file_id, business_type, business_id, tag, bound_by
     FROM file_binding
     WHERE tenant_id = #{tenantId}

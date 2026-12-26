@@ -1,8 +1,8 @@
 package cc.ivera.alop.organization.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.organization.infrastructure.persistence.entity.OrganizationUnitRowEntity;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for organization, management teams, resource ACL, and ownership history. */
@@ -19,9 +19,9 @@ public interface OrganizationMapper {
       @Param("levelNo") int levelNo,
       @Param("status") String status);
 
-  Map<String, Object> findOrgUnit(@Param("tenantId") long tenantId, @Param("orgId") long orgId);
+  OrganizationUnitRowEntity findOrgUnit(@Param("tenantId") long tenantId, @Param("orgId") long orgId);
 
-  List<Map<String, Object>> listOrgUnits(@Param("tenantId") long tenantId);
+  List<OrganizationUnitRowEntity> listOrgUnits(@Param("tenantId") long tenantId);
 
   int insertManagementTeam(
       @Param("id") long id,

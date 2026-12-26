@@ -3,11 +3,13 @@ package cc.ivera.alop.operations.application.service;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderRowEntity;
 import cc.ivera.alop.operations.infrastructure.persistence.mapper.OperationsWorkOrderMapper;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -75,14 +77,31 @@ public class OperationsWorkOrderService {
 
   public List<Map<String, Object>> listCustomerWorkOrders(long tenantId, long customerId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      return session.getMapper(OperationsWorkOrderMapper.class).listCustomerWorkOrders(tenantId, customerId);
+      return session.getMapper(OperationsWorkOrderMapper.class).listCustomerWorkOrders(tenantId, customerId).stream()
+          .map(OperationsWorkOrderService::toWorkOrderMap)
+          .toList();
     }
   }
 
   public Map<String, Object> findCustomerWorkOrder(long tenantId, long workOrderId, long customerId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      return session.getMapper(OperationsWorkOrderMapper.class).findCustomerWorkOrder(tenantId, workOrderId, customerId);
+      WorkOrderRowEntity r = session.getMapper(OperationsWorkOrderMapper.class)
+          .findCustomerWorkOrder(tenantId, workOrderId, customerId);
+      return r == null ? null : toWorkOrderMap(r);
     }
+  }
+
+  private static Map<String, Object> toWorkOrderMap(WorkOrderRowEntity r) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("id", r.getId());
+    m.put("work_order_no", r.getWorkOrderNo());
+    m.put("work_order_type", r.getWorkOrderType());
+    m.put("resource_unit_id", r.getResourceUnitId());
+    m.put("priority", r.getPriority());
+    m.put("status", r.getStatus());
+    m.put("sla_due_at", r.getSlaDueAt());
+    m.put("description", r.getDescription());
+    return m;
   }
 
   private static LocalDateTime toUtc(Instant instant) {

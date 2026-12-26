@@ -4,6 +4,17 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.operations.infrastructure.persistence.mapper.OperationsWorkOrderMapper">
 
+  <resultMap id="WorkOrderRowMap" type="cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderRowEntity">
+    <id column="id" property="id"/>
+    <result column="work_order_no" property="workOrderNo"/>
+    <result column="work_order_type" property="workOrderType"/>
+    <result column="resource_unit_id" property="resourceUnitId"/>
+    <result column="priority" property="priority"/>
+    <result column="status" property="status"/>
+    <result column="sla_due_at" property="slaDueAt"/>
+    <result column="description" property="description"/>
+  </resultMap>
+
   <insert id="insertWorkOrder">
     INSERT INTO operation_work_order (
       id, tenant_id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description
@@ -33,7 +44,7 @@
     SELECT status FROM operation_work_order WHERE tenant_id = #{tenantId} AND id = #{workOrderId}
   </select>
 
-  <select id="listCustomerWorkOrders" resultType="java.util.LinkedHashMap">
+  <select id="listCustomerWorkOrders" resultMap="WorkOrderRowMap">
     SELECT id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description
     FROM operation_work_order
     WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
@@ -41,7 +52,7 @@
     LIMIT 50
   </select>
 
-  <select id="findCustomerWorkOrder" resultType="java.util.LinkedHashMap">
+  <select id="findCustomerWorkOrder" resultMap="WorkOrderRowMap">
     SELECT id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description
     FROM operation_work_order
     WHERE tenant_id = #{tenantId} AND id = #{workOrderId} AND customer_id = #{customerId}
