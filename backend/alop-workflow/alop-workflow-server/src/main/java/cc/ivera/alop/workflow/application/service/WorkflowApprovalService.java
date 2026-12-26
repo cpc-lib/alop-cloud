@@ -41,7 +41,12 @@ public class WorkflowApprovalService {
       "manual-collection-approval",
       "invoice-red-flush-approval",
       "finance-adjustment-approval",
-      "reconciliation-exception-approval"
+      "reconciliation-exception-approval",
+      // Unified approval extensions (business data stays in owning domain DB)
+      "hr-leave-approval",
+      "work-order-quote-approval",
+      "withdraw-dual-approval",
+      "lease-settlement-approval"
   );
 
   private final SqlSessionFactory sqlSessionFactory;
