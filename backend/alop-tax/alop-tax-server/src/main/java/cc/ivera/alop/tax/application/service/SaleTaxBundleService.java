@@ -3,6 +3,8 @@ package cc.ivera.alop.tax.application.service;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.tax.infrastructure.persistence.entity.TaxRuleRowEntity;
+import cc.ivera.alop.tax.infrastructure.persistence.entity.TaxTierBracketRowEntity;
 import cc.ivera.alop.tax.infrastructure.persistence.mapper.TaxMapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -13,7 +15,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -198,14 +199,14 @@ public class SaleTaxBundleService {
 
   private static RuleMatch findTaxRuleOrThrow(
       TaxMapper mapper, long tenantId, String jurisdiction, String category, LocalDateTime asOf) {
-    Map<String, Object> r = mapper.findActiveTaxRuleWithFallback(tenantId, jurisdiction, category, asOf);
+    TaxRuleRowEntity r = mapper.findActiveTaxRuleWithFallback(tenantId, jurisdiction, category, asOf);
     if (r == null) {
       throw new BusinessException(TAX_RULE_MISSING);
     }
     return new RuleMatch(
-        (String) col(r, "tax_mode"),
-        toBigDecimal(col(r, "tax_rate")),
-        ((Number) col(r, "version_no")).intValue());
+        r.getTaxMode(),
+        r.getTaxRate() == null ? BigDecimal.ZERO : r.getTaxRate(),
+        r.getVersionNo() == null ? 0 : r.getVersionNo());
   }
 
   private static RuleMatch findTierBracketOrThrow(
@@ -221,27 +222,18 @@ public class SaleTaxBundleService {
   private static RuleMatch findTierBracketOptional(
       TaxMapper mapper, long tenantId, String jurisdiction, String taxType,
       String propertyType, String homeOrdinal, BigDecimal area, LocalDateTime asOf) {
-    Map<String, Object> r = mapper.findActiveTierBracket(
+    TaxTierBracketRowEntity r = mapper.findActiveTierBracket(
         tenantId, jurisdiction, taxType, propertyType, homeOrdinal, area, asOf);
     if (r == null) {
       return null;
     }
     return new RuleMatch(
         taxType,
-        toBigDecimal(col(r, "tax_rate")),
-        ((Number) col(r, "version_no")).intValue());
+        r.getTaxRate() == null ? BigDecimal.ZERO : r.getTaxRate(),
+        r.getVersionNo() == null ? 0 : r.getVersionNo());
   }
 
   private static LocalDateTime toUtc(Instant instant) {
     return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-  }
-
-  private static BigDecimal toBigDecimal(Object val) {
-    if (val instanceof BigDecimal bd) return bd;
-    return val == null ? BigDecimal.ZERO : new BigDecimal(val.toString());
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }

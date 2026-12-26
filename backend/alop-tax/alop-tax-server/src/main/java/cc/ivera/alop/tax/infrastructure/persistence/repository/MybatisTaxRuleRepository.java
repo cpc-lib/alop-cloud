@@ -60,7 +60,7 @@ public class MybatisTaxRuleRepository implements TaxRuleRepository {
     String cleanStatus = status != null ? status.name() : null;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(TaxMapper.class).listRules(tenantId, cleanCategory, cleanStatus).stream()
-          .map(TaxRulePersistenceConverter::fromRowMap)
+          .map(TaxRulePersistenceConverter::fromRowEntity)
           .toList();
     }
   }

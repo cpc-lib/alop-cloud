@@ -5,15 +5,14 @@ import cc.ivera.alop.reservation.domain.reservation.Reservation;
 import cc.ivera.alop.reservation.infrastructure.persistence.converter.ReservationPersistenceConverter;
 import cc.ivera.alop.reservation.infrastructure.persistence.entity.ReservationEntity;
 import cc.ivera.alop.reservation.infrastructure.persistence.entity.ReservationItemEntity;
+import cc.ivera.alop.reservation.infrastructure.persistence.entity.ReservationItemRowEntity;
+import cc.ivera.alop.reservation.infrastructure.persistence.entity.ReservationRowEntity;
 import cc.ivera.alop.reservation.infrastructure.persistence.mapper.ReservationMapper;
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSession;
@@ -37,7 +36,7 @@ public final class MyBatisReservationRepository implements ReservationRepository
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       ReservationMapper mapper = session.getMapper(ReservationMapper.class);
-      Map<String, Object> row = mapper.findReservationSummary(tenantId, reservationId);
+      ReservationRowEntity row = mapper.findReservationSummary(tenantId, reservationId);
       if (row == null) {
         return Optional.empty();
       }
@@ -56,9 +55,9 @@ public final class MyBatisReservationRepository implements ReservationRepository
     String target = reservationNo.trim();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       ReservationMapper mapper = session.getMapper(ReservationMapper.class);
-      for (Map<String, Object> row : mapper.listReservations(tenantId, null, null, 200, 0)) {
-        if (target.equals(col(row, "reservation_no"))) {
-          long id = ((Number) col(row, "id")).longValue();
+      for (ReservationRowEntity row : mapper.listReservations(tenantId, null, null, 200, 0)) {
+        if (target.equals(row.getReservationNo())) {
+          long id = row.getId();
           List<ReservationItemEntity> items = mapper.listReservationItems(tenantId, id).stream()
               .map(r -> toItemEntity(tenantId, id, r))
               .toList();
@@ -80,7 +79,7 @@ public final class MyBatisReservationRepository implements ReservationRepository
     LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       ReservationMapper mapper = session.getMapper(ReservationMapper.class);
-      Map<String, Object> existing = mapper.findReservationSummary(reservation.tenantId(), reservation.id());
+      ReservationRowEntity existing = mapper.findReservationSummary(reservation.tenantId(), reservation.id());
       if (existing == null) {
         mapper.insertReservation(
             reservation.id(),
@@ -91,13 +90,13 @@ public final class MyBatisReservationRepository implements ReservationRepository
             now.plusHours(2),
             now);
       } else {
-        int currentVersion = ((Number) col(existing, "version")).intValue();
+        int currentVersion = existing.getVersion() == null ? 0 : existing.getVersion();
         mapper.transitionReservationCas(
             reservation.tenantId(),
             reservation.id(),
             reservation.status().name(),
             reservation.convertedAgreementId(),
-            List.of(String.valueOf(col(existing, "status"))),
+            List.of(existing.getStatus()),
             currentVersion,
             now);
       }
@@ -105,45 +104,33 @@ public final class MyBatisReservationRepository implements ReservationRepository
     }
   }
 
-  private static ReservationEntity toEntity(long tenantId, Map<String, Object> row) {
-    Object agreementId = col(row, "converted_agreement_id");
+  private static ReservationEntity toEntity(long tenantId, ReservationRowEntity row) {
     return new ReservationEntity(
-        ((Number) col(row, "id")).longValue(),
+        row.getId(),
         tenantId,
-        String.valueOf(col(row, "reservation_no")),
-        ((Number) col(row, "customer_id")).longValue(),
-        ((Number) col(row, "quotation_version_id")).longValue(),
-        toLocalDateTime(col(row, "hold_expire_at")),
+        row.getReservationNo(),
+        row.getCustomerId(),
+        row.getQuotationVersionId(),
+        row.getHoldExpireAt(),
         false,
         BigDecimal.ZERO,
         BigDecimal.ZERO,
-        String.valueOf(col(row, "status")),
-        agreementId == null ? null : ((Number) agreementId).longValue(),
-        ((Number) col(row, "version")).intValue(),
-        toLocalDateTime(col(row, "created_at")),
-        toLocalDateTime(col(row, "updated_at")));
+        row.getStatus(),
+        row.getConvertedAgreementId(),
+        row.getVersion() == null ? 0 : row.getVersion(),
+        row.getCreatedAt(),
+        row.getUpdatedAt());
   }
 
-  private static ReservationItemEntity toItemEntity(long tenantId, long reservationId, Map<String, Object> row) {
-    Object price = col(row, "quoted_price");
+  private static ReservationItemEntity toItemEntity(long tenantId, long reservationId, ReservationItemRowEntity row) {
     return new ReservationItemEntity(
-        ((Number) col(row, "id")).longValue(),
+        row.getId(),
         tenantId,
         reservationId,
-        ((Number) col(row, "resource_unit_id")).longValue(),
-        ((Number) col(row, "offering_id")).longValue(),
-        toLocalDateTime(col(row, "start_time")),
-        toLocalDateTime(col(row, "end_time")),
-        price instanceof BigDecimal bd ? bd : (price == null ? BigDecimal.ZERO : new BigDecimal(price.toString())));
-  }
-
-  private static LocalDateTime toLocalDateTime(Object val) {
-    if (val instanceof LocalDateTime ldt) return ldt;
-    if (val instanceof Timestamp ts) return ts.toLocalDateTime();
-    throw new IllegalStateException("Unexpected temporal value: " + val);
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
+        row.getResourceUnitId(),
+        row.getOfferingId(),
+        row.getStartTime(),
+        row.getEndTime(),
+        row.getQuotedPrice() == null ? BigDecimal.ZERO : row.getQuotedPrice());
   }
 }

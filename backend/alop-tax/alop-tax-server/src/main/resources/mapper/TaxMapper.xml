@@ -4,6 +4,24 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.tax.infrastructure.persistence.mapper.TaxMapper">
 
+  <resultMap id="TaxRuleRowMap" type="cc.ivera.alop.tax.infrastructure.persistence.entity.TaxRuleRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="jurisdiction_code" property="jurisdictionCode"/>
+    <result column="tax_category_code" property="taxCategoryCode"/>
+    <result column="tax_mode" property="taxMode"/>
+    <result column="tax_rate" property="taxRate"/>
+    <result column="effective_from" property="effectiveFrom"/>
+    <result column="effective_to" property="effectiveTo"/>
+    <result column="version_no" property="versionNo"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="TaxTierBracketRowMap" type="cc.ivera.alop.tax.infrastructure.persistence.entity.TaxTierBracketRowEntity">
+    <result column="tax_rate" property="taxRate"/>
+    <result column="version_no" property="versionNo"/>
+  </resultMap>
+
   <insert id="insertRule">
     INSERT INTO tax_rule (
       id, tenant_id, jurisdiction_code, tax_category_code, tax_mode, tax_rate,
@@ -27,7 +45,7 @@
     LIMIT 1
   </select>
 
-  <select id="listRules" resultType="java.util.LinkedHashMap">
+  <select id="listRules" resultMap="TaxRuleRowMap">
     SELECT id, tenant_id, jurisdiction_code, tax_category_code, tax_mode, tax_rate,
            effective_from, effective_to, version_no, status
     FROM tax_rule
@@ -49,7 +67,7 @@
       AND tax_category_code = #{taxCategoryCode}
   </select>
 
-  <select id="findRuleVersionAndStatus" resultType="java.util.LinkedHashMap">
+  <select id="findRuleVersionAndStatus" resultMap="TaxRuleRowMap">
     SELECT version_no, status
     FROM tax_rule
     WHERE tenant_id = #{tenantId} AND id = #{ruleId}
@@ -77,7 +95,7 @@
     )
   </insert>
 
-  <select id="findActiveTaxRuleWithFallback" resultType="java.util.LinkedHashMap">
+  <select id="findActiveTaxRuleWithFallback" resultMap="TaxRuleRowMap">
     SELECT tax_mode, tax_rate, version_no
     FROM tax_rule
     WHERE tenant_id IN (#{tenantId}, 0)
@@ -90,7 +108,7 @@
     LIMIT 1
   </select>
 
-  <select id="findActiveTierBracket" resultType="java.util.LinkedHashMap">
+  <select id="findActiveTierBracket" resultMap="TaxTierBracketRowMap">
     SELECT tax_rate, version_no
     FROM tax_tier_bracket
     WHERE tenant_id IN (#{tenantId}, 0)

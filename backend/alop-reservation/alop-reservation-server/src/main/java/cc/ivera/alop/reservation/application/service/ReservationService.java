@@ -5,10 +5,10 @@ import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.reservation.infrastructure.persistence.entity.ReservationRowEntity;
 import cc.ivera.alop.reservation.infrastructure.persistence.mapper.ReservationMapper;
 import java.math.BigDecimal;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -16,7 +16,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -208,19 +207,19 @@ public class ReservationService {
   public Optional<ReservationDetail> findReservation(long tenantId, long reservationId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       ReservationMapper mapper = session.getMapper(ReservationMapper.class);
-      Map<String, Object> row = mapper.findReservationSummary(tenantId, reservationId);
+      ReservationRowEntity row = mapper.findReservationSummary(tenantId, reservationId);
       if (row == null) {
         return Optional.empty();
       }
       ReservationSummary summary = mapSummary(row);
       List<ReservationItemDetail> items = mapper.listReservationItems(tenantId, reservationId).stream()
           .map(r -> new ReservationItemDetail(
-              ((Number) col(r, "id")).longValue(),
-              ((Number) col(r, "resource_unit_id")).longValue(),
-              ((Number) col(r, "offering_id")).longValue(),
-              toInstant(col(r, "start_time")),
-              toInstant(col(r, "end_time")),
-              toBigDecimal(col(r, "quoted_price"))))
+              r.getId(),
+              r.getResourceUnitId(),
+              r.getOfferingId(),
+              toInstant(r.getStartTime()),
+              toInstant(r.getEndTime()),
+              r.getQuotedPrice() == null ? BigDecimal.ZERO : r.getQuotedPrice()))
           .toList();
       return Optional.of(new ReservationDetail(summary, items));
     }
@@ -248,7 +247,7 @@ public class ReservationService {
       throw new IllegalArgumentException("requestId must not be blank");
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(ReservationMapper.class)
+      ReservationRowEntity row = session.getMapper(ReservationMapper.class)
           .findReservationSummary(tenantId, reservationId);
       if (row == null) {
         throw new BusinessException(RESERVATION_NOT_FOUND);
@@ -268,7 +267,7 @@ public class ReservationService {
       throw new IllegalArgumentException("requestId must not be blank");
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(ReservationMapper.class)
+      ReservationRowEntity row = session.getMapper(ReservationMapper.class)
           .findReservationSummary(tenantId, reservationId);
       if (row == null) {
         throw new BusinessException(RESERVATION_NOT_FOUND);
@@ -287,12 +286,12 @@ public class ReservationService {
     int limit = Math.max(1, Math.min(500, batchSize));
     List<long[]> candidates = new ArrayList<>();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      for (Map<String, Object> r : session.getMapper(ReservationMapper.class)
+      for (ReservationRowEntity r : session.getMapper(ReservationMapper.class)
           .listOverdueHeldReservations(toUtc(clock.instant()), limit)) {
         candidates.add(new long[] {
-            ((Number) col(r, "tenant_id")).longValue(),
-            ((Number) col(r, "id")).longValue(),
-            ((Number) col(r, "version")).longValue()
+            r.getTenantId(),
+            r.getId(),
+            r.getVersion() == null ? 0L : r.getVersion()
         });
       }
     }
@@ -322,7 +321,7 @@ public class ReservationService {
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       ReservationMapper mapper = session.getMapper(ReservationMapper.class);
       try {
-        Map<String, Object> row = mapper.findReservationSummary(tenantId, reservationId);
+        ReservationRowEntity row = mapper.findReservationSummary(tenantId, reservationId);
         if (row == null) {
           session.rollback();
           throw new BusinessException(RESERVATION_NOT_FOUND);
@@ -373,38 +372,25 @@ public class ReservationService {
     return versions;
   }
 
-  private static ReservationSummary mapSummary(Map<String, Object> r) {
-    Object agId = col(r, "converted_agreement_id");
+  private static ReservationSummary mapSummary(ReservationRowEntity r) {
     return new ReservationSummary(
-        ((Number) col(r, "id")).longValue(),
-        (String) col(r, "reservation_no"),
-        ((Number) col(r, "customer_id")).longValue(),
-        ((Number) col(r, "quotation_version_id")).longValue(),
-        toInstant(col(r, "hold_expire_at")),
-        (String) col(r, "status"),
-        agId == null ? null : ((Number) agId).longValue(),
-        ((Number) col(r, "version")).intValue(),
-        toInstant(col(r, "created_at")),
-        toInstant(col(r, "updated_at")));
+        r.getId(),
+        r.getReservationNo(),
+        r.getCustomerId(),
+        r.getQuotationVersionId(),
+        toInstant(r.getHoldExpireAt()),
+        r.getStatus(),
+        r.getConvertedAgreementId(),
+        r.getVersion() == null ? 0 : r.getVersion(),
+        toInstant(r.getCreatedAt()),
+        toInstant(r.getUpdatedAt()));
   }
 
   private static LocalDateTime toUtc(Instant instant) {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Instant toInstant(Object val) {
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    throw new IllegalStateException("Unexpected temporal value: " + val);
-  }
-
-  private static BigDecimal toBigDecimal(Object val) {
-    if (val instanceof BigDecimal bd) return bd;
-    return val == null ? BigDecimal.ZERO : new BigDecimal(val.toString());
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 }

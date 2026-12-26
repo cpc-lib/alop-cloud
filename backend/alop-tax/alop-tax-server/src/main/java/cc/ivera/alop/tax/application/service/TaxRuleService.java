@@ -6,18 +6,17 @@ import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.tax.infrastructure.persistence.entity.TaxRuleRowEntity;
 import cc.ivera.alop.tax.infrastructure.persistence.mapper.TaxMapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.LongSupplier;
@@ -112,16 +111,16 @@ public class TaxRuleService {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(TaxMapper.class).listRules(tenantId, cleanCategory, cleanStatus).stream()
           .map(r -> new TaxRuleRecord(
-              ((Number) col(r, "id")).longValue(),
-              ((Number) col(r, "tenant_id")).longValue(),
-              (String) col(r, "jurisdiction_code"),
-              (String) col(r, "tax_category_code"),
-              (String) col(r, "tax_mode"),
-              toBigDecimal(col(r, "tax_rate")),
-              toInstant(col(r, "effective_from")),
-              toInstantNullable(col(r, "effective_to")),
-              ((Number) col(r, "version_no")).intValue(),
-              (String) col(r, "status")))
+              r.getId(),
+              r.getTenantId(),
+              r.getJurisdictionCode(),
+              r.getTaxCategoryCode(),
+              r.getTaxMode(),
+              r.getTaxRate() == null ? BigDecimal.ZERO : r.getTaxRate(),
+              toInstant(r.getEffectiveFrom()),
+              toInstant(r.getEffectiveTo()),
+              r.getVersionNo() == null ? 0 : r.getVersionNo(),
+              r.getStatus()))
           .toList();
     }
   }
@@ -153,13 +152,13 @@ public class TaxRuleService {
   public TaxRuleRecord publishDraftRule(long tenantId, long ruleId, Integer expectedVersion) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       TaxMapper mapper = session.getMapper(TaxMapper.class);
-      Map<String, Object> row = mapper.findRuleVersionAndStatus(tenantId, ruleId);
+      TaxRuleRowEntity row = mapper.findRuleVersionAndStatus(tenantId, ruleId);
       if (row == null) {
         session.rollback();
         throw new BusinessException(TAX_RULE_NOT_FOUND);
       }
-      int currentVersion = ((Number) col(row, "version_no")).intValue();
-      String currentStatus = (String) col(row, "status");
+      int currentVersion = row.getVersionNo() == null ? 0 : row.getVersionNo();
+      String currentStatus = row.getStatus();
       if (!"DRAFT".equals(currentStatus)) {
         session.rollback();
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
@@ -226,23 +225,7 @@ public class TaxRuleService {
     return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Instant toInstant(Object val) {
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    throw new IllegalStateException("Unexpected temporal value: " + val);
-  }
-
-  private static Instant toInstantNullable(Object val) {
-    return val == null ? null : toInstant(val);
-  }
-
-  private static BigDecimal toBigDecimal(Object val) {
-    if (val instanceof BigDecimal bd) return bd;
-    return val == null ? BigDecimal.ZERO : new BigDecimal(val.toString());
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 }

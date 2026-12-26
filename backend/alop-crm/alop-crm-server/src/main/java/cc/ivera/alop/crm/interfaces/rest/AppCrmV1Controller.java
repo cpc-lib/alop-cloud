@@ -1,16 +1,15 @@
 package cc.ivera.alop.crm.interfaces.rest;
 
+import cc.ivera.alop.crm.infrastructure.persistence.entity.AppQuotationRowEntity;
 import cc.ivera.alop.crm.infrastructure.persistence.mapper.CrmMapper;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -108,13 +107,13 @@ public class AppCrmV1Controller {
           .listMyViewings(actor.tenantId(), actor.userId()).stream()
           .map(r -> {
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("viewingId", ((Number) col(r, "id")).longValue());
-            m.put("viewingNo", col(r, "viewing_no"));
-            m.put("customerId", ((Number) col(r, "customer_id")).longValue());
-            m.put("appointmentTime", toInstant(col(r, "appointment_time")));
-            m.put("advisorId", ((Number) col(r, "advisor_id")).longValue());
-            m.put("status", col(r, "status"));
-            m.put("intentionLevel", col(r, "intention_level"));
+            m.put("viewingId", r.getId());
+            m.put("viewingNo", r.getViewingNo());
+            m.put("customerId", r.getCustomerId());
+            m.put("appointmentTime", toInstant(r.getAppointmentTime()));
+            m.put("advisorId", r.getAdvisorId());
+            m.put("status", r.getStatus());
+            m.put("intentionLevel", r.getIntentionLevel());
             return m;
           })
           .toList();
@@ -132,23 +131,23 @@ public class AppCrmV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = normalizeTraceId(traceId);
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(CrmMapper.class)
+      AppQuotationRowEntity r = session.getMapper(CrmMapper.class)
           .findAppQuotation(actor.tenantId(), quotationId, actor.userId());
       if (r == null) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(Map.of("code", "QUOTATION_NOT_FOUND", "message", "Quotation not found", "traceId", tid));
       }
       Map<String, Object> data = new LinkedHashMap<>();
-      data.put("quotationId", ((Number) col(r, "id")).longValue());
-      data.put("quotationNo", col(r, "quotation_no"));
-      data.put("customerId", ((Number) col(r, "customer_id")).longValue());
-      data.put("opportunityId", col(r, "opportunity_id"));
-      data.put("currentVersionNo", ((Number) col(r, "current_version_no")).intValue());
-      data.put("quotationVersionId", col(r, "version_id"));
-      data.put("status", col(r, "status"));
-      data.put("currency", col(r, "currency"));
-      data.put("totalAmount", col(r, "total_amount"));
-      data.put("depositAmount", col(r, "deposit_amount"));
+      data.put("quotationId", r.getId());
+      data.put("quotationNo", r.getQuotationNo());
+      data.put("customerId", r.getCustomerId());
+      data.put("opportunityId", r.getOpportunityId());
+      data.put("currentVersionNo", r.getCurrentVersionNo() == null ? 0 : r.getCurrentVersionNo());
+      data.put("quotationVersionId", r.getVersionId());
+      data.put("status", r.getStatus());
+      data.put("currency", r.getCurrency());
+      data.put("totalAmount", r.getTotalAmount());
+      data.put("depositAmount", r.getDepositAmount());
       return ResponseEntity.ok(Map.of("code", "0", "message", "success", "traceId", tid, "data", data));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -156,15 +155,8 @@ public class AppCrmV1Controller {
     }
   }
 
-  private static Instant toInstant(Object val) {
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    throw new IllegalStateException("Unexpected temporal value: " + val);
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 
   private static String normalizeTraceId(String traceId) {

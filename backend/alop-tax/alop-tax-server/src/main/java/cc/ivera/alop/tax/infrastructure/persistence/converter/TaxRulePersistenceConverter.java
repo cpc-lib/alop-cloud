@@ -4,6 +4,7 @@ import cc.ivera.alop.tax.api.enums.TaxMode;
 import cc.ivera.alop.tax.api.enums.TaxRuleStatus;
 import cc.ivera.alop.tax.domain.taxrule.TaxRule;
 import cc.ivera.alop.tax.infrastructure.persistence.entity.TaxRuleEntity;
+import cc.ivera.alop.tax.infrastructure.persistence.entity.TaxRuleRowEntity;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
@@ -53,6 +54,21 @@ public final class TaxRulePersistenceConverter {
         toInstantNullable(entity.effectiveTo()),
         entity.versionNo(),
         TaxRuleStatus.valueOf(entity.status().trim().toUpperCase(Locale.ROOT)));
+  }
+
+  public static TaxRule fromRowEntity(TaxRuleRowEntity row) {
+    Objects.requireNonNull(row, "row must not be null");
+    return TaxRule.reconstitute(
+        row.getId(),
+        row.getTenantId(),
+        row.getJurisdictionCode(),
+        row.getTaxCategoryCode(),
+        parseTaxMode(row.getTaxMode()),
+        row.getTaxRate() == null ? BigDecimal.ZERO : row.getTaxRate(),
+        toInstant(row.getEffectiveFrom()),
+        toInstantNullable(row.getEffectiveTo()),
+        row.getVersionNo() == null ? 0 : row.getVersionNo(),
+        TaxRuleStatus.valueOf(row.getStatus().trim().toUpperCase(Locale.ROOT)));
   }
 
   public static TaxRule fromRowMap(Map<String, Object> row) {

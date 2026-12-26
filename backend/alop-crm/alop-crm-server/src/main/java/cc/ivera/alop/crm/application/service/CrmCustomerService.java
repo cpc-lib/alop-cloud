@@ -1,5 +1,6 @@
 package cc.ivera.alop.crm.application.service;
 
+import cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerRowEntity;
 import cc.ivera.alop.crm.infrastructure.persistence.mapper.CrmMapper;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
@@ -18,7 +19,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.LongSupplier;
@@ -135,21 +135,20 @@ public class CrmCustomerService {
       }
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(CrmMapper.class)
+      CustomerRowEntity r = session.getMapper(CrmMapper.class)
           .findCustomerScoped(tenantId, customerId, scopeMode, scopeUserId, allowedTeamIds);
       if (r == null) {
         return Optional.empty();
       }
-      Object owner = col(r, "owner_user_id");
       return Optional.of(new CustomerRecord(
-          ((Number) col(r, "id")).longValue(),
-          ((Number) col(r, "tenant_id")).longValue(),
-          (String) col(r, "customer_no"),
-          (String) col(r, "customer_type"),
-          (String) col(r, "customer_name"),
-          owner == null ? null : ((Number) owner).longValue(),
-          (String) col(r, "status"),
-          ((Number) col(r, "version")).intValue()));
+          r.getId(),
+          r.getTenantId(),
+          r.getCustomerNo(),
+          r.getCustomerType(),
+          r.getCustomerName(),
+          r.getOwnerUserId(),
+          r.getStatus(),
+          r.getVersion() == null ? 0 : r.getVersion()));
     }
   }
 
@@ -290,9 +289,5 @@ public class CrmCustomerService {
 
   private static LocalDateTime toUtc(Instant instant) {
     return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }

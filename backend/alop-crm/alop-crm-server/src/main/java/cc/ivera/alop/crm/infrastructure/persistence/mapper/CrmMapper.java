@@ -1,10 +1,12 @@
 package cc.ivera.alop.crm.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.crm.infrastructure.persistence.entity.AppQuotationRowEntity;
+import cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerRowEntity;
+import cc.ivera.alop.crm.infrastructure.persistence.entity.ViewingAppointmentRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for CRM leads, customers, ownership history, opportunities, quotations, and viewings. */
@@ -28,7 +30,7 @@ public interface CrmMapper {
       @Param("ownerUserId") Long ownerUserId,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findCustomerScoped(
+  CustomerRowEntity findCustomerScoped(
       @Param("tenantId") long tenantId,
       @Param("customerId") long customerId,
       @Param("scopeMode") String scopeMode,
@@ -128,11 +130,11 @@ public interface CrmMapper {
       @Param("viewingId") long viewingId,
       @Param("resourceUnitId") long resourceUnitId);
 
-  List<Map<String, Object>> listMyViewings(
+  List<ViewingAppointmentRowEntity> listMyViewings(
       @Param("tenantId") long tenantId,
       @Param("customerId") long customerId);
 
-  Map<String, Object> findAppQuotation(
+  AppQuotationRowEntity findAppQuotation(
       @Param("tenantId") long tenantId,
       @Param("quotationId") long quotationId,
       @Param("customerId") long customerId);

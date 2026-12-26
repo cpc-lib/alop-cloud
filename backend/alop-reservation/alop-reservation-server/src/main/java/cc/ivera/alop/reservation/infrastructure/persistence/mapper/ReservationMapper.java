@@ -1,10 +1,11 @@
 package cc.ivera.alop.reservation.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.reservation.infrastructure.persistence.entity.ReservationItemRowEntity;
+import cc.ivera.alop.reservation.infrastructure.persistence.entity.ReservationRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for lock-free optimistic-CAS reservations and occupancy guards. */
@@ -71,22 +72,22 @@ public interface ReservationMapper {
       @Param("customerId") Long customerId,
       @Param("status") String status);
 
-  List<Map<String, Object>> listReservations(
+  List<ReservationRowEntity> listReservations(
       @Param("tenantId") long tenantId,
       @Param("customerId") Long customerId,
       @Param("status") String status,
       @Param("limit") int limit,
       @Param("offset") int offset);
 
-  Map<String, Object> findReservationSummary(
+  ReservationRowEntity findReservationSummary(
       @Param("tenantId") long tenantId,
       @Param("reservationId") long reservationId);
 
-  List<Map<String, Object>> listReservationItems(
+  List<ReservationItemRowEntity> listReservationItems(
       @Param("tenantId") long tenantId,
       @Param("reservationId") long reservationId);
 
-  List<Map<String, Object>> listOverdueHeldReservations(
+  List<ReservationRowEntity> listOverdueHeldReservations(
       @Param("now") LocalDateTime now,
       @Param("limit") int limit);
 

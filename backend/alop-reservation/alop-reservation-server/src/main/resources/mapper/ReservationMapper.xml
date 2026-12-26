@@ -4,6 +4,29 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.reservation.infrastructure.persistence.mapper.ReservationMapper">
 
+  <resultMap id="ReservationRowMap" type="cc.ivera.alop.reservation.infrastructure.persistence.entity.ReservationRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="reservation_no" property="reservationNo"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="quotation_version_id" property="quotationVersionId"/>
+    <result column="hold_expire_at" property="holdExpireAt"/>
+    <result column="status" property="status"/>
+    <result column="converted_agreement_id" property="convertedAgreementId"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="ReservationItemRowMap" type="cc.ivera.alop.reservation.infrastructure.persistence.entity.ReservationItemRowEntity">
+    <id column="id" property="id"/>
+    <result column="resource_unit_id" property="resourceUnitId"/>
+    <result column="offering_id" property="offeringId"/>
+    <result column="start_time" property="startTime"/>
+    <result column="end_time" property="endTime"/>
+    <result column="quoted_price" property="quotedPrice"/>
+  </resultMap>
+
   <select id="queryGuardVersion" resultType="java.lang.Long">
     SELECT schedule_version
     FROM resource_schedule_guard
@@ -97,7 +120,7 @@
     </if>
   </select>
 
-  <select id="listReservations" resultType="java.util.LinkedHashMap">
+  <select id="listReservations" resultMap="ReservationRowMap">
     SELECT id, reservation_no, customer_id, quotation_version_id, hold_expire_at,
            status, converted_agreement_id, version, created_at, updated_at
     FROM reservation
@@ -112,21 +135,21 @@
     LIMIT #{limit} OFFSET #{offset}
   </select>
 
-  <select id="findReservationSummary" resultType="java.util.LinkedHashMap">
+  <select id="findReservationSummary" resultMap="ReservationRowMap">
     SELECT id, reservation_no, customer_id, quotation_version_id, hold_expire_at,
            status, converted_agreement_id, version, created_at, updated_at
     FROM reservation
     WHERE tenant_id = #{tenantId} AND id = #{reservationId}
   </select>
 
-  <select id="listReservationItems" resultType="java.util.LinkedHashMap">
+  <select id="listReservationItems" resultMap="ReservationItemRowMap">
     SELECT id, resource_unit_id, offering_id, start_time, end_time, quoted_price
     FROM reservation_item
     WHERE tenant_id = #{tenantId} AND reservation_id = #{reservationId}
     ORDER BY id
   </select>
 
-  <select id="listOverdueHeldReservations" resultType="java.util.LinkedHashMap">
+  <select id="listOverdueHeldReservations" resultMap="ReservationRowMap">
     SELECT tenant_id, id, version
     FROM reservation
     WHERE status = 'HELD' AND hold_expire_at &lt;= #{now}
