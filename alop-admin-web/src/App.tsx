@@ -5,6 +5,7 @@ import {
   Bell,
   Buildings,
   ChartBar,
+  CheckCircle,
   CreditCard,
   FileText,
   Handshake,
@@ -29,6 +30,9 @@ import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
 
 const AgreementConsole = React.lazy(() =>
   import('@/features/agreement/AgreementConsole').then((m) => ({ default: m.AgreementConsole })),
+);
+const ApprovalCenterConsole = React.lazy(() =>
+  import('@/features/approval/ApprovalCenterConsole').then((m) => ({ default: m.ApprovalCenterConsole })),
 );
 const ApOwnerConsole = React.lazy(() =>
   import('@/features/ap/ApOwnerConsole').then((m) => ({ default: m.ApOwnerConsole })),
@@ -69,6 +73,7 @@ const SalesPresaleConsole = React.lazy(() =>
 
 type TabKey =
   | 'dashboard'
+  | 'approval'
   | 'asset'
   | 'crm'
   | 'agreement'
@@ -92,6 +97,7 @@ const NAV_GROUPS: NavGroup[] = [
     group: '资产与招商',
     items: [
       { key: 'dashboard', label: '数据大屏', icon: <ChartBar size={16} /> },
+      { key: 'approval', label: '审批中心', icon: <CheckCircle size={16} /> },
       { key: 'asset', label: '资产与房源', icon: <Buildings size={16} /> },
       { key: 'crm', label: 'CRM 与预订', icon: <UsersThree size={16} /> },
       { key: 'agreement', label: '合同与履约', icon: <FileText size={16} /> },
@@ -383,6 +389,7 @@ export const App: React.FC = () => {
                   }
                 >
                   {tab === 'dashboard' && <ListingDataDashboard />}
+                  {tab === 'approval' && <ApprovalCenterConsole />}
                   {tab === 'asset' && <AssetDashboard onNavigateCrm={() => setTab('crm')} />}
                   {tab === 'crm' && <CrmReservationConsole onNavigateAgreement={() => setTab('agreement')} />}
                   {tab === 'agreement' && <AgreementConsole />}

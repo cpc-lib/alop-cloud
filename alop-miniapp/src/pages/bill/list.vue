@@ -6,6 +6,7 @@ import { listBills } from '@/api/billing'
 const STATUS_LABEL: Record<string, string> = {
   DRAFT: '待发布',
   ISSUED: '待支付',
+  UNPAID: '待支付',
   PARTIALLY_PAID: '部分已付',
   OVERDUE: '已逾期',
   PAID: '已支付',
@@ -58,7 +59,7 @@ onShow(() => {
           class="m-badge"
           :class="{
             'm-badge-danger': b.status === 'OVERDUE',
-            'm-badge-warn': b.status === 'ISSUED' || b.status === 'PARTIALLY_PAID'
+            'm-badge-warn': b.status === 'ISSUED' || b.status === 'UNPAID' || b.status === 'PARTIALLY_PAID'
           }"
         >
           {{ STATUS_LABEL[b.status] || b.status }}

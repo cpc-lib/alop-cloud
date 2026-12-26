@@ -26,6 +26,53 @@ DEMO_SQL = r"""
 SET NAMES utf8mb4;
 
 -- =====================================================================
+-- 0. alop_iam: 6-role demo account matrix (all share DemoPass#2026)
+-- =====================================================================
+USE alop_iam;
+
+SET @DEMO_PWD_HASH = (SELECT password_hash FROM platform_user WHERE id = 1001 LIMIT 1);
+
+INSERT IGNORE INTO platform_user (id, username, password_hash, status) VALUES
+  (1002, 'cashier',     @DEMO_PWD_HASH, 'ACTIVE'),
+  (1003, 'auditor',     @DEMO_PWD_HASH, 'ACTIVE'),
+  (1004, 'manager',     @DEMO_PWD_HASH, 'ACTIVE'),
+  (1005, 'technician',  @DEMO_PWD_HASH, 'ACTIVE'),
+  (1006, 'tenant_user', @DEMO_PWD_HASH, 'ACTIVE');
+
+INSERT IGNORE INTO role (id, tenant_id, role_code, role_name, status, risk_level) VALUES
+  (3011, 100, 'FINANCE_CASHIER',     '财务出纳',   'ACTIVE', 2),
+  (3012, 100, 'FINANCE_AUDITOR',     '财务复核员', 'ACTIVE', 3),
+  (3013, 100, 'ASSET_MANAGER',       '资产管家',   'ACTIVE', 2),
+  (3014, 100, 'EXTERNAL_TECHNICIAN', '外部维修师傅', 'ACTIVE', 1),
+  (3015, 100, 'TENANT_CUSTOMER',     '普通租客',   'ACTIVE', 1);
+
+INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
+  -- FINANCE_CASHIER: billing, reconciliation, asset view
+  (3011, 4001), (3011, 4007), (3011, 4015),
+  -- FINANCE_AUDITOR: dual-approval / refund / settlement / reconciliation
+  (3012, 4001), (3012, 4003), (3012, 4015), (3012, 4016), (3012, 4023), (3012, 4024),
+  -- ASSET_MANAGER: asset, CRM, reservation, agreement
+  (3013, 4001), (3013, 4002), (3013, 4003), (3013, 4004), (3013, 4005), (3013, 4006), (3013, 4012), (3013, 4013), (3013, 4014),
+  -- EXTERNAL_TECHNICIAN: view & edit assigned work orders
+  (3014, 4001), (3014, 4002),
+  -- TENANT_CUSTOMER: read-only
+  (3015, 4001);
+
+INSERT IGNORE INTO tenant_user_membership (id, tenant_id, user_id, employee_no, display_name, status, version) VALUES
+  (5011, 100, 1002, 'EMP-1002', '林出纳（财务）',   'ACTIVE', 0),
+  (5012, 100, 1003, 'EMP-1003', '陈复核（财务审核）', 'ACTIVE', 0),
+  (5013, 100, 1004, 'EMP-1004', '王管家（资产运营）', 'ACTIVE', 0),
+  (5014, 100, 1005, 'EXT-1005', '赵师傅（外部维修）', 'ACTIVE', 0),
+  (5015, 100, 1006, 'CUS-1006', '李租客（普通用户）', 'ACTIVE', 0);
+
+INSERT IGNORE INTO user_role (tenant_id, membership_id, role_id) VALUES
+  (100, 5011, 3011),
+  (100, 5012, 3012),
+  (100, 5013, 3013),
+  (100, 5014, 3014),
+  (100, 5015, 3015);
+
+-- =====================================================================
 -- 1. alop_asset: certificates & ownership units
 -- =====================================================================
 USE alop_asset;

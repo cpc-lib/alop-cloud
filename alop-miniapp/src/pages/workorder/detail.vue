@@ -37,11 +37,36 @@ const formatYuan = (val: number | string | null | undefined) => {
   return `¥${Number.isFinite(num) ? num.toFixed(2) : '0.00'}`
 }
 
+const WORK_ORDER_STATUS_LABEL: Record<string, string> = {
+  OPEN: '待处理',
+  ASSIGNED: '已派单',
+  IN_PROGRESS: '处理中',
+  COMPLETED: '已完成',
+  CLOSED: '已关闭',
+  CANCELLED: '已取消',
+}
+
+const WORK_ORDER_TYPE_LABEL: Record<string, string> = {
+  REPAIR: '设施报修',
+  MAINTENANCE: '维修保养',
+  INSPECTION: '巡检核验',
+  SERVICE: '综合服务',
+  CLEANING: '保洁服务',
+}
+
+const PRIORITY_LABEL: Record<string, string> = {
+  LOW: '低优先级',
+  MEDIUM: '普通',
+  HIGH: '加急',
+  URGENT: '紧急',
+}
+
 const paymentStatusLabel = (status: string) => {
   const map: Record<string, string> = {
     NOT_REQUIRED: '无需付款',
     PENDING_QUOTE: '待报价',
     QUOTED: '待确认报价',
+    UNPAID: '待支付',
     BILLED: '已确认·待支付',
     PAID: '已支付',
     WAIVED: '已减免',
@@ -108,16 +133,16 @@ onLoad(async (query) => {
       <view class="m-card">
         <view class="m-card-top">
           <text class="m-card-title">{{ detail.workOrderNo }}</text>
-          <text class="m-badge">{{ detail.status }}</text>
+          <text class="m-badge">{{ WORK_ORDER_STATUS_LABEL[detail.status] || detail.status }}</text>
         </view>
         <view class="m-kv-list">
           <view class="m-kv-row">
             <text class="m-kv-label">工单类型</text>
-            <text class="m-kv-val">{{ detail.workOrderType }}</text>
+            <text class="m-kv-val">{{ WORK_ORDER_TYPE_LABEL[detail.workOrderType] || detail.workOrderType }}</text>
           </view>
           <view class="m-kv-row">
             <text class="m-kv-label">紧急程度</text>
-            <text class="m-kv-val">{{ detail.priority }}</text>
+            <text class="m-kv-val">{{ PRIORITY_LABEL[detail.priority] || detail.priority }}</text>
           </view>
           <view class="m-kv-row">
             <text class="m-kv-label">关联房源 ID</text>

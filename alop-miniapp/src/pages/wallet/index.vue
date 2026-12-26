@@ -9,6 +9,7 @@ import { withdrawApi, type WithdrawChannel, type WithdrawOrderItem, type Withdra
 const STATUS_LABEL: Record<string, string> = {
   DRAFT: '待出账',
   ISSUED: '待缴费',
+  UNPAID: '待缴费',
   PARTIALLY_PAID: '部分已缴',
   OVERDUE: '已逾期',
   PAID: '已缴费',

@@ -18,6 +18,15 @@ const PRIORITY_LABEL: Record<string, string> = {
   URGENT: '紧急'
 }
 
+const STATUS_LABEL: Record<string, string> = {
+  OPEN: '待处理',
+  ASSIGNED: '已派单',
+  IN_PROGRESS: '处理中',
+  COMPLETED: '已完成',
+  CLOSED: '已关闭',
+  CANCELLED: '已取消'
+}
+
 const items = ref<any[]>([])
 const errorMessage = ref('')
 
@@ -67,7 +76,7 @@ onShow(() => {
             'm-badge-info': w.priority === 'MEDIUM'
           }"
         >
-          {{ w.status }}
+          {{ STATUS_LABEL[w.status] || w.status }}
         </text>
       </view>
       <view class="m-meta">
