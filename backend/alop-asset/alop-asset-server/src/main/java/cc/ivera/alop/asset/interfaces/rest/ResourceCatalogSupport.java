@@ -1,5 +1,7 @@
 package cc.ivera.alop.asset.interfaces.rest;
 
+import cc.ivera.alop.asset.infrastructure.persistence.entity.AppResourceCityRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ResourceUnitRowEntity;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -72,11 +74,11 @@ final class ResourceCatalogSupport {
     return new CityFilter(normCode, normName);
   }
 
-  static List<Map<String, Object>> toCityList(List<Map<String, Object>> rows) {
+  static List<Map<String, Object>> toCityList(List<AppResourceCityRowEntity> rows) {
     List<Map<String, Object>> result = new ArrayList<>(rows.size());
-    for (Map<String, Object> r : rows) {
-      String code = toStr(col(r, "city_code"));
-      String name = toStr(col(r, "city_name"));
+    for (AppResourceCityRowEntity r : rows) {
+      String code = r.getCityCode();
+      String name = r.getCityName();
       if (code != null) code = code.trim().toUpperCase(Locale.ROOT);
       if ((name == null || name.isBlank()) && code != null) {
         name = CITY_CODE_TO_NAME.getOrDefault(code, code);
@@ -87,7 +89,7 @@ final class ResourceCatalogSupport {
       Map<String, Object> item = new LinkedHashMap<>();
       item.put("cityCode", code);
       item.put("cityName", name);
-      item.put("listingCount", toInt(col(r, "listing_count")));
+      item.put("listingCount", r.getListingCount() == null ? 0 : r.getListingCount());
       result.add(item);
     }
     return result;
@@ -118,7 +120,7 @@ final class ResourceCatalogSupport {
   }
 
   static List<Map<String, Object>> mapAndFilterListings(
-      List<Map<String, Object>> rows,
+      List<ResourceUnitRowEntity> rows,
       Double userLat,
       Double userLng,
       String locationAddress,
@@ -129,11 +131,11 @@ final class ResourceCatalogSupport {
       int pageSize) {
     boolean useGeo = userLat != null && userLng != null;
     List<Map<String, Object>> items = new ArrayList<>(rows.size());
-    for (Map<String, Object> r : rows) {
+    for (ResourceUnitRowEntity r : rows) {
       Map<String, Object> item = toListingMap(r, false);
       if (useGeo) {
-        BigDecimal lat = toDecimal(col(r, "latitude"));
-        BigDecimal lng = toDecimal(col(r, "longitude"));
+        BigDecimal lat = r.getLatitude();
+        BigDecimal lng = r.getLongitude();
         Integer distMeters = (lat != null && lng != null)
             ? haversineMeters(userLat, userLng, lat.doubleValue(), lng.doubleValue())
             : null;
@@ -173,43 +175,34 @@ final class ResourceCatalogSupport {
     return items;
   }
 
-  static Map<String, Object> toListingMap(Map<String, Object> r, boolean includeFlags) {
+  static Map<String, Object> toListingMap(ResourceUnitRowEntity r, boolean includeFlags) {
     Map<String, Object> item = new LinkedHashMap<>();
-    item.put("resourceUnitId", toLong(col(r, "id")));
-    item.put("assetId", toLong(col(r, "asset_id")));
-    item.put("spaceId", col(r, "space_id"));
-    item.put("resourceCode", toStr(col(r, "resource_code")));
-    item.put("resourceName", toStr(col(r, "resource_name")));
-    item.put("resourceType", toStr(col(r, "resource_type")));
-    item.put("area", toDecimal(col(r, "area")));
-    item.put("capacity", col(r, "capacity"));
+    item.put("resourceUnitId", r.getId());
+    item.put("assetId", r.getAssetId());
+    item.put("spaceId", r.getSpaceId());
+    item.put("resourceCode", r.getResourceCode());
+    item.put("resourceName", r.getResourceName());
+    item.put("resourceType", r.getResourceType());
+    item.put("area", r.getArea());
+    item.put("capacity", r.getCapacity());
     if (includeFlags) {
-      item.put("rentable", toInt(col(r, "rentable")) == 1);
-      item.put("sellable", toInt(col(r, "sellable")) == 1);
+      item.put("rentable", Boolean.TRUE.equals(r.getRentable()));
+      item.put("sellable", Boolean.TRUE.equals(r.getSellable()));
     }
-    item.put("physicalStatus", toStr(col(r, "physical_status")));
-    item.put("saleStatus", toStr(col(r, "sale_status")));
+    item.put("physicalStatus", r.getPhysicalStatus());
+    item.put("saleStatus", r.getSaleStatus());
 
-    String cityCode = toStr(col(r, "city_code"));
-    String cityName = toStr(col(r, "city_name"));
-    BigDecimal monthlyRent = toDecimal(col(r, "monthly_rent"));
-    String orientation = toStr(col(r, "orientation"));
-    Integer distanceMeters = toIntObj(col(r, "distance_meters"));
-    String nearbyLandmark = toStr(col(r, "nearby_landmark"));
-    String districtName = toStr(col(r, "district_name"));
-    BigDecimal longitude = toDecimal(col(r, "longitude"));
-    BigDecimal latitude = toDecimal(col(r, "latitude"));
-    String highlightsRaw = toStr(col(r, "highlights"));
+    String highlightsRaw = r.getHighlights();
 
-    item.put("cityCode", cityCode);
-    item.put("cityName", cityName);
-    item.put("monthlyRent", monthlyRent);
-    item.put("orientation", orientation);
-    item.put("distanceMeters", distanceMeters);
-    item.put("nearbyLandmark", nearbyLandmark);
-    item.put("districtName", districtName);
-    item.put("longitude", longitude);
-    item.put("latitude", latitude);
+    item.put("cityCode", r.getCityCode());
+    item.put("cityName", r.getCityName());
+    item.put("monthlyRent", r.getMonthlyRent());
+    item.put("orientation", r.getOrientation());
+    item.put("distanceMeters", r.getDistanceMeters());
+    item.put("nearbyLandmark", r.getNearbyLandmark());
+    item.put("districtName", r.getDistrictName());
+    item.put("longitude", r.getLongitude());
+    item.put("latitude", r.getLatitude());
     if (highlightsRaw != null && !highlightsRaw.isBlank()) {
       item.put("highlights", Arrays.stream(highlightsRaw.split("[,，]"))
           .map(String::trim)
@@ -230,36 +223,5 @@ final class ResourceCatalogSupport {
         * Math.sin(dLon / 2) * Math.sin(dLon / 2);
     double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return (int) Math.round(r * c);
-  }
-
-  static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  static int toInt(Object val) {
-    if (val instanceof Boolean b) return b ? 1 : 0;
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  static Integer toIntObj(Object val) {
-    if (val == null) return null;
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
   }
 }

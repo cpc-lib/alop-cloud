@@ -1,5 +1,7 @@
 package cc.ivera.alop.asset.interfaces.rest;
 
+import cc.ivera.alop.asset.infrastructure.persistence.entity.AppResourceCityRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ResourceUnitRowEntity;
 import cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetMapper;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
@@ -79,7 +81,7 @@ public class AppResourceV1Controller {
     int queryOffset = useGeo ? 0 : (safePage - 1) * safeSize;
 
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(AssetMapper.class).listAppResources(
+      List<ResourceUnitRowEntity> rows = session.getMapper(AssetMapper.class).listAppResources(
           tenantId, normType, cityFilter.cityCode(), cityFilter.cityName(),
           areaMin, areaMax, priceMin, priceMax,
           orientations, sqlMinDist, sqlMaxDist, keywordPattern, normSort, queryLimit, queryOffset);
@@ -98,7 +100,7 @@ public class AppResourceV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = ResourceCatalogSupport.normalizeTraceId(traceId);
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(AssetMapper.class)
+      List<AppResourceCityRowEntity> rows = session.getMapper(AssetMapper.class)
           .listAppResourceCities(actor.tenantId());
       return ResponseEntity.ok(Map.of(
           "code", "0", "message", "success", "traceId", tid,
@@ -117,7 +119,7 @@ public class AppResourceV1Controller {
     String tid = ResourceCatalogSupport.normalizeTraceId(traceId);
     long tenantId = actor.tenantId();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(AssetMapper.class).findAppResourceUnit(tenantId, resourceId);
+      ResourceUnitRowEntity r = session.getMapper(AssetMapper.class).findAppResourceUnit(tenantId, resourceId);
       if (r == null) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(Map.of("code", "RESOURCE_NOT_FOUND", "message", "Resource not found", "traceId", tid));

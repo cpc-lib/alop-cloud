@@ -1,5 +1,8 @@
 package cc.ivera.alop.asset.application.service;
 
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ParkingProfileRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.UtilityMeterReadingRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.UtilityMeterRowEntity;
 import cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetMapper;
 import cc.ivera.alop.asset.domain.meter.MeterReading;
 import cc.ivera.alop.asset.domain.model.ScheduleInterval;
@@ -10,14 +13,11 @@ import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import java.math.BigDecimal;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -138,9 +138,9 @@ public class UtilityParkingService {
     BigDecimal consumption;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       AssetMapper mapper = session.getMapper(AssetMapper.class);
-      Map<String, Object> meter = mapper.findMeter(tenantId, meterId);
+      UtilityMeterRowEntity meter = mapper.findMeter(tenantId, meterId);
       if (meter == null) throw new BusinessException(UTILITY_NOT_FOUND);
-      BigDecimal multiplier = toDecimal(col(meter, "multiplier"));
+      BigDecimal multiplier = meter.getMultiplier();
       MeterReading reading = MeterReading.draft(id, tenantId, meterId, period,
           previousReading, currentReading, multiplier, 1, null);
       reading.submit();
@@ -190,14 +190,14 @@ public class UtilityParkingService {
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
         int nextVer = orig.versionNo() + 1;
-        Map<String, Object> meter = mapper.findMeter(tenantId, orig.meterId());
+        UtilityMeterRowEntity meter = mapper.findMeter(tenantId, orig.meterId());
         if (meter == null) {
           session.rollback();
           throw new BusinessException(UTILITY_NOT_FOUND);
         }
         MeterReading corrected = MeterReading.draft(
             newId, tenantId, orig.meterId(), new ScheduleInterval(orig.periodStart(), orig.periodEnd()),
-            previousReading, currentReading, toDecimal(col(meter, "multiplier")), nextVer, readingId);
+            previousReading, currentReading, meter.getMultiplier(), nextVer, readingId);
         mapper.insertMeterReading(
             newId, tenantId, orig.meterId(), newNo, toUtc(orig.periodStart()), toUtc(orig.periodEnd()),
             previousReading, currentReading, corrected.consumption(), orig.sourceType(), nextVer,
@@ -226,7 +226,7 @@ public class UtilityParkingService {
     String normType = parkingType.trim().toUpperCase();
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       AssetMapper mapper = session.getMapper(AssetMapper.class);
-      Map<String, Object> existing = mapper.findParkingProfile(tenantId, resourceUnitId);
+      ParkingProfileRowEntity existing = mapper.findParkingProfile(tenantId, resourceUnitId);
       if (existing == null) {
         long id = idGenerator.getAsLong();
         mapper.insertParkingProfile(
@@ -236,8 +236,8 @@ public class UtilityParkingService {
             id, tenantId, resourceUnitId, normNo, zone, floorNo, normType,
             indoor, chargingSupported, chargerMeterId, vehicleSizeLimit, "ACTIVE", 0);
       }
-      long existingId = toLong(col(existing, "id"));
-      int existingVer = toInt(col(existing, "version"));
+      long existingId = existing.getId();
+      int existingVer = existing.getVersion() == null ? 0 : existing.getVersion();
       if (mapper.updateParkingProfile(
           tenantId, existingId, existingVer, normNo, zone, floorNo, normType,
           indoor ? 1 : 0, chargingSupported ? 1 : 0, chargerMeterId, vehicleSizeLimit, now) != 1) {
@@ -250,58 +250,24 @@ public class UtilityParkingService {
   }
 
   private static MeterReadingView queryReading(AssetMapper mapper, long tenantId, long readingId) {
-    Map<String, Object> r = mapper.findMeterReading(tenantId, readingId);
+    UtilityMeterReadingRowEntity r = mapper.findMeterReading(tenantId, readingId);
     if (r == null) {
       throw new BusinessException(UTILITY_NOT_FOUND);
     }
     return new MeterReadingView(
-        toLong(col(r, "id")), toLong(col(r, "tenant_id")), toLong(col(r, "meter_id")),
-        toStr(col(r, "reading_no")), toInstant(col(r, "period_start")),
-        toInstant(col(r, "period_end")), toDecimal(col(r, "previous_reading")),
-        toDecimal(col(r, "current_reading")), toDecimal(col(r, "consumption")),
-        toStr(col(r, "source_type")), toInt(col(r, "version_no")),
-        toLongObj(col(r, "supersedes_reading_id")), toStr(col(r, "status")));
+        r.getId(), r.getTenantId(), r.getMeterId(),
+        r.getReadingNo(), toInstant(r.getPeriodStart()),
+        toInstant(r.getPeriodEnd()), r.getPreviousReading(),
+        r.getCurrentReading(), r.getConsumption(),
+        r.getSourceType(), r.getVersionNo() == null ? 0 : r.getVersionNo(),
+        r.getSupersedesReadingId(), r.getStatus());
   }
 
   private static LocalDateTime toUtc(Instant instant) {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static Long toLongObj(Object val) {
-    if (val == null) return null;
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
-  }
-
-  private static Instant toInstant(Object val) {
-    if (val == null) return null;
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    return Instant.parse(String.valueOf(val));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 }

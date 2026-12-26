@@ -1,5 +1,10 @@
 package cc.ivera.alop.asset.infrastructure.persistence.repository;
 
+import cc.ivera.alop.asset.infrastructure.persistence.entity.AssetRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ListingProfileRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.OfferingRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ResourceUnitRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.SpaceRowEntity;
 import cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetMapper;
 import cc.ivera.alop.framework.datascope.DataScopeContext;
 import cc.ivera.alop.framework.datascope.DataScopeContextHolder;
@@ -9,14 +14,12 @@ import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -121,16 +124,16 @@ public class JdbcAssetRepository {
       }
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(AssetMapper.class)
+      AssetRowEntity r = session.getMapper(AssetMapper.class)
           .findAsset(tenantId, assetId, scopeType, actorUserId, allowedTeamIds);
       if (r == null) {
         return Optional.empty();
       }
       return Optional.of(new AssetRecord(
-          toLong(col(r, "id")), toLong(col(r, "tenant_id")), toStr(col(r, "asset_code")),
-          toStr(col(r, "asset_name")), toStr(col(r, "asset_type")), toStr(col(r, "ownership_type")),
-          toStr(col(r, "operation_mode")), toStr(col(r, "status")), toLongObj(col(r, "management_team_id")),
-          toInt(col(r, "version"))));
+          r.getId(), r.getTenantId(), r.getAssetCode(),
+          r.getAssetName(), r.getAssetType(), r.getOwnershipType(),
+          r.getOperationMode(), r.getStatus(), r.getManagementTeamId(),
+          r.getVersion() == null ? 0 : r.getVersion()));
     }
   }
 
@@ -153,15 +156,15 @@ public class JdbcAssetRepository {
 
   public Optional<SpaceRecord> findSpace(long tenantId, long spaceId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(AssetMapper.class).findSpace(tenantId, spaceId);
+      SpaceRowEntity r = session.getMapper(AssetMapper.class).findSpace(tenantId, spaceId);
       if (r == null) {
         return Optional.empty();
       }
       return Optional.of(new SpaceRecord(
-          toLong(col(r, "id")), toLong(col(r, "tenant_id")), toLong(col(r, "asset_id")),
-          toLongObj(col(r, "parent_space_id")), toStr(col(r, "space_code")),
-          toStr(col(r, "space_name")), toStr(col(r, "space_type")),
-          toInt(col(r, "level_no")), toStr(col(r, "status"))));
+          r.getId(), r.getTenantId(), r.getAssetId(),
+          r.getParentSpaceId(), r.getSpaceCode(),
+          r.getSpaceName(), r.getSpaceType(),
+          r.getLevelNo() == null ? 0 : r.getLevelNo(), r.getStatus()));
     }
   }
 
@@ -185,8 +188,10 @@ public class JdbcAssetRepository {
       boolean committed = false;
       try {
         AssetMapper mapper = session.getMapper(AssetMapper.class);
-        Map<String, Object> existing = mapper.findListingProfile(profile.tenantId(), profile.resourceUnitId());
-        long nextVersion = existing == null ? 1L : toLong(col(existing, "data_version")) + 1L;
+        ListingProfileRowEntity existing = mapper.findListingProfile(profile.tenantId(), profile.resourceUnitId());
+        long nextVersion = existing == null
+            ? 1L
+            : (existing.getDataVersion() == null ? 0L : existing.getDataVersion()) + 1L;
         String status = (profile.listingStatus() == null || profile.listingStatus().isBlank())
             ? "PUBLISHED" : profile.listingStatus().trim().toUpperCase(Locale.ROOT);
         ListingProfileRecord persisted = new ListingProfileRecord(
@@ -230,7 +235,7 @@ public class JdbcAssetRepository {
       boolean committed = false;
       try {
         AssetMapper mapper = session.getMapper(AssetMapper.class);
-        Map<String, Object> existing = mapper.findListingProfile(tenantId, resourceUnitId);
+        ListingProfileRowEntity existing = mapper.findListingProfile(tenantId, resourceUnitId);
         if (existing == null) {
           return Optional.empty();
         }
@@ -238,15 +243,15 @@ public class JdbcAssetRepository {
         if (updated != 1) {
           return Optional.empty();
         }
-        long nextVersion = toLong(col(existing, "data_version")) + 1L;
+        long nextVersion = (existing.getDataVersion() == null ? 0L : existing.getDataVersion()) + 1L;
         ListingProfileRecord persisted = new ListingProfileRecord(
             resourceUnitId, tenantId,
-            toStr(col(existing, "city_code")), toStr(col(existing, "city_name")),
-            toDecimal(col(existing, "monthly_rent")), toStr(col(existing, "orientation")),
-            toIntObj(col(existing, "distance_meters")), toStr(col(existing, "nearby_landmark")),
-            toStr(col(existing, "district_name")),
-            toDecimal(col(existing, "longitude")), toDecimal(col(existing, "latitude")),
-            toStr(col(existing, "highlights")), "OFFLINE", nextVersion);
+            existing.getCityCode(), existing.getCityName(),
+            existing.getMonthlyRent(), existing.getOrientation(),
+            existing.getDistanceMeters(), existing.getNearbyLandmark(),
+            existing.getDistrictName(),
+            existing.getLongitude(), existing.getLatitude(),
+            existing.getHighlights(), "OFFLINE", nextVersion);
         if (outboxHook != null) {
           outboxHook.accept(session.getConnection(), persisted);
         }
@@ -263,17 +268,17 @@ public class JdbcAssetRepository {
 
   public Optional<ResourceUnitRecord> findResourceUnit(long tenantId, long resourceUnitId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(AssetMapper.class).findResourceUnit(tenantId, resourceUnitId);
+      ResourceUnitRowEntity r = session.getMapper(AssetMapper.class).findResourceUnit(tenantId, resourceUnitId);
       if (r == null) {
         return Optional.empty();
       }
       return Optional.of(new ResourceUnitRecord(
-          toLong(col(r, "id")), toLong(col(r, "tenant_id")), toLong(col(r, "asset_id")),
-          toLongObj(col(r, "space_id")), toStr(col(r, "resource_code")),
-          toStr(col(r, "resource_name")), toStr(col(r, "resource_type")),
-          toDecimal(col(r, "area")), toIntObj(col(r, "capacity")),
-          toInt(col(r, "rentable")) == 1, toInt(col(r, "sellable")) == 1,
-          toStr(col(r, "physical_status")), toStr(col(r, "sale_status")), toInt(col(r, "version"))));
+          r.getId(), r.getTenantId(), r.getAssetId(),
+          r.getSpaceId(), r.getResourceCode(),
+          r.getResourceName(), r.getResourceType(),
+          r.getArea(), r.getCapacity(),
+          Boolean.TRUE.equals(r.getRentable()), Boolean.TRUE.equals(r.getSellable()),
+          r.getPhysicalStatus(), r.getSaleStatus(), r.getVersion() == null ? 0 : r.getVersion()));
     }
   }
 
@@ -310,18 +315,18 @@ public class JdbcAssetRepository {
 
   public Optional<OfferingRecord> findOffering(long tenantId, long offeringId) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(AssetMapper.class).findOffering(tenantId, offeringId);
+      OfferingRowEntity r = session.getMapper(AssetMapper.class).findOffering(tenantId, offeringId);
       if (r == null) {
         return Optional.empty();
       }
       return Optional.of(new OfferingRecord(
-          toLong(col(r, "id")), toLong(col(r, "tenant_id")), toLong(col(r, "resource_unit_id")),
-          toStr(col(r, "offering_type")), toStr(col(r, "currency")),
-          toDecimal(col(r, "base_price")), toDecimal(col(r, "guidance_price")),
-          toDecimal(col(r, "minimum_price")),
-          toInstant(col(r, "valid_from")), toInstant(col(r, "valid_to")),
-          toLongObj(col(r, "minimum_duration_minutes")), toLongObj(col(r, "maximum_duration_minutes")),
-          toStr(col(r, "status"))));
+          r.getId(), r.getTenantId(), r.getResourceUnitId(),
+          r.getOfferingType(), r.getCurrency(),
+          r.getBasePrice(), r.getGuidancePrice(),
+          r.getMinimumPrice(),
+          toInstant(r.getValidFrom()), toInstant(r.getValidTo()),
+          r.getMinimumDurationMinutes(), r.getMaximumDurationMinutes(),
+          r.getStatus()));
     }
   }
 
@@ -339,14 +344,14 @@ public class JdbcAssetRepository {
       boolean committed = false;
       try {
         AssetMapper mapper = session.getMapper(AssetMapper.class);
-        Map<String, Object> r = mapper.findResourceWithAssetForSale(tenantId, resourceUnitId);
+        ResourceUnitRowEntity r = mapper.findResourceWithAssetForSale(tenantId, resourceUnitId);
         if (r == null) {
           session.rollback();
           return null;
         }
-        long assetId = toLong(col(r, "asset_id"));
-        boolean sellable = toInt(col(r, "sellable")) == 1;
-        String assetCode = toStr(col(r, "asset_code"));
+        long assetId = r.getAssetId();
+        boolean sellable = Boolean.TRUE.equals(r.getSellable());
+        String assetCode = r.getAssetCode();
         if (!sellable) {
           session.rollback();
           throw new IllegalStateException("RESOURCE_NOT_SELLABLE");
@@ -394,47 +399,7 @@ public class JdbcAssetRepository {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
-  }
-
-  private static long toLong(Object val) {
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static Long toLongObj(Object val) {
-    if (val == null) return null;
-    return val instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(val));
-  }
-
-  private static int toInt(Object val) {
-    if (val instanceof Boolean b) return b ? 1 : 0;
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static Integer toIntObj(Object val) {
-    if (val == null) return null;
-    return val instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(val));
-  }
-
-  private static String toStr(Object val) {
-    return val == null ? null : String.valueOf(val);
-  }
-
-  private static BigDecimal toDecimal(Object val) {
-    if (val == null) return null;
-    if (val instanceof BigDecimal bd) return bd;
-    return new BigDecimal(String.valueOf(val));
-  }
-
-  private static Instant toInstant(Object val) {
-    if (val == null) return null;
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    return Instant.parse(String.valueOf(val));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 }

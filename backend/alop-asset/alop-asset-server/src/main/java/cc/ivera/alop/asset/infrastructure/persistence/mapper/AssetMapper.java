@@ -1,9 +1,17 @@
 package cc.ivera.alop.asset.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.asset.infrastructure.persistence.entity.AppResourceCityRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.AssetRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ListingProfileRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.OfferingRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ParkingProfileRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ResourceUnitRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.SpaceRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.UtilityMeterReadingRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.UtilityMeterRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -25,7 +33,7 @@ public interface AssetMapper {
       @Param("now") LocalDateTime now,
       @Param("version") int version);
 
-  Map<String, Object> findAsset(
+  AssetRowEntity findAsset(
       @Param("tenantId") long tenantId,
       @Param("assetId") long assetId,
       @Param("scopeType") String scopeType,
@@ -51,7 +59,7 @@ public interface AssetMapper {
       @Param("status") String status,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findSpace(
+  SpaceRowEntity findSpace(
       @Param("tenantId") long tenantId,
       @Param("spaceId") long spaceId);
 
@@ -72,19 +80,19 @@ public interface AssetMapper {
       @Param("version") int version,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findResourceUnit(
+  ResourceUnitRowEntity findResourceUnit(
       @Param("tenantId") long tenantId,
       @Param("resourceUnitId") long resourceUnitId);
 
-  Map<String, Object> findAppResourceUnit(
+  ResourceUnitRowEntity findAppResourceUnit(
       @Param("tenantId") long tenantId,
       @Param("resourceUnitId") long resourceUnitId);
 
-  Map<String, Object> findResourceUnitSaleStatus(
+  ResourceUnitRowEntity findResourceUnitSaleStatus(
       @Param("tenantId") long tenantId,
       @Param("resourceUnitId") long resourceUnitId);
 
-  List<Map<String, Object>> listAppResources(
+  List<ResourceUnitRowEntity> listAppResources(
       @Param("tenantId") long tenantId,
       @Param("resourceType") String resourceType,
       @Param("cityCode") String cityCode,
@@ -101,9 +109,9 @@ public interface AssetMapper {
       @Param("limit") int limit,
       @Param("offset") int offset);
 
-  List<Map<String, Object>> listAppResourceCities(@Param("tenantId") long tenantId);
+  List<AppResourceCityRowEntity> listAppResourceCities(@Param("tenantId") long tenantId);
 
-  Map<String, Object> findListingProfile(
+  ListingProfileRowEntity findListingProfile(
       @Param("tenantId") long tenantId,
       @Param("resourceUnitId") long resourceUnitId);
 
@@ -171,11 +179,11 @@ public interface AssetMapper {
       @Param("endTime") LocalDateTime endTime,
       @Param("reason") String reason);
 
-  Map<String, Object> findOffering(
+  OfferingRowEntity findOffering(
       @Param("tenantId") long tenantId,
       @Param("offeringId") long offeringId);
 
-  Map<String, Object> findResourceWithAssetForSale(
+  ResourceUnitRowEntity findResourceWithAssetForSale(
       @Param("tenantId") long tenantId,
       @Param("resourceUnitId") long resourceUnitId);
 
@@ -211,7 +219,7 @@ public interface AssetMapper {
       @Param("serialNo") String serialNo,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findMeter(@Param("tenantId") long tenantId, @Param("meterId") long meterId);
+  UtilityMeterRowEntity findMeter(@Param("tenantId") long tenantId, @Param("meterId") long meterId);
 
   int insertMeterBinding(
       @Param("id") long id,
@@ -244,7 +252,7 @@ public interface AssetMapper {
       @Param("operatorId") long operatorId,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findMeterReading(
+  UtilityMeterReadingRowEntity findMeterReading(
       @Param("tenantId") long tenantId,
       @Param("readingId") long readingId);
 
@@ -259,7 +267,7 @@ public interface AssetMapper {
       @Param("readingId") long readingId,
       @Param("now") LocalDateTime now);
 
-  Map<String, Object> findParkingProfile(
+  ParkingProfileRowEntity findParkingProfile(
       @Param("tenantId") long tenantId,
       @Param("resourceUnitId") long resourceUnitId);
 

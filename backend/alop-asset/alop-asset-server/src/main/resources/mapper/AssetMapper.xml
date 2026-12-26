@@ -3,6 +3,135 @@
   "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetMapper">
 
+  <resultMap id="AssetRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.AssetRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="asset_code" property="assetCode"/>
+    <result column="asset_name" property="assetName"/>
+    <result column="asset_type" property="assetType"/>
+    <result column="ownership_type" property="ownershipType"/>
+    <result column="operation_mode" property="operationMode"/>
+    <result column="status" property="status"/>
+    <result column="management_team_id" property="managementTeamId"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="SpaceRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.SpaceRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="asset_id" property="assetId"/>
+    <result column="parent_space_id" property="parentSpaceId"/>
+    <result column="space_code" property="spaceCode"/>
+    <result column="space_name" property="spaceName"/>
+    <result column="space_type" property="spaceType"/>
+    <result column="level_no" property="levelNo"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="ResourceUnitRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.ResourceUnitRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="asset_id" property="assetId"/>
+    <result column="asset_code" property="assetCode"/>
+    <result column="space_id" property="spaceId"/>
+    <result column="resource_code" property="resourceCode"/>
+    <result column="resource_name" property="resourceName"/>
+    <result column="resource_type" property="resourceType"/>
+    <result column="area" property="area"/>
+    <result column="capacity" property="capacity"/>
+    <result column="rentable" property="rentable"/>
+    <result column="sellable" property="sellable"/>
+    <result column="physical_status" property="physicalStatus"/>
+    <result column="sale_status" property="saleStatus"/>
+    <result column="version" property="version"/>
+    <result column="city_code" property="cityCode"/>
+    <result column="city_name" property="cityName"/>
+    <result column="monthly_rent" property="monthlyRent"/>
+    <result column="orientation" property="orientation"/>
+    <result column="distance_meters" property="distanceMeters"/>
+    <result column="nearby_landmark" property="nearbyLandmark"/>
+    <result column="district_name" property="districtName"/>
+    <result column="longitude" property="longitude"/>
+    <result column="latitude" property="latitude"/>
+    <result column="highlights" property="highlights"/>
+    <result column="listing_status" property="listingStatus"/>
+    <result column="data_version" property="dataVersion"/>
+  </resultMap>
+
+  <resultMap id="AppResourceCityRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.AppResourceCityRowEntity">
+    <result column="city_code" property="cityCode"/>
+    <result column="city_name" property="cityName"/>
+    <result column="listing_count" property="listingCount"/>
+  </resultMap>
+
+  <resultMap id="ListingProfileRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.ListingProfileRowEntity">
+    <id column="resource_unit_id" property="resourceUnitId"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="city_code" property="cityCode"/>
+    <result column="city_name" property="cityName"/>
+    <result column="monthly_rent" property="monthlyRent"/>
+    <result column="orientation" property="orientation"/>
+    <result column="distance_meters" property="distanceMeters"/>
+    <result column="nearby_landmark" property="nearbyLandmark"/>
+    <result column="district_name" property="districtName"/>
+    <result column="longitude" property="longitude"/>
+    <result column="latitude" property="latitude"/>
+    <result column="highlights" property="highlights"/>
+    <result column="listing_status" property="listingStatus"/>
+    <result column="data_version" property="dataVersion"/>
+  </resultMap>
+
+  <resultMap id="OfferingRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.OfferingRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="resource_unit_id" property="resourceUnitId"/>
+    <result column="offering_type" property="offeringType"/>
+    <result column="currency" property="currency"/>
+    <result column="base_price" property="basePrice"/>
+    <result column="guidance_price" property="guidancePrice"/>
+    <result column="minimum_price" property="minimumPrice"/>
+    <result column="valid_from" property="validFrom"/>
+    <result column="valid_to" property="validTo"/>
+    <result column="minimum_duration_minutes" property="minimumDurationMinutes"/>
+    <result column="maximum_duration_minutes" property="maximumDurationMinutes"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="UtilityMeterRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.UtilityMeterRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="meter_no" property="meterNo"/>
+    <result column="utility_type" property="utilityType"/>
+    <result column="unit_code" property="unitCode"/>
+    <result column="meter_scope" property="meterScope"/>
+    <result column="reading_mode" property="readingMode"/>
+    <result column="multiplier" property="multiplier"/>
+    <result column="serial_no" property="serialNo"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="UtilityMeterReadingRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.UtilityMeterReadingRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="meter_id" property="meterId"/>
+    <result column="reading_no" property="readingNo"/>
+    <result column="period_start" property="periodStart"/>
+    <result column="period_end" property="periodEnd"/>
+    <result column="previous_reading" property="previousReading"/>
+    <result column="current_reading" property="currentReading"/>
+    <result column="consumption" property="consumption"/>
+    <result column="source_type" property="sourceType"/>
+    <result column="version_no" property="versionNo"/>
+    <result column="supersedes_reading_id" property="supersedesReadingId"/>
+    <result column="status" property="status"/>
+  </resultMap>
+
+  <resultMap id="ParkingProfileRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.ParkingProfileRowEntity">
+    <id column="id" property="id"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
   <insert id="insertAsset">
     INSERT INTO asset (
       id, tenant_id, asset_code, asset_name, asset_type, ownership_type, operation_mode, status,
@@ -13,7 +142,7 @@
     )
   </insert>
 
-  <select id="findAsset" resultType="java.util.LinkedHashMap">
+  <select id="findAsset" resultMap="AssetRowMap">
     SELECT id, tenant_id, asset_code, asset_name, asset_type, ownership_type, operation_mode,
            status, management_team_id, version
     FROM asset
@@ -60,7 +189,7 @@
     )
   </insert>
 
-  <select id="findSpace" resultType="java.util.LinkedHashMap">
+  <select id="findSpace" resultMap="SpaceRowMap">
     SELECT id, tenant_id, asset_id, parent_space_id, space_code, space_name, space_type, level_no, status
     FROM asset_space
     WHERE tenant_id = #{tenantId} AND id = #{spaceId} AND deleted = 0
@@ -76,14 +205,14 @@
     )
   </insert>
 
-  <select id="findResourceUnit" resultType="java.util.LinkedHashMap">
+  <select id="findResourceUnit" resultMap="ResourceUnitRowMap">
     SELECT id, tenant_id, asset_id, space_id, resource_code, resource_name, resource_type,
            area, capacity, rentable, sellable, physical_status, sale_status, version
     FROM resource_unit
     WHERE tenant_id = #{tenantId} AND id = #{resourceUnitId} AND deleted = 0
   </select>
 
-  <select id="findAppResourceUnit" resultType="java.util.LinkedHashMap">
+  <select id="findAppResourceUnit" resultMap="ResourceUnitRowMap">
     SELECT r.id, r.asset_id, r.space_id, r.resource_code, r.resource_name, r.resource_type,
            r.area, r.capacity, r.rentable, r.sellable, r.physical_status, r.sale_status,
            p.city_code, p.city_name, p.monthly_rent, p.orientation, p.distance_meters,
@@ -96,13 +225,13 @@
     WHERE r.tenant_id = #{tenantId} AND r.id = #{resourceUnitId} AND r.deleted = 0
   </select>
 
-  <select id="findResourceUnitSaleStatus" resultType="java.util.LinkedHashMap">
+  <select id="findResourceUnitSaleStatus" resultMap="ResourceUnitRowMap">
     SELECT sale_status, version
     FROM resource_unit
     WHERE tenant_id = #{tenantId} AND id = #{resourceUnitId} AND deleted = 0
   </select>
 
-  <select id="listAppResources" resultType="java.util.LinkedHashMap">
+  <select id="listAppResources" resultMap="ResourceUnitRowMap">
     SELECT r.id, r.asset_id, r.space_id, r.resource_code, r.resource_name, r.resource_type,
            r.area, r.capacity, r.rentable, r.sellable, r.physical_status, r.sale_status,
            p.city_code, p.city_name, p.monthly_rent, p.orientation, p.distance_meters,
@@ -182,7 +311,7 @@
     LIMIT #{limit} OFFSET #{offset}
   </select>
 
-  <select id="listAppResourceCities" resultType="java.util.LinkedHashMap">
+  <select id="listAppResourceCities" resultMap="AppResourceCityRowMap">
     SELECT p.city_code, p.city_name, COUNT(*) AS listing_count
     FROM resource_unit r
     INNER JOIN resource_listing_profile p
@@ -194,7 +323,7 @@
     ORDER BY listing_count DESC, p.city_code ASC
   </select>
 
-  <select id="findListingProfile" resultType="java.util.LinkedHashMap">
+  <select id="findListingProfile" resultMap="ListingProfileRowMap">
     SELECT resource_unit_id, tenant_id, city_code, city_name, monthly_rent, orientation,
            distance_meters, nearby_landmark, district_name, longitude, latitude, highlights,
            listing_status, data_version
@@ -266,14 +395,14 @@
     )
   </insert>
 
-  <select id="findOffering" resultType="java.util.LinkedHashMap">
+  <select id="findOffering" resultMap="OfferingRowMap">
     SELECT id, tenant_id, resource_unit_id, offering_type, currency, base_price, guidance_price,
            minimum_price, valid_from, valid_to, minimum_duration_minutes, maximum_duration_minutes, status
     FROM offering
     WHERE tenant_id = #{tenantId} AND id = #{offeringId}
   </select>
 
-  <select id="findResourceWithAssetForSale" resultType="java.util.LinkedHashMap">
+  <select id="findResourceWithAssetForSale" resultMap="ResourceUnitRowMap">
     SELECT r.asset_id, r.sellable, a.asset_code
     FROM resource_unit r
     JOIN asset a ON a.tenant_id = r.tenant_id AND a.id = r.asset_id
@@ -321,7 +450,7 @@
     )
   </insert>
 
-  <select id="findMeter" resultType="java.util.LinkedHashMap">
+  <select id="findMeter" resultMap="UtilityMeterRowMap">
     SELECT id, tenant_id, meter_no, utility_type, unit_code, meter_scope, reading_mode,
            multiplier, serial_no, status, version
     FROM utility_meter
@@ -354,7 +483,7 @@
     )
   </insert>
 
-  <select id="findMeterReading" resultType="java.util.LinkedHashMap">
+  <select id="findMeterReading" resultMap="UtilityMeterReadingRowMap">
     SELECT id, tenant_id, meter_id, reading_no, period_start, period_end, previous_reading,
            current_reading, consumption, source_type, version_no, supersedes_reading_id, status
     FROM utility_meter_reading
@@ -373,7 +502,7 @@
     WHERE tenant_id = #{tenantId} AND id = #{readingId} AND status IN ('SUBMITTED', 'VERIFIED')
   </update>
 
-  <select id="findParkingProfile" resultType="java.util.LinkedHashMap">
+  <select id="findParkingProfile" resultMap="ParkingProfileRowMap">
     SELECT id, version
     FROM parking_space_profile
     WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}

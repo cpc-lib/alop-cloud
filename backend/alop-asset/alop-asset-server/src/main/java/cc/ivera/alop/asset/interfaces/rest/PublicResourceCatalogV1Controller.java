@@ -1,5 +1,7 @@
 package cc.ivera.alop.asset.interfaces.rest;
 
+import cc.ivera.alop.asset.infrastructure.persistence.entity.AppResourceCityRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ResourceUnitRowEntity;
 import cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetMapper;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import java.math.BigDecimal;
@@ -93,7 +95,7 @@ public class PublicResourceCatalogV1Controller {
     int queryOffset = useGeo ? 0 : (safePage - 1) * safeSize;
 
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(AssetMapper.class).listAppResources(
+      List<ResourceUnitRowEntity> rows = session.getMapper(AssetMapper.class).listAppResources(
           publicCatalogTenantId, normType, cityFilter.cityCode(), cityFilter.cityName(),
           areaMin, areaMax, priceMin, priceMax,
           orientations, sqlMinDist, sqlMaxDist, keywordPattern, normSort, queryLimit, queryOffset);
@@ -118,7 +120,7 @@ public class PublicResourceCatalogV1Controller {
               "traceId", tid));
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      List<Map<String, Object>> rows = session.getMapper(AssetMapper.class)
+      List<AppResourceCityRowEntity> rows = session.getMapper(AssetMapper.class)
           .listAppResourceCities(publicCatalogTenantId);
       return ResponseEntity.ok(Map.of(
           "code", "0", "message", "success", "traceId", tid,
@@ -142,9 +144,9 @@ public class PublicResourceCatalogV1Controller {
               "traceId", tid));
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(AssetMapper.class)
+      ResourceUnitRowEntity r = session.getMapper(AssetMapper.class)
           .findAppResourceUnit(publicCatalogTenantId, resourceId);
-      if (r == null || ResourceCatalogSupport.toInt(ResourceCatalogSupport.col(r, "rentable")) != 1) {
+      if (r == null || !Boolean.TRUE.equals(r.getRentable())) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(Map.of("code", "RESOURCE_NOT_FOUND", "message", "Resource not found", "traceId", tid));
       }

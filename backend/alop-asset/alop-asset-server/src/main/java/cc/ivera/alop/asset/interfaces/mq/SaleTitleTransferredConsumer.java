@@ -1,6 +1,7 @@
 package cc.ivera.alop.asset.interfaces.mq;
 
 import cc.ivera.alop.asset.application.service.AssetHierarchyService;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ResourceUnitRowEntity;
 import cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetMapper;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.inbox.JdbcInboxDeduplicator;
@@ -13,8 +14,6 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSession;
@@ -109,14 +108,13 @@ public class SaleTitleTransferredConsumer {
     int expectedVersion;
     String saleStatus;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> r = session.getMapper(AssetMapper.class)
+      ResourceUnitRowEntity r = session.getMapper(AssetMapper.class)
           .findResourceUnitSaleStatus(tenantId, resourceUnitId);
       if (r == null) {
         throw new IllegalArgumentException("Resource unit not found: " + resourceUnitId);
       }
-      saleStatus = String.valueOf(col(r, "sale_status"));
-      Object verObj = col(r, "version");
-      expectedVersion = verObj instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(verObj));
+      saleStatus = r.getSaleStatus();
+      expectedVersion = r.getVersion() == null ? 0 : r.getVersion();
     }
 
     boolean claimed;
@@ -144,12 +142,5 @@ public class SaleTitleTransferredConsumer {
       hierarchyService.markResourceSold(tenantId, resourceUnitId, expectedVersion, listingNo, buyerCustomerId);
     }
     return claimed;
-  }
-
-  private static Object col(Map<String, Object> row, String name) {
-    if (row.containsKey(name)) return row.get(name);
-    String upper = name.toUpperCase(Locale.ROOT);
-    if (row.containsKey(upper)) return row.get(upper);
-    return row.get(name.toLowerCase(Locale.ROOT));
   }
 }
