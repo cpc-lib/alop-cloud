@@ -18,6 +18,7 @@
 - 用 Redis 作为房源排期/库存真相，或直接 `UPDATE` 已签合同快照。
 - 对 `UNKNOWN` 状态的资金操作执行盲目重试。
 - 使用 `SELECT ... FOR UPDATE` 或 `LOCK IN SHARE MODE`（统一使用乐观锁 `version` / 条件 CAS / Claim Token 租约）。
+- 在 MyBatis Mapper 层或 Controller 层入参/返回值中使用 `Map`（`Map<String, Object>`、`LinkedHashMap` 等无类型容器）。
 - 提交真实秘钥、密码或生产证书（配置模板统一使用 `CHANGE_ME` 占位）。
 
 ## 仓内强制工程与安全规范
@@ -28,6 +29,9 @@
 - **Spring MVC 参数显式命名**：统一显式指定 `@PathVariable("name")` 与 `@RequestParam("name")`。
 - **前端导入别名**：`alop-admin-web` 与 `alop-miniapp` 禁止跨目录 `./`、`../` 相对导入，统一使用 `@/`。
 - **持久化层技术**：统一使用 MyBatis-Plus + XML Mapper（`alop-spring-boot-starter-mybatis`），SQL 统一编写在 `src/main/resources/mapper/*.xml` 映射文件中。
+- **禁用无类型 `Map`（Mapper 与 Controller 强类型约定）**：
+  - **Mapper 层**：禁止在 `*Mapper.java` 返回值与 `mapper/*.xml` 的 `resultType` 中使用 `Map`（如 `Map<String, Object>`、`java.util.LinkedHashMap` 等）；统一在 `infrastructure/persistence/entity/` 下定义强类型 Entity / `*RowEntity` 并使用显式 `<resultMap>` 映射（避开与已有领域 Entity 重名）。
+  - **Controller 层**：禁止在 REST Controller 的请求体（`@RequestBody`）与响应体（返回值 / `ResponseEntity<...>`）中使用 `Map`；统一使用强类型 Request DTO / Response VO（Java `record` 或 POJO，可配合统一响应信封 `ApiResponse<T>`）。
 - **数据库驱动与打包**：新增 JDBC 服务须同时声明 `com.mysql:mysql-connector-j`（`runtime`）；若被其他 Maven 模块测试编译引用，须为 `spring-boot-maven-plugin` 配置 `<classifier>exec</classifier>`。
 
 ## DDD 四层包结构与装配约定
