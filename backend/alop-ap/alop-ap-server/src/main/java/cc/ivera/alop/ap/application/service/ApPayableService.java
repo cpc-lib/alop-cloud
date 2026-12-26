@@ -1,5 +1,9 @@
 package cc.ivera.alop.ap.application.service;
 
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PayableRowEntity;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PaymentRequestItemRowEntity;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PaymentRequestRowEntity;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.SupplierRowEntity;
 import cc.ivera.alop.ap.infrastructure.persistence.mapper.ApMapper;
 import cc.ivera.alop.framework.audit.AuditLogEntry;
 import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
@@ -8,7 +12,6 @@ import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import java.math.BigDecimal;
-import java.sql.Date;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
@@ -17,7 +20,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -125,15 +127,9 @@ public class ApPayableService {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(ApMapper.class).listSuppliers(tenantId).stream()
           .map(r -> new SupplierView(
-              ((Number) col(r, "id")).longValue(),
-              ((Number) col(r, "tenant_id")).longValue(),
-              (String) col(r, "supplier_no"),
-              (String) col(r, "supplier_name"),
-              (String) col(r, "supplier_type"),
-              (String) col(r, "tax_no"),
-              (String) col(r, "bank_name"),
-              (String) col(r, "status"),
-              ((Number) col(r, "version")).intValue()))
+              r.getId(), r.getTenantId(), r.getSupplierNo(), r.getSupplierName(),
+              r.getSupplierType(), r.getTaxNo(), r.getBankName(), r.getStatus(),
+              r.getVersion() == null ? 0 : r.getVersion()))
           .toList();
     }
   }
@@ -160,19 +156,10 @@ public class ApPayableService {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return session.getMapper(ApMapper.class).listPayables(tenantId, supplierId, cleanStatus).stream()
           .map(r -> new PayableView(
-              ((Number) col(r, "id")).longValue(),
-              ((Number) col(r, "tenant_id")).longValue(),
-              (String) col(r, "payable_no"),
-              ((Number) col(r, "supplier_id")).longValue(),
-              (String) col(r, "source_type"),
-              ((Number) col(r, "source_id")).longValue(),
-              (String) col(r, "currency"),
-              toBigDecimal(col(r, "payable_amount")),
-              toBigDecimal(col(r, "paid_amount")),
-              toBigDecimal(col(r, "outstanding_amount")),
-              toLocalDate(col(r, "due_date")),
-              (String) col(r, "status"),
-              ((Number) col(r, "version")).intValue()))
+              r.getId(), r.getTenantId(), r.getPayableNo(), r.getSupplierId(),
+              r.getSourceType(), r.getSourceId(), r.getCurrency(),
+              r.getPayableAmount(), r.getPaidAmount(), r.getOutstandingAmount(),
+              r.getDueDate(), r.getStatus(), r.getVersion() == null ? 0 : r.getVersion()))
           .toList();
     }
   }
@@ -196,17 +183,18 @@ public class ApPayableService {
           if (item.amount() == null || item.amount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("payment item amount must be positive");
           }
-          Map<String, Object> row = mapper.findPayableSupplierAndOutstanding(tenantId, item.payableId());
+          PayableRowEntity row = mapper.findPayableSupplierAndOutstanding(tenantId, item.payableId());
           if (row == null) {
             throw new BusinessException(AP_NOT_FOUND);
           }
-          long rowSupplier = ((Number) col(row, "supplier_id")).longValue();
+          long rowSupplier = row.getSupplierId();
           if (supplierId == null) {
             supplierId = rowSupplier;
           } else if (supplierId != rowSupplier) {
             throw new IllegalArgumentException("All payables in a payment request must share the same supplier");
           }
-          if (toBigDecimal(col(row, "outstanding_amount")).compareTo(item.amount()) < 0) {
+          BigDecimal outstanding = row.getOutstandingAmount() == null ? BigDecimal.ZERO : row.getOutstandingAmount();
+          if (outstanding.compareTo(item.amount()) < 0) {
             throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
           }
           total = total.add(item.amount());
@@ -230,15 +218,15 @@ public class ApPayableService {
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       ApMapper mapper = session.getMapper(ApMapper.class);
       try {
-        Map<String, Object> row = mapper.findPaymentRequest(tenantId, paymentRequestId);
+        PaymentRequestRowEntity row = mapper.findPaymentRequest(tenantId, paymentRequestId);
         if (row == null) {
           throw new BusinessException(AP_NOT_FOUND);
         }
-        long supplierId = ((Number) col(row, "supplier_id")).longValue();
-        String currency = (String) col(row, "currency");
-        BigDecimal requestedAmount = toBigDecimal(col(row, "requested_amount"));
-        String status = (String) col(row, "status");
-        int version = ((Number) col(row, "version")).intValue();
+        long supplierId = row.getSupplierId();
+        String currency = row.getCurrency();
+        BigDecimal requestedAmount = row.getRequestedAmount() == null ? BigDecimal.ZERO : row.getRequestedAmount();
+        String status = row.getStatus();
+        int version = row.getVersion() == null ? 0 : row.getVersion();
 
         if ("EXECUTED".equals(status)) {
           session.rollback();
@@ -253,9 +241,9 @@ public class ApPayableService {
           session.rollback();
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
-        for (Map<String, Object> itemRow : mapper.listPaymentRequestItems(tenantId, paymentRequestId)) {
-          long payableId = ((Number) col(itemRow, "payable_id")).longValue();
-          BigDecimal amount = toBigDecimal(col(itemRow, "amount"));
+        for (PaymentRequestItemRowEntity itemRow : mapper.listPaymentRequestItems(tenantId, paymentRequestId)) {
+          long payableId = itemRow.getPayableId();
+          BigDecimal amount = itemRow.getAmount() == null ? BigDecimal.ZERO : itemRow.getAmount();
           Integer payableVersion = mapper.findPayableVersion(tenantId, payableId);
           if (payableVersion == null) {
             throw new BusinessException(AP_NOT_FOUND);
@@ -287,18 +275,18 @@ public class ApPayableService {
   public int reconcileUnknownPayouts(ApPayoutQueryPort port, int batchSize) throws SQLException {
     Objects.requireNonNull(port, "port must not be null");
     int limit = Math.max(1, Math.min(batchSize, 200));
-    List<Map<String, Object>> rows;
+    List<PaymentRequestRowEntity> rows;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       rows = session.getMapper(ApMapper.class).listUnknownPaymentRequests(limit);
     }
     int resolved = 0;
     Instant now = clock.instant();
     LocalDateTime nowUtc = toUtc(now);
-    for (Map<String, Object> r : rows) {
-      long tenantId = ((Number) col(r, "tenant_id")).longValue();
-      long reqId = ((Number) col(r, "id")).longValue();
-      String reqNo = (String) col(r, "request_no");
-      int version = ((Number) col(r, "version")).intValue();
+    for (PaymentRequestRowEntity r : rows) {
+      long tenantId = r.getTenantId();
+      long reqId = r.getId();
+      String reqNo = r.getRequestNo();
+      int version = r.getVersion() == null ? 0 : r.getVersion();
       ApPayoutQueryPort.PayoutQueryOutcome outcome = port.queryPayout(tenantId, reqNo);
       if (outcome == null || outcome.status() == null) {
         continue;
@@ -314,9 +302,9 @@ public class ApPayableService {
         try {
           int updated = mapper.resolveUnknownPaymentRequestCas(tenantId, reqId, targetStatus, version, nowUtc);
           if (updated == 1 && succeeded) {
-            for (Map<String, Object> itemRow : mapper.listPaymentRequestItems(tenantId, reqId)) {
-              long payableId = ((Number) col(itemRow, "payable_id")).longValue();
-              BigDecimal amount = toBigDecimal(col(itemRow, "amount"));
+            for (PaymentRequestItemRowEntity itemRow : mapper.listPaymentRequestItems(tenantId, reqId)) {
+              long payableId = itemRow.getPayableId();
+              BigDecimal amount = itemRow.getAmount() == null ? BigDecimal.ZERO : itemRow.getAmount();
               if (mapper.recordPayoutWithoutVersion(tenantId, payableId, amount, nowUtc) != 1) {
                 throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
               }
@@ -346,20 +334,5 @@ public class ApPayableService {
 
   private static LocalDateTime toUtc(Instant instant) {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-  }
-
-  private static LocalDate toLocalDate(Object val) {
-    if (val instanceof LocalDate ld) return ld;
-    if (val instanceof Date d) return d.toLocalDate();
-    return LocalDate.parse(val.toString());
-  }
-
-  private static BigDecimal toBigDecimal(Object val) {
-    if (val instanceof BigDecimal bd) return bd;
-    return val == null ? BigDecimal.ZERO : new BigDecimal(val.toString());
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
   }
 }

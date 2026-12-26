@@ -1,10 +1,13 @@
 package cc.ivera.alop.ap.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PayableRowEntity;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PaymentRequestItemRowEntity;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PaymentRequestRowEntity;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PayoutOrderRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /**
@@ -16,11 +19,11 @@ public interface ApDomainMapper {
 
   // --- payable ---
 
-  Map<String, Object> findPayableById(
+  PayableRowEntity findPayableById(
       @Param("tenantId") long tenantId,
       @Param("payableId") long payableId);
 
-  Map<String, Object> findPayableBySource(
+  PayableRowEntity findPayableBySource(
       @Param("tenantId") long tenantId,
       @Param("sourceType") String sourceType,
       @Param("sourceId") long sourceId);
@@ -60,11 +63,11 @@ public interface ApDomainMapper {
 
   // --- payment_request & payment_request_item ---
 
-  Map<String, Object> findPaymentRequestById(
+  PaymentRequestRowEntity findPaymentRequestById(
       @Param("tenantId") long tenantId,
       @Param("requestId") long requestId);
 
-  List<Map<String, Object>> findPaymentRequestItems(
+  List<PaymentRequestItemRowEntity> findPaymentRequestItems(
       @Param("tenantId") long tenantId,
       @Param("paymentRequestId") long paymentRequestId);
 
@@ -104,11 +107,11 @@ public interface ApDomainMapper {
 
   // --- payout_order ---
 
-  Map<String, Object> findPayoutOrderByRequestId(
+  PayoutOrderRowEntity findPayoutOrderByRequestId(
       @Param("tenantId") long tenantId,
       @Param("requestId") long requestId);
 
-  Map<String, Object> findPayoutOrderByProviderRequestNo(
+  PayoutOrderRowEntity findPayoutOrderByProviderRequestNo(
       @Param("tenantId") long tenantId,
       @Param("providerRequestNo") String providerRequestNo);
 

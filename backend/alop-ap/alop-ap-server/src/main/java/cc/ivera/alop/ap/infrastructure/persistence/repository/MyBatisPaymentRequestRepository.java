@@ -5,12 +5,13 @@ import cc.ivera.alop.ap.domain.model.Money;
 import cc.ivera.alop.ap.domain.paymentrequest.PaymentRequest;
 import cc.ivera.alop.ap.domain.paymentrequest.PaymentRequestItem;
 import cc.ivera.alop.ap.domain.repository.PaymentRequestRepository;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PaymentRequestItemRowEntity;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PaymentRequestRowEntity;
 import cc.ivera.alop.ap.infrastructure.persistence.mapper.ApDomainMapper;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.LongSupplier;
@@ -39,26 +40,26 @@ public class MyBatisPaymentRequestRepository implements PaymentRequestRepository
   public Optional<PaymentRequest> findById(long tenantId, long requestId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       ApDomainMapper mapper = session.getMapper(ApDomainMapper.class);
-      Map<String, Object> header = mapper.findPaymentRequestById(tenantId, requestId);
+      PaymentRequestRowEntity header = mapper.findPaymentRequestById(tenantId, requestId);
       if (header == null) {
         return Optional.empty();
       }
-      String currency = ApRowMapper.asString(header, "currency");
-      List<Map<String, Object>> itemRows = mapper.findPaymentRequestItems(tenantId, requestId);
+      String currency = header.getCurrency();
+      List<PaymentRequestItemRowEntity> itemRows = mapper.findPaymentRequestItems(tenantId, requestId);
       List<PaymentRequestItem> items = itemRows.stream()
           .map(row -> new PaymentRequestItem(
-              ApRowMapper.asLong(row, "payable_id"),
-              new Money(ApRowMapper.asBigDecimal(row, "amount"), currency)))
+              row.getPayableId(),
+              new Money(row.getAmount(), currency)))
           .toList();
       return Optional.of(PaymentRequest.restore(
-          ApRowMapper.asLong(header, "id"),
-          ApRowMapper.asLong(header, "tenant_id"),
-          ApRowMapper.asString(header, "request_no"),
-          ApRowMapper.asLong(header, "supplier_id"),
-          new Money(ApRowMapper.asBigDecimal(header, "requested_amount"), currency),
+          header.getId(),
+          header.getTenantId(),
+          header.getRequestNo(),
+          header.getSupplierId(),
+          new Money(header.getRequestedAmount(), currency),
           items,
-          PaymentRequestStatus.valueOf(ApRowMapper.asString(header, "status")),
-          ApRowMapper.asInt(header, "version")));
+          PaymentRequestStatus.valueOf(header.getStatus()),
+          header.getVersion() == null ? 0 : header.getVersion()));
     }
   }
 

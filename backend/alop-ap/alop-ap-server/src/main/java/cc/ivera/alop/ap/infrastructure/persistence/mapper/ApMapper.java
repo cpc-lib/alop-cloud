@@ -1,10 +1,13 @@
 package cc.ivera.alop.ap.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PayableRowEntity;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PaymentRequestItemRowEntity;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PaymentRequestRowEntity;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.SupplierRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for AP suppliers, payables, payment requests, commission consumer, and readiness probe. */
@@ -37,7 +40,7 @@ public interface ApMapper {
 
   BigDecimal findOutstanding(@Param("tenantId") long tenantId, @Param("payableId") long payableId);
 
-  List<Map<String, Object>> listSuppliers(@Param("tenantId") long tenantId);
+  List<SupplierRowEntity> listSuppliers(@Param("tenantId") long tenantId);
 
   int insertSupplier(
       @Param("id") long id,
@@ -50,12 +53,12 @@ public interface ApMapper {
       @Param("bankAccountToken") String bankAccountToken,
       @Param("now") LocalDateTime now);
 
-  List<Map<String, Object>> listPayables(
+  List<PayableRowEntity> listPayables(
       @Param("tenantId") long tenantId,
       @Param("supplierId") Long supplierId,
       @Param("status") String status);
 
-  Map<String, Object> findPayableSupplierAndOutstanding(
+  PayableRowEntity findPayableSupplierAndOutstanding(
       @Param("tenantId") long tenantId,
       @Param("payableId") long payableId);
 
@@ -77,7 +80,7 @@ public interface ApMapper {
       @Param("payableId") long payableId,
       @Param("amount") BigDecimal amount);
 
-  Map<String, Object> findPaymentRequest(
+  PaymentRequestRowEntity findPaymentRequest(
       @Param("tenantId") long tenantId,
       @Param("paymentRequestId") long paymentRequestId);
 
@@ -87,11 +90,11 @@ public interface ApMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("updatedAt") LocalDateTime updatedAt);
 
-  List<Map<String, Object>> listPaymentRequestItems(
+  List<PaymentRequestItemRowEntity> listPaymentRequestItems(
       @Param("tenantId") long tenantId,
       @Param("paymentRequestId") long paymentRequestId);
 
-  List<Map<String, Object>> listUnknownPaymentRequests(@Param("limit") int limit);
+  List<PaymentRequestRowEntity> listUnknownPaymentRequests(@Param("limit") int limit);
 
   int resolveUnknownPaymentRequestCas(
       @Param("tenantId") long tenantId,

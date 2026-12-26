@@ -4,9 +4,72 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.ap.infrastructure.persistence.mapper.ApDomainMapper">
 
+  <resultMap id="PayableRowMap" type="cc.ivera.alop.ap.infrastructure.persistence.entity.PayableRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="payable_no" property="payableNo"/>
+    <result column="supplier_id" property="supplierId"/>
+    <result column="source_type" property="sourceType"/>
+    <result column="source_id" property="sourceId"/>
+    <result column="currency" property="currency"/>
+    <result column="original_amount" property="originalAmount"/>
+    <result column="adjustment_amount" property="adjustmentAmount"/>
+    <result column="payable_amount" property="payableAmount"/>
+    <result column="paid_amount" property="paidAmount"/>
+    <result column="outstanding_amount" property="outstandingAmount"/>
+    <result column="due_date" property="dueDate"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="PaymentRequestRowMap" type="cc.ivera.alop.ap.infrastructure.persistence.entity.PaymentRequestRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="request_no" property="requestNo"/>
+    <result column="supplier_id" property="supplierId"/>
+    <result column="currency" property="currency"/>
+    <result column="requested_amount" property="requestedAmount"/>
+    <result column="status" property="status"/>
+    <result column="workflow_instance_id" property="workflowInstanceId"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="PaymentRequestItemRowMap" type="cc.ivera.alop.ap.infrastructure.persistence.entity.PaymentRequestItemRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="payment_request_id" property="paymentRequestId"/>
+    <result column="payable_id" property="payableId"/>
+    <result column="amount" property="amount"/>
+  </resultMap>
+
+  <resultMap id="PayoutOrderRowMap" type="cc.ivera.alop.ap.infrastructure.persistence.entity.PayoutOrderRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="payout_no" property="payoutNo"/>
+    <result column="request_id" property="requestId"/>
+    <result column="channel" property="channel"/>
+    <result column="provider_request_no" property="providerRequestNo"/>
+    <result column="provider_status" property="providerStatus"/>
+    <result column="amount" property="amount"/>
+    <result column="currency" property="currency"/>
+    <result column="status" property="status"/>
+    <result column="unknown_since" property="unknownSince"/>
+    <result column="last_query_at" property="lastQueryAt"/>
+    <result column="query_count" property="queryCount"/>
+    <result column="version" property="version"/>
+    <result column="reservation_held" property="reservationHeld"/>
+    <result column="late_success" property="lateSuccess"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
   <!-- payable -->
 
-  <select id="findPayableById" resultType="java.util.LinkedHashMap">
+  <select id="findPayableById" resultMap="PayableRowMap">
     SELECT id, tenant_id, payable_no, supplier_id, source_type, source_id, currency,
            original_amount, adjustment_amount, payable_amount, paid_amount,
            outstanding_amount, due_date, status, version, created_at, updated_at
@@ -15,7 +78,7 @@
       AND id = #{payableId}
   </select>
 
-  <select id="findPayableBySource" resultType="java.util.LinkedHashMap">
+  <select id="findPayableBySource" resultMap="PayableRowMap">
     SELECT id, tenant_id, payable_no, supplier_id, source_type, source_id, currency,
            original_amount, adjustment_amount, payable_amount, paid_amount,
            outstanding_amount, due_date, status, version, created_at, updated_at
@@ -60,7 +123,7 @@
 
   <!-- payment_request & payment_request_item -->
 
-  <select id="findPaymentRequestById" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentRequestById" resultMap="PaymentRequestRowMap">
     SELECT id, tenant_id, request_no, supplier_id, currency, requested_amount,
            status, workflow_instance_id, version, created_at, updated_at
     FROM payment_request
@@ -68,7 +131,7 @@
       AND id = #{requestId}
   </select>
 
-  <select id="findPaymentRequestItems" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentRequestItems" resultMap="PaymentRequestItemRowMap">
     SELECT id, tenant_id, payment_request_id, payable_id, amount
     FROM payment_request_item
     WHERE tenant_id = #{tenantId}
@@ -124,7 +187,7 @@
 
   <!-- payout_order -->
 
-  <select id="findPayoutOrderByRequestId" resultType="java.util.LinkedHashMap">
+  <select id="findPayoutOrderByRequestId" resultMap="PayoutOrderRowMap">
     SELECT id, tenant_id, payout_no, request_id, channel, provider_request_no,
            provider_status, amount, currency, status, unknown_since, last_query_at,
            query_count, version, reservation_held, late_success, created_at, updated_at
@@ -135,7 +198,7 @@
     LIMIT 1
   </select>
 
-  <select id="findPayoutOrderByProviderRequestNo" resultType="java.util.LinkedHashMap">
+  <select id="findPayoutOrderByProviderRequestNo" resultMap="PayoutOrderRowMap">
     SELECT id, tenant_id, payout_no, request_id, channel, provider_request_no,
            provider_status, amount, currency, status, unknown_since, last_query_at,
            query_count, version, reservation_held, late_success, created_at, updated_at

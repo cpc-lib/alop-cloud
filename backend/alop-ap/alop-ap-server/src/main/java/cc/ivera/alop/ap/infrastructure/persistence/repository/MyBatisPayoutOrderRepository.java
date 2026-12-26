@@ -4,11 +4,11 @@ import cc.ivera.alop.ap.api.enums.PayoutStatus;
 import cc.ivera.alop.ap.domain.model.Money;
 import cc.ivera.alop.ap.domain.payout.PayoutOrder;
 import cc.ivera.alop.ap.domain.repository.PayoutOrderRepository;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PayoutOrderRowEntity;
 import cc.ivera.alop.ap.infrastructure.persistence.mapper.ApDomainMapper;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.LongSupplier;
@@ -53,7 +53,7 @@ public class MyBatisPayoutOrderRepository implements PayoutOrderRepository {
   @Override
   public Optional<PayoutOrder> findByRequestId(long tenantId, long requestId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(ApDomainMapper.class)
+      PayoutOrderRowEntity row = session.getMapper(ApDomainMapper.class)
           .findPayoutOrderByRequestId(tenantId, requestId);
       return row == null ? Optional.empty() : Optional.of(toDomain(row));
     }
@@ -65,7 +65,7 @@ public class MyBatisPayoutOrderRepository implements PayoutOrderRepository {
       return Optional.empty();
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(ApDomainMapper.class)
+      PayoutOrderRowEntity row = session.getMapper(ApDomainMapper.class)
           .findPayoutOrderByProviderRequestNo(tenantId, providerRequestNo.trim());
       return row == null ? Optional.empty() : Optional.of(toDomain(row));
     }
@@ -143,21 +143,21 @@ public class MyBatisPayoutOrderRepository implements PayoutOrderRepository {
     }
   }
 
-  private static PayoutOrder toDomain(Map<String, Object> row) {
-    String currency = ApRowMapper.asString(row, "currency");
+  private static PayoutOrder toDomain(PayoutOrderRowEntity row) {
+    String currency = row.getCurrency();
     return PayoutOrder.restore(
-        ApRowMapper.asString(row, "payout_no"),
-        ApRowMapper.asLong(row, "request_id"),
-        ApRowMapper.asString(row, "channel"),
-        ApRowMapper.asString(row, "provider_request_no"),
-        new Money(ApRowMapper.asBigDecimal(row, "amount"), currency),
-        PayoutStatus.valueOf(ApRowMapper.asString(row, "status")),
-        ApRowMapper.asString(row, "provider_status"),
-        ApRowMapper.asInstant(row, "unknown_since"),
-        ApRowMapper.asInstant(row, "last_query_at"),
-        ApRowMapper.asInt(row, "query_count"),
-        ApRowMapper.asInt(row, "version"),
-        ApRowMapper.asBoolean(row, "reservation_held"),
-        ApRowMapper.asBoolean(row, "late_success"));
+        row.getPayoutNo(),
+        row.getRequestId(),
+        row.getChannel(),
+        row.getProviderRequestNo(),
+        new Money(row.getAmount(), currency),
+        PayoutStatus.valueOf(row.getStatus()),
+        row.getProviderStatus(),
+        ApRowMapper.toInstant(row.getUnknownSince()),
+        ApRowMapper.toInstant(row.getLastQueryAt()),
+        row.getQueryCount() == null ? 0 : row.getQueryCount(),
+        row.getVersion() == null ? 0 : row.getVersion(),
+        Boolean.TRUE.equals(row.getReservationHeld()),
+        Boolean.TRUE.equals(row.getLateSuccess()));
   }
 }

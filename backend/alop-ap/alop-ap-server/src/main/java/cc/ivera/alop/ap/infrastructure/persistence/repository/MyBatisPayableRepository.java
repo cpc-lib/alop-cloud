@@ -4,10 +4,10 @@ import cc.ivera.alop.ap.api.enums.PayableStatus;
 import cc.ivera.alop.ap.domain.model.Money;
 import cc.ivera.alop.ap.domain.payable.Payable;
 import cc.ivera.alop.ap.domain.repository.PayableRepository;
+import cc.ivera.alop.ap.infrastructure.persistence.entity.PayableRowEntity;
 import cc.ivera.alop.ap.infrastructure.persistence.mapper.ApDomainMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.exceptions.PersistenceException;
@@ -31,7 +31,7 @@ public class MyBatisPayableRepository implements PayableRepository {
   @Override
   public Optional<Payable> findById(long tenantId, long payableId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(ApDomainMapper.class).findPayableById(tenantId, payableId);
+      PayableRowEntity row = session.getMapper(ApDomainMapper.class).findPayableById(tenantId, payableId);
       return row == null ? Optional.empty() : Optional.of(toDomain(row));
     }
   }
@@ -39,7 +39,7 @@ public class MyBatisPayableRepository implements PayableRepository {
   @Override
   public Optional<Payable> findBySource(long tenantId, String sourceType, long sourceId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      Map<String, Object> row = session.getMapper(ApDomainMapper.class)
+      PayableRowEntity row = session.getMapper(ApDomainMapper.class)
           .findPayableBySource(tenantId, sourceType, sourceId);
       return row == null ? Optional.empty() : Optional.of(toDomain(row));
     }
@@ -103,20 +103,20 @@ public class MyBatisPayableRepository implements PayableRepository {
     }
   }
 
-  private static Payable toDomain(Map<String, Object> row) {
-    String currency = ApRowMapper.asString(row, "currency");
+  private static Payable toDomain(PayableRowEntity row) {
+    String currency = row.getCurrency();
     return Payable.restore(
-        ApRowMapper.asLong(row, "id"),
-        ApRowMapper.asLong(row, "tenant_id"),
-        ApRowMapper.asString(row, "payable_no"),
-        ApRowMapper.asLong(row, "supplier_id"),
-        ApRowMapper.asString(row, "source_type"),
-        ApRowMapper.asLong(row, "source_id"),
-        new Money(ApRowMapper.asBigDecimal(row, "original_amount"), currency),
-        new Money(ApRowMapper.asBigDecimal(row, "adjustment_amount"), currency),
-        new Money(ApRowMapper.asBigDecimal(row, "paid_amount"), currency),
-        ApRowMapper.asLocalDate(row, "due_date"),
-        PayableStatus.valueOf(ApRowMapper.asString(row, "status")),
-        ApRowMapper.asInt(row, "version"));
+        row.getId(),
+        row.getTenantId(),
+        row.getPayableNo(),
+        row.getSupplierId(),
+        row.getSourceType(),
+        row.getSourceId(),
+        new Money(row.getOriginalAmount(), currency),
+        new Money(row.getAdjustmentAmount(), currency),
+        new Money(row.getPaidAmount(), currency),
+        row.getDueDate(),
+        PayableStatus.valueOf(row.getStatus()),
+        row.getVersion() == null ? 0 : row.getVersion());
   }
 }

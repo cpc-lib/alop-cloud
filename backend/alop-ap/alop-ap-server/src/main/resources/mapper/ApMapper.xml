@@ -4,6 +4,50 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.ap.infrastructure.persistence.mapper.ApMapper">
 
+  <resultMap id="SupplierRowMap" type="cc.ivera.alop.ap.infrastructure.persistence.entity.SupplierRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="supplier_no" property="supplierNo"/>
+    <result column="supplier_name" property="supplierName"/>
+    <result column="supplier_type" property="supplierType"/>
+    <result column="tax_no" property="taxNo"/>
+    <result column="bank_name" property="bankName"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="PayableRowMap" type="cc.ivera.alop.ap.infrastructure.persistence.entity.PayableRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="payable_no" property="payableNo"/>
+    <result column="supplier_id" property="supplierId"/>
+    <result column="source_type" property="sourceType"/>
+    <result column="source_id" property="sourceId"/>
+    <result column="currency" property="currency"/>
+    <result column="payable_amount" property="payableAmount"/>
+    <result column="paid_amount" property="paidAmount"/>
+    <result column="outstanding_amount" property="outstandingAmount"/>
+    <result column="due_date" property="dueDate"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="PaymentRequestRowMap" type="cc.ivera.alop.ap.infrastructure.persistence.entity.PaymentRequestRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="request_no" property="requestNo"/>
+    <result column="supplier_id" property="supplierId"/>
+    <result column="currency" property="currency"/>
+    <result column="requested_amount" property="requestedAmount"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="PaymentRequestItemRowMap" type="cc.ivera.alop.ap.infrastructure.persistence.entity.PaymentRequestItemRowEntity">
+    <result column="payable_id" property="payableId"/>
+    <result column="amount" property="amount"/>
+  </resultMap>
+
   <insert id="insertPayable">
     INSERT INTO payable (
       id, tenant_id, payable_no, supplier_id, source_type, source_id, currency,
@@ -45,7 +89,7 @@
     SELECT outstanding_amount FROM payable WHERE tenant_id = #{tenantId} AND id = #{payableId}
   </select>
 
-  <select id="listSuppliers" resultType="java.util.LinkedHashMap">
+  <select id="listSuppliers" resultMap="SupplierRowMap">
     SELECT id, tenant_id, supplier_no, supplier_name, supplier_type, tax_no, bank_name, status, version
     FROM supplier
     WHERE tenant_id = #{tenantId}
@@ -62,7 +106,7 @@
     )
   </insert>
 
-  <select id="listPayables" resultType="java.util.LinkedHashMap">
+  <select id="listPayables" resultMap="PayableRowMap">
     SELECT id, tenant_id, payable_no, supplier_id, source_type, source_id, currency,
            payable_amount, paid_amount, outstanding_amount, due_date, status, version
     FROM payable
@@ -76,7 +120,7 @@
     ORDER BY id DESC
   </select>
 
-  <select id="findPayableSupplierAndOutstanding" resultType="java.util.LinkedHashMap">
+  <select id="findPayableSupplierAndOutstanding" resultMap="PayableRowMap">
     SELECT supplier_id, outstanding_amount FROM payable WHERE tenant_id = #{tenantId} AND id = #{payableId}
   </select>
 
@@ -99,7 +143,7 @@
     VALUES (#{id}, #{tenantId}, #{paymentRequestId}, #{payableId}, #{amount})
   </insert>
 
-  <select id="findPaymentRequest" resultType="java.util.LinkedHashMap">
+  <select id="findPaymentRequest" resultMap="PaymentRequestRowMap">
     SELECT supplier_id, currency, requested_amount, status, version
     FROM payment_request
     WHERE tenant_id = #{tenantId} AND id = #{paymentRequestId}
@@ -116,13 +160,13 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="listPaymentRequestItems" resultType="java.util.LinkedHashMap">
+  <select id="listPaymentRequestItems" resultMap="PaymentRequestItemRowMap">
     SELECT payable_id, amount
     FROM payment_request_item
     WHERE tenant_id = #{tenantId} AND payment_request_id = #{paymentRequestId}
   </select>
 
-  <select id="listUnknownPaymentRequests" resultType="java.util.LinkedHashMap">
+  <select id="listUnknownPaymentRequests" resultMap="PaymentRequestRowMap">
     SELECT tenant_id, id, request_no, version
     FROM payment_request
     WHERE status = 'UNKNOWN'
