@@ -355,9 +355,9 @@ export const ApOwnerConsole: React.FC = () => {
       <div className="alop-panel">
         <div className="alop-panel-head">
           <div>
-            <h2 className="alop-page-h2">应付转真实提现单（`alop-ap` → `alop-payment.withdraw_order`）</h2>
+            <h2 className="alop-page-h2">应付转真实提现单（alop-ap → alop-payment.withdraw_order）</h2>
             <p className="alop-panel-subtitle">
-              严禁跨库直写；按 `TENANT_DIRECT` `credential_ref` 隔离将外部师傅工费或业主结算推送至出款审批队列，并接入 T+1 五层对账中心。
+              严禁跨库直写；按 TENANT_DIRECT credential_ref 隔离将外部师傅工费或业主结算推送至出款审批队列，并接入 T+1 五层对账中心。
             </p>
           </div>
           <Tag color="purple">Real Payout Bridge</Tag>

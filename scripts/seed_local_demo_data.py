@@ -18,12 +18,28 @@ SQL_IAM = """
 INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code)
 VALUES
   (4015, 'reconciliation:handle', 'Handle Reconciliation Center', 'finance'),
-  (4016, 'payment:refund:approve', 'Approve Refunds and Withdraws', 'payment');
+  (4016, 'payment:refund:approve', 'Approve Refunds and Withdraws', 'payment'),
+  (4017, 'ap:supplier:manage', 'Manage Suppliers', 'ap'),
+  (4018, 'ap:supplier:view', 'View Suppliers', 'ap'),
+  (4019, 'ap:payable:view', 'View Payables', 'ap'),
+  (4020, 'ap:payout:execute', 'Execute AP Payout Bridge', 'ap'),
+  (4021, 'owner:manage', 'Manage Owners', 'owner'),
+  (4022, 'owner:view', 'View Owners', 'owner'),
+  (4023, 'owner:settlement:calculate', 'Calculate Owner Settlements', 'owner'),
+  (4024, 'owner:settlement:approve', 'Approve Owner Settlements', 'owner');
 
 INSERT IGNORE INTO role_permission (role_id, permission_id)
 VALUES
   (3001, 4015),
-  (3001, 4016);
+  (3001, 4016),
+  (3001, 4017),
+  (3001, 4018),
+  (3001, 4019),
+  (3001, 4020),
+  (3001, 4021),
+  (3001, 4022),
+  (3001, 4023),
+  (3001, 4024);
 """
 
 SQL_FINANCE = """

@@ -146,7 +146,7 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
               size="small"
               value={chargeMode}
               onChange={setChargeMode}
-              style={{ width: 130 }}
+              style={{ width: 172 }}
               options={[
                 { value: 'FREE', label: '免费（无需付款）' },
                 { value: 'PAID', label: '付费（需确认报价）' },
@@ -187,7 +187,7 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
               size="small"
               value={dispatchMode}
               onChange={setDispatchMode}
-              style={{ width: 130 }}
+              style={{ width: 156 }}
               options={[
                 { value: 'POOL', label: '抢单池（脱敏）' },
                 { value: 'DIRECT', label: '定向派单' },
