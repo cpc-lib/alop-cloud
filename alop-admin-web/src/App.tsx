@@ -21,6 +21,7 @@ import {
 } from '@phosphor-icons/react';
 import { fetchCurrentUser, logout, switchTenant, type LoginResponse, type MembershipView } from '@/api/auth';
 import { UNAUTHORIZED_EVENT, getAuthToken, getSelectedTenantId, setSession } from '@/api/client';
+import { LazyChunkErrorBoundary } from '@/components/LazyChunkErrorBoundary';
 import { LifecycleProgressBar, type LifecycleStepItem } from '@/components/LifecycleProgressBar';
 import { LoginPage } from '@/features/iam/LoginPage';
 import { PermissionProvider } from '@/permissions/PermissionProvider';
@@ -373,27 +374,29 @@ export const App: React.FC = () => {
                   steps={leasingOverviewSteps}
                 />
               )}
-              <Suspense
-                fallback={
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: 64 }}>
-                    <Spin tip="模块加载中..." />
-                  </div>
-                }
-              >
-                {tab === 'dashboard' && <ListingDataDashboard />}
-                {tab === 'asset' && <AssetDashboard onNavigateCrm={() => setTab('crm')} />}
-                {tab === 'crm' && <CrmReservationConsole onNavigateAgreement={() => setTab('agreement')} />}
-                {tab === 'agreement' && <AgreementConsole />}
-                {tab === 'sales' && <SalesPresaleConsole />}
-                {tab === 'finance' && <FinanceConsole />}
-                {tab === 'payment' && <PaymentRefundConsole />}
-                {tab === 'invoice' && <InvoiceTaxConsole />}
-                {tab === 'ap' && <ApOwnerConsole />}
-                {tab === 'notification' && <NotificationTenantConsole />}
-                {tab === 'org' && <OrganizationConsole />}
-                {tab === 'rbac' && <RbacConsole />}
-                {tab === 'ops' && <OperationsConsole />}
-              </Suspense>
+              <LazyChunkErrorBoundary resetKey={tab}>
+                <Suspense
+                  fallback={
+                    <div style={{ display: 'flex', justifyContent: 'center', padding: 64 }}>
+                      <Spin tip="模块加载中..." />
+                    </div>
+                  }
+                >
+                  {tab === 'dashboard' && <ListingDataDashboard />}
+                  {tab === 'asset' && <AssetDashboard onNavigateCrm={() => setTab('crm')} />}
+                  {tab === 'crm' && <CrmReservationConsole onNavigateAgreement={() => setTab('agreement')} />}
+                  {tab === 'agreement' && <AgreementConsole />}
+                  {tab === 'sales' && <SalesPresaleConsole />}
+                  {tab === 'finance' && <FinanceConsole />}
+                  {tab === 'payment' && <PaymentRefundConsole />}
+                  {tab === 'invoice' && <InvoiceTaxConsole />}
+                  {tab === 'ap' && <ApOwnerConsole />}
+                  {tab === 'notification' && <NotificationTenantConsole />}
+                  {tab === 'org' && <OrganizationConsole />}
+                  {tab === 'rbac' && <RbacConsole />}
+                  {tab === 'ops' && <OperationsConsole />}
+                </Suspense>
+              </LazyChunkErrorBoundary>
             </main>
           </div>
         </div>
