@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Descriptions, Tag, message } from 'antd';
+import { App as AntApp, Descriptions, Tag } from 'antd';
 import {
   ArrowCounterClockwise,
   CreditCard,
@@ -27,6 +27,7 @@ const REFUND_REASONS = [
 ];
 
 export const PaymentRefundConsole: React.FC = () => {
+  const { message } = AntApp.useApp();
   const [paymentNo, setPaymentNo] = useState('PAY-202612-001');
   const [customerId, setCustomerId] = useState('501');
   const [amount, setAmount] = useState('1000');

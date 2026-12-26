@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Empty, Table, Tag, message } from 'antd';
+import { App as AntApp, Empty, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
@@ -37,6 +37,7 @@ const RESV_STATUS_META: Record<string, { label: string; color: string }> = {
 export const CrmReservationConsole: React.FC<CrmReservationConsoleProps> = ({
   onNavigateAgreement,
 }) => {
+  const { message } = AntApp.useApp();
   const flow = useLeasingFlowStore();
   const [customerName, setCustomerName] = useState(flow.customerName || '海港设计事务所');
   const [customerId, setCustomerId] = useState(flow.customerId || '501');

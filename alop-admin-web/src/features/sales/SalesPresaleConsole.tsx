@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Steps, Tag, message as antMessage } from 'antd';
+import { App as AntApp, Steps, Tag } from 'antd';
 import {
   Bank,
   CheckCircle,
@@ -27,6 +27,7 @@ import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
 
 export const SalesPresaleConsole: React.FC = () => {
+  const { message: antMessage } = AntApp.useApp();
   const [result, setResult] = useState<OperationResult | null>(null);
   const [busy, setBusy] = useState(false);
 

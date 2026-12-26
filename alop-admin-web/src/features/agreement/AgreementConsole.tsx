@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Steps, Tag, message } from 'antd';
+import { App as AntApp, Steps, Tag } from 'antd';
 import { FileText, PaperPlaneTilt, PenNib, XCircle } from '@phosphor-icons/react';
 import { agreementApi, reservationApi } from '@/api/business';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
@@ -8,6 +8,7 @@ import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
 type AgreementStage = '' | 'DRAFT' | 'APPROVING' | 'SIGNED' | 'EFFECTIVE' | 'EXPIRED' | 'TERMINATED' | 'CLOSED';
 
 export const AgreementConsole: React.FC = () => {
+  const { message } = AntApp.useApp();
   const flow = useLeasingFlowStore();
   const [reservationId, setReservationId] = useState(flow.reservationId || '1001');
   const [agreementNo, setAgreementNo] = useState(flow.agreementNo || 'AG-2026-001');

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Empty, Table, Tabs, Tag, message } from 'antd';
+import { App as AntApp, Empty, Table, Tabs, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
@@ -35,6 +35,7 @@ function asArray(data: unknown): GenericRow[] {
 }
 
 export const ApOwnerConsole: React.FC = () => {
+  const { message } = AntApp.useApp();
   const [supplierName, setSupplierName] = useState('BuildCare Engineering Ltd');
   const [supplierType, setSupplierType] = useState('MAINTENANCE');
   const [ownerName, setOwnerName] = useState('Park Property Holdings');

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Empty, Table, Tag, message } from 'antd';
+import { App as AntApp, Empty, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
@@ -38,6 +38,7 @@ function asArray<T>(data: unknown): T[] {
 }
 
 export const RbacConsole: React.FC = () => {
+  const { message } = AntApp.useApp();
   const [roleCode, setRoleCode] = useState('OPS_MANAGER');
   const [roleName, setRoleName] = useState('运营主管');
   const [users, setUsers] = useState<UserRow[]>([]);

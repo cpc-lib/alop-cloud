@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Empty, Table, Tag, message } from 'antd';
+import { App as AntApp, Empty, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
@@ -30,6 +30,7 @@ const CHANNEL_OPTIONS = [
 ];
 
 export const NotificationTenantConsole: React.FC = () => {
+  const { message } = AntApp.useApp();
   const [ruleCode, setRuleCode] = useState('BILL_DUE_REMINDER');
   const [eventType, setEventType] = useState('BILL_ISSUED');
   const [channels, setChannels] = useState<string[]>(['IN_APP', 'EMAIL']);

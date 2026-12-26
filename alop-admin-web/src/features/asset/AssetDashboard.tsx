@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Descriptions, Drawer, Empty, Segmented, Steps, Table, Tag, message } from 'antd';
+import { App as AntApp, Descriptions, Drawer, Empty, Segmented, Steps, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
@@ -131,6 +131,7 @@ const PHYSICAL_STATUS_META: Record<string, { label: string; color: string }> = {
 };
 
 export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm }) => {
+  const { message } = AntApp.useApp();
   const [resources, setResources] = useState<RentableResourceRow[]>([]);
   const [cityStats, setCityStats] = useState<CityStatItem[]>([]);
   const [reservationCount, setReservationCount] = useState<number>(0);

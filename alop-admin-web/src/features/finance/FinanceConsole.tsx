@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Steps, Tag, message } from 'antd';
+import { App as AntApp, Steps, Tag } from 'antd';
 import {
   ArrowsLeftRight,
   Calculator,
@@ -20,6 +20,7 @@ const TAX_CATEGORIES = [
 ];
 
 export const FinanceConsole: React.FC = () => {
+  const { message } = AntApp.useApp();
   const [billId, setBillId] = useState('1001');
   const [billVersion, setBillVersion] = useState('0');
   const [collectionId, setCollectionId] = useState('2001');

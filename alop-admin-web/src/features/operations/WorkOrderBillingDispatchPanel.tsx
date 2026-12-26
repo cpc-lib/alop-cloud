@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button, Input, Select, Space, Table, Tag, message } from 'antd';
+import { App as AntApp, Button, Input, Select, Space, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { ArrowsClockwise, HandCoins, PaperPlaneTilt } from '@phosphor-icons/react';
 import { workOrderBillingDispatchApi, type WorkOrderPoolItem } from '@/api/operations';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 export const WorkOrderBillingDispatchPanel: React.FC = () => {
+  const { message } = AntApp.useApp();
   const [workOrderId, setWorkOrderId] = useState('601');
   const [chargeMode, setChargeMode] = useState<'FREE' | 'PAID'>('PAID');
   const [payerType, setPayerType] = useState<'TENANT' | 'OWNER' | 'PLATFORM'>('TENANT');
