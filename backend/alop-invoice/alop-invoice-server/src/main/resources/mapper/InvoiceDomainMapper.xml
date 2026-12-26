@@ -4,9 +4,79 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.invoice.infrastructure.persistence.mapper.InvoiceDomainMapper">
 
+  <resultMap id="InvoiceRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="invoice_no" property="invoiceNo"/>
+    <result column="application_id" property="applicationId"/>
+    <result column="provider" property="provider"/>
+    <result column="provider_invoice_id" property="providerInvoiceId"/>
+    <result column="invoice_type" property="invoiceType"/>
+    <result column="blue_or_red" property="blueOrRed"/>
+    <result column="amount" property="amount"/>
+    <result column="tax_amount" property="taxAmount"/>
+    <result column="status" property="status"/>
+    <result column="issued_at" property="issuedAt"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="InvoiceApplicationRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="application_no" property="applicationNo"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="invoice_type" property="invoiceType"/>
+    <result column="title" property="title"/>
+    <result column="requested_amount" property="requestedAmount"/>
+    <result column="delivery_mode" property="deliveryMode"/>
+    <result column="status" property="status"/>
+    <result column="provider_request_no" property="providerRequestNo"/>
+    <result column="submitted_at" property="submittedAt"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="RedFlushApplicationRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.RedFlushApplicationRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="application_no" property="applicationNo"/>
+    <result column="original_invoice_id" property="originalInvoiceId"/>
+    <result column="reason" property="reason"/>
+    <result column="requested_amount" property="requestedAmount"/>
+    <result column="status" property="status"/>
+    <result column="provider_request_no" property="providerRequestNo"/>
+    <result column="created_at" property="createdAt"/>
+  </resultMap>
+
+  <resultMap id="InvoiceRelationRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRelationRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="source_invoice_id" property="sourceInvoiceId"/>
+    <result column="target_invoice_id" property="targetInvoiceId"/>
+    <result column="relation_type" property="relationType"/>
+  </resultMap>
+
+  <resultMap id="DeliveryInstructionRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryInstructionRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="invoice_id" property="invoiceId"/>
+    <result column="application_id" property="applicationId"/>
+    <result column="delivery_type" property="deliveryType"/>
+    <result column="source" property="source"/>
+    <result column="template_code" property="templateCode"/>
+    <result column="recipient_set_hash" property="recipientSetHash"/>
+    <result column="status" property="status"/>
+    <result column="requested_at" property="requestedAt"/>
+    <result column="sent_at" property="sentAt"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
   <!-- ==================== invoice ==================== -->
 
-  <select id="findInvoiceById" resultType="java.util.LinkedHashMap">
+  <select id="findInvoiceById" resultMap="InvoiceRowMap">
     SELECT id, tenant_id, invoice_no, application_id, provider, provider_invoice_id,
            invoice_type, blue_or_red, amount, tax_amount, status, issued_at, version,
            created_at, updated_at
@@ -48,7 +118,7 @@
 
   <!-- ==================== invoice_application ==================== -->
 
-  <select id="findApplicationById" resultType="java.util.LinkedHashMap">
+  <select id="findApplicationById" resultMap="InvoiceApplicationRowMap">
     SELECT id, tenant_id, application_no, customer_id, invoice_type, title,
            requested_amount, delivery_mode, status, provider_request_no,
            submitted_at, version
@@ -57,7 +127,7 @@
       AND id = #{applicationId}
   </select>
 
-  <select id="findApplicationByNo" resultType="java.util.LinkedHashMap">
+  <select id="findApplicationByNo" resultMap="InvoiceApplicationRowMap">
     SELECT id, tenant_id, application_no, customer_id, invoice_type, title,
            requested_amount, delivery_mode, status, provider_request_no,
            submitted_at, version
@@ -73,7 +143,7 @@
       AND id = #{applicationId}
   </select>
 
-  <select id="listUnknownApplications" resultType="java.util.LinkedHashMap">
+  <select id="listUnknownApplications" resultMap="InvoiceApplicationRowMap">
     SELECT id, tenant_id, application_no, customer_id, invoice_type, title,
            requested_amount, delivery_mode, status, provider_request_no,
            submitted_at, version
@@ -109,7 +179,7 @@
 
   <!-- ==================== invoice_red_flush_application ==================== -->
 
-  <select id="findRedFlushById" resultType="java.util.LinkedHashMap">
+  <select id="findRedFlushById" resultMap="RedFlushApplicationRowMap">
     SELECT id, tenant_id, application_no, original_invoice_id, reason,
            requested_amount, status, provider_request_no, created_at
     FROM invoice_red_flush_application
@@ -117,7 +187,7 @@
       AND id = #{redFlushApplicationId}
   </select>
 
-  <select id="listUnknownRedFlushes" resultType="java.util.LinkedHashMap">
+  <select id="listUnknownRedFlushes" resultMap="RedFlushApplicationRowMap">
     SELECT id, tenant_id, application_no, original_invoice_id, reason,
            requested_amount, status, provider_request_no, created_at
     FROM invoice_red_flush_application
@@ -147,7 +217,7 @@
 
   <!-- ==================== invoice_relation ==================== -->
 
-  <select id="findRelationsBySourceInvoiceId" resultType="java.util.LinkedHashMap">
+  <select id="findRelationsBySourceInvoiceId" resultMap="InvoiceRelationRowMap">
     SELECT id, tenant_id, source_invoice_id, target_invoice_id, relation_type
     FROM invoice_relation
     WHERE tenant_id = #{tenantId}
@@ -165,7 +235,7 @@
 
   <!-- ==================== invoice_delivery_instruction ==================== -->
 
-  <select id="findDeliveryById" resultType="java.util.LinkedHashMap">
+  <select id="findDeliveryById" resultMap="DeliveryInstructionRowMap">
     SELECT id, tenant_id, invoice_id, application_id, delivery_type, source,
            template_code, recipient_set_hash, status, requested_at, sent_at,
            version, created_at, updated_at
@@ -174,7 +244,7 @@
       AND id = #{instructionId}
   </select>
 
-  <select id="findDeliveriesByInvoiceId" resultType="java.util.LinkedHashMap">
+  <select id="findDeliveriesByInvoiceId" resultMap="DeliveryInstructionRowMap">
     SELECT id, tenant_id, invoice_id, application_id, delivery_type, source,
            template_code, recipient_set_hash, status, requested_at, sent_at,
            version, created_at, updated_at

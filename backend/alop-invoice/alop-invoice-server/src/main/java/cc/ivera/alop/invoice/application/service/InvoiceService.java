@@ -9,18 +9,22 @@ import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.datascope.DataScopeContext;
 import cc.ivera.alop.framework.datascope.DataScopeContextHolder;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryInstructionRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.RedFlushApplicationRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.mapper.InvoiceMapper;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -167,12 +171,12 @@ public class InvoiceService {
     LocalDateTime now = toUtc(clock.instant());
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
-      Map<String, Object> row = mapper.findApplicationStatusAndVersion(tenantId, applicationId);
+      InvoiceApplicationRowEntity row = mapper.findApplicationStatusAndVersion(tenantId, applicationId);
       if (row == null) {
         throw new BusinessException(INVOICE_NOT_FOUND);
       }
-      String status = (String) col(row, "status");
-      int version = ((Number) col(row, "version")).intValue();
+      String status = row.getStatus();
+      int version = row.getVersion() == null ? 0 : row.getVersion();
       if ("SUBMITTED".equals(status)) {
         return Map.of("applicationId", applicationId, "status", "SUBMITTED", "version", version);
       }
@@ -206,12 +210,12 @@ public class InvoiceService {
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
       try {
-        Map<String, Object> inv = mapper.findInvoiceAppAndNoScoped(tenantId, invoiceId, scope.mode(), scope.userId());
+        InvoiceRowEntity inv = mapper.findInvoiceAppAndNoScoped(tenantId, invoiceId, scope.mode(), scope.userId());
         if (inv == null) {
           throw new BusinessException(INVOICE_NOT_FOUND);
         }
-        long applicationId = ((Number) col(inv, "application_id")).longValue();
-        String invoiceNo = (String) col(inv, "invoice_no");
+        long applicationId = inv.getApplicationId();
+        String invoiceNo = inv.getInvoiceNo();
         String deliveryType = parentInstructionId != null ? "MANUAL_RESEND" : "MANUAL_SEND";
         mapper.insertDeliveryInstruction(
             instructionId, tenantId, invoiceId, applicationId, deliveryType,
@@ -248,26 +252,22 @@ public class InvoiceService {
     }
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
-      Map<String, Object> row = mapper.findDeliveryInstructionDetail(tenantId, instructionId);
+      DeliveryInstructionRowEntity row = mapper.findDeliveryInstructionDetail(tenantId, instructionId);
       if (row == null) {
         throw new BusinessException(INVOICE_NOT_FOUND);
       }
-      long resolvedTenantId = ((Number) col(row, "tenant_id")).longValue();
+      long resolvedTenantId = row.getTenantId();
       DeliveryInstructionView view = mapDeliveryView(row);
-      String invoiceNo = (String) col(row, "invoice_no");
-      Object pId = col(row, "pdf_file_id");
-      Object oId = col(row, "ofd_file_id");
+      String invoiceNo = row.getInvoiceNo();
+      Long pdfFileId = row.getPdfFileId();
+      Long ofdFileId = row.getOfdFileId();
       List<EmailRecipientCmd> recipients = mapper.listDeliveryRecipients(resolvedTenantId, instructionId).stream()
           .map(r -> new EmailRecipientCmd(
-              (String) col(r, "recipient_type"),
-              (String) col(r, "email_ciphertext"),
-              (String) col(r, "display_name")))
+              r.getRecipientType(),
+              r.getEmailCiphertext(),
+              r.getDisplayName()))
           .toList();
-      return new DeliveryInstructionDetail(
-          view, invoiceNo,
-          pId == null ? null : ((Number) pId).longValue(),
-          oId == null ? null : ((Number) oId).longValue(),
-          recipients);
+      return new DeliveryInstructionDetail(view, invoiceNo, pdfFileId, ofdFileId, recipients);
     }
   }
 
@@ -275,20 +275,20 @@ public class InvoiceService {
   public int reconcileUnknownInvoices(InvoiceProviderQueryPort port, int batchSize) throws SQLException {
     Objects.requireNonNull(port, "port must not be null");
     int limit = Math.max(1, Math.min(batchSize, 200));
-    List<Map<String, Object>> rows;
+    List<InvoiceApplicationRowEntity> rows;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       rows = session.getMapper(InvoiceMapper.class).listUnknownApplications(limit);
     }
     int resolved = 0;
     Instant now = clock.instant();
     LocalDateTime nowUtc = toUtc(now);
-    for (Map<String, Object> r : rows) {
-      long tenantId = ((Number) col(r, "tenant_id")).longValue();
-      long appId = ((Number) col(r, "id")).longValue();
-      String invoiceType = (String) col(r, "invoice_type");
-      BigDecimal requestedAmount = toBigDecimal(col(r, "requested_amount"));
-      String reqNo = (String) col(r, "provider_request_no");
-      int version = ((Number) col(r, "version")).intValue();
+    for (InvoiceApplicationRowEntity r : rows) {
+      long tenantId = r.getTenantId();
+      long appId = r.getId();
+      String invoiceType = r.getInvoiceType();
+      BigDecimal requestedAmount = r.getRequestedAmount() == null ? BigDecimal.ZERO : r.getRequestedAmount();
+      String reqNo = r.getProviderRequestNo();
+      int version = r.getVersion() == null ? 0 : r.getVersion();
       InvoiceProviderQueryPort.InvoiceQueryOutcome outcome = port.queryInvoiceIssue(tenantId, reqNo);
       if (outcome == null || outcome.status() == null) {
         continue;
@@ -341,18 +341,18 @@ public class InvoiceService {
   public int reconcileUnknownRedFlushes(InvoiceProviderQueryPort port, int batchSize) throws SQLException {
     Objects.requireNonNull(port, "port must not be null");
     int limit = Math.max(1, Math.min(batchSize, 200));
-    List<Map<String, Object>> rows;
+    List<RedFlushApplicationRowEntity> rows;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       rows = session.getMapper(InvoiceMapper.class).listUnknownRedFlushApplications(limit);
     }
     int resolved = 0;
     Instant now = clock.instant();
     LocalDateTime nowUtc = toUtc(now);
-    for (Map<String, Object> r : rows) {
-      long tenantId = ((Number) col(r, "tenant_id")).longValue();
-      long redAppId = ((Number) col(r, "id")).longValue();
-      long originalInvoiceId = ((Number) col(r, "original_invoice_id")).longValue();
-      String reqNo = (String) col(r, "provider_request_no");
+    for (RedFlushApplicationRowEntity r : rows) {
+      long tenantId = r.getTenantId();
+      long redAppId = r.getId();
+      long originalInvoiceId = r.getOriginalInvoiceId();
+      String reqNo = r.getProviderRequestNo();
       InvoiceProviderQueryPort.InvoiceQueryOutcome outcome = port.queryRedFlush(tenantId, reqNo);
       if (outcome == null || outcome.status() == null) {
         continue;
@@ -400,7 +400,21 @@ public class InvoiceService {
 
   public List<Map<String, Object>> listCustomerInvoices(long tenantId, long customerId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      return session.getMapper(InvoiceMapper.class).listCustomerInvoices(tenantId, customerId);
+      return session.getMapper(InvoiceMapper.class).listCustomerInvoices(tenantId, customerId).stream()
+          .map(r -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", r.getId());
+            item.put("invoice_no", r.getInvoiceNo());
+            item.put("application_id", r.getApplicationId());
+            item.put("invoice_type", r.getInvoiceType());
+            item.put("blue_or_red", r.getBlueOrRed());
+            item.put("amount", r.getAmount());
+            item.put("tax_amount", r.getTaxAmount());
+            item.put("status", r.getStatus());
+            item.put("issued_at", r.getIssuedAt());
+            return item;
+          })
+          .toList();
     }
   }
 
@@ -418,19 +432,19 @@ public class InvoiceService {
     };
   }
 
-  private static DeliveryInstructionView mapDeliveryView(Map<String, Object> r) {
+  private static DeliveryInstructionView mapDeliveryView(DeliveryInstructionRowEntity r) {
     return new DeliveryInstructionView(
-        ((Number) col(r, "id")).longValue(),
-        ((Number) col(r, "tenant_id")).longValue(),
-        ((Number) col(r, "invoice_id")).longValue(),
-        ((Number) col(r, "application_id")).longValue(),
-        (String) col(r, "delivery_type"),
-        (String) col(r, "source"),
-        (String) col(r, "template_code"),
-        (String) col(r, "status"),
-        toInstant(col(r, "requested_at")),
-        toInstantNullable(col(r, "sent_at")),
-        ((Number) col(r, "version")).intValue());
+        r.getId(),
+        r.getTenantId(),
+        r.getInvoiceId(),
+        r.getApplicationId(),
+        r.getDeliveryType(),
+        r.getSource(),
+        r.getTemplateCode(),
+        r.getStatus(),
+        toInstant(r.getRequestedAt()),
+        toInstant(r.getSentAt()),
+        r.getVersion() == null ? 0 : r.getVersion());
   }
 
   private static String safeJson(String raw) {
@@ -441,24 +455,8 @@ public class InvoiceService {
     return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Instant toInstant(Object val) {
-    if (val instanceof Instant i) return i;
-    if (val instanceof Timestamp ts) return ts.toInstant();
-    if (val instanceof LocalDateTime ldt) return ldt.toInstant(ZoneOffset.UTC);
-    throw new IllegalStateException("Unexpected temporal value: " + val);
-  }
-
-  private static Instant toInstantNullable(Object val) {
-    return val == null ? null : toInstant(val);
-  }
-
-  private static BigDecimal toBigDecimal(Object val) {
-    if (val instanceof BigDecimal bd) return bd;
-    return val == null ? BigDecimal.ZERO : new BigDecimal(val.toString());
-  }
-
-  private static Object col(Map<String, Object> row, String key) {
-    return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase(Locale.ROOT));
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 
   private static String sha256Hex(String input) {

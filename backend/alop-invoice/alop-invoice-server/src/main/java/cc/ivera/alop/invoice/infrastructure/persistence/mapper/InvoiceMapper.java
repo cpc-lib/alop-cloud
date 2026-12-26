@@ -1,9 +1,13 @@
 package cc.ivera.alop.invoice.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryInstructionRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryRecipientRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.RedFlushApplicationRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for invoice applications, blue/red invoices, deliveries, and readiness probe. */
@@ -57,7 +61,7 @@ public interface InvoiceMapper {
       @Param("scopeMode") String scopeMode,
       @Param("scopeUserId") Long scopeUserId);
 
-  Map<String, Object> findApplicationStatusAndVersion(
+  InvoiceApplicationRowEntity findApplicationStatusAndVersion(
       @Param("tenantId") long tenantId,
       @Param("applicationId") long applicationId);
 
@@ -68,7 +72,7 @@ public interface InvoiceMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("submittedAt") LocalDateTime submittedAt);
 
-  Map<String, Object> findInvoiceAppAndNoScoped(
+  InvoiceRowEntity findInvoiceAppAndNoScoped(
       @Param("tenantId") long tenantId,
       @Param("invoiceId") long invoiceId,
       @Param("scopeMode") String scopeMode,
@@ -97,19 +101,19 @@ public interface InvoiceMapper {
       @Param("displayName") String displayName,
       @Param("createdAt") LocalDateTime createdAt);
 
-  List<Map<String, Object>> listEmailDeliveries(
+  List<DeliveryInstructionRowEntity> listEmailDeliveries(
       @Param("tenantId") long tenantId,
       @Param("invoiceId") long invoiceId);
 
-  Map<String, Object> findDeliveryInstructionDetail(
+  DeliveryInstructionRowEntity findDeliveryInstructionDetail(
       @Param("tenantId") long tenantId,
       @Param("instructionId") long instructionId);
 
-  List<Map<String, Object>> listDeliveryRecipients(
+  List<DeliveryRecipientRowEntity> listDeliveryRecipients(
       @Param("tenantId") long tenantId,
       @Param("instructionId") long instructionId);
 
-  List<Map<String, Object>> listUnknownApplications(@Param("limit") int limit);
+  List<InvoiceApplicationRowEntity> listUnknownApplications(@Param("limit") int limit);
 
   int resolveUnknownApplicationCas(
       @Param("tenantId") long tenantId,
@@ -117,14 +121,14 @@ public interface InvoiceMapper {
       @Param("status") String status,
       @Param("expectedVersion") int expectedVersion);
 
-  List<Map<String, Object>> listUnknownRedFlushApplications(@Param("limit") int limit);
+  List<RedFlushApplicationRowEntity> listUnknownRedFlushApplications(@Param("limit") int limit);
 
   int resolveUnknownRedFlushApplicationCas(
       @Param("tenantId") long tenantId,
       @Param("redAppId") long redAppId,
       @Param("status") String status);
 
-  List<Map<String, Object>> listCustomerInvoices(
+  List<InvoiceRowEntity> listCustomerInvoices(
       @Param("tenantId") long tenantId,
       @Param("customerId") long customerId);
 

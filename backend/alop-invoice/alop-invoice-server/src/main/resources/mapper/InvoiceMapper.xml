@@ -4,6 +4,58 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.invoice.infrastructure.persistence.mapper.InvoiceMapper">
 
+  <resultMap id="InvoiceRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRowEntity">
+    <id column="id" property="id"/>
+    <result column="invoice_no" property="invoiceNo"/>
+    <result column="application_id" property="applicationId"/>
+    <result column="invoice_type" property="invoiceType"/>
+    <result column="blue_or_red" property="blueOrRed"/>
+    <result column="amount" property="amount"/>
+    <result column="tax_amount" property="taxAmount"/>
+    <result column="status" property="status"/>
+    <result column="issued_at" property="issuedAt"/>
+  </resultMap>
+
+  <resultMap id="InvoiceApplicationRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="invoice_type" property="invoiceType"/>
+    <result column="requested_amount" property="requestedAmount"/>
+    <result column="provider_request_no" property="providerRequestNo"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="RedFlushApplicationRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.RedFlushApplicationRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="original_invoice_id" property="originalInvoiceId"/>
+    <result column="provider_request_no" property="providerRequestNo"/>
+  </resultMap>
+
+  <resultMap id="DeliveryInstructionRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryInstructionRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="invoice_id" property="invoiceId"/>
+    <result column="application_id" property="applicationId"/>
+    <result column="delivery_type" property="deliveryType"/>
+    <result column="source" property="source"/>
+    <result column="template_code" property="templateCode"/>
+    <result column="status" property="status"/>
+    <result column="requested_at" property="requestedAt"/>
+    <result column="sent_at" property="sentAt"/>
+    <result column="version" property="version"/>
+    <result column="invoice_no" property="invoiceNo"/>
+    <result column="pdf_file_id" property="pdfFileId"/>
+    <result column="ofd_file_id" property="ofdFileId"/>
+  </resultMap>
+
+  <resultMap id="DeliveryRecipientRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryRecipientRowEntity">
+    <result column="recipient_type" property="recipientType"/>
+    <result column="email_ciphertext" property="emailCiphertext"/>
+    <result column="display_name" property="displayName"/>
+  </resultMap>
+
   <insert id="insertApplication">
     INSERT INTO invoice_application (
       id, tenant_id, application_no, customer_id, invoice_type, title, requested_amount, status, version
@@ -73,7 +125,7 @@
     </choose>
   </select>
 
-  <select id="findApplicationStatusAndVersion" resultType="java.util.LinkedHashMap">
+  <select id="findApplicationStatusAndVersion" resultMap="InvoiceApplicationRowMap">
     SELECT status, version FROM invoice_application WHERE tenant_id = #{tenantId} AND id = #{applicationId}
   </select>
 
@@ -89,7 +141,7 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="findInvoiceAppAndNoScoped" resultType="java.util.LinkedHashMap">
+  <select id="findInvoiceAppAndNoScoped" resultMap="InvoiceRowMap">
     SELECT application_id, invoice_no FROM invoice
     WHERE tenant_id = #{tenantId} AND id = #{invoiceId}
     <choose>
@@ -122,7 +174,7 @@
     )
   </insert>
 
-  <select id="listEmailDeliveries" resultType="java.util.LinkedHashMap">
+  <select id="listEmailDeliveries" resultMap="DeliveryInstructionRowMap">
     SELECT id, tenant_id, invoice_id, application_id, delivery_type, source, template_code,
            status, requested_at, sent_at, version
     FROM invoice_delivery_instruction
@@ -130,7 +182,7 @@
     ORDER BY id DESC
   </select>
 
-  <select id="findDeliveryInstructionDetail" resultType="java.util.LinkedHashMap">
+  <select id="findDeliveryInstructionDetail" resultMap="DeliveryInstructionRowMap">
     SELECT d.id, d.tenant_id, d.invoice_id, d.application_id, d.delivery_type, d.source,
            d.template_code, d.status, d.requested_at, d.sent_at, d.version,
            i.invoice_no, i.pdf_file_id, i.ofd_file_id
@@ -139,14 +191,14 @@
     WHERE d.tenant_id = #{tenantId} AND d.id = #{instructionId}
   </select>
 
-  <select id="listDeliveryRecipients" resultType="java.util.LinkedHashMap">
+  <select id="listDeliveryRecipients" resultMap="DeliveryRecipientRowMap">
     SELECT recipient_type, email_ciphertext, display_name
     FROM invoice_delivery_recipient
     WHERE tenant_id = #{tenantId} AND instruction_id = #{instructionId}
     ORDER BY id
   </select>
 
-  <select id="listUnknownApplications" resultType="java.util.LinkedHashMap">
+  <select id="listUnknownApplications" resultMap="InvoiceApplicationRowMap">
     SELECT tenant_id, id, invoice_type, requested_amount, provider_request_no, version
     FROM invoice_application
     WHERE status = 'UNKNOWN'
@@ -164,7 +216,7 @@
       AND version = #{expectedVersion}
   </update>
 
-  <select id="listUnknownRedFlushApplications" resultType="java.util.LinkedHashMap">
+  <select id="listUnknownRedFlushApplications" resultMap="RedFlushApplicationRowMap">
     SELECT tenant_id, id, original_invoice_id, provider_request_no
     FROM invoice_red_flush_application
     WHERE status = 'UNKNOWN'
@@ -180,7 +232,7 @@
       AND status = 'UNKNOWN'
   </update>
 
-  <select id="listCustomerInvoices" resultType="java.util.LinkedHashMap">
+  <select id="listCustomerInvoices" resultMap="InvoiceRowMap">
     SELECT i.id, i.invoice_no, i.application_id, i.invoice_type, i.blue_or_red,
            i.amount, i.tax_amount, i.status, i.issued_at
     FROM invoice i

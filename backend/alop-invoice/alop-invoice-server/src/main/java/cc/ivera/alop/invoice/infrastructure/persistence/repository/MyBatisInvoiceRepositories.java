@@ -17,16 +17,19 @@ import cc.ivera.alop.invoice.domain.repository.InvoiceApplicationRepository;
 import cc.ivera.alop.invoice.domain.repository.InvoiceRelationRepository;
 import cc.ivera.alop.invoice.domain.repository.InvoiceRepository;
 import cc.ivera.alop.invoice.domain.repository.RedFlushApplicationRepository;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryInstructionRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRelationRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.RedFlushApplicationRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.mapper.InvoiceDomainMapper;
 import java.math.BigDecimal;
 import java.sql.SQLIntegrityConstraintViolationException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.exceptions.PersistenceException;
@@ -64,7 +67,7 @@ public final class MyBatisInvoiceRepositories {
     @Override
     public Optional<Invoice> findById(long tenantId, long invoiceId) {
       try (SqlSession session = sqlSessionFactory.openSession(true)) {
-        Map<String, Object> row =
+        InvoiceRowEntity row =
             session.getMapper(InvoiceDomainMapper.class).findInvoiceById(tenantId, invoiceId);
         return row == null ? Optional.empty() : Optional.of(toInvoice(row));
       }
@@ -176,7 +179,7 @@ public final class MyBatisInvoiceRepositories {
     @Override
     public Optional<InvoiceApplicationRecord> findById(long tenantId, long applicationId) {
       try (SqlSession session = sqlSessionFactory.openSession(true)) {
-        Map<String, Object> row =
+        InvoiceApplicationRowEntity row =
             session.getMapper(InvoiceDomainMapper.class).findApplicationById(tenantId, applicationId);
         return row == null ? Optional.empty() : Optional.of(toApplication(row));
       }
@@ -186,7 +189,7 @@ public final class MyBatisInvoiceRepositories {
     public Optional<InvoiceApplicationRecord> findByApplicationNo(
         long tenantId, String applicationNo) {
       try (SqlSession session = sqlSessionFactory.openSession(true)) {
-        Map<String, Object> row =
+        InvoiceApplicationRowEntity row =
             session
                 .getMapper(InvoiceDomainMapper.class)
                 .findApplicationByNo(tenantId, applicationNo);
@@ -309,7 +312,7 @@ public final class MyBatisInvoiceRepositories {
     @Override
     public Optional<RedFlushApplication> findById(long tenantId, long redFlushApplicationId) {
       try (SqlSession session = sqlSessionFactory.openSession(true)) {
-        Map<String, Object> row =
+        RedFlushApplicationRowEntity row =
             session
                 .getMapper(InvoiceDomainMapper.class)
                 .findRedFlushById(tenantId, redFlushApplicationId);
@@ -334,7 +337,7 @@ public final class MyBatisInvoiceRepositories {
       Objects.requireNonNull(redFlushApplication, "redFlushApplication");
       try (SqlSession session = sqlSessionFactory.openSession(false)) {
         InvoiceDomainMapper mapper = session.getMapper(InvoiceDomainMapper.class);
-        Map<String, Object> existing =
+        RedFlushApplicationRowEntity existing =
             mapper.findRedFlushById(redFlushApplication.tenantId(), redFlushApplication.id());
         if (existing == null) {
           mapper.insertRedFlush(
@@ -348,7 +351,7 @@ public final class MyBatisInvoiceRepositories {
               redFlushApplication.providerRequestNo(),
               toUtc(redFlushApplication.requestedAt()));
         } else {
-          String expectedStatus = asString(existing, "status");
+          String expectedStatus = existing.getStatus();
           int updated =
               mapper.updateRedFlushStatusCas(
                   redFlushApplication.tenantId(),
@@ -447,7 +450,7 @@ public final class MyBatisInvoiceRepositories {
     @Override
     public Optional<DeliveryInstruction> findById(long tenantId, long instructionId) {
       try (SqlSession session = sqlSessionFactory.openSession(true)) {
-        Map<String, Object> row =
+        DeliveryInstructionRowEntity row =
             session
                 .getMapper(InvoiceDomainMapper.class)
                 .findDeliveryById(tenantId, instructionId);
@@ -565,118 +568,73 @@ public final class MyBatisInvoiceRepositories {
 
   // ==================== Row mappers ====================
 
-  private static Invoice toInvoice(Map<String, Object> row) {
+  private static Invoice toInvoice(InvoiceRowEntity row) {
     return Invoice.reconstitute(
-        asLong(row, "id"),
-        asLong(row, "tenant_id"),
-        asString(row, "invoice_no"),
-        asBigDecimal(row, "amount"),
-        InvoiceStatus.valueOf(asString(row, "status")),
-        asString(row, "provider_invoice_id"));
+        row.getId(),
+        row.getTenantId(),
+        row.getInvoiceNo(),
+        row.getAmount(),
+        InvoiceStatus.valueOf(row.getStatus()),
+        row.getProviderInvoiceId());
   }
 
-  private static InvoiceApplicationRecord toApplication(Map<String, Object> row) {
-    String deliveryMode = asString(row, "delivery_mode");
+  private static InvoiceApplicationRecord toApplication(InvoiceApplicationRowEntity row) {
+    String deliveryMode = row.getDeliveryMode();
     return InvoiceApplicationRecord.reconstitute(
-        asLong(row, "id"),
-        asLong(row, "tenant_id"),
-        asString(row, "application_no"),
-        asLong(row, "customer_id"),
-        asString(row, "invoice_type"),
-        asString(row, "title"),
-        asBigDecimal(row, "requested_amount"),
+        row.getId(),
+        row.getTenantId(),
+        row.getApplicationNo(),
+        row.getCustomerId(),
+        row.getInvoiceType(),
+        row.getTitle(),
+        row.getRequestedAmount(),
         deliveryMode == null ? DeliveryMode.NONE : DeliveryMode.valueOf(deliveryMode),
         List.of(),
-        InvoiceStatus.valueOf(asString(row, "status")),
-        asString(row, "provider_request_no"),
-        asInstant(row, "submitted_at"),
-        asInt(row, "version"));
+        InvoiceStatus.valueOf(row.getStatus()),
+        row.getProviderRequestNo(),
+        toInstant(row.getSubmittedAt()),
+        row.getVersion() == null ? 0 : row.getVersion());
   }
 
-  private static RedFlushApplication toRedFlush(Map<String, Object> row) {
+  private static RedFlushApplication toRedFlush(RedFlushApplicationRowEntity row) {
     return RedFlushApplication.reconstitute(
-        asLong(row, "id"),
-        asLong(row, "tenant_id"),
-        asLong(row, "original_invoice_id"),
-        asString(row, "reason"),
-        asInstant(row, "created_at"),
-        RedFlushStatus.valueOf(asString(row, "status")),
-        asString(row, "provider_request_no"),
+        row.getId(),
+        row.getTenantId(),
+        row.getOriginalInvoiceId(),
+        row.getReason(),
+        toInstant(row.getCreatedAt()),
+        RedFlushStatus.valueOf(row.getStatus()),
+        row.getProviderRequestNo(),
         null,
         null,
         0);
   }
 
-  private static InvoiceRelation toRelation(Map<String, Object> row, Instant fallbackCreatedAt) {
+  private static InvoiceRelation toRelation(InvoiceRelationRowEntity row, Instant fallbackCreatedAt) {
     return new InvoiceRelation(
-        asLong(row, "id"),
-        asLong(row, "tenant_id"),
-        asLong(row, "source_invoice_id"),
-        asLong(row, "target_invoice_id"),
-        InvoiceRelationType.valueOf(asString(row, "relation_type")),
+        row.getId(),
+        row.getTenantId(),
+        row.getSourceInvoiceId(),
+        row.getTargetInvoiceId(),
+        InvoiceRelationType.valueOf(row.getRelationType()),
         fallbackCreatedAt);
   }
 
-  private static DeliveryInstruction toDelivery(Map<String, Object> row) {
+  private static DeliveryInstruction toDelivery(DeliveryInstructionRowEntity row) {
     return DeliveryInstruction.reconstitute(
-        asLong(row, "id"),
-        asLong(row, "tenant_id"),
-        asLong(row, "invoice_id"),
-        asInstant(row, "requested_at"),
-        DeliveryInstructionStatus.valueOf(asString(row, "status")));
+        row.getId(),
+        row.getTenantId(),
+        row.getInvoiceId(),
+        toInstant(row.getRequestedAt()),
+        DeliveryInstructionStatus.valueOf(row.getStatus()));
   }
 
   private static LocalDateTime toUtc(Instant instant) {
     return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Instant asInstant(Map<String, Object> row, String key) {
-    Object value = row.get(key);
-    if (value == null) {
-      return null;
-    }
-    if (value instanceof LocalDateTime ldt) {
-      return ldt.toInstant(ZoneOffset.UTC);
-    }
-    if (value instanceof Timestamp ts) {
-      return ts.toLocalDateTime().toInstant(ZoneOffset.UTC);
-    }
-    if (value instanceof Instant instant) {
-      return instant;
-    }
-    throw new IllegalStateException("Unexpected timestamp type for " + key + ": " + value.getClass());
-  }
-
-  private static long asLong(Map<String, Object> row, String key) {
-    Object value = row.get(key);
-    if (value instanceof Number n) {
-      return n.longValue();
-    }
-    throw new IllegalStateException("Expected numeric value for " + key + ", got: " + value);
-  }
-
-  private static int asInt(Map<String, Object> row, String key) {
-    Object value = row.get(key);
-    if (value instanceof Number n) {
-      return n.intValue();
-    }
-    throw new IllegalStateException("Expected int value for " + key + ", got: " + value);
-  }
-
-  private static BigDecimal asBigDecimal(Map<String, Object> row, String key) {
-    Object value = row.get(key);
-    if (value instanceof BigDecimal bd) {
-      return bd;
-    }
-    if (value instanceof Number n) {
-      return BigDecimal.valueOf(n.doubleValue());
-    }
-    throw new IllegalStateException("Expected decimal value for " + key + ", got: " + value);
-  }
-
-  private static String asString(Map<String, Object> row, String key) {
-    Object value = row.get(key);
-    return value == null ? null : value.toString();
+  private static Instant toInstant(LocalDateTime ldt) {
+    return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
   }
 
   private static boolean isUniqueConstraintViolation(Throwable error) {

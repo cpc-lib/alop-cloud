@@ -1,9 +1,13 @@
 package cc.ivera.alop.invoice.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryInstructionRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRelationRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.RedFlushApplicationRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Param;
 
 /**
@@ -18,7 +22,7 @@ public interface InvoiceDomainMapper {
 
   // --- invoice ---
 
-  Map<String, Object> findInvoiceById(
+  InvoiceRowEntity findInvoiceById(
       @Param("tenantId") long tenantId,
       @Param("invoiceId") long invoiceId);
 
@@ -53,11 +57,11 @@ public interface InvoiceDomainMapper {
 
   // --- invoice_application ---
 
-  Map<String, Object> findApplicationById(
+  InvoiceApplicationRowEntity findApplicationById(
       @Param("tenantId") long tenantId,
       @Param("applicationId") long applicationId);
 
-  Map<String, Object> findApplicationByNo(
+  InvoiceApplicationRowEntity findApplicationByNo(
       @Param("tenantId") long tenantId,
       @Param("applicationNo") String applicationNo);
 
@@ -65,7 +69,7 @@ public interface InvoiceDomainMapper {
       @Param("tenantId") long tenantId,
       @Param("applicationId") long applicationId);
 
-  List<Map<String, Object>> listUnknownApplications(@Param("limit") int limit);
+  List<InvoiceApplicationRowEntity> listUnknownApplications(@Param("limit") int limit);
 
   int insertApplication(
       @Param("id") long id,
@@ -92,11 +96,11 @@ public interface InvoiceDomainMapper {
 
   // --- invoice_red_flush_application ---
 
-  Map<String, Object> findRedFlushById(
+  RedFlushApplicationRowEntity findRedFlushById(
       @Param("tenantId") long tenantId,
       @Param("redFlushApplicationId") long redFlushApplicationId);
 
-  List<Map<String, Object>> listUnknownRedFlushes(@Param("limit") int limit);
+  List<RedFlushApplicationRowEntity> listUnknownRedFlushes(@Param("limit") int limit);
 
   int insertRedFlush(
       @Param("id") long id,
@@ -118,7 +122,7 @@ public interface InvoiceDomainMapper {
 
   // --- invoice_relation ---
 
-  List<Map<String, Object>> findRelationsBySourceInvoiceId(
+  List<InvoiceRelationRowEntity> findRelationsBySourceInvoiceId(
       @Param("tenantId") long tenantId,
       @Param("sourceInvoiceId") long sourceInvoiceId);
 
@@ -131,11 +135,11 @@ public interface InvoiceDomainMapper {
 
   // --- invoice_delivery_instruction ---
 
-  Map<String, Object> findDeliveryById(
+  DeliveryInstructionRowEntity findDeliveryById(
       @Param("tenantId") long tenantId,
       @Param("instructionId") long instructionId);
 
-  List<Map<String, Object>> findDeliveriesByInvoiceId(
+  List<DeliveryInstructionRowEntity> findDeliveriesByInvoiceId(
       @Param("tenantId") long tenantId,
       @Param("invoiceId") long invoiceId);
 
