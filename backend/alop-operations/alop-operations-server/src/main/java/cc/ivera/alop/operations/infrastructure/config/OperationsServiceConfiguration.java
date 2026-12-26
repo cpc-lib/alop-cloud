@@ -5,6 +5,7 @@ import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.operations.application.command.OperationsCommandHandler;
 import cc.ivera.alop.operations.application.query.OperationsQueryHandler;
+import cc.ivera.alop.operations.application.service.HrLeaveRequestService;
 import cc.ivera.alop.operations.application.service.OperationsWorkOrderService;
 import cc.ivera.alop.operations.application.service.WorkOrderBillingDispatchService;
 import cc.ivera.alop.operations.domain.service.OperationsDomainService;
@@ -29,6 +30,13 @@ public class OperationsServiceConfiguration {
       SqlSessionFactory sqlSessionFactory, @Value("${alop.operations.worker-id:29}") long workerId) {
     SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
     return new OperationsWorkOrderService(sqlSessionFactory, ids::nextId);
+  }
+
+  @Bean
+  HrLeaveRequestService hrLeaveRequestService(
+      SqlSessionFactory sqlSessionFactory,
+      SnowflakeIdGenerator operationsIdGenerator) {
+    return new HrLeaveRequestService(sqlSessionFactory, operationsIdGenerator::nextId, Clock.systemUTC());
   }
 
   @Bean

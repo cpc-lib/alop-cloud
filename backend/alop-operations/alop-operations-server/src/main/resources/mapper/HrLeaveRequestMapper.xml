@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cc.ivera.alop.operations.infrastructure.persistence.mapper.HrLeaveRequestMapper">
+
+  <resultMap id="HrLeaveRequestResultMap"
+             type="cc.ivera.alop.operations.infrastructure.persistence.entity.HrLeaveRequestEntity">
+    <id property="id" column="id"/>
+    <result property="tenantId" column="tenant_id"/>
+    <result property="requestNo" column="request_no"/>
+    <result property="applicantUserId" column="applicant_user_id"/>
+    <result property="leaveType" column="leave_type"/>
+    <result property="startTime" column="start_time"/>
+    <result property="endTime" column="end_time"/>
+    <result property="days" column="days"/>
+    <result property="reason" column="reason"/>
+    <result property="attachmentFileId" column="attachment_file_id"/>
+    <result property="status" column="status"/>
+    <result property="workflowInstanceId" column="workflow_instance_id"/>
+    <result property="approverId" column="approver_id"/>
+    <result property="approvedAt" column="approved_at"/>
+    <result property="rejectReason" column="reject_reason"/>
+    <result property="version" column="version"/>
+    <result property="createdAt" column="created_at"/>
+    <result property="updatedAt" column="updated_at"/>
+  </resultMap>
+
+  <insert id="insert">
+    INSERT INTO hr_leave_request (
+      id, tenant_id, request_no, applicant_user_id, leave_type,
+      start_time, end_time, days, reason, attachment_file_id,
+      status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{requestNo}, #{applicantUserId}, #{leaveType},
+      #{startTime}, #{endTime}, #{days}, #{reason}, #{attachmentFileId},
+      #{status}, 0, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+  <select id="findById" resultMap="HrLeaveRequestResultMap">
+    SELECT id, tenant_id, request_no, applicant_user_id, leave_type,
+           start_time, end_time, days, reason, attachment_file_id,
+           status, workflow_instance_id, approver_id, approved_at, reject_reason,
+           version, created_at, updated_at
+    FROM hr_leave_request
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+  </select>
+
+  <select id="listByApplicant" resultMap="HrLeaveRequestResultMap">
+    SELECT id, tenant_id, request_no, applicant_user_id, leave_type,
+           start_time, end_time, days, reason, attachment_file_id,
+           status, workflow_instance_id, approver_id, approved_at, reject_reason,
+           version, created_at, updated_at
+    FROM hr_leave_request
+    WHERE tenant_id = #{tenantId} AND applicant_user_id = #{applicantUserId}
+    ORDER BY created_at DESC, id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="listAll" resultMap="HrLeaveRequestResultMap">
+    SELECT id, tenant_id, request_no, applicant_user_id, leave_type,
+           start_time, end_time, days, reason, attachment_file_id,
+           status, workflow_instance_id, approver_id, approved_at, reject_reason,
+           version, created_at, updated_at
+    FROM hr_leave_request
+    WHERE tenant_id = #{tenantId}
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY created_at DESC, id DESC
+    LIMIT #{limit}
+  </select>
+
+  <update id="submitCas">
+    UPDATE hr_leave_request
+    SET status = 'PENDING',
+        workflow_instance_id = #{workflowInstanceId},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+      AND status = 'DRAFT'
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="approveCas">
+    UPDATE hr_leave_request
+    SET status = 'APPROVED',
+        approver_id = #{approverId},
+        approved_at = #{approvedAt},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+      AND status = 'PENDING'
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="rejectCas">
+    UPDATE hr_leave_request
+    SET status = 'REJECTED',
+        approver_id = #{approverId},
+        reject_reason = #{rejectReason},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+      AND status = 'PENDING'
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="cancelCas">
+    UPDATE hr_leave_request
+    SET status = 'CANCELLED',
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+      AND applicant_user_id = #{applicantUserId}
+      AND status IN ('DRAFT', 'PENDING')
+      AND version = #{expectedVersion}
+  </update>
+
+</mapper>
