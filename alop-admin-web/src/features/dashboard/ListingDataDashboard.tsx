@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as echarts from 'echarts/core';
-import { BarChart, PieChart } from 'echarts/charts';
+import { BarChart, PieChart, ScatterChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 
-echarts.use([BarChart, PieChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
+echarts.use([BarChart, PieChart, ScatterChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 import {
   ArrowClockwise,
   CornersIn,
@@ -52,11 +52,28 @@ interface DashboardStats {
 interface InventoryRow {
   cityCode?: string | null;
   cityName?: string | null;
+  districtName?: string | null;
   resourceType?: string | null;
   area?: number | null;
   monthlyRent?: number | null;
   orientation?: string | null;
   distanceMeters?: number | null;
+  longitude?: number | null;
+  latitude?: number | null;
+  physicalStatus?: string | null;
+}
+
+interface GeoCluster {
+  key: string;
+  cityCode: string;
+  cityName: string;
+  districtName: string;
+  longitude: number;
+  latitude: number;
+  totalCount: number;
+  occupiedCount: number;
+  occupancyRate: number;
+  avgRent: number;
 }
 
 const CITY_NAME: Record<string, string> = {
@@ -223,6 +240,7 @@ export const ListingDataDashboard: React.FC = () => {
   const [cityFilter, setCityFilter] = useState<string>('');
   const [typeFilter, setTypeFilter] = useState<string>('');
   const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [inventoryRows, setInventoryRows] = useState<InventoryRow[]>([]);
   const [dataSource, setDataSource] = useState<'ES' | 'INVENTORY'>('ES');
   const [loading, setLoading] = useState(false);
   const [screenDark, setScreenDark] = useState(false);
@@ -230,22 +248,27 @@ export const ListingDataDashboard: React.FC = () => {
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    const invPromise = assetApi
+      .listRentableResources(1, 200)
+      .then((res) => (Array.isArray(res) ? (res as InventoryRow[]) : []))
+      .catch(() => [] as InventoryRow[]);
+
     try {
-      const esRes = (await searchApi.getListingDashboard(
-        cityFilter || undefined,
-        typeFilter || undefined
-      )) as DashboardStats | null;
+      const [esRes, rows] = await Promise.all([
+        searchApi.getListingDashboard(cityFilter || undefined, typeFilter || undefined) as Promise<DashboardStats | null>,
+        invPromise,
+      ]);
+      setInventoryRows(rows);
       if (esRes && esRes.kpi && esRes.kpi.publishedCount + esRes.kpi.offlineCount > 0) {
         setStats(esRes);
         setDataSource('ES');
         return;
       }
+      setStats(computeFromInventory(rows, cityFilter || undefined, typeFilter || undefined));
+      setDataSource('INVENTORY');
     } catch {
-      // fall through to live inventory aggregation
-    }
-    try {
-      const inv = (await assetApi.listRentableResources(1, 100)) as InventoryRow[];
-      const rows = Array.isArray(inv) ? inv : [];
+      const rows = await invPromise;
+      setInventoryRows(rows);
       setStats(computeFromInventory(rows, cityFilter || undefined, typeFilter || undefined));
       setDataSource('INVENTORY');
     } finally {
@@ -284,6 +307,133 @@ export const ListingDataDashboard: React.FC = () => {
     }),
     [screenDark]
   );
+
+  const geoClusters = useMemo<GeoCluster[]>(() => {
+    const map = new Map<
+      string,
+      {
+        cityCode: string;
+        cityName: string;
+        districtName: string;
+        sumLng: number;
+        sumLat: number;
+        total: number;
+        occupied: number;
+        sumRent: number;
+        rentCount: number;
+      }
+    >();
+    for (const r of inventoryRows) {
+      if (r.latitude == null || r.longitude == null) continue;
+      if (cityFilter && (r.cityCode || '').toUpperCase() !== cityFilter.toUpperCase()) continue;
+      if (typeFilter && (r.resourceType || '').toUpperCase() !== typeFilter.toUpperCase()) continue;
+      const cc = (r.cityCode || 'OTHER').toUpperCase();
+      const cn = CITY_NAME[cc] || r.cityName || cc;
+      const dn = r.districtName || cn;
+      const key = `${cc}::${dn}`;
+      const cur = map.get(key) ?? {
+        cityCode: cc,
+        cityName: cn,
+        districtName: dn,
+        sumLng: 0,
+        sumLat: 0,
+        total: 0,
+        occupied: 0,
+        sumRent: 0,
+        rentCount: 0,
+      };
+      cur.sumLng += Number(r.longitude);
+      cur.sumLat += Number(r.latitude);
+      cur.total += 1;
+      if (r.physicalStatus === 'OCCUPIED' || r.physicalStatus === 'LEASED') cur.occupied += 1;
+      if (r.monthlyRent != null) {
+        cur.sumRent += Number(r.monthlyRent);
+        cur.rentCount += 1;
+      }
+      map.set(key, cur);
+    }
+    return Array.from(map.entries()).map(([key, v]) => ({
+      key,
+      cityCode: v.cityCode,
+      cityName: v.cityName,
+      districtName: v.districtName,
+      longitude: Number((v.sumLng / v.total).toFixed(4)),
+      latitude: Number((v.sumLat / v.total).toFixed(4)),
+      totalCount: v.total,
+      occupiedCount: v.occupied,
+      occupancyRate: v.total > 0 ? Math.round((v.occupied / v.total) * 100) : 0,
+      avgRent: v.rentCount > 0 ? Math.round(v.sumRent / v.rentCount) : 0,
+    }));
+  }, [inventoryRows, cityFilter, typeFilter]);
+
+  const geoScatterOption = useMemo<echarts.EChartsCoreOption>(() => {
+    const data = geoClusters.map((c) => ({
+      name: `${c.cityName} · ${c.districtName}`,
+      value: [c.longitude, c.latitude, c.totalCount, c.occupancyRate, c.avgRent, c.occupiedCount],
+      cityCode: c.cityCode,
+      itemStyle: {
+        color:
+          c.occupancyRate >= 75
+            ? '#059669'
+            : c.occupancyRate >= 40
+              ? palette.accent
+              : '#d97706',
+        opacity: 0.88,
+        borderColor: screenDark ? '#0B1211' : '#ffffff',
+        borderWidth: 2,
+      },
+    }));
+    return {
+      tooltip: {
+        trigger: 'item',
+        formatter: (params: { name?: string; value?: number[] }) => {
+          const v = params.value ?? [];
+          return [
+            `<strong>${params.name ?? ''}</strong>`,
+            `GCJ-02 坐标：${v[0]}, ${v[1]}`,
+            `房源数：${v[2]} 套（已租 ${v[5]} 套）`,
+            `出租率：<strong>${v[3]}%</strong>`,
+            `均价：¥${Number(v[4] ?? 0).toLocaleString('zh-CN')}/月`,
+          ].join('<br/>');
+        },
+      },
+      grid: { left: 56, right: 28, top: 24, bottom: 36 },
+      xAxis: {
+        type: 'value',
+        name: '经度 (°E)',
+        nameTextStyle: { color: palette.muted, fontSize: 11 },
+        scale: true,
+        splitLine: { lineStyle: { color: palette.grid, type: 'dashed' } },
+        axisLabel: { color: palette.muted, formatter: (val: number) => val.toFixed(1) },
+      },
+      yAxis: {
+        type: 'value',
+        name: '纬度 (°N)',
+        nameTextStyle: { color: palette.muted, fontSize: 11 },
+        scale: true,
+        splitLine: { lineStyle: { color: palette.grid, type: 'dashed' } },
+        axisLabel: { color: palette.muted, formatter: (val: number) => val.toFixed(1) },
+      },
+      series: [
+        {
+          name: '资产地理分布',
+          type: 'scatter',
+          data,
+          symbolSize: (val: number[]) => Math.max(18, Math.min(54, 14 + (val[2] ?? 1) * 7)),
+          label: {
+            show: true,
+            position: 'top',
+            color: palette.ink,
+            fontSize: 11,
+            formatter: (params: { name?: string; value?: number[] }) => {
+              const v = params.value ?? [];
+              return `${params.name?.split(' · ')[1] ?? params.name} (${v[2]}套 · ${v[3]}%)`;
+            },
+          },
+        },
+      ],
+    };
+  }, [geoClusters, palette, screenDark]);
 
   const cityOption = useMemo<echarts.EChartsCoreOption>(() => {
     const list = stats?.cities ?? [];
@@ -500,6 +650,49 @@ export const ListingDataDashboard: React.FC = () => {
             </div>
           </div>
         ))}
+      </div>
+
+      {/* Geo Asset Distribution Map (GCJ-02 Clusters & Occupancy Rate) */}
+      <div style={cardStyle}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+            marginBottom: 8,
+          }}
+        >
+          <div>
+            <span style={{ fontSize: 13.5, fontWeight: 700 }}>
+              资产地理分布图（GCJ-02 · 城市/商圈聚合与出租率）
+            </span>
+            <span style={{ fontSize: 12, color: palette.muted, marginLeft: 8 }}>
+              共 {geoClusters.length} 个商圈聚合点 · 气泡大小=房源数 · 颜色=出租率
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 10, fontSize: 11.5, color: palette.muted }}>
+            <span>● <span style={{ color: '#059669' }}>≥75% 高出租率</span></span>
+            <span>● <span style={{ color: palette.accent }}>40–74% 稳健</span></span>
+            <span>● <span style={{ color: '#d97706' }}>&lt;40% 待去化</span></span>
+          </div>
+        </div>
+        {geoClusters.length === 0 ? (
+          <div style={{ padding: '32px 0', textAlign: 'center', color: palette.muted, fontSize: 13 }}>
+            暂无带经纬度坐标的房源记录
+          </div>
+        ) : (
+          <EChartBox
+            option={geoScatterOption}
+            height={280}
+            onChartClick={(p) => {
+              const cityPart = p.name?.split(' · ')[0];
+              const code = Object.entries(CITY_NAME).find(([, n]) => n === cityPart)?.[0];
+              if (code) setCityFilter((cur) => (cur === code ? '' : code));
+            }}
+          />
+        )}
       </div>
 
       {/* Primary Charts Grid */}
