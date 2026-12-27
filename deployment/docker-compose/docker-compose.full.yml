@@ -253,6 +253,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
       alop-iam:
         condition: service_healthy
     volumes:
@@ -735,6 +737,8 @@ services:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
       mysql:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
       alop-iam:
         condition: service_healthy

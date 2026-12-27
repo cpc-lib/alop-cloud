@@ -8,7 +8,8 @@ import {
   CheckCircle,
   UserPlus,
 } from '@phosphor-icons/react';
-import { crmApi, reservationApi } from '@/api/business';
+import { crmApi, reservationApi, type ScopedCustomerItem, type ScopedListResult } from '@/api/business';
+import { DataScopeStrip } from '@/components/DataScopeStrip';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
 
@@ -46,6 +47,7 @@ export const CrmReservationConsole: React.FC<CrmReservationConsoleProps> = ({
   const [leadNo, setLeadNo] = useState(flow.leadNo || '');
   const [rows, setRows] = useState<ReservationRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [scopedCustomerInfo, setScopedCustomerInfo] = useState<ScopedListResult<ScopedCustomerItem> | null>(null);
 
   useEffect(() => {
     if (flow.resourceUnitId) setResourceUnitId(flow.resourceUnitId);
@@ -88,6 +90,10 @@ export const CrmReservationConsole: React.FC<CrmReservationConsoleProps> = ({
 
   useEffect(() => {
     fetchReservations();
+    crmApi
+      .listScopedCustomers(50)
+      .then((res) => setScopedCustomerInfo(res))
+      .catch(() => setScopedCustomerInfo(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -173,7 +179,8 @@ export const CrmReservationConsole: React.FC<CrmReservationConsoleProps> = ({
   ];
 
   return (
-    <section className="alop-custom-view">
+    <section className="alop-custom-view" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <DataScopeStrip label="当前客户数据权限域" data={scopedCustomerInfo} unit="位" />
       <div className="alop-split-grid">
         <div className="alop-panel">
           <div className="alop-toolbar">

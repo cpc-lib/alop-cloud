@@ -13,6 +13,7 @@ import {
   SquaresFour,
 } from '@phosphor-icons/react';
 import { assetApi, reservationApi, type ScopedAssetItem, type ScopedListResult } from '@/api/business';
+import { DataScopeStrip } from '@/components/DataScopeStrip';
 import { GeoAddressResolver } from '@/features/asset/GeoAddressResolver';
 import { ResourceMediaStudio } from '@/features/asset/ResourceMediaStudio';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
@@ -143,7 +144,8 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
   const [keyword, setKeyword] = useState('');
   const [cityFilter, setCityFilter] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
-  const [viewMode, setViewMode] = useState<'table' | 'gallery'>('table');
+  const [orgFilter, setOrgFilter] = useState<string>('ALL');
+  const [viewMode, setViewMode] = useState<'table' | 'gallery' | 'buildings'>('table');
 
   // Slide-over Drawer: Asset Onboarding 3-step Wizard + Listing Publishing Profile
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
@@ -304,20 +306,83 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
     loadLiveOverview();
   }, [loadLiveOverview]);
 
-  useEffect(() => {
-    let cancelled = false;
-    assetApi
+  const loadScopedAssets = useCallback(() => {
+    return assetApi
       .listScopedAssets(50)
-      .then((res) => {
-        if (!cancelled) setScopedAssetInfo(res);
-      })
-      .catch(() => {
-        if (!cancelled) setScopedAssetInfo(null);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then((res) => setScopedAssetInfo(res))
+      .catch(() => setScopedAssetInfo(null));
   }, []);
+
+  useEffect(() => {
+    void loadScopedAssets();
+  }, [loadScopedAssets]);
+
+  const distinctBuildingOrgIds = useMemo(() => {
+    if (!scopedAssetInfo) return [];
+    return Array.from(
+      new Set(
+        scopedAssetInfo.items
+          .map((it) => it.orgId)
+          .filter((id): id is number => typeof id === 'number' && id > 0),
+      ),
+    ).sort((a, b) => a - b);
+  }, [scopedAssetInfo]);
+
+  const filteredBuildings = useMemo(() => {
+    if (!scopedAssetInfo) return [];
+    const q = keyword.trim().toLowerCase();
+    return scopedAssetInfo.items.filter((b) => {
+      if (orgFilter !== 'ALL' && String(b.orgId ?? '') !== orgFilter) return false;
+      if (!q) return true;
+      return (
+        (b.assetName || '').toLowerCase().includes(q) ||
+        (b.assetCode || '').toLowerCase().includes(q) ||
+        (b.assetType || '').toLowerCase().includes(q)
+      );
+    });
+  }, [scopedAssetInfo, orgFilter, keyword]);
+
+  const buildingColumns: ColumnsType<ScopedAssetItem> = [
+    {
+      title: '楼栋编码',
+      dataIndex: 'assetCode',
+      key: 'assetCode',
+      width: 150,
+      render: (val: string) => <span className="alop-mono">{val}</span>,
+    },
+    {
+      title: '楼栋 / 项目名称',
+      dataIndex: 'assetName',
+      key: 'assetName',
+      render: (val: string) => <strong>{val || '-'}</strong>,
+    },
+    {
+      title: '资产类型',
+      dataIndex: 'assetType',
+      key: 'assetType',
+      width: 120,
+      render: (val: string) => <Tag style={{ marginInlineEnd: 0 }}>{val || '-'}</Tag>,
+    },
+    {
+      title: '归属部门',
+      dataIndex: 'orgId',
+      key: 'orgId',
+      width: 110,
+      render: (val?: number | null) =>
+        val ? <Tag color="blue" style={{ marginInlineEnd: 0 }}>#{val}</Tag> : '-',
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      width: 96,
+      render: (val: string) => (
+        <Tag color={val === 'ACTIVE' ? 'green' : 'default'} style={{ marginInlineEnd: 0 }}>
+          {val === 'ACTIVE' ? '生效中' : val || '-'}
+        </Tag>
+      ),
+    },
+  ];
 
   const filteredResources = useMemo(() => {
     const q = keyword.trim().toLowerCase();
@@ -653,24 +718,7 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
 
   return (
     <section className="alop-custom-view" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {scopedAssetInfo && (
-        <div className="alop-callout alop-callout-info" style={{ padding: '8px 14px' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 13 }}>
-            <strong>当前资产数据权限域：</strong>
-            <Tag color={scopedAssetInfo.effectiveScope === 'ALL' ? 'green' : 'cyan'} style={{ marginInlineEnd: 0 }}>
-              <span className="alop-mono">{scopedAssetInfo.effectiveScope}</span>
-            </Tag>
-            <span>
-              {scopedAssetInfo.allowedOrgIds.length > 0
-                ? `授权部门（含兼职）：${scopedAssetInfo.allowedOrgIds.map((id) => `#${id}`).join(' / ')}`
-                : '全租户数据'}
-            </span>
-            <span style={{ color: 'var(--alop-ink-muted)' }}>
-              · 可见楼栋资产 {scopedAssetInfo.items.length} 栋
-            </span>
-          </span>
-        </div>
-      )}
+      <DataScopeStrip label="当前资产数据权限域" data={scopedAssetInfo} unit="栋" />
       {/* Unified Flat Metric Strip */}
       <div className="alop-metrics-bar">
         <div className="alop-metric-cell">
@@ -781,10 +829,33 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
           </div>
 
           <div className="alop-toolbar-right">
+            {viewMode === 'buildings' && (
+              <select
+                aria-label="按部门筛选楼栋资产"
+                value={orgFilter}
+                onChange={(e) => setOrgFilter(e.target.value)}
+                style={{
+                  height: 32,
+                  padding: '0 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--alop-border)',
+                  background: 'var(--alop-surface)',
+                  color: 'var(--alop-ink)',
+                  fontSize: 13,
+                }}
+              >
+                <option value="ALL">全部授权部门</option>
+                {distinctBuildingOrgIds.map((oid) => (
+                  <option key={oid} value={String(oid)}>
+                    部门 #{oid}
+                  </option>
+                ))}
+              </select>
+            )}
             <Segmented
               size="middle"
               value={viewMode}
-              onChange={(val) => setViewMode(val as 'table' | 'gallery')}
+              onChange={(val) => setViewMode(val as 'table' | 'gallery' | 'buildings')}
               options={[
                 {
                   label: (
@@ -802,9 +873,24 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
                   ),
                   value: 'gallery',
                 },
+                {
+                  label: (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      楼栋（部门域）
+                    </span>
+                  ),
+                  value: 'buildings',
+                },
               ]}
             />
-            <button type="button" onClick={loadLiveOverview} disabled={loadingTable}>
+            <button
+              type="button"
+              onClick={() => {
+                void loadLiveOverview();
+                void loadScopedAssets();
+              }}
+              disabled={loadingTable}
+            >
               <ArrowClockwise size={14} />
               <span>刷新</span>
             </button>
@@ -821,7 +907,24 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
           </div>
         </div>
 
-        {viewMode === 'table' ? (
+        {viewMode === 'buildings' ? (
+          <Table<ScopedAssetItem>
+            size="middle"
+            rowKey={(r) => String(r.id)}
+            columns={buildingColumns}
+            dataSource={filteredBuildings}
+            loading={loadingTable}
+            pagination={{ pageSize: 8, hideOnSinglePage: true }}
+            locale={{
+              emptyText: (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description="当前授权部门域下无匹配的楼栋资产"
+                />
+              ),
+            }}
+          />
+        ) : viewMode === 'table' ? (
           <Table<RentableResourceRow>
             size="middle"
             rowKey={(r) => String(r.resourceUnitId)}

@@ -2201,6 +2201,12 @@ spec:
               key: SPRING_RABBITMQ_PASSWORD
         - name: ALOP_SEARCH_CONSUMER_ENABLED
           value: 'true'
+        - name: ALOP_SEARCH_ES_ENABLED
+          value: 'false'
+        - name: ALOP_SEARCH_ES_BASE_URL
+          value: 'http://elasticsearch.alop-cloud.svc.cluster.local:9200'
+        - name: ALOP_SEARCH_ES_INDEX_ALIAS
+          value: 'alop_listing_read'
         readinessProbe:
           httpGet:
             path: /actuator/health/readiness

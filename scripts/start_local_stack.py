@@ -733,7 +733,12 @@ def main() -> int:
     compose_env["ALOP_LOCAL_NOTIFICATION_CALLBACK_SECRET"] = notif_cb_secret
     compose_env["ALOP_LOCAL_INTERNAL_AUTH_TOKEN"] = compose_env.get("ALOP_LOCAL_INTERNAL_AUTH_TOKEN") or secrets.token_hex(16)
 
-    run(["docker", "compose", "-p", PROJECT_NAME, "-f", str(COMPOSE_FILE), "up", "-d", "--force-recreate"], env=compose_env)
+    compose_cmd = ["docker", "compose", "-p", PROJECT_NAME, "-f", str(COMPOSE_FILE)]
+    env_file = COMPOSE_DIR / ".env"
+    if env_file.exists():
+        compose_cmd.extend(["--env-file", str(env_file)])
+    compose_cmd.extend(["up", "-d", "--force-recreate"])
+    run(compose_cmd, env=compose_env)
     if args.verify or args.browser_e2e:
         wait_and_verify_e2e(payment_cb_secret=pay_cb_secret, notification_cb_secret=notif_cb_secret)
     if args.browser_e2e:

@@ -68,6 +68,10 @@
   - [OrganizationConsole.tsx](file:///d:/release/alop-cloud/alop-admin-web/src/features/organization/OrganizationConsole.tsx)：将「新增部门 / 组织节点」与「新建房源管理团队」重构为对称双列排布（消除左侧空白），跨服务 DataScope 预览卡片补齐「命中部门」标签（`alice` 三卡均展示 `#6002`、`#6003`、`#6005`）与清晰的无权限提示。
   - [AssetDashboard.tsx](file:///d:/release/alop-cloud/alop-admin-web/src/features/asset/AssetDashboard.tsx)：顶部新增只读「当前资产数据权限域」状态条，`manager` 登录后直接可见 `ORG_AND_SUB · 授权部门（含兼职）：#6002 / #6005 · 可见楼栋资产 4 栋`。
   - 构建校验：`alop-admin-web` `tsc --noEmit && vite build` 通过（`8.82s`），`src/` 零跨目录相对导入。
+- **跨控制台 DataScope 可视化、启动模板 Outbox→ES 对齐与发版前总回归（2026-12-27）**：
+  - 新增通用只读组件 [DataScopeStrip.tsx](file:///d:/release/alop-cloud/alop-admin-web/src/components/DataScopeStrip.tsx)，接入 `AssetDashboard`（含新增 **`楼栋（部门域）`** 独立视图与部门筛选下拉）、`CrmReservationConsole` 与 `FinanceConsole`；浏览器实测 `manager` 在 `楼栋（部门域）` 仅见 `#6002`/`#6005`（4 栋，筛 `#6005` 得 2 栋）、`CRM 与预订` 见 `3 位`、`alice` 在 `账单与核销` 见 `ALL 4 张`，JS/HTTP 错误均为 `0`。
+  - 启动模板与 K8s 对齐：[docker-compose.full.yml](file:///d:/release/alop-cloud/deployment/docker-compose/docker-compose.full.yml) 为 `alop-asset`/`alop-search` 补齐 `rabbitmq` 健康依赖，[services.yaml](file:///d:/release/alop-cloud/deployment/k8s/services.yaml) 为 `alop-search` 显式补齐 `ALOP_SEARCH_ES_ENABLED`/`BASE_URL`/`INDEX_ALIAS`（`kubectl apply --dry-run=client` **42/42 OK**），[start_local_stack.py](file:///d:/release/alop-cloud/scripts/start_local_stack.py) 支持自动追加 `--env-file deployment/docker-compose/.env`。
+  - **发版前总回归**：**85/85 Maven 模块 `BUILD SUCCESS`，39 测试模块 `983/983 PASS`**（`FAIL=0`、`ERR=0`、`SKIP=0`，`02:05 min`）；双前端（`alop-admin-web` `10.54s`、`alop-miniapp` `build:h5` & `build:mp-weixin`）全部通过，零跨目录相对导入。已产出阶段性发版说明 [RELEASE-NOTES-2026-12-27.md](file:///d:/release/alop-cloud/docs/project-management/RELEASE-NOTES-2026-12-27.md)。
 
 ---
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { App as AntApp, Steps, Tag } from 'antd';
 import {
   ArrowsLeftRight,
@@ -7,8 +7,10 @@ import {
   Receipt,
   Stamp,
 } from '@phosphor-icons/react';
+import { crmApi, type ScopedBillItem, type ScopedListResult } from '@/api/business';
 import { financeApi } from '@/api/finance';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
+import { DataScopeStrip } from '@/components/DataScopeStrip';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
 import { ReconciliationCenter } from '@/features/finance/ReconciliationCenter';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
@@ -30,6 +32,22 @@ export const FinanceConsole: React.FC = () => {
   const [taxCategory, setTaxCategory] = useState('RENT_VAT');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<OperationResult | null>(null);
+  const [scopedBillInfo, setScopedBillInfo] = useState<ScopedListResult<ScopedBillItem> | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    crmApi
+      .listScopedBills(50)
+      .then((res) => {
+        if (!cancelled) setScopedBillInfo(res);
+      })
+      .catch(() => {
+        if (!cancelled) setScopedBillInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const run = async (title: string, fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -64,6 +82,8 @@ export const FinanceConsole: React.FC = () => {
         code="Billing & Finance"
         description="严格区分客户账单（Bill）与财务债权（Receivable），通过收款核销（Allocation）驱动总账双分录平衡。"
       />
+
+      <DataScopeStrip label="当前账单数据权限域" data={scopedBillInfo} unit="张" />
 
       <div className="alop-callout alop-callout-info">
         <Info size={16} aria-hidden="true" />
