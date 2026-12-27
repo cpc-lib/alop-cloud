@@ -211,6 +211,13 @@ final class ResourceCatalogSupport {
     } else {
       item.put("highlights", List.of());
     }
+    if (r.getCoverUrl() != null && !r.getCoverUrl().isBlank()) {
+      item.put("coverUrl", r.getCoverUrl().trim());
+      item.put("coverImage", r.getCoverUrl().trim());
+    }
+    if (r.getGalleryJson() != null && !r.getGalleryJson().isBlank()) {
+      item.put("galleryJson", r.getGalleryJson().trim());
+    }
     return item;
   }
 

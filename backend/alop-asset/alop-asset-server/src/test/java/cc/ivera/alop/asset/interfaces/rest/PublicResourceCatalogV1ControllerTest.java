@@ -74,6 +74,8 @@ class PublicResourceCatalogV1ControllerTest {
             longitude DECIMAL(10,7) NULL,
             latitude DECIMAL(10,7) NULL,
             highlights VARCHAR(512) NULL,
+            cover_url VARCHAR(512) NULL,
+            gallery_json TEXT NULL,
             listing_status VARCHAR(32) NOT NULL DEFAULT 'PUBLISHED',
             data_version BIGINT NOT NULL DEFAULT 1,
             updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP

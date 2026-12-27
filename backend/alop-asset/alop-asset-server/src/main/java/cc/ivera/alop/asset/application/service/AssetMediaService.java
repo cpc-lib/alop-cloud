@@ -1,0 +1,260 @@
+package cc.ivera.alop.asset.application.service;
+
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ListingMediaRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ResourceMediaRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetMediaMapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.LongSupplier;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
+
+/**
+ * Manages private resource media ({@code resource_media}) and channel-scoped listing display
+ * snapshots ({@code listing_media}), keeping {@code resource_listing_profile.cover_url} and
+ * {@code gallery_json} synchronized for fast catalog reads and Elasticsearch indexing.
+ */
+public class AssetMediaService {
+
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final Set<String> ALLOWED_MEDIA_TYPES = Set.of("IMAGE", "FLOOR_PLAN", "VIDEO", "VR");
+  private static final Set<String> ALLOWED_ROOM_TAGS = Set.of(
+      "EXTERIOR", "LIVING", "BEDROOM", "KITCHEN", "BATHROOM", "LOBBY", "FLOOR_PLAN", "PARKING", "SHOPFRONT");
+  private static final Set<String> ALLOWED_CHANNELS = Set.of("MINIAPP", "WEB", "BROKER");
+
+  public record MediaItemView(
+      long id,
+      long resourceUnitId,
+      Long fileId,
+      String mediaType,
+      String roomTag,
+      String publicUrl,
+      String thumbUrl,
+      boolean isCover,
+      int sortOrder,
+      String caption,
+      String channel,
+      boolean watermarked) {}
+
+  public record GallerySnapshotItem(
+      Long fileId, String url, String thumbUrl, String mediaType, String roomTag, String caption, int sortOrder) {}
+
+  public record AddResourceMediaCmd(
+      long assetId,
+      Long fileId,
+      String mediaType,
+      String roomTag,
+      String publicUrl,
+      String thumbUrl,
+      boolean isCover,
+      Integer sortOrder,
+      String caption) {}
+
+  public record ReorderMediaItem(long mediaId, int sortOrder, String roomTag, String caption) {}
+
+  public record PublishListingMediaCmd(long listingId, String channel, boolean watermarked) {}
+
+  private final SqlSessionFactory sqlSessionFactory;
+  private final LongSupplier idGenerator;
+  private final Clock clock;
+
+  public AssetMediaService(SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator, Clock clock) {
+    this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
+    this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
+    this.clock = Objects.requireNonNull(clock, "clock must not be null");
+  }
+
+  public List<MediaItemView> listResourceMedia(long tenantId, long resourceUnitId) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(AssetMediaMapper.class).listResourceMedia(tenantId, resourceUnitId).stream()
+          .map(AssetMediaService::toView)
+          .toList();
+    }
+  }
+
+  public List<MediaItemView> listListingMedia(long tenantId, long resourceUnitId, String channel) {
+    String normChannel = normalizeChannel(channel);
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+      List<ListingMediaRowEntity> published = mapper.listListingMedia(tenantId, resourceUnitId, normChannel);
+      if (!published.isEmpty()) {
+        return published.stream().map(AssetMediaService::toView).toList();
+      }
+      // Fallback to active resource media if channel snapshot has not been explicitly customized yet.
+      return mapper.listResourceMedia(tenantId, resourceUnitId).stream()
+          .map(AssetMediaService::toView)
+          .toList();
+    }
+  }
+
+  public MediaItemView addResourceMedia(long tenantId, long resourceUnitId, AddResourceMediaCmd cmd) {
+    if (cmd == null || cmd.publicUrl() == null || cmd.publicUrl().isBlank()) {
+      throw new IllegalArgumentException("publicUrl must not be blank");
+    }
+    String mediaType = normalizeMediaType(cmd.mediaType());
+    String roomTag = normalizeRoomTag(cmd.roomTag());
+    String url = cmd.publicUrl().trim();
+    String thumbUrl = (cmd.thumbUrl() != null && !cmd.thumbUrl().isBlank()) ? cmd.thumbUrl().trim() : url;
+    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+      List<ResourceMediaRowEntity> existing = mapper.listResourceMedia(tenantId, resourceUnitId);
+      int sortOrder = cmd.sortOrder() != null ? cmd.sortOrder() : existing.size() + 1;
+      boolean makeCover = cmd.isCover() || existing.isEmpty();
+      if (makeCover) {
+        mapper.clearResourceCover(tenantId, resourceUnitId, now);
+      }
+      long id = idGenerator.getAsLong();
+      mapper.insertResourceMedia(
+          id, tenantId, cmd.assetId() > 0 ? cmd.assetId() : 0L, resourceUnitId, cmd.fileId(),
+          mediaType, roomTag, url, thumbUrl, makeCover, sortOrder, trimOrNull(cmd.caption()), now);
+      syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
+      session.commit();
+      return toView(mapper.findResourceMedia(tenantId, id));
+    }
+  }
+
+  public List<MediaItemView> setCover(long tenantId, long resourceUnitId, long mediaId) {
+    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+      mapper.clearResourceCover(tenantId, resourceUnitId, now);
+      mapper.setResourceCover(tenantId, resourceUnitId, mediaId, now);
+      syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
+      session.commit();
+      return mapper.listResourceMedia(tenantId, resourceUnitId).stream()
+          .map(AssetMediaService::toView)
+          .toList();
+    }
+  }
+
+  public List<MediaItemView> reorder(long tenantId, long resourceUnitId, List<ReorderMediaItem> items) {
+    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+      if (items != null) {
+        for (ReorderMediaItem item : items) {
+          String tag = (item.roomTag() != null && !item.roomTag().isBlank()) ? normalizeRoomTag(item.roomTag()) : null;
+          mapper.updateResourceMediaOrderAndCaption(
+              tenantId, resourceUnitId, item.mediaId(), item.sortOrder(), tag, trimOrNull(item.caption()), now);
+        }
+      }
+      syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
+      session.commit();
+      return mapper.listResourceMedia(tenantId, resourceUnitId).stream()
+          .map(AssetMediaService::toView)
+          .toList();
+    }
+  }
+
+  public List<MediaItemView> softDelete(long tenantId, long resourceUnitId, long mediaId) {
+    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+      mapper.softDeleteResourceMedia(tenantId, resourceUnitId, mediaId, now);
+      List<ResourceMediaRowEntity> remaining = mapper.listResourceMedia(tenantId, resourceUnitId);
+      if (!remaining.isEmpty() && remaining.stream().noneMatch(r -> Boolean.TRUE.equals(r.getIsCover()))) {
+        mapper.setResourceCover(tenantId, resourceUnitId, remaining.get(0).getId(), now);
+      }
+      syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
+      session.commit();
+      return mapper.listResourceMedia(tenantId, resourceUnitId).stream()
+          .map(AssetMediaService::toView)
+          .toList();
+    }
+  }
+
+  public List<MediaItemView> publishToListing(long tenantId, long resourceUnitId, PublishListingMediaCmd cmd) {
+    String channel = normalizeChannel(cmd != null ? cmd.channel() : "MINIAPP");
+    long listingId = (cmd != null && cmd.listingId() > 0) ? cmd.listingId() : resourceUnitId;
+    boolean watermarked = cmd != null && cmd.watermarked();
+    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+      List<ResourceMediaRowEntity> active = mapper.listResourceMedia(tenantId, resourceUnitId);
+      mapper.deleteListingMediaByResourceAndChannel(tenantId, resourceUnitId, channel);
+      int order = 1;
+      for (ResourceMediaRowEntity rm : active) {
+        mapper.insertListingMedia(
+            idGenerator.getAsLong(), tenantId, listingId, resourceUnitId, rm.getId(), channel,
+            rm.getFileId(), rm.getMediaType(), rm.getRoomTag(), rm.getPublicUrl(), rm.getThumbUrl(),
+            Boolean.TRUE.equals(rm.getIsCover()), order++, rm.getCaption(), watermarked, now);
+      }
+      syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
+      session.commit();
+      return mapper.listListingMedia(tenantId, resourceUnitId, channel).stream()
+          .map(AssetMediaService::toView)
+          .toList();
+    }
+  }
+
+  private void syncProfileSnapshot(
+      AssetMediaMapper mapper, long tenantId, long resourceUnitId, LocalDateTime now) {
+    List<ResourceMediaRowEntity> active = mapper.listResourceMedia(tenantId, resourceUnitId);
+    if (active.isEmpty()) {
+      mapper.updateListingProfileMediaSnapshot(tenantId, resourceUnitId, null, null, "[]", now);
+      return;
+    }
+    ResourceMediaRowEntity cover = active.stream()
+        .filter(r -> Boolean.TRUE.equals(r.getIsCover()))
+        .findFirst()
+        .orElse(active.get(0));
+    List<GallerySnapshotItem> snapshot = active.stream()
+        .map(r -> new GallerySnapshotItem(
+            r.getFileId(), r.getPublicUrl(), r.getThumbUrl(),
+            r.getMediaType(), r.getRoomTag(), r.getCaption(),
+            r.getSortOrder() == null ? 0 : r.getSortOrder()))
+        .toList();
+    String json = "[]";
+    try {
+      json = MAPPER.writeValueAsString(snapshot);
+    } catch (Exception ignored) {
+      // Keep empty JSON array rather than rolling back media state on unexpected serialization error.
+    }
+    mapper.updateListingProfileMediaSnapshot(tenantId, resourceUnitId, cover.getFileId(), cover.getPublicUrl(), json, now);
+  }
+
+  private static MediaItemView toView(ResourceMediaRowEntity r) {
+    return new MediaItemView(
+        r.getId(), r.getResourceUnitId(), r.getFileId(), r.getMediaType(), r.getRoomTag(),
+        r.getPublicUrl(), r.getThumbUrl(), Boolean.TRUE.equals(r.getIsCover()),
+        r.getSortOrder() == null ? 0 : r.getSortOrder(), r.getCaption(), null, false);
+  }
+
+  private static MediaItemView toView(ListingMediaRowEntity r) {
+    return new MediaItemView(
+        r.getId(), r.getResourceUnitId(), r.getFileId(), r.getMediaType(), r.getRoomTag(),
+        r.getPublicUrl(), r.getThumbUrl(), Boolean.TRUE.equals(r.getIsCover()),
+        r.getSortOrder() == null ? 0 : r.getSortOrder(), r.getCaption(), r.getChannel(),
+        Boolean.TRUE.equals(r.getWatermarked()));
+  }
+
+  private static String normalizeMediaType(String v) {
+    String norm = v == null ? "IMAGE" : v.trim().toUpperCase(Locale.ROOT);
+    return ALLOWED_MEDIA_TYPES.contains(norm) ? norm : "IMAGE";
+  }
+
+  private static String normalizeRoomTag(String v) {
+    String norm = v == null ? "LIVING" : v.trim().toUpperCase(Locale.ROOT);
+    return ALLOWED_ROOM_TAGS.contains(norm) ? norm : "LIVING";
+  }
+
+  private static String normalizeChannel(String v) {
+    String norm = v == null ? "MINIAPP" : v.trim().toUpperCase(Locale.ROOT);
+    return ALLOWED_CHANNELS.contains(norm) ? norm : "MINIAPP";
+  }
+
+  private static String trimOrNull(String v) {
+    if (v == null) return null;
+    String t = v.trim();
+    return t.isEmpty() ? null : t;
+  }
+}

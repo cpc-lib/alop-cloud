@@ -56,6 +56,8 @@
     <result column="highlights" property="highlights"/>
     <result column="listing_status" property="listingStatus"/>
     <result column="data_version" property="dataVersion"/>
+    <result column="cover_url" property="coverUrl"/>
+    <result column="gallery_json" property="galleryJson"/>
   </resultMap>
 
   <resultMap id="AppResourceCityRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.AppResourceCityRowEntity">
@@ -217,6 +219,7 @@
            r.area, r.capacity, r.rentable, r.sellable, r.physical_status, r.sale_status,
            p.city_code, p.city_name, p.monthly_rent, p.orientation, p.distance_meters,
            p.nearby_landmark, p.district_name, p.longitude, p.latitude, p.highlights,
+           p.cover_url, p.gallery_json,
            COALESCE(p.listing_status, 'PUBLISHED') AS listing_status,
            COALESCE(p.data_version, 1) AS data_version
     FROM resource_unit r
@@ -236,6 +239,7 @@
            r.area, r.capacity, r.rentable, r.sellable, r.physical_status, r.sale_status,
            p.city_code, p.city_name, p.monthly_rent, p.orientation, p.distance_meters,
            p.nearby_landmark, p.district_name, p.longitude, p.latitude, p.highlights,
+           p.cover_url, p.gallery_json,
            COALESCE(p.listing_status, 'PUBLISHED') AS listing_status,
            COALESCE(p.data_version, 1) AS data_version
     FROM resource_unit r

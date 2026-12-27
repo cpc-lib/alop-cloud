@@ -33,6 +33,8 @@ public class ResourceUnitRowEntity {
   private String highlights;
   private String listingStatus;
   private Long dataVersion;
+  private String coverUrl;
+  private String galleryJson;
 
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
@@ -88,4 +90,8 @@ public class ResourceUnitRowEntity {
   public void setListingStatus(String listingStatus) { this.listingStatus = listingStatus; }
   public Long getDataVersion() { return dataVersion; }
   public void setDataVersion(Long dataVersion) { this.dataVersion = dataVersion; }
+  public String getCoverUrl() { return coverUrl; }
+  public void setCoverUrl(String coverUrl) { this.coverUrl = coverUrl; }
+  public String getGalleryJson() { return galleryJson; }
+  public void setGalleryJson(String galleryJson) { this.galleryJson = galleryJson; }
 }

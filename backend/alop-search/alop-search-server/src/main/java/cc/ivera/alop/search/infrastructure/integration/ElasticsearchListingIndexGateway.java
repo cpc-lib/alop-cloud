@@ -271,6 +271,7 @@ public class ElasticsearchListingIndexGateway implements SearchListingGateway {
     if (d.orientation() != null) node.put("orientation", d.orientation());
     if (d.distanceMeters() != null) node.put("distanceMeters", d.distanceMeters());
     if (d.highlights() != null) node.put("highlights", d.highlights());
+    if (d.coverUrl() != null) node.put("coverUrl", d.coverUrl());
     if (d.hasGeoPoint()) {
       ObjectNode loc = node.putObject("location");
       loc.put("lat", d.latitude());
@@ -393,7 +394,8 @@ public class ElasticsearchListingIndexGateway implements SearchListingGateway {
           textOrNull(src, "nearbyLandmark"),
           loc.hasNonNull("lon") ? loc.path("lon").decimalValue() : null,
           loc.hasNonNull("lat") ? loc.path("lat").decimalValue() : null,
-          textOrNull(src, "highlights"));
+          textOrNull(src, "highlights"),
+          textOrNull(src, "coverUrl"));
       Integer distFromUser = null;
       if (useGeo && h.has("sort") && h.path("sort").isArray() && !h.path("sort").isEmpty()
           && h.path("sort").get(0).isNumber()) {

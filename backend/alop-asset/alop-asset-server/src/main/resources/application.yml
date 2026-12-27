@@ -46,6 +46,7 @@ alop:
         - /api/app/v1/public/resources
         - /api/app/v1/public/resources/detail
         - /api/app/v1/public/resources/cities
+        - /api/app/v1/public/resources/media
 management:
   server:
     port: ${ALOP_MANAGEMENT_PORT:48090}

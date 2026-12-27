@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { fetchPoiAround, type PoiItem } from '@/api/geo'
 import { getResource } from '@/api/resource'
+import { request } from '@/utils/request'
 import { requireLogin } from '@/utils/authGuard'
 import { formatDistance, getSavedUserLocation, haversineMeters } from '@/utils/userLocation'
 
@@ -122,7 +123,43 @@ const distanceLabelTitle = computed(() =>
     : '交通距离'
 )
 
+interface GalleryItem {
+  id?: number
+  mediaType?: string
+  roomTag?: string
+  publicUrl: string
+  thumbUrl?: string
+  isCover?: boolean
+  caption?: string
+}
+
+const galleryItems = ref<GalleryItem[]>([])
+const galleryFilter = ref<'ALL' | 'IMAGE' | 'FLOOR_PLAN'>('ALL')
+const currentSlide = ref(0)
+
+const filteredGallery = computed(() => {
+  const fallback = detail.value?.coverUrl || detail.value?.coverImage || heroImage.value
+  const src = galleryItems.value.length > 0 ? galleryItems.value : [{ publicUrl: fallback, mediaType: 'IMAGE', roomTag: 'LIVING', caption: '' }]
+  if (galleryFilter.value === 'ALL') return src
+  const matched = src.filter((g) => (g.mediaType || 'IMAGE') === galleryFilter.value)
+  return matched.length > 0 ? matched : src
+})
+
+async function loadMediaGallery(id: string) {
+  try {
+    const res = await request<{ items: GalleryItem[] }>({
+      url: `/api/app/v1/public/resources/media?id=${encodeURIComponent(id)}&channel=MINIAPP`,
+      method: 'GET',
+      allowAnonymous: true
+    })
+    galleryItems.value = Array.isArray(res?.items) ? res.items.filter((x) => x.publicUrl) : []
+  } catch {
+    galleryItems.value = []
+  }
+}
+
 const heroImage = computed(() => {
+  if (detail.value?.coverUrl) return detail.value.coverUrl
   if (detail.value?.coverImage) return detail.value.coverImage
   switch (detail.value?.resourceType) {
     case 'APARTMENT_UNIT':
@@ -143,6 +180,7 @@ async function loadDetail(id: string) {
   errorMessage.value = ''
   try {
     detail.value = await getResource(id)
+    void loadMediaGallery(id)
     if (detail.value?.latitude != null && detail.value?.longitude != null) {
       void loadPoi('subway')
     }
@@ -204,12 +242,36 @@ onLoad((query) => {
 
 <template>
   <view class="detail-page">
-    <!-- Full-Bleed Architectural Gallery Cover -->
+    <!-- Full-Bleed Multi-Photo Gallery Carousel -->
     <view class="hero-stage">
-      <image class="hero-photo" :src="heroImage" mode="aspectFill" />
+      <swiper
+        class="hero-photo"
+        :indicator-dots="false"
+        :autoplay="false"
+        :circular="filteredGallery.length > 1"
+        @change="(e: any) => (currentSlide = e.detail.current)"
+      >
+        <swiper-item v-for="(pic, idx) in filteredGallery" :key="pic.id || idx">
+          <image class="hero-photo" :src="pic.publicUrl" mode="aspectFill" />
+        </swiper-item>
+      </swiper>
       <view class="hero-scrim" />
       <view class="back-btn m-glass-back" @click="goBack">
         <image class="back-icon" src="/static/icons/back-white.png" mode="aspectFit" />
+      </view>
+      <view
+        v-if="galleryItems.length > 1"
+        style="position: absolute; bottom: 88rpx; right: 24rpx; z-index: 4; display: flex; align-items: center; gap: 10rpx;"
+      >
+        <view
+          style="padding: 6rpx 16rpx; border-radius: 999rpx; background: rgba(15,23,42,0.58); color: #fff; font-size: 22rpx;"
+          @click="galleryFilter = galleryFilter === 'ALL' ? 'IMAGE' : galleryFilter === 'IMAGE' ? 'FLOOR_PLAN' : 'ALL'; currentSlide = 0"
+        >
+          {{ galleryFilter === 'ALL' ? '全部' : galleryFilter === 'IMAGE' ? '实景' : '户型' }}
+        </view>
+        <view style="padding: 6rpx 16rpx; border-radius: 999rpx; background: rgba(15,23,42,0.58); color: #fff; font-size: 22rpx;">
+          {{ currentSlide + 1 }} / {{ filteredGallery.length }}
+        </view>
       </view>
     </view>
 

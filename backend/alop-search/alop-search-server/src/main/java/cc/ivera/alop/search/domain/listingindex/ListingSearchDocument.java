@@ -32,7 +32,8 @@ public record ListingSearchDocument(
     String nearbyLandmark,
     BigDecimal longitude,
     BigDecimal latitude,
-    String highlights) {
+    String highlights,
+    String coverUrl) {
 
   public static final String DOC_TYPE = "LISTING";
   public static final String STATUS_PUBLISHED = "PUBLISHED";
@@ -49,7 +50,34 @@ public record ListingSearchDocument(
       String sourceEventId,
       long sourceVersion) {
     this(tenantId, listingId, listingNo, assetId, title, status, sourceEventId, sourceVersion,
-        null, null, null, null, null, null, null, null, null, null, null, null);
+        null, null, null, null, null, null, null, null, null, null, null, null, null);
+  }
+
+  /** Backwards-compatible 20-arg constructor without coverUrl. */
+  public ListingSearchDocument(
+      long tenantId,
+      long listingId,
+      String listingNo,
+      long assetId,
+      String title,
+      String status,
+      String sourceEventId,
+      long sourceVersion,
+      String resourceType,
+      String cityCode,
+      String cityName,
+      String districtName,
+      BigDecimal monthlyRent,
+      BigDecimal area,
+      String orientation,
+      Integer distanceMeters,
+      String nearbyLandmark,
+      BigDecimal longitude,
+      BigDecimal latitude,
+      String highlights) {
+    this(tenantId, listingId, listingNo, assetId, title, status, sourceEventId, sourceVersion,
+        resourceType, cityCode, cityName, districtName, monthlyRent, area, orientation,
+        distanceMeters, nearbyLandmark, longitude, latitude, highlights, null);
   }
 
   public ListingSearchDocument {
@@ -72,6 +100,7 @@ public record ListingSearchDocument(
     orientation = trimToNull(orientation) == null ? null : orientation.trim().toUpperCase(Locale.ROOT);
     nearbyLandmark = trimToNull(nearbyLandmark);
     highlights = trimToNull(highlights);
+    coverUrl = trimToNull(coverUrl);
   }
 
   public boolean isOffline() {

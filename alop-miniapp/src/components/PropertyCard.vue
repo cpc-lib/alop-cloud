@@ -37,6 +37,7 @@ const STATUS_LABEL: Record<string, string> = {
 }
 
 const coverImage = computed(() => {
+  if (props.item?.coverUrl) return props.item.coverUrl
   if (props.item?.coverImage) return props.item.coverImage
   switch (props.item?.resourceType) {
     case 'APARTMENT_UNIT':

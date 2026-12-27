@@ -42,6 +42,11 @@
   - **管理端「集成与文件」**：新增 [integrationFile.ts](file:///d:/release/alop-cloud/alop-admin-web/src/api/integrationFile.ts) 与 [IntegrationFileConsole.tsx](file:///d:/release/alop-cloud/alop-admin-web/src/features/integration/IntegrationFileConsole.tsx)（接入 `alop-integration` 任务列表/重试/人工介入/解决/取消/导出/审计与 `alop-file` 初始化/RustFS 预签名/完成/绑定/扫描），补齐种子权限 `4054–4057`（`platform:integration:retry`、`audit:view`、`tax:rule:manage`、`tax:rule:publish`），`alice` 侧边栏扩容至 **15 项菜单 / 49 权限**。
   - **跨服务多部门 DataScope 真实链路**：`alop-iam` JWT 签发真实 `primaryOrgId` 与 `ORG_AND_SUB`（非管理员有主部门时）；为 `alop-asset` / `alop-crm` / `alop-billing` 接入 `ALOP_ORGANIZATION_BASE_URL` + `ALOP_INTERNAL_AUTH_TOKEN`、`org_id` 扩展列与强类型 `AssetDataScopeController` / `CrmDataScopeController` / `BillingDataScopeController`（真实 HTTP 调用 `alop-organization` 合并兼职部门）。实测 `alice`（`ALL`）见 `6002/6003/6005` 全量；`manager`（主 `6002` + 兼职 `6005`）返回 `allowedOrgs=[6002, 6005]` 并过滤掉 `6003`；Flyway 21 服务空库烟雾测试 PASS。
   - **税率规则与发票联动**：在 `alop_tax` 预置 6 类中国增值税税目与 **`ACTIVE`** 生效规则（租赁 `9%`、物业 `6%`、车位 `9%`、水 `3%`、电 `13%`、维修 `6%`，并修正 `TaxMapper.xml` 匹配状态为 `ACTIVE`），升级 `InvoiceTaxConsole.tsx` 自动加载台账与税目下拉选择；实测 6 项 `effective-rate` 精确返回，双页浏览器 E2E 零错误。
+- **房源图库与多渠道挂网媒体闭环（一期 + 二期完整落地，RustFS 实测）**：
+  - 对齐 `FileV1Controller` 签名（`sha256` 在 `initiate` 传入、`complete` 传 `scanResult` + `version`），实测 `alop-file` `initiate` → `presign-upload` → `complete` 全绿 `200 AVAILABLE`。
+  - 新增 `V104__resource_and_listing_media.sql`（`resource_listing_profile` 扩展 `cover_file_id` / `cover_url` / `gallery_json`，并新建 `resource_media` 私有图库表 + `listing_media` 多渠道快照表）。
+  - `alop-asset` 新增强类型 `AssetMediaMapper.{java,xml}`、`AssetMediaService` 与 `AssetMediaV1Controller`（CRUD / 拖拽排序 / 设为封面 / 多渠道发布 / 匿名公开接口 `/api/app/v1/public/resources/media`），`alop-search` `ListingSearchDocument` 与 ES 同步 `coverUrl`；`alop-gateway` 补充 `/api/app/v1/public/resources/media` 与 `/api/admin/v1/listings/**`（`40/40` 策略与路由测试 PASS）。
+  - 本地 RustFS 创建 `alop-assets-private` 与公开读 `alop-listings-public` 双桶并上传实景图；管理端 `AssetDashboard` 集成 **`ResourceMediaStudio`**（直传 RustFS / URL 添加 / 拖拽排序 / 设封面 / 渠道发布）；用户端 `PropertyCard` 优先渲染 `coverUrl`，`detail.vue` 升级多图 `<swiper>` 轮播与「全部 / 实景 / 户型」切换；`alop-asset-server` **31/31**、`alop-search-server` **17/17**、双前端构建全部 PASS。
 
 ---
 

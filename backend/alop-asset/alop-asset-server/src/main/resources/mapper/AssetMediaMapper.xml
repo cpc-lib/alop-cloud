@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetMediaMapper">
+
+  <resultMap id="ResourceMediaRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.ResourceMediaRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="asset_id" property="assetId"/>
+    <result column="resource_unit_id" property="resourceUnitId"/>
+    <result column="file_id" property="fileId"/>
+    <result column="media_type" property="mediaType"/>
+    <result column="room_tag" property="roomTag"/>
+    <result column="public_url" property="publicUrl"/>
+    <result column="thumb_url" property="thumbUrl"/>
+    <result column="is_cover" property="isCover"/>
+    <result column="sort_order" property="sortOrder"/>
+    <result column="caption" property="caption"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="ListingMediaRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.ListingMediaRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="listing_id" property="listingId"/>
+    <result column="resource_unit_id" property="resourceUnitId"/>
+    <result column="source_media_id" property="sourceMediaId"/>
+    <result column="channel" property="channel"/>
+    <result column="file_id" property="fileId"/>
+    <result column="media_type" property="mediaType"/>
+    <result column="room_tag" property="roomTag"/>
+    <result column="public_url" property="publicUrl"/>
+    <result column="thumb_url" property="thumbUrl"/>
+    <result column="is_cover" property="isCover"/>
+    <result column="sort_order" property="sortOrder"/>
+    <result column="caption" property="caption"/>
+    <result column="watermarked" property="watermarked"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <select id="listResourceMedia" resultMap="ResourceMediaRowMap">
+    SELECT id, tenant_id, asset_id, resource_unit_id, file_id, media_type, room_tag,
+           public_url, thumb_url, is_cover, sort_order, caption, status, version, created_at, updated_at
+      FROM resource_media
+     WHERE tenant_id = #{tenantId}
+       AND resource_unit_id = #{resourceUnitId}
+       AND status = 'ACTIVE'
+     ORDER BY is_cover DESC, sort_order ASC, id ASC
+  </select>
+
+  <select id="findResourceMedia" resultMap="ResourceMediaRowMap">
+    SELECT id, tenant_id, asset_id, resource_unit_id, file_id, media_type, room_tag,
+           public_url, thumb_url, is_cover, sort_order, caption, status, version, created_at, updated_at
+      FROM resource_media
+     WHERE tenant_id = #{tenantId} AND id = #{mediaId} AND status = 'ACTIVE'
+  </select>
+
+  <insert id="insertResourceMedia">
+    INSERT INTO resource_media (
+      id, tenant_id, asset_id, resource_unit_id, file_id, media_type, room_tag,
+      public_url, thumb_url, is_cover, sort_order, caption, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{assetId}, #{resourceUnitId}, #{fileId,jdbcType=BIGINT},
+      #{mediaType}, #{roomTag}, #{publicUrl}, #{thumbUrl,jdbcType=VARCHAR},
+      #{isCover}, #{sortOrder}, #{caption,jdbcType=VARCHAR}, 'ACTIVE', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="clearResourceCover">
+    UPDATE resource_media
+       SET is_cover = 0, version = version + 1, updated_at = #{now}
+     WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId} AND is_cover = 1
+  </update>
+
+  <update id="setResourceCover">
+    UPDATE resource_media
+       SET is_cover = 1, version = version + 1, updated_at = #{now}
+     WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId} AND id = #{mediaId} AND status = 'ACTIVE'
+  </update>
+
+  <update id="updateResourceMediaOrderAndCaption">
+    UPDATE resource_media
+       SET sort_order = #{sortOrder},
+           room_tag = COALESCE(#{roomTag,jdbcType=VARCHAR}, room_tag),
+           caption = COALESCE(#{caption,jdbcType=VARCHAR}, caption),
+           version = version + 1,
+           updated_at = #{now}
+     WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId} AND id = #{mediaId} AND status = 'ACTIVE'
+  </update>
+
+  <update id="softDeleteResourceMedia">
+    UPDATE resource_media
+       SET status = 'DELETED', is_cover = 0, version = version + 1, updated_at = #{now}
+     WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId} AND id = #{mediaId} AND status = 'ACTIVE'
+  </update>
+
+  <delete id="deleteListingMediaByResourceAndChannel">
+    DELETE FROM listing_media
+     WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId} AND channel = #{channel}
+  </delete>
+
+  <insert id="insertListingMedia">
+    INSERT INTO listing_media (
+      id, tenant_id, listing_id, resource_unit_id, source_media_id, channel, file_id,
+      media_type, room_tag, public_url, thumb_url, is_cover, sort_order, caption,
+      watermarked, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{listingId}, #{resourceUnitId}, #{sourceMediaId,jdbcType=BIGINT},
+      #{channel}, #{fileId,jdbcType=BIGINT}, #{mediaType}, #{roomTag},
+      #{publicUrl}, #{thumbUrl,jdbcType=VARCHAR}, #{isCover}, #{sortOrder},
+      #{caption,jdbcType=VARCHAR}, #{watermarked}, 'ACTIVE', 0, #{now}, #{now}
+    )
+  </insert>
+
+  <select id="listListingMedia" resultMap="ListingMediaRowMap">
+    SELECT id, tenant_id, listing_id, resource_unit_id, source_media_id, channel, file_id,
+           media_type, room_tag, public_url, thumb_url, is_cover, sort_order, caption,
+           watermarked, status, version, created_at, updated_at
+      FROM listing_media
+     WHERE tenant_id = #{tenantId}
+       AND resource_unit_id = #{resourceUnitId}
+       AND channel = #{channel}
+       AND status = 'ACTIVE'
+     ORDER BY is_cover DESC, sort_order ASC, id ASC
+  </select>
+
+  <update id="updateListingProfileMediaSnapshot">
+    UPDATE resource_listing_profile
+       SET cover_file_id = #{coverFileId,jdbcType=BIGINT},
+           cover_url = #{coverUrl,jdbcType=VARCHAR},
+           gallery_json = #{galleryJson,jdbcType=VARCHAR},
+           data_version = data_version + 1,
+           updated_at = #{now}
+     WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+  </update>
+</mapper>

@@ -106,7 +106,13 @@ export const integrationApi = {
 };
 
 export const fileCenterApi = {
-  initiate: (payload: { bucket: string; originalName: string; contentType: string; sizeBytes: number }) =>
+  initiate: (payload: {
+    bucket: string;
+    originalName: string;
+    contentType: string;
+    sizeBytes: number;
+    sha256?: string;
+  }) =>
     apiRequest<FileObjectRecord>('/api/admin/v1/files/initiate', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -116,10 +122,10 @@ export const fileCenterApi = {
       method: 'POST',
       body: JSON.stringify(contentType ? { contentType } : {}),
     }),
-  complete: (fileId: number, version: number, sha256?: string) =>
+  complete: (fileId: number, version: number, scanResult = 'CLEAN') =>
     apiRequest<FileObjectRecord>(`/api/admin/v1/files/${fileId}/complete`, {
       method: 'POST',
-      body: JSON.stringify({ version, sha256: sha256 || undefined }),
+      body: JSON.stringify({ scanResult, version }),
     }),
   bind: (fileId: number, payload: { businessType: string; businessId: number; tag: string }) =>
     apiRequest<FileBindingRecord>(`/api/admin/v1/files/${fileId}/bind`, {

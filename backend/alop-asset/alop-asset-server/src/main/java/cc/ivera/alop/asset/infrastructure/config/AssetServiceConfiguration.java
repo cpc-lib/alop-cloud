@@ -2,6 +2,7 @@ package cc.ivera.alop.asset.infrastructure.config;
 
 import cc.ivera.alop.asset.application.service.AssetGovernanceService;
 import cc.ivera.alop.asset.application.service.AssetHierarchyService;
+import cc.ivera.alop.asset.application.service.AssetMediaService;
 import cc.ivera.alop.asset.application.service.UtilityParkingService;
 import cc.ivera.alop.asset.infrastructure.persistence.repository.JdbcAssetRepository;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
@@ -54,5 +55,10 @@ public class AssetServiceConfiguration {
   @Bean
   AssetGovernanceService assetGovernanceService(SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
     return new AssetGovernanceService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
+  }
+
+  @Bean
+  AssetMediaService assetMediaService(SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
+    return new AssetMediaService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
   }
 }

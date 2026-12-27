@@ -14,6 +14,7 @@ import {
 } from '@phosphor-icons/react';
 import { assetApi, reservationApi } from '@/api/business';
 import { GeoAddressResolver } from '@/features/asset/GeoAddressResolver';
+import { ResourceMediaStudio } from '@/features/asset/ResourceMediaStudio';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
 
@@ -1491,6 +1492,8 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
           </div>
         )}
       </Drawer>
+
+      <ResourceMediaStudio />
     </section>
   );
 };
