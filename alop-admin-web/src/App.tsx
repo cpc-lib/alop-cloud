@@ -248,11 +248,11 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     <Watermark
       content={watermarkLines}
       zIndex={1200}
-      rotate={-20}
-      gap={[120, 100]}
+      rotate={-22}
+      gap={[160, 120]}
       font={{
-        color: darkMode ? 'rgba(226, 232, 240, 0.065)' : 'rgba(15, 23, 42, 0.055)',
-        fontSize: 13,
+        color: darkMode ? 'rgba(226, 232, 240, 0.095)' : 'rgba(15, 23, 42, 0.09)',
+        fontSize: 14,
         fontWeight: 500,
       }}
     >
