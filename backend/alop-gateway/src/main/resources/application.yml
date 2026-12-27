@@ -35,7 +35,7 @@ spring:
             - id: alop-asset
               uri: lb://alop-asset
               predicates:
-                - Path=/api/admin/v1/assets/**,/api/admin/v1/resources/**,/api/admin/v1/parking-spaces/**,/api/admin/v1/conflict-groups/**,/api/admin/v1/renovations/**,/api/admin/v1/utility-meters/**,/api/admin/v1/utility-readings/**,/api/app/v1/resources/**,/api/app/v1/public/resources/**
+                - Path=/api/admin/v1/assets/**,/api/admin/v1/resources/**,/api/admin/v1/parking-spaces/**,/api/admin/v1/conflict-groups/**,/api/admin/v1/renovations/**,/api/admin/v1/utility-meters/**,/api/admin/v1/utility-readings/**,/api/admin/v1/geo/**,/api/app/v1/geo/**,/api/app/v1/resources/**,/api/app/v1/public/resources/**
             - id: alop-reservation
               uri: lb://alop-reservation
               predicates:
