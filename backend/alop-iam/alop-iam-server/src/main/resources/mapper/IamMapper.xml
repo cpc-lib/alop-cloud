@@ -17,6 +17,7 @@
     <result column="user_id" property="userId"/>
     <result column="display_name" property="displayName"/>
     <result column="status" property="status"/>
+    <result column="primary_org_id" property="primaryOrgId"/>
   </resultMap>
 
   <resultMap id="TenantUserViewRowMap" type="cc.ivera.alop.iam.infrastructure.persistence.entity.TenantUserViewRowEntity">
@@ -54,7 +55,7 @@
   </select>
 
   <select id="findActiveMembershipsByUserId" resultMap="TenantUserMembershipRowMap">
-    SELECT id, tenant_id, user_id, display_name, status
+    SELECT id, tenant_id, user_id, display_name, status, primary_org_id
       FROM tenant_user_membership
      WHERE user_id = #{userId} AND status = 'ACTIVE'
      ORDER BY id ASC

@@ -7,6 +7,7 @@ public class TenantUserMembershipRowEntity {
   private Long userId;
   private String displayName;
   private String status;
+  private Long primaryOrgId;
 
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
@@ -18,4 +19,6 @@ public class TenantUserMembershipRowEntity {
   public void setDisplayName(String displayName) { this.displayName = displayName; }
   public String getStatus() { return status; }
   public void setStatus(String status) { this.status = status; }
+  public Long getPrimaryOrgId() { return primaryOrgId; }
+  public void setPrimaryOrgId(Long primaryOrgId) { this.primaryOrgId = primaryOrgId; }
 }

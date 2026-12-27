@@ -73,12 +73,18 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4050, 'invoice:apply', 'Apply Invoice', 'invoice'),
   (4051, 'invoice:red-flush', 'Red Flush Invoice', 'invoice'),
   (4052, 'invoice:email:send', 'Send Invoice Email', 'invoice'),
-  (4053, 'invoice:email:view-history', 'View Invoice Email History', 'invoice');
+  (4053, 'invoice:email:view-history', 'View Invoice Email History', 'invoice'),
+  (4054, 'platform:integration:retry', 'Retry Integration Tasks', 'integration'),
+  (4055, 'audit:view', 'View Audit Logs', 'audit'),
+  (4056, 'tax:rule:manage', 'Manage Tax Rules', 'tax'),
+  (4057, 'tax:rule:publish', 'Publish Tax Rules', 'tax');
 
 INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4041), (3001, 4042), (3001, 4043), (3001, 4044), (3001, 4045),
   (3001, 4046), (3001, 4047), (3001, 4048), (3001, 4049),
-  (3001, 4050), (3001, 4051), (3001, 4052), (3001, 4053);
+  (3001, 4050), (3001, 4051), (3001, 4052), (3001, 4053),
+  (3001, 4054), (3001, 4055), (3001, 4056), (3001, 4057),
+  (3012, 4008), (3012, 4055);
 
 INSERT IGNORE INTO tenant_user_membership (id, tenant_id, user_id, employee_no, display_name, status, version) VALUES
   (5011, 100, 1002, 'EMP-1002', '林出纳（财务）',   'ACTIVE', 0),
@@ -529,6 +535,39 @@ UPDATE alop_iam.tenant_user_membership SET primary_org_id = 6003 WHERE tenant_id
 UPDATE alop_iam.tenant_user_membership SET primary_org_id = 6003 WHERE tenant_id = 100 AND user_id = 1003 AND primary_org_id IS NULL;
 UPDATE alop_iam.tenant_user_membership SET primary_org_id = 6002 WHERE tenant_id = 100 AND user_id = 1004 AND primary_org_id IS NULL;
 UPDATE alop_iam.tenant_user_membership SET primary_org_id = 6004 WHERE tenant_id = 100 AND user_id = 1005 AND primary_org_id IS NULL;
+
+-- =====================================================================
+-- 16. alop_tax / alop_integration / alop_file: VAT rules, tasks & quota
+-- =====================================================================
+USE alop_tax;
+INSERT IGNORE INTO tax_category (id, tenant_id, category_code, category_name, status, created_at, updated_at) VALUES
+  (7001, 100, 'LEASE_SERVICE',     '住宅/商业租赁服务', 'ACTIVE', NOW(3), NOW(3)),
+  (7002, 100, 'PROPERTY_FEE',      '物业管理服务',      'ACTIVE', NOW(3), NOW(3)),
+  (7003, 100, 'PARKING_FEE',       '停车位租赁服务',    'ACTIVE', NOW(3), NOW(3)),
+  (7004, 100, 'UTILITY_WATER',     '自来水代收转付',    'ACTIVE', NOW(3), NOW(3)),
+  (7005, 100, 'UTILITY_ELECTRIC',  '电力代收转付',      'ACTIVE', NOW(3), NOW(3)),
+  (7006, 100, 'REPAIR_SERVICE',    '工程维修服务',      'ACTIVE', NOW(3), NOW(3));
+
+INSERT IGNORE INTO tax_rule
+  (id, tenant_id, jurisdiction_code, tax_category_code, tax_mode, tax_rate, effective_from, effective_to, version_no, status, created_at, updated_at)
+VALUES
+  (7101, 100, 'CN', 'LEASE_SERVICE',    'VAT_EXCLUSIVE', 0.09000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
+  (7102, 100, 'CN', 'PROPERTY_FEE',     'VAT_EXCLUSIVE', 0.06000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
+  (7103, 100, 'CN', 'PARKING_FEE',      'VAT_EXCLUSIVE', 0.09000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
+  (7104, 100, 'CN', 'UTILITY_WATER',    'VAT_EXCLUSIVE', 0.03000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
+  (7105, 100, 'CN', 'UTILITY_ELECTRIC', 'VAT_EXCLUSIVE', 0.13000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
+  (7106, 100, 'CN', 'REPAIR_SERVICE',   'VAT_EXCLUSIVE', 0.06000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3));
+
+USE alop_integration;
+INSERT IGNORE INTO integration_task
+  (id, tenant_id, task_type, business_type, business_id, event_id, trace_id, status, retry_count, last_error_code, last_error_message, owner_user_id, manual_required, created_at, updated_at)
+VALUES
+  (8101, 100, 'INVOICE_SYNC', 'INVOICE', 980501, 'evt-demo-inv-1', 'trc-demo-001', 'FAILED', 2, 'UPSTREAM_TIMEOUT', '诺诺开票平台响应超时（演示任务，可点击重试或标记解决）', 1001, 0, NOW(3), NOW(3)),
+  (8102, 100, 'PAYMENT_NOTIFY', 'PAYMENT', 980601, 'evt-demo-pay-1', 'trc-demo-002', 'MANUAL_REQUIRED', 3, 'SIGNATURE_MISMATCH', '渠道回执验签失败，需人工核验后解决（演示任务）', 1001, 1, NOW(3), NOW(3));
+
+USE alop_file;
+INSERT IGNORE INTO tenant_storage_quota (tenant_id, max_storage_bytes, used_storage_bytes, version)
+VALUES (100, 10737418240, 0, 0);
 """
 
 ES_LISTINGS = [

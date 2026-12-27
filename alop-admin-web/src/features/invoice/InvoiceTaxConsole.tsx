@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { App as AntApp, Empty, Table, Tag } from 'antd';
+import React, { useCallback, useEffect, useState } from 'react';
+import { App as AntApp, Empty, Select, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
@@ -26,6 +26,24 @@ interface TaxRuleRow {
   version?: number;
 }
 
+const TAX_CATEGORY_OPTIONS = [
+  { value: 'LEASE_SERVICE', label: '租赁服务 (LEASE_SERVICE)' },
+  { value: 'PROPERTY_FEE', label: '物业管理 (PROPERTY_FEE)' },
+  { value: 'PARKING_FEE', label: '停车位租赁 (PARKING_FEE)' },
+  { value: 'UTILITY_WATER', label: '水费代收 (UTILITY_WATER)' },
+  { value: 'UTILITY_ELECTRIC', label: '电费代收 (UTILITY_ELECTRIC)' },
+  { value: 'REPAIR_SERVICE', label: '工程维修 (REPAIR_SERVICE)' },
+];
+
+const TAX_CATEGORY_LABEL: Record<string, string> = {
+  LEASE_SERVICE: '租赁服务',
+  PROPERTY_FEE: '物业管理',
+  PARKING_FEE: '停车位租赁',
+  UTILITY_WATER: '水费代收',
+  UTILITY_ELECTRIC: '电费代收',
+  REPAIR_SERVICE: '工程维修',
+};
+
 export const InvoiceTaxConsole: React.FC = () => {
   const { message } = AntApp.useApp();
   const [customerId, setCustomerId] = useState('501');
@@ -33,8 +51,9 @@ export const InvoiceTaxConsole: React.FC = () => {
   const [invoiceType, setInvoiceType] = useState<'VAT_SPECIAL' | 'VAT_NORMAL'>('VAT_SPECIAL');
   const [amount, setAmount] = useState('5000');
 
-  const [taxRate, setTaxRate] = useState('0.06');
-  const [taxRuleId, setTaxRuleId] = useState('1');
+  const [taxCategoryCode, setTaxCategoryCode] = useState('LEASE_SERVICE');
+  const [taxRate, setTaxRate] = useState('0.09');
+  const [taxRuleId, setTaxRuleId] = useState('7101');
   const [taxRules, setTaxRules] = useState<TaxRuleRow[]>([]);
   const [loadingRules, setLoadingRules] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -67,6 +86,27 @@ export const InvoiceTaxConsole: React.FC = () => {
     }
   };
 
+  const loadRulesSilent = useCallback(async () => {
+    setLoadingRules(true);
+    try {
+      const data = await invoiceTaxApi.listTaxRules();
+      const arr = Array.isArray(data)
+        ? data
+        : Array.isArray((data as { items?: unknown[] })?.items)
+          ? (data as { items: unknown[] }).items
+          : [];
+      setTaxRules(arr as TaxRuleRow[]);
+    } catch {
+      // Initial silent auto-load should not spam error toasts if user lacks tax:rule:view
+    } finally {
+      setLoadingRules(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRulesSilent();
+  }, [loadRulesSilent]);
+
   const handleLoadRules = async () => {
     setLoadingRules(true);
     try {
@@ -94,9 +134,11 @@ export const InvoiceTaxConsole: React.FC = () => {
       key: 'cat',
       render: (_, r) => (
         <div>
-          <span style={{ fontWeight: 600 }}>{r.taxCategoryCode || '-'}</span>
-          <span className="alop-mono" style={{ marginLeft: 6, color: 'var(--alop-ink-muted)' }}>
-            {r.jurisdictionCode || 'CN'}
+          <span style={{ fontWeight: 600 }}>
+            {r.taxCategoryCode ? `${TAX_CATEGORY_LABEL[r.taxCategoryCode] ?? r.taxCategoryCode}` : '-'}
+          </span>
+          <span className="alop-mono" style={{ marginLeft: 6, fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+            {r.jurisdictionCode || 'CN'} · {r.taxCategoryCode || ''}
           </span>
         </div>
       ),
@@ -240,14 +282,23 @@ export const InvoiceTaxConsole: React.FC = () => {
           </div>
 
           <div className="alop-form-stack">
+            <div className="alop-inline-field">
+              <label htmlFor="tax-category">税目分类</label>
+              <Select
+                id="tax-category"
+                value={taxCategoryCode}
+                onChange={setTaxCategoryCode}
+                options={TAX_CATEGORY_OPTIONS}
+              />
+            </div>
             <div className="alop-form-row-2">
               <div className="alop-inline-field">
-                <label htmlFor="tax-rate">税率（小数，如 0.06）</label>
+                <label htmlFor="tax-rate">税率（小数，如 0.09）</label>
                 <input
                   id="tax-rate"
                   value={taxRate}
                   onChange={(e) => setTaxRate(e.target.value)}
-                  placeholder="0.06"
+                  placeholder="0.09"
                 />
               </div>
               <div className="alop-inline-field">
@@ -256,7 +307,7 @@ export const InvoiceTaxConsole: React.FC = () => {
                   id="tax-rule-id"
                   value={taxRuleId}
                   onChange={(e) => setTaxRuleId(e.target.value)}
-                  placeholder="1"
+                  placeholder="7101"
                 />
               </div>
             </div>
@@ -271,12 +322,13 @@ export const InvoiceTaxConsole: React.FC = () => {
                     run('新建税务规则草稿', async () => {
                       const created = (await invoiceTaxApi.createTaxRule({
                         jurisdictionCode: 'CN',
-                        taxCategoryCode: 'LEASE_SERVICE',
+                        taxCategoryCode,
                         taxMode: 'VAT_EXCLUSIVE',
                         taxRate: Number(taxRate),
                         effectiveFrom: new Date().toISOString(),
                       })) as { id?: number | string };
                       if (created?.id !== undefined) setTaxRuleId(String(created.id));
+                      void loadRulesSilent();
                       return created;
                     })
                   }
@@ -291,9 +343,11 @@ export const InvoiceTaxConsole: React.FC = () => {
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    run(`发布规则 #${taxRuleId}`, () =>
-                      invoiceTaxApi.publishTaxRule(Number(taxRuleId), 0)
-                    )
+                    run(`发布规则 #${taxRuleId}`, async () => {
+                      const res = await invoiceTaxApi.publishTaxRule(Number(taxRuleId), 0);
+                      void loadRulesSilent();
+                      return res;
+                    })
                   }
                 >
                   <CheckCircle size={15} aria-hidden="true" />
@@ -307,8 +361,8 @@ export const InvoiceTaxConsole: React.FC = () => {
                   className="alop-action-info"
                   disabled={busy}
                   onClick={() =>
-                    run('查询 CN 租赁服务生效税率', () =>
-                      invoiceTaxApi.resolveTaxRate('CN', 'LEASE_SERVICE')
+                    run(`查询 CN / ${TAX_CATEGORY_LABEL[taxCategoryCode] ?? taxCategoryCode} 生效税率`, () =>
+                      invoiceTaxApi.resolveTaxRate('CN', taxCategoryCode)
                     )
                   }
                 >

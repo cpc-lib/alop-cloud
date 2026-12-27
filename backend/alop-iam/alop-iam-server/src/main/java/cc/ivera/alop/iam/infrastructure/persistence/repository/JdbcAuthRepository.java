@@ -54,7 +54,8 @@ public class JdbcAuthRepository implements AuthRepository {
           row.getTenantId(),
           row.getUserId(),
           row.getDisplayName(),
-          row.getStatus()));
+          row.getStatus(),
+          row.getPrimaryOrgId()));
     }
     return List.copyOf(list);
   }

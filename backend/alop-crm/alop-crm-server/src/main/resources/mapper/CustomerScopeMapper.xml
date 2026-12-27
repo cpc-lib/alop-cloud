@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cc.ivera.alop.crm.infrastructure.persistence.mapper.CustomerScopeMapper">
+
+  <resultMap id="CustomerScopeRowMap" type="cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerScopeRowEntity">
+    <id column="id" property="id"/>
+    <result column="customer_no" property="customerNo"/>
+    <result column="customer_type" property="customerType"/>
+    <result column="customer_name" property="customerName"/>
+    <result column="status" property="status"/>
+    <result column="org_id" property="orgId"/>
+    <result column="owner_team_id" property="ownerTeamId"/>
+    <result column="owner_user_id" property="ownerUserId"/>
+  </resultMap>
+
+  <select id="listCustomersByScope" resultMap="CustomerScopeRowMap">
+    SELECT id, customer_no, customer_type, customer_name, status, org_id, owner_team_id, owner_user_id
+      FROM customer
+     WHERE tenant_id = #{tenantId}
+       <choose>
+         <when test="scopeType == 'ALL'">
+         </when>
+         <when test="(scopeType == 'ORG_ONLY' or scopeType == 'ORG_AND_SUB') and allowedOrgIds != null and allowedOrgIds.size() > 0">
+           AND org_id IN
+           <foreach collection="allowedOrgIds" item="oid" open="(" separator="," close=")">
+             #{oid}
+           </foreach>
+         </when>
+         <when test="scopeType == 'TEAM' and allowedTeamIds != null and allowedTeamIds.size() > 0">
+           AND owner_team_id IN
+           <foreach collection="allowedTeamIds" item="tid" open="(" separator="," close=")">
+             #{tid}
+           </foreach>
+         </when>
+         <when test="scopeType == 'SELF'">
+           AND owner_user_id = #{ownerUserId}
+         </when>
+         <otherwise>
+           AND 1 = 0
+         </otherwise>
+       </choose>
+     ORDER BY id ASC
+     LIMIT #{limit}
+  </select>
+</mapper>

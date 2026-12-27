@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetScopeMapper">
+
+  <resultMap id="AssetScopeRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.AssetScopeRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="asset_code" property="assetCode"/>
+    <result column="asset_name" property="assetName"/>
+    <result column="asset_type" property="assetType"/>
+    <result column="city_code" property="cityCode"/>
+    <result column="status" property="status"/>
+    <result column="org_id" property="orgId"/>
+    <result column="management_team_id" property="managementTeamId"/>
+    <result column="created_by" property="createdBy"/>
+  </resultMap>
+
+  <select id="listAssetsByScope" resultMap="AssetScopeRowMap">
+    SELECT id, tenant_id, asset_code, asset_name, asset_type, city_code, status,
+           org_id, management_team_id, created_by
+      FROM asset
+     WHERE tenant_id = #{tenantId}
+       AND deleted = 0
+       <choose>
+         <when test="scopeType == 'ALL'">
+         </when>
+         <when test="(scopeType == 'ORG_ONLY' or scopeType == 'ORG_AND_SUB') and allowedOrgIds != null and allowedOrgIds.size() > 0">
+           AND org_id IN
+           <foreach collection="allowedOrgIds" item="oid" open="(" separator="," close=")">
+             #{oid}
+           </foreach>
+         </when>
+         <when test="scopeType == 'TEAM' and allowedTeamIds != null and allowedTeamIds.size() > 0">
+           AND management_team_id IN
+           <foreach collection="allowedTeamIds" item="tid" open="(" separator="," close=")">
+             #{tid}
+           </foreach>
+         </when>
+         <when test="scopeType == 'SELF'">
+           AND created_by = #{ownerUserId}
+         </when>
+         <otherwise>
+           AND 1 = 0
+         </otherwise>
+       </choose>
+     ORDER BY id ASC
+     LIMIT #{limit}
+  </select>
+</mapper>

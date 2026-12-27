@@ -47,15 +47,15 @@ class AuthServiceTest {
     String hash = new BCryptPasswordEncoder().encode("Secret#2026");
     try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
       st.execute("CREATE TABLE platform_user (id BIGINT PRIMARY KEY, username VARCHAR(128) NOT NULL, password_hash VARCHAR(255) NOT NULL, status VARCHAR(32) NOT NULL)");
-      st.execute("CREATE TABLE tenant_user_membership (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, user_id BIGINT NOT NULL, display_name VARCHAR(128), status VARCHAR(32) NOT NULL)");
+      st.execute("CREATE TABLE tenant_user_membership (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, user_id BIGINT NOT NULL, display_name VARCHAR(128), primary_org_id BIGINT NULL, status VARCHAR(32) NOT NULL)");
       st.execute("CREATE TABLE role (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, role_code VARCHAR(64) NOT NULL, role_name VARCHAR(128) NOT NULL, status VARCHAR(32) NOT NULL)");
       st.execute("CREATE TABLE permission (id BIGINT PRIMARY KEY, permission_code VARCHAR(128) NOT NULL, permission_name VARCHAR(128) NOT NULL, module_code VARCHAR(64) NOT NULL)");
       st.execute("CREATE TABLE role_permission (role_id BIGINT NOT NULL, permission_id BIGINT NOT NULL)");
       st.execute("CREATE TABLE user_role (tenant_id BIGINT NOT NULL, membership_id BIGINT NOT NULL, role_id BIGINT NOT NULL)");
       st.execute("CREATE TABLE iam_signing_key (kid VARCHAR(64) PRIMARY KEY, algorithm VARCHAR(16) NOT NULL, public_key_pem TEXT NOT NULL, private_key_ciphertext TEXT NOT NULL, status VARCHAR(16) NOT NULL, created_at TIMESTAMP NOT NULL, activated_at TIMESTAMP NULL, retired_at TIMESTAMP NULL, version INT NOT NULL DEFAULT 0)");
       st.execute("INSERT INTO platform_user VALUES (1001, 'alice', '" + hash + "', 'ACTIVE')");
-      st.execute("INSERT INTO tenant_user_membership VALUES (5001, 2001, 1001, 'Alice Ops', 'ACTIVE')");
-      st.execute("INSERT INTO tenant_user_membership VALUES (5002, 2002, 1001, 'Alice Beta', 'ACTIVE')");
+      st.execute("INSERT INTO tenant_user_membership (id, tenant_id, user_id, display_name, status) VALUES (5001, 2001, 1001, 'Alice Ops', 'ACTIVE')");
+      st.execute("INSERT INTO tenant_user_membership (id, tenant_id, user_id, display_name, status) VALUES (5002, 2002, 1001, 'Alice Beta', 'ACTIVE')");
       st.execute("INSERT INTO role VALUES (3001, 2001, 'TENANT_ADMIN', 'Tenant Admin', 'ACTIVE')");
       st.execute("INSERT INTO role VALUES (3002, 2002, 'VIEWER', 'Viewer', 'ACTIVE')");
       st.execute("INSERT INTO permission VALUES (4001, 'iam:user:read', 'Read Users', 'iam')");

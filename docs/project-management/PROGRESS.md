@@ -38,6 +38,10 @@
   - **修复 `alop-integration` 启动故障**：`IntegrationServiceConfiguration` 补充注册 `MyBatisExternalProviderRepository` 与 `ProviderHealthProbeAdapter` Bean（此前 `InternalIntegrationStatusController` 启动报 `No qualifying bean`）；`alop-integration-server` **13/13 PASS**。
   - **网关冒烟与容器健康**：`TAX_UNAUTH 401 → AUTH 200`、`FILE_UNAUTH 401 → AUTH 200`、`INT_UNAUTH 401 → AUTH 403`（RBAC fail-closed）；本地栈 **`30/30 healthy`**（22 Java 服务 + 6 基础设施 + 2 前端）。
   - **全仓总回归**：**85/85 Maven 模块、`39` 个测试模块 `982/982 PASS`**（`FAIL=0`、`ERR=0`、`SKIP=0`）；`alop-miniapp` `build:h5` + `build:mp-weixin` 双端构建通过。
+- **集成运维与文件中心、跨服务多部门 DataScope 与税率联动闭环**：
+  - **管理端「集成与文件」**：新增 [integrationFile.ts](file:///d:/release/alop-cloud/alop-admin-web/src/api/integrationFile.ts) 与 [IntegrationFileConsole.tsx](file:///d:/release/alop-cloud/alop-admin-web/src/features/integration/IntegrationFileConsole.tsx)（接入 `alop-integration` 任务列表/重试/人工介入/解决/取消/导出/审计与 `alop-file` 初始化/RustFS 预签名/完成/绑定/扫描），补齐种子权限 `4054–4057`（`platform:integration:retry`、`audit:view`、`tax:rule:manage`、`tax:rule:publish`），`alice` 侧边栏扩容至 **15 项菜单 / 49 权限**。
+  - **跨服务多部门 DataScope 真实链路**：`alop-iam` JWT 签发真实 `primaryOrgId` 与 `ORG_AND_SUB`（非管理员有主部门时）；为 `alop-asset` / `alop-crm` / `alop-billing` 接入 `ALOP_ORGANIZATION_BASE_URL` + `ALOP_INTERNAL_AUTH_TOKEN`、`org_id` 扩展列与强类型 `AssetDataScopeController` / `CrmDataScopeController` / `BillingDataScopeController`（真实 HTTP 调用 `alop-organization` 合并兼职部门）。实测 `alice`（`ALL`）见 `6002/6003/6005` 全量；`manager`（主 `6002` + 兼职 `6005`）返回 `allowedOrgs=[6002, 6005]` 并过滤掉 `6003`；Flyway 21 服务空库烟雾测试 PASS。
+  - **税率规则与发票联动**：在 `alop_tax` 预置 6 类中国增值税税目与 **`ACTIVE`** 生效规则（租赁 `9%`、物业 `6%`、车位 `9%`、水 `3%`、电 `13%`、维修 `6%`，并修正 `TaxMapper.xml` 匹配状态为 `ACTIVE`），升级 `InvoiceTaxConsole.tsx` 自动加载台账与税目下拉选择；实测 6 项 `effective-rate` 精确返回，双页浏览器 E2E 零错误。
 
 ---
 

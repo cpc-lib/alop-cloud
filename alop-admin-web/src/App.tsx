@@ -12,6 +12,7 @@ import {
   HouseLine,
   Invoice,
   Moon,
+  PlugsConnected,
   Receipt,
   ShieldCheck,
   SignOut,
@@ -56,6 +57,11 @@ const RbacConsole = React.lazy(() =>
 const InvoiceTaxConsole = React.lazy(() =>
   import('@/features/invoice/InvoiceTaxConsole').then((m) => ({ default: m.InvoiceTaxConsole })),
 );
+const IntegrationFileConsole = React.lazy(() =>
+  import('@/features/integration/IntegrationFileConsole').then((m) => ({
+    default: m.IntegrationFileConsole,
+  })),
+);
 const NotificationTenantConsole = React.lazy(() =>
   import('@/features/notification/NotificationTenantConsole').then((m) => ({ default: m.NotificationTenantConsole })),
 );
@@ -87,6 +93,7 @@ const TAB_ICONS: Record<TabKey, React.ReactNode> = {
   org: <TreeStructure size={16} />,
   rbac: <ShieldCheck size={16} />,
   ops: <Wrench size={16} />,
+  'integration-file': <PlugsConnected size={16} />,
 };
 
 interface WorkspaceShellProps {
@@ -316,6 +323,7 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               {tab === 'org' && <OrganizationConsole />}
               {tab === 'rbac' && <RbacConsole />}
               {tab === 'ops' && <OperationsConsole />}
+              {tab === 'integration-file' && <IntegrationFileConsole />}
             </Suspense>
           </LazyChunkErrorBoundary>
         </main>

@@ -12,7 +12,8 @@ export type TabKey =
   | 'notification'
   | 'org'
   | 'rbac'
-  | 'ops';
+  | 'ops'
+  | 'integration-file';
 
 export interface NavItemConfig {
   key: TabKey;
@@ -127,6 +128,12 @@ export const NAV_CONFIG: NavGroupConfig[] = [
         label: '工单与检索',
         requiredPermissions: ['asset:view', 'asset:edit'],
         description: '报修工单、计费派单与全文检索诊断',
+      },
+      {
+        key: 'integration-file',
+        label: '集成与文件',
+        requiredPermissions: ['platform:integration:retry', 'audit:view'],
+        description: '外部集成任务重试/人工介入/审计与 RustFS 文件中心',
       },
     ],
   },

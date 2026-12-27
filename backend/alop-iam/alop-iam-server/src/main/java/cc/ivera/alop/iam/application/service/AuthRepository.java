@@ -9,7 +9,11 @@ public interface AuthRepository {
   record UserRecord(long userId, String username, String passwordHash, String status) {
   }
 
-  record MembershipRecord(long membershipId, long tenantId, long userId, String displayName, String status) {
+  record MembershipRecord(
+      long membershipId, long tenantId, long userId, String displayName, String status, Long primaryOrgId) {
+    public MembershipRecord(long membershipId, long tenantId, long userId, String displayName, String status) {
+      this(membershipId, tenantId, userId, displayName, status, null);
+    }
   }
 
   record RoleSummary(long roleId, String roleCode, String roleName, String status) {

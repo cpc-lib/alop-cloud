@@ -291,12 +291,15 @@ public class AuthService {
         .filter(v -> v.tenantId() == selected.tenantId())
         .flatMap(v -> v.roles().stream())
         .anyMatch(r -> "TENANT_ADMIN".equals(r.roleCode()));
-    String dataScope = isTenantAdmin ? "ALL" : "SELF";
+    Long primaryOrgId = selected.primaryOrgId();
+    String dataScope = isTenantAdmin
+        ? "ALL"
+        : (primaryOrgId != null && primaryOrgId > 0 ? "ORG_AND_SUB" : "SELF");
 
     String sessionId = UUID.randomUUID().toString();
     JwtTokenIssuer.IssuedToken issued = tokenIssuer.issue(
         user.userId(), selected.tenantId(), selected.membershipId(), sessionId, accessTokenTtl,
-        permissions, dataScope, null);
+        permissions, dataScope, primaryOrgId);
     sessionStore.save(
         new AuthSession(sessionId, user.userId(), selected.tenantId(), selected.membershipId(),
             issued.issuedAt(), issued.expiresAt()),
