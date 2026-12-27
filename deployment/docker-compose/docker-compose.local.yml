@@ -204,6 +204,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
       alop-iam:
         condition: service_healthy
     volumes:
@@ -222,6 +224,9 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_asset?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      ALOP_OUTBOX_RELAY_ENABLED: "true"
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api

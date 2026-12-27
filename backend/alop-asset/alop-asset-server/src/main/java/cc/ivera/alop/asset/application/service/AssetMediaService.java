@@ -125,8 +125,7 @@ public class AssetMediaService {
     String thumbUrl = (cmd.thumbUrl() != null && !cmd.thumbUrl().isBlank()) ? cmd.thumbUrl().trim() : url;
     LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
 
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+    return inLocalTransaction((mapper, conn) -> {
       List<ResourceMediaRowEntity> existing = mapper.listResourceMedia(tenantId, resourceUnitId);
       int sortOrder = cmd.sortOrder() != null ? cmd.sortOrder() : existing.size() + 1;
       boolean makeCover = cmd.isCover() || existing.isEmpty();
@@ -138,32 +137,28 @@ public class AssetMediaService {
           id, tenantId, cmd.assetId() > 0 ? cmd.assetId() : 0L, resourceUnitId, cmd.fileId(),
           mediaType, roomTag, url, thumbUrl, makeCover, sortOrder, trimOrNull(cmd.caption()), now);
       syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
-      session.commit();
       return toView(mapper.findResourceMedia(tenantId, id));
-    }
+    });
   }
 
   public List<MediaItemView> setCover(long tenantId, long resourceUnitId, long mediaId) {
     Instant instant = clock.instant();
     LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+    return inLocalTransaction((mapper, conn) -> {
       mapper.clearResourceCover(tenantId, resourceUnitId, now);
       mapper.setResourceCover(tenantId, resourceUnitId, mediaId, now);
       syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
-      enqueueListingPublishedIfActive(session.getConnection(), mapper, tenantId, resourceUnitId, instant);
-      session.commit();
+      enqueueListingPublishedIfActive(conn, mapper, tenantId, resourceUnitId, instant);
       return mapper.listResourceMedia(tenantId, resourceUnitId).stream()
           .map(AssetMediaService::toView)
           .toList();
-    }
+    });
   }
 
   public List<MediaItemView> reorder(long tenantId, long resourceUnitId, List<ReorderMediaItem> items) {
     Instant instant = clock.instant();
     LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+    return inLocalTransaction((mapper, conn) -> {
       if (items != null) {
         for (ReorderMediaItem item : items) {
           String tag = (item.roomTag() != null && !item.roomTag().isBlank()) ? normalizeRoomTag(item.roomTag()) : null;
@@ -172,31 +167,28 @@ public class AssetMediaService {
         }
       }
       syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
-      enqueueListingPublishedIfActive(session.getConnection(), mapper, tenantId, resourceUnitId, instant);
-      session.commit();
+      enqueueListingPublishedIfActive(conn, mapper, tenantId, resourceUnitId, instant);
       return mapper.listResourceMedia(tenantId, resourceUnitId).stream()
           .map(AssetMediaService::toView)
           .toList();
-    }
+    });
   }
 
   public List<MediaItemView> softDelete(long tenantId, long resourceUnitId, long mediaId) {
     Instant instant = clock.instant();
     LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+    return inLocalTransaction((mapper, conn) -> {
       mapper.softDeleteResourceMedia(tenantId, resourceUnitId, mediaId, now);
       List<ResourceMediaRowEntity> remaining = mapper.listResourceMedia(tenantId, resourceUnitId);
       if (!remaining.isEmpty() && remaining.stream().noneMatch(r -> Boolean.TRUE.equals(r.getIsCover()))) {
         mapper.setResourceCover(tenantId, resourceUnitId, remaining.get(0).getId(), now);
       }
       syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
-      enqueueListingPublishedIfActive(session.getConnection(), mapper, tenantId, resourceUnitId, instant);
-      session.commit();
+      enqueueListingPublishedIfActive(conn, mapper, tenantId, resourceUnitId, instant);
       return mapper.listResourceMedia(tenantId, resourceUnitId).stream()
           .map(AssetMediaService::toView)
           .toList();
-    }
+    });
   }
 
   public List<MediaItemView> publishToListing(long tenantId, long resourceUnitId, PublishListingMediaCmd cmd) {
@@ -206,8 +198,7 @@ public class AssetMediaService {
     Instant instant = clock.instant();
     LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
 
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+    return inLocalTransaction((mapper, conn) -> {
       List<ResourceMediaRowEntity> active = mapper.listResourceMedia(tenantId, resourceUnitId);
       mapper.deleteListingMediaByResourceAndChannel(tenantId, resourceUnitId, channel);
       int order = 1;
@@ -218,11 +209,67 @@ public class AssetMediaService {
             Boolean.TRUE.equals(rm.getIsCover()), order++, rm.getCaption(), watermarked, now);
       }
       syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
-      enqueueListingPublishedIfActive(session.getConnection(), mapper, tenantId, resourceUnitId, instant);
-      session.commit();
+      enqueueListingPublishedIfActive(conn, mapper, tenantId, resourceUnitId, instant);
       return mapper.listListingMedia(tenantId, resourceUnitId, channel).stream()
           .map(AssetMediaService::toView)
           .toList();
+    });
+  }
+
+  @FunctionalInterface
+  private interface TxWork<T> {
+    T apply(AssetMediaMapper mapper, Connection conn) throws SQLException;
+  }
+
+  /**
+   * Executes mapper + {@code JdbcOutboxStore} operations inside a real local JDBC transaction
+   * under both standalone MyBatis ({@code JdbcTransaction}) and Spring Boot
+   * ({@code SpringManagedTransaction} where {@code openSession(false)} leaves {@code autoCommit=true}).
+   */
+  private <T> T inLocalTransaction(TxWork<T> work) {
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+      Connection conn = session.getConnection();
+      boolean manageAutoCommit = false;
+      try {
+        if (conn.getAutoCommit()) {
+          conn.setAutoCommit(false);
+          manageAutoCommit = true;
+        }
+        T result = work.apply(mapper, conn);
+        if (manageAutoCommit) {
+          conn.commit();
+        } else {
+          session.commit();
+        }
+        return result;
+      } catch (RuntimeException ex) {
+        rollbackQuietly(session, conn, manageAutoCommit);
+        throw ex;
+      } catch (SQLException ex) {
+        rollbackQuietly(session, conn, manageAutoCommit);
+        throw new IllegalStateException("Media transaction failed", ex);
+      } finally {
+        if (manageAutoCommit) {
+          try {
+            conn.setAutoCommit(true);
+          } catch (SQLException ignored) {
+            // Connection pool resets autoCommit on return
+          }
+        }
+      }
+    }
+  }
+
+  private static void rollbackQuietly(SqlSession session, Connection conn, boolean manageAutoCommit) {
+    try {
+      if (manageAutoCommit) {
+        conn.rollback();
+      } else {
+        session.rollback();
+      }
+    } catch (SQLException ignored) {
+      // Preserve original exception
     }
   }
 

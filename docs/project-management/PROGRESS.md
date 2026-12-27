@@ -57,7 +57,12 @@
   - `alop-search`：`SearchProjectionMessageParser.parseListingEvent` 补传 `coverUrl` 至 21 参 `ListingSearchDocument`，依托 `external_gte` 单调版本幂等更新 ES 索引（零双写、零手工补 ES）。
   - 单测验证：`alop-asset-server` **31/31 PASS**、`alop-search-server` **17/17 PASS**（含 `mq_outbox` 断言 `coverUrl` 与 `OFFLINE` 防复活测试）；`spec/alop-v7.0/` 零改动（`SPEC_EXIT=0`），零无类型 `Map`。
   - **K8s 就绪包同步与静态校验**：`deployment/k8s/services.yaml` 为 `alop-file` 补齐 `ALOP_FILE_STORAGE_ENDPOINT`、`ALOP_FILE_STORAGE_ACCESS_KEY` / `ALOP_FILE_STORAGE_SECRET_KEY`（映射至 `ALOP_RUSTFS_*`）及 `ALOP_INTERNAL_AUTH_TOKEN`，为 `alop-integration` 补齐 `ALOP_INTERNAL_AUTH_TOKEN`；`external-secrets.example.yaml` 补充 `ALOP_MTLS_STORE_PASSWORD`、`SPRING_RABBITMQ_USERNAME`、`SPRING_RABBITMQ_PASSWORD`（全部 `CHANGE_ME` 占位）。Python YAML + Schema 核验 **`11` 文件 / `63` 文档全部通过**，`secrets.example.yaml` 零缺项，8 个目标核心服务引用秘钥在 ESO 模板 100% 覆盖。
-  - **待 Docker Desktop 启动后补跑**：当前环境 Docker Desktop 守护进程未运行（`dockerDesktopLinuxEngine` 管道不可用），因此尚未执行 `python scripts/verify_rabbit_mysql_docker.py`、`OrganizationConsole` 实时 DataScope 预览截图及 `kubectl` 服务端 dry-run。
+  - **待 Docker Desktop 启动后补跑** → **已于 2026-12-27 全部完成实测**：
+    - **真实 MySQL 8.4 + RabbitMQ 3.13 + Redis 7 集成回归**：`python scripts/verify_rabbit_mysql_docker.py` → **`47/47 PASS`**（12 类 IT 全部通过，容器零残留）。
+    - **K8s `kubectl apply --dry-run=client`**：对本地集群校验全部 **59 个核心 K8s 对象全部通过**（`services.yaml` 42/42、`configmap-common.yaml`、`cronjobs.yaml`、`frontends.yaml`、`gateway-deployment.yaml`、`ingress.yaml`、`namespace.yaml`、`secrets.example.yaml`、`zipkin.yaml`；仅 `external-secrets.example.yaml` 与 `prometheus-alerts.yaml` 因本地集群未安装 ESO/Prometheus Operator CRD 提示缺少 CRD）。
+    - **实测捕获并修复 `AssetMediaService` Spring Boot 事务 bug**：`SqlSessionFactoryBean` 下的 `openSession(false)` 默认 `autoCommit=true`，导致 `JdbcOutboxStore` 抛出 `Outbox operations require an explicit local transaction`（`HTTP 500`）。已为 `AssetMediaService` 增加 `inLocalTransaction` 本地 JDBC 事务封装（兼容 Spring 与独立 MyBatis），`alop-asset-server` **31/31 PASS**。
+    - **本地全量 `alop-local-e2e`（`30/30 healthy`）实测闭环**：为 `alop-asset` 补齐 RabbitMQ 依赖与 `ALOP_OUTBOX_RELAY_ENABLED=true` 后实测切换房源 `9001` 封面并发布 `MINIAPP`：`mq_outbox` 写入 `asset.listing.published.v1`（`v5`/`v6` → `PUBLISHED`），3 秒内 ES `_doc/100:9001` 从 `v2` 自动刷新至 `v6` 的 `coverUrl`，恢复后 1 秒自动回到 `v8` 原封面（零双写、零手工补 ES）。
+    - **跨服务 DataScope 实时预览 API 与浏览器双视角验收**：`alice`（`49` 权限）可见 `部门与组织` 预览卡片全部 `ALL`（资产 `20` 条 / 客户 `4` 条 / 账单 `4` 条，API 全量含 `[6002, 6003, 6005]`）；`manager`（`14` 权限）侧边栏正确隐藏 `部门与组织`（RBAC fail-closed），API 返回 `ORG_AND_SUB` / `allowedOrgIds=[6002, 6005]`（资产 `4` 条 / 客户 `3` 条，过滤掉 `6003`；账单 `403 TENANT_ACCESS_DENIED`）。
 
 ---
 
