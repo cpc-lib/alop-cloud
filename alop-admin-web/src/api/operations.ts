@@ -71,6 +71,33 @@ export const workOrderBillingDispatchApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  recommendTechnicians: (payload: {
+    orderLat: number;
+    orderLng: number;
+    maxDistanceMeters?: number;
+    limit?: number;
+    candidates: Array<{
+      technicianId: number;
+      displayName: string;
+      latitude: number;
+      longitude: number;
+      activeOrders: number;
+      rating: number;
+    }>;
+  }) =>
+    apiRequest<{
+      items: Array<{
+        technicianId: number;
+        displayName: string;
+        distanceMeters: number;
+        activeOrders: number;
+        rating: number;
+        score: number;
+      }>;
+    }>('/api/admin/v1/work-orders/dispatch/recommend', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 const PLATFORM_API_BASE = (

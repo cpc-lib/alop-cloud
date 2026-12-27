@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { App as AntApp, Button, Input, Select, Space, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { ArrowsClockwise, HandCoins, PaperPlaneTilt } from '@phosphor-icons/react';
+import { ArrowsClockwise, HandCoins, MapPin, PaperPlaneTilt } from '@phosphor-icons/react';
 import { workOrderBillingDispatchApi, type WorkOrderPoolItem } from '@/api/operations';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 
@@ -21,6 +21,36 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
 
   const [pool, setPool] = useState<WorkOrderPoolItem[]>([]);
   const [loading, setLoading] = useState(false);
+
+  const [orderLat, setOrderLat] = useState('31.2240');
+  const [orderLng, setOrderLng] = useState('121.4450');
+  const [maxRadius, setMaxRadius] = useState('5000');
+  const [recs, setRecs] = useState<
+    Array<{ technicianId: number; displayName: string; distanceMeters: number; activeOrders: number; rating: number; score: number }>
+  >([]);
+
+  const handleRecommend = async () => {
+    setLoading(true);
+    try {
+      const res = await workOrderBillingDispatchApi.recommendTechnicians({
+        orderLat: Number(orderLat),
+        orderLng: Number(orderLng),
+        maxDistanceMeters: Number(maxRadius || 5000),
+        limit: 5,
+        candidates: [
+          { technicianId: 1005, displayName: '赵师傅（静安片区）', latitude: 31.2245, longitude: 121.4455, activeOrders: 0, rating: 4.9 },
+          { technicianId: 2001, displayName: '李师傅（徐汇片区）', latitude: 31.2020, longitude: 121.4380, activeOrders: 1, rating: 4.8 },
+          { technicianId: 2002, displayName: '陈师傅（浦东片区）', latitude: 31.2380, longitude: 121.5050, activeOrders: 2, rating: 4.6 },
+        ],
+      });
+      setRecs(res.items || []);
+      message.success(`已按 GCJ-02 距离推荐 ${(res.items || []).length} 位师傅`);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '距离推荐失败');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const loadPool = useCallback(async () => {
     setLoading(true);
@@ -230,6 +260,58 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
       <div>
         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>待接单抢单池（脱敏摘要）</div>
         <Table size="small" rowKey="dispatchId" columns={poolColumns} dataSource={pool} loading={loading} pagination={{ pageSize: 5 }} />
+      </div>
+
+      <div style={{ border: '1px solid var(--alop-border)', borderRadius: 8, padding: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+          <Space size={6} style={{ fontSize: 13, fontWeight: 600 }}>
+            <MapPin size={15} />
+            <span>附近师傅距离推荐（GCJ-02）</span>
+          </Space>
+          <Space size={6}>
+            <Input size="small" addonBefore="纬度" value={orderLat} onChange={(e) => setOrderLat(e.target.value)} style={{ width: 130 }} />
+            <Input size="small" addonBefore="经度" value={orderLng} onChange={(e) => setOrderLng(e.target.value)} style={{ width: 130 }} />
+            <Input size="small" addonBefore="半径m" value={maxRadius} onChange={(e) => setMaxRadius(e.target.value)} style={{ width: 120 }} />
+            <PermissionGuard code="asset:edit">
+              <Button size="small" type="primary" loading={loading} onClick={() => void handleRecommend()}>
+                推荐附近师傅
+              </Button>
+            </PermissionGuard>
+          </Space>
+        </div>
+        {recs.length > 0 && (
+          <Table
+            size="small"
+            rowKey="technicianId"
+            pagination={false}
+            dataSource={recs}
+            columns={[
+              { title: '师傅', dataIndex: 'displayName' },
+              { title: '直线距离', dataIndex: 'distanceMeters', render: (v: number) => `${v} m` },
+              { title: '在办工单', dataIndex: 'activeOrders' },
+              { title: '评分', dataIndex: 'rating' },
+              { title: '综合分(低优先)', dataIndex: 'score' },
+              {
+                title: '操作',
+                key: 'pick',
+                render: (_, row) => (
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() => {
+                      setDispatchMode('DIRECT');
+                      setAssigneeType('EXTERNAL_FREELANCER');
+                      setAssigneeId(String(row.technicianId));
+                      message.success(`已选中 ${row.displayName}（#${row.technicianId}）`);
+                    }}
+                  >
+                    选中派单
+                  </Button>
+                ),
+              },
+            ]}
+          />
+        )}
       </div>
     </div>
   );

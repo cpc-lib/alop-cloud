@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
+import { fetchPoiAround, type PoiItem } from '@/api/geo'
 import { getResource } from '@/api/resource'
 import { requireLogin } from '@/utils/authGuard'
 import { formatDistance, getSavedUserLocation, haversineMeters } from '@/utils/userLocation'
@@ -37,6 +38,48 @@ const ORIENTATION_LABEL: Record<string, string> = {
 const resourceId = ref<string>('')
 const detail = ref<any>(null)
 const errorMessage = ref('')
+
+const POI_TABS: Array<{ code: 'subway' | 'mall' | 'hospital' | 'school'; label: string }> = [
+  { code: 'subway', label: '地铁' },
+  { code: 'mall', label: '商超' },
+  { code: 'hospital', label: '医院' },
+  { code: 'school', label: '学校' }
+]
+const poiCategory = ref<'subway' | 'mall' | 'hospital' | 'school'>('subway')
+const poiItems = ref<PoiItem[]>([])
+const poiLoading = ref(false)
+const poiCached = ref(false)
+
+async function loadPoi(cat = poiCategory.value) {
+  const lat = Number(detail.value?.latitude)
+  const lng = Number(detail.value?.longitude)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return
+  poiCategory.value = cat
+  poiLoading.value = true
+  try {
+    const res = await fetchPoiAround(lat, lng, cat, 2000)
+    poiItems.value = Array.isArray(res?.items) ? res.items.slice(0, 6) : []
+    poiCached.value = res?.status === 'CACHE_HIT'
+  } catch {
+    poiItems.value = []
+    poiCached.value = false
+  } finally {
+    poiLoading.value = false
+  }
+}
+
+function openPoiNav(poi: PoiItem) {
+  const lat = Number(poi.latitude)
+  const lng = Number(poi.longitude)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return
+  // #ifdef H5
+  const name = encodeURIComponent(poi.name || '周边配套')
+  window.open(`https://uri.amap.com/marker?position=${lng},${lat}&name=${name}&coordinate=gaode&callnative=1`, '_blank', 'noopener,noreferrer')
+  // #endif
+  // #ifndef H5
+  uni.openLocation({ latitude: lat, longitude: lng, name: poi.name || '周边配套', address: poi.address || '' })
+  // #endif
+}
 
 const formattedRent = computed(() => {
   const r = detail.value?.monthlyRent
@@ -100,6 +143,9 @@ async function loadDetail(id: string) {
   errorMessage.value = ''
   try {
     detail.value = await getResource(id)
+    if (detail.value?.latitude != null && detail.value?.longitude != null) {
+      void loadPoi('subway')
+    }
   } catch (err: any) {
     errorMessage.value = err?.message || '获取房源详情失败'
   }
@@ -262,6 +308,53 @@ onLoad((query) => {
             <view class="m-kv-row">
               <text class="m-kv-label">租售属性</text>
               <text class="m-kv-val">{{ STATUS_LABEL[detail.saleStatus] || '仅租赁' }}</text>
+            </view>
+          </view>
+        </view>
+
+        <!-- Nearby POI Amenities (AMap /v3/place/around, 30-day cached in alop-infra) -->
+        <view v-if="detail.latitude != null && detail.longitude != null" class="info-section" style="margin-top: 24rpx">
+          <view style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx">
+            <view class="info-heading" style="margin-bottom: 0">周边配套（2km）</view>
+            <text v-if="poiCached" style="font-size: 20rpx; color: #0f766e; background: #f0fdfa; padding: 4rpx 12rpx; border-radius: 999rpx">
+              30天缓存
+            </text>
+          </view>
+          <view style="display: flex; gap: 12rpx; margin-bottom: 16rpx">
+            <text
+              v-for="tab in POI_TABS"
+              :key="tab.code"
+              :style="{
+                padding: '8rpx 20rpx',
+                borderRadius: '999rpx',
+                fontSize: '24rpx',
+                fontWeight: poiCategory === tab.code ? '600' : '400',
+                background: poiCategory === tab.code ? '#0f766e' : '#f3f4f6',
+                color: poiCategory === tab.code ? '#ffffff' : '#374151'
+              }"
+              @click="loadPoi(tab.code)"
+            >
+              {{ tab.label }}
+            </text>
+          </view>
+          <view v-if="poiLoading" style="font-size: 24rpx; color: #6b7280; padding: 16rpx 0">正在查询周边配套...</view>
+          <view v-else-if="poiItems.length === 0" style="font-size: 24rpx; color: #6b7280; padding: 16rpx 0">
+            登录后可查看高德实时周边配套（地铁/商超/医院/学校）
+          </view>
+          <view v-else class="m-kv-list">
+            <view
+              v-for="(poi, idx) in poiItems"
+              :key="`${poi.name}-${idx}`"
+              class="m-kv-row"
+              @click="openPoiNav(poi)"
+            >
+              <view style="display: flex; flex-direction: column; gap: 4rpx; flex: 1">
+                <text class="m-kv-val" style="font-weight: 600">{{ poi.name }}</text>
+                <text v-if="poi.address" style="font-size: 22rpx; color: #6b7280">{{ poi.address }}</text>
+              </view>
+              <text style="font-size: 24rpx; color: #0f766e; font-weight: 600; white-space: nowrap">
+                {{ formatDistance(poi.distanceMeters) }} ›
+              </text>
             </view>
           </view>
         </view>
