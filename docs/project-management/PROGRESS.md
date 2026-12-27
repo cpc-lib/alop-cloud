@@ -33,6 +33,11 @@
   - 管理端 `OrganizationConsole.tsx` 新增部门树点击下钻成员明细卡片（联动 `GET /api/admin/v1/organizations/{orgId}/members` 与 `iamRbacApi.listUsers()`，区分「主部门 / 兼职」与岗位，实测点击「招商租赁部」与「财务结算部」零报错）。
   - `alop-organization` `OrganizationDataScopeService` 联动 `membership_department_rel`，在 `ORG_ONLY` / `ORG_AND_SUB` 下自动合并主部门与兼职部门及其子树（`alop-organization-server` **13/13 PASS**；实测 `alice` 对兼职部门 `6005` `allowed: true`、对其他部门 `6003` `allowed: false`）。
   - `alop-infra` 接入 `GeoCacheStore` + `RedisGeoCacheStore`（前缀 `alop:geo:v1:`，`geo`/`regeo` TTL `7d`、`poi` TTL `30d`，Redis 故障自动降级内存），补齐 `spring-boot-starter-data-redis`、Compose Redis 依赖与 K8s `SPRING_DATA_REDIS_PASSWORD`（`services.yaml` / `external-secrets.example.yaml` 全部 `CHANGE_ME` 占位，`11/11` YAML 校验通过，`alop-infra-server` **28/28 PASS**，实测 `OK → CACHE_HIT` 与 `redis-cli TTL=2592000`）。
+- **本地 Compose 全量 22/22 后端微服务就绪（`30/30 healthy`）与全仓回归**：
+  - 将最后 3 个未启动的后端服务 **`alop-tax`（`48110`）**、**`alop-file`（`48119`，直连 `rustfs:9000`）**、**`alop-integration`（`48120`）** 纳入 `docker-compose.local.yml` 与 `scripts/start_local_stack.py`（补齐 `alop_tax`/`alop_file`/`alop_integration` 建库初始化）。
+  - **修复 `alop-integration` 启动故障**：`IntegrationServiceConfiguration` 补充注册 `MyBatisExternalProviderRepository` 与 `ProviderHealthProbeAdapter` Bean（此前 `InternalIntegrationStatusController` 启动报 `No qualifying bean`）；`alop-integration-server` **13/13 PASS**。
+  - **网关冒烟与容器健康**：`TAX_UNAUTH 401 → AUTH 200`、`FILE_UNAUTH 401 → AUTH 200`、`INT_UNAUTH 401 → AUTH 403`（RBAC fail-closed）；本地栈 **`30/30 healthy`**（22 Java 服务 + 6 基础设施 + 2 前端）。
+  - **全仓总回归**：**85/85 Maven 模块、`39` 个测试模块 `982/982 PASS`**（`FAIL=0`、`ERR=0`、`SKIP=0`）；`alop-miniapp` `build:h5` + `build:mp-weixin` 双端构建通过。
 
 ---
 
@@ -67,7 +72,7 @@
 
 | 校验项 | 命令 | 结果 |
 | --- | --- | --- |
-| **全仓 85 模块后端单元测试** | `mvn -f backend/pom.xml test -Dmaven.compiler.useIncrementalCompilation=false -B` | **976 / 976 PASS**（`FAIL=0`、`ERR=0`、`SKIP=0`） |
+| **全仓 85 模块后端单元测试** | `mvn -f backend/pom.xml test -Dmaven.compiler.useIncrementalCompilation=false -B` | **982 / 982 PASS**（`FAIL=0`、`ERR=0`、`SKIP=0`） |
 | **MySQL 8.4 + RabbitMQ 3.13 + Redis 7 集成测试** | `python scripts/verify_rabbit_mysql_docker.py` | **12 类 IT / 47 / 47 PASS**（一次性容器自动清理） |
 | **`alop-gateway` 路由与安全测试** | `mvn -f backend/pom.xml package -pl "alop-gateway" -am -B` | **40 / 40 PASS** |
 | **管理端构建与别名校验** | `npm --prefix alop-admin-web run build` | **PASS**（零跨目录相对导入） |

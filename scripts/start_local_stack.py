@@ -189,6 +189,15 @@ def generate_init_sql() -> None:
         flyway / "organization" / "V1__init.sql",
         ROOT / "backend" / "alop-organization" / "alop-organization-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__membership_department_rel.sql",
     ])
+    tax_sql = read_sqls([
+        flyway / "tax" / "V1__init.sql",
+        ROOT / "backend" / "alop-tax" / "alop-tax-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_tax_extension.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
+    integration_domain_sql = read_sqls([
+        flyway / "integration" / "V1__init.sql",
+        ROOT / "backend" / "alop-integration" / "alop-integration-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__integration_domain_extension.sql",
+    ])
 
     seed_sql = f"""
 CREATE DATABASE IF NOT EXISTS alop_iam CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -394,6 +403,49 @@ CREATE TABLE IF NOT EXISTS secret_ref (
 CREATE DATABASE IF NOT EXISTS alop_organization CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE alop_organization;
 {organization_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_tax CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_tax;
+{tax_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_file CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_file;
+CREATE TABLE IF NOT EXISTS tenant_storage_quota (
+  tenant_id BIGINT PRIMARY KEY,
+  max_storage_bytes BIGINT NOT NULL,
+  used_storage_bytes BIGINT NOT NULL,
+  version INT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS file_object (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  object_key VARCHAR(255) NOT NULL,
+  bucket VARCHAR(64) NOT NULL,
+  original_name VARCHAR(255) NOT NULL,
+  content_type VARCHAR(128) NOT NULL,
+  size_bytes BIGINT NOT NULL,
+  sha256 VARCHAR(128),
+  virus_scan_status VARCHAR(32) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  uploaded_by BIGINT NOT NULL,
+  version INT NOT NULL,
+  created_at TIMESTAMP NOT NULL,
+  updated_at TIMESTAMP NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS file_binding (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  file_id BIGINT NOT NULL,
+  business_type VARCHAR(64) NOT NULL,
+  business_id BIGINT NOT NULL,
+  tag VARCHAR(64) NOT NULL,
+  bound_by BIGINT NOT NULL,
+  created_at TIMESTAMP NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE DATABASE IF NOT EXISTS alop_integration CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_integration;
+{integration_domain_sql}
 """
     (GEN_DIR / "init.sql").write_text(seed_sql, encoding="utf-8")
     print(f"[SQL] Built multi-schema init.sql under {GEN_DIR / 'init.sql'}")
@@ -412,6 +464,8 @@ def build_artifacts() -> None:
         "alop-workflow/alop-workflow-server,alop-agreement/alop-agreement-server,"
         "alop-invoice/alop-invoice-server,alop-operations/alop-operations-server,"
         "alop-infra/alop-infra-server,alop-organization/alop-organization-server,"
+        "alop-tax/alop-tax-server,alop-file/alop-file-server,"
+        "alop-integration/alop-integration-server,"
         "alop-search/alop-search-server",
         "-am", "package", "-DskipTests", "-Dmaven.compiler.useIncrementalCompilation=false", "-B",
     ])
