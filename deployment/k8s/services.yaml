@@ -459,6 +459,14 @@ spec:
               key: ALOP_MTLS_STORE_PASSWORD
         - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
           value: infra-client
+        - name: ALOP_AMAP_WEB_SERVICE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_AMAP_WEB_SERVICE_KEY
+              optional: true
+        - name: ALOP_AMAP_MONTHLY_QUOTA
+          value: "5000"
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"infra-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
