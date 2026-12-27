@@ -1,6 +1,7 @@
 package cc.ivera.alop.asset.infrastructure.persistence.mapper;
 
 import cc.ivera.alop.asset.infrastructure.persistence.entity.ListingMediaRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ListingSyncSnapshotRowEntity;
 import cc.ivera.alop.asset.infrastructure.persistence.entity.ResourceMediaRowEntity;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -93,4 +94,8 @@ public interface AssetMediaMapper {
       @Param("coverUrl") String coverUrl,
       @Param("galleryJson") String galleryJson,
       @Param("now") LocalDateTime now);
+
+  ListingSyncSnapshotRowEntity findListingSyncSnapshot(
+      @Param("tenantId") long tenantId,
+      @Param("resourceUnitId") long resourceUnitId);
 }

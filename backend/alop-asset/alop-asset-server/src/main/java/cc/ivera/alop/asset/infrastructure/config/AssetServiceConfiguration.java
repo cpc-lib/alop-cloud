@@ -58,7 +58,12 @@ public class AssetServiceConfiguration {
   }
 
   @Bean
-  AssetMediaService assetMediaService(SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
-    return new AssetMediaService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
+  AssetMediaService assetMediaService(
+      SqlSessionFactory sqlSessionFactory,
+      SnowflakeIdGenerator ids,
+      JdbcOutboxStore outboxStore,
+      ObjectProvider<InternalEventContext.Provider> contextProvider) {
+    return new AssetMediaService(
+        sqlSessionFactory, ids::nextId, Clock.systemUTC(), outboxStore, contextProvider.getIfAvailable());
   }
 }

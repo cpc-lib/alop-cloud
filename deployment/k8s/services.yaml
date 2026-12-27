@@ -2292,6 +2292,20 @@ spec:
               key: SPRING_DATASOURCE_PASSWORD
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_file?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_FILE_STORAGE_ENDPOINT
+          value: "http://rustfs.alop-cloud.svc.cluster.local:9000"
+        - name: ALOP_FILE_STORAGE_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_RUSTFS_ACCESS_KEY
+              optional: true
+        - name: ALOP_FILE_STORAGE_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_RUSTFS_SECRET_KEY
+              optional: true
         - name: ALOP_RUSTFS_ACCESS_KEY
           valueFrom:
             secretKeyRef:
@@ -2304,6 +2318,11 @@ spec:
               name: alop-runtime-secrets
               key: ALOP_RUSTFS_SECRET_KEY
               optional: true
+        - name: ALOP_INTERNAL_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INTERNAL_AUTH_TOKEN
         - name: ALOP_MTLS_STORE_PASSWORD
           valueFrom:
             secretKeyRef:
@@ -2404,6 +2423,11 @@ spec:
               key: SPRING_DATASOURCE_PASSWORD
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_integration?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_INTERNAL_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INTERNAL_AUTH_TOKEN
         - name: ALOP_MTLS_STORE_PASSWORD
           valueFrom:
             secretKeyRef:

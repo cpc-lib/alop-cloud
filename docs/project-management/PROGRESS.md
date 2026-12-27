@@ -52,6 +52,12 @@
   - `scripts/start_local_stack.py` 补齐 `V102`–`V104`（`alop_asset`）、`V100__crm_org_scope.sql`（`alop_crm`）、`V100`/`V101`（`alop_billing`）；`scripts/seed_demo_data.py` 补齐 `org_id` 部门归属、`resource_media`/`listing_media`、`cover_url` 与 ES `coverUrl`。
   - `OrganizationConsole` 新增「跨服务数据权限实时预览（资产 / 客户 / 账单）」卡片，联动 `GET /api/admin/v1/{assets,customers,bills}`；`map.vue` 补充 `coverUrl` 类型。
   - **全仓总回归**：**85/85 Maven 模块、`39` 个测试模块 `983/983 PASS`**（`FAIL=0`、`ERR=0`、`SKIP=0`）；双前端（`alop-admin-web`、`alop-miniapp` H5 + `mp-weixin`）构建全部通过。
+- **房源图库 Outbox → MQ → `alop-search` 异步闭环与 K8s 上线就绪包核验（2026-12-27）**：
+  - `alop-asset`：`AssetMediaService`（`publishToListing` / `setCover` / `reorder` / `softDelete`）在更新 `resource_listing_profile` 快照的**同一数据库事务**内通过 `AssetMediaMapper.findListingSyncSnapshot`（强类型 `ListingSyncSnapshotRowEntity`）读取最新 `cover_url` 与递增后的 `data_version`，并经 `JdbcOutboxStore` 原子写入 `asset.listing.published.v1` 至 `mq_outbox`（严格跳过 `OFFLINE` 房源，绝不复活下架房源）；`ListingProfileRowEntity` / `AssetMapper.xml` / `JdbcAssetRepository` 同步保留 `cover_url`，防止后续改价覆盖清空 ES 封面。
+  - `alop-search`：`SearchProjectionMessageParser.parseListingEvent` 补传 `coverUrl` 至 21 参 `ListingSearchDocument`，依托 `external_gte` 单调版本幂等更新 ES 索引（零双写、零手工补 ES）。
+  - 单测验证：`alop-asset-server` **31/31 PASS**、`alop-search-server` **17/17 PASS**（含 `mq_outbox` 断言 `coverUrl` 与 `OFFLINE` 防复活测试）；`spec/alop-v7.0/` 零改动（`SPEC_EXIT=0`），零无类型 `Map`。
+  - **K8s 就绪包同步与静态校验**：`deployment/k8s/services.yaml` 为 `alop-file` 补齐 `ALOP_FILE_STORAGE_ENDPOINT`、`ALOP_FILE_STORAGE_ACCESS_KEY` / `ALOP_FILE_STORAGE_SECRET_KEY`（映射至 `ALOP_RUSTFS_*`）及 `ALOP_INTERNAL_AUTH_TOKEN`，为 `alop-integration` 补齐 `ALOP_INTERNAL_AUTH_TOKEN`；`external-secrets.example.yaml` 补充 `ALOP_MTLS_STORE_PASSWORD`、`SPRING_RABBITMQ_USERNAME`、`SPRING_RABBITMQ_PASSWORD`（全部 `CHANGE_ME` 占位）。Python YAML + Schema 核验 **`11` 文件 / `63` 文档全部通过**，`secrets.example.yaml` 零缺项，8 个目标核心服务引用秘钥在 ESO 模板 100% 覆盖。
+  - **待 Docker Desktop 启动后补跑**：当前环境 Docker Desktop 守护进程未运行（`dockerDesktopLinuxEngine` 管道不可用），因此尚未执行 `python scripts/verify_rabbit_mysql_docker.py`、`OrganizationConsole` 实时 DataScope 预览截图及 `kubectl` 服务端 dry-run。
 
 ---
 

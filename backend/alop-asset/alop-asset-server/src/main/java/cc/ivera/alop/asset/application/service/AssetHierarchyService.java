@@ -255,7 +255,7 @@ public class AssetHierarchyService {
     };
   }
 
-  private static String buildListingEventJson(
+  static String buildListingEventJson(
       String eventId, String eventType, long tenantId,
       JdbcAssetRepository.ResourceUnitRecord unit,
       JdbcAssetRepository.ListingProfileRecord p, Instant now) {
@@ -286,6 +286,7 @@ public class AssetHierarchyService {
     appendJsonDecimal(sb, "longitude", p.longitude());
     appendJsonDecimal(sb, "latitude", p.latitude());
     appendJsonString(sb, "highlights", p.highlights());
+    appendJsonString(sb, "coverUrl", p.coverUrl());
     sb.append("}}");
     return sb.toString();
   }

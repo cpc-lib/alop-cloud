@@ -1,16 +1,25 @@
 package cc.ivera.alop.asset.application.service;
 
 import cc.ivera.alop.asset.infrastructure.persistence.entity.ListingMediaRowEntity;
+import cc.ivera.alop.asset.infrastructure.persistence.entity.ListingSyncSnapshotRowEntity;
 import cc.ivera.alop.asset.infrastructure.persistence.entity.ResourceMediaRowEntity;
 import cc.ivera.alop.asset.infrastructure.persistence.mapper.AssetMediaMapper;
+import cc.ivera.alop.asset.infrastructure.persistence.repository.JdbcAssetRepository;
+import cc.ivera.alop.framework.common.messaging.InternalEventContext;
+import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
+import cc.ivera.alop.framework.outbox.OutboxEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.LongSupplier;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -63,11 +72,24 @@ public class AssetMediaService {
   private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcOutboxStore outboxStore;
+  private final InternalEventContext.Provider internalContextProvider;
 
   public AssetMediaService(SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator, Clock clock) {
+    this(sqlSessionFactory, idGenerator, clock, null, null);
+  }
+
+  public AssetMediaService(
+      SqlSessionFactory sqlSessionFactory,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider) {
     this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
   }
 
   public List<MediaItemView> listResourceMedia(long tenantId, long resourceUnitId) {
@@ -122,12 +144,14 @@ public class AssetMediaService {
   }
 
   public List<MediaItemView> setCover(long tenantId, long resourceUnitId, long mediaId) {
-    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+    Instant instant = clock.instant();
+    LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
       mapper.clearResourceCover(tenantId, resourceUnitId, now);
       mapper.setResourceCover(tenantId, resourceUnitId, mediaId, now);
       syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
+      enqueueListingPublishedIfActive(session.getConnection(), mapper, tenantId, resourceUnitId, instant);
       session.commit();
       return mapper.listResourceMedia(tenantId, resourceUnitId).stream()
           .map(AssetMediaService::toView)
@@ -136,7 +160,8 @@ public class AssetMediaService {
   }
 
   public List<MediaItemView> reorder(long tenantId, long resourceUnitId, List<ReorderMediaItem> items) {
-    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+    Instant instant = clock.instant();
+    LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
       if (items != null) {
@@ -147,6 +172,7 @@ public class AssetMediaService {
         }
       }
       syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
+      enqueueListingPublishedIfActive(session.getConnection(), mapper, tenantId, resourceUnitId, instant);
       session.commit();
       return mapper.listResourceMedia(tenantId, resourceUnitId).stream()
           .map(AssetMediaService::toView)
@@ -155,7 +181,8 @@ public class AssetMediaService {
   }
 
   public List<MediaItemView> softDelete(long tenantId, long resourceUnitId, long mediaId) {
-    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+    Instant instant = clock.instant();
+    LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
       mapper.softDeleteResourceMedia(tenantId, resourceUnitId, mediaId, now);
@@ -164,6 +191,7 @@ public class AssetMediaService {
         mapper.setResourceCover(tenantId, resourceUnitId, remaining.get(0).getId(), now);
       }
       syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
+      enqueueListingPublishedIfActive(session.getConnection(), mapper, tenantId, resourceUnitId, instant);
       session.commit();
       return mapper.listResourceMedia(tenantId, resourceUnitId).stream()
           .map(AssetMediaService::toView)
@@ -175,7 +203,8 @@ public class AssetMediaService {
     String channel = normalizeChannel(cmd != null ? cmd.channel() : "MINIAPP");
     long listingId = (cmd != null && cmd.listingId() > 0) ? cmd.listingId() : resourceUnitId;
     boolean watermarked = cmd != null && cmd.watermarked();
-    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+    Instant instant = clock.instant();
+    LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
 
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
@@ -189,10 +218,45 @@ public class AssetMediaService {
             Boolean.TRUE.equals(rm.getIsCover()), order++, rm.getCaption(), watermarked, now);
       }
       syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
+      enqueueListingPublishedIfActive(session.getConnection(), mapper, tenantId, resourceUnitId, instant);
       session.commit();
       return mapper.listListingMedia(tenantId, resourceUnitId, channel).stream()
           .map(AssetMediaService::toView)
           .toList();
+    }
+  }
+
+  private void enqueueListingPublishedIfActive(
+      Connection conn, AssetMediaMapper mapper, long tenantId, long resourceUnitId, Instant now) {
+    if (outboxStore == null || internalContextProvider == null) {
+      return;
+    }
+    ListingSyncSnapshotRowEntity snap = mapper.findListingSyncSnapshot(tenantId, resourceUnitId);
+    if (snap == null || !"PUBLISHED".equalsIgnoreCase(snap.getListingStatus())) {
+      return;
+    }
+    long dataVersion = snap.getDataVersion() == null ? 1L : snap.getDataVersion();
+    JdbcAssetRepository.ResourceUnitRecord unit = new JdbcAssetRepository.ResourceUnitRecord(
+        snap.getResourceUnitId(), snap.getTenantId(), snap.getAssetId(), null,
+        snap.getResourceCode(), snap.getResourceName(), snap.getResourceType(),
+        snap.getArea(), null, true, false, "AVAILABLE", "NOT_FOR_SALE", 0);
+    JdbcAssetRepository.ListingProfileRecord profile = new JdbcAssetRepository.ListingProfileRecord(
+        snap.getResourceUnitId(), snap.getTenantId(), snap.getCityCode(), snap.getCityName(),
+        snap.getMonthlyRent(), snap.getOrientation(), snap.getDistanceMeters(),
+        snap.getNearbyLandmark(), snap.getDistrictName(),
+        snap.getLongitude(), snap.getLatitude(), snap.getHighlights(),
+        snap.getListingStatus(), dataVersion, snap.getCoverUrl());
+    String eventId = "evt-" + UUID.randomUUID();
+    String payload = AssetHierarchyService.buildListingEventJson(
+        eventId, AssetHierarchyService.LISTING_PUBLISHED_EVENT, tenantId, unit, profile, now);
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, "Listing",
+        Long.toString(resourceUnitId), (int) dataVersion,
+        AssetHierarchyService.LISTING_PUBLISHED_EVENT, "1.0", payload);
+    try {
+      outboxStore.enqueue(conn, internalContextProvider.context(), "alop-asset", evt);
+    } catch (SQLException ex) {
+      throw new IllegalStateException("Failed to enqueue listing published outbox event for media sync", ex);
     }
   }
 

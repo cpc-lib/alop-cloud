@@ -176,7 +176,8 @@ public final class SearchProjectionMessageParser {
         optText(data, "nearbyLandmark"),
         optDecimal(data, "longitude"),
         optDecimal(data, "latitude"),
-        optText(data, "highlights"));
+        optText(data, "highlights"),
+        optText(data, "coverUrl"));
     return new ListingProjectionEnvelope(safeEventId, eventType, tenantId, aggregateVersion, group, doc);
   }
 

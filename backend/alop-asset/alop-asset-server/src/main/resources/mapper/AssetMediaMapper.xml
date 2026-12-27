@@ -45,6 +45,29 @@
     <result column="updated_at" property="updatedAt"/>
   </resultMap>
 
+  <resultMap id="ListingSyncSnapshotRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.ListingSyncSnapshotRowEntity">
+    <id column="resource_unit_id" property="resourceUnitId"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="asset_id" property="assetId"/>
+    <result column="resource_code" property="resourceCode"/>
+    <result column="resource_name" property="resourceName"/>
+    <result column="resource_type" property="resourceType"/>
+    <result column="area" property="area"/>
+    <result column="city_code" property="cityCode"/>
+    <result column="city_name" property="cityName"/>
+    <result column="monthly_rent" property="monthlyRent"/>
+    <result column="orientation" property="orientation"/>
+    <result column="distance_meters" property="distanceMeters"/>
+    <result column="nearby_landmark" property="nearbyLandmark"/>
+    <result column="district_name" property="districtName"/>
+    <result column="longitude" property="longitude"/>
+    <result column="latitude" property="latitude"/>
+    <result column="highlights" property="highlights"/>
+    <result column="cover_url" property="coverUrl"/>
+    <result column="listing_status" property="listingStatus"/>
+    <result column="data_version" property="dataVersion"/>
+  </resultMap>
+
   <select id="listResourceMedia" resultMap="ResourceMediaRowMap">
     SELECT id, tenant_id, asset_id, resource_unit_id, file_id, media_type, room_tag,
            public_url, thumb_url, is_cover, sort_order, caption, status, version, created_at, updated_at
@@ -140,4 +163,16 @@
            updated_at = #{now}
      WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
   </update>
+
+  <select id="findListingSyncSnapshot" resultMap="ListingSyncSnapshotRowMap">
+    SELECT p.resource_unit_id, p.tenant_id, r.asset_id, r.resource_code, r.resource_name,
+           r.resource_type, r.area, p.city_code, p.city_name, p.monthly_rent, p.orientation,
+           p.distance_meters, p.nearby_landmark, p.district_name, p.longitude, p.latitude,
+           p.highlights, p.cover_url, p.listing_status, p.data_version
+      FROM resource_listing_profile p
+      INNER JOIN resource_unit r
+        ON r.tenant_id = p.tenant_id AND r.id = p.resource_unit_id AND r.deleted = 0
+     WHERE p.tenant_id = #{tenantId}
+       AND p.resource_unit_id = #{resourceUnitId}
+  </select>
 </mapper>

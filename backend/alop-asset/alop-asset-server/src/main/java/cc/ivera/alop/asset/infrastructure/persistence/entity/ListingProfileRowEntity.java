@@ -18,6 +18,7 @@ public class ListingProfileRowEntity {
   private String highlights;
   private String listingStatus;
   private Long dataVersion;
+  private String coverUrl;
 
   public Long getResourceUnitId() { return resourceUnitId; }
   public void setResourceUnitId(Long resourceUnitId) { this.resourceUnitId = resourceUnitId; }
@@ -47,4 +48,6 @@ public class ListingProfileRowEntity {
   public void setListingStatus(String listingStatus) { this.listingStatus = listingStatus; }
   public Long getDataVersion() { return dataVersion; }
   public void setDataVersion(Long dataVersion) { this.dataVersion = dataVersion; }
+  public String getCoverUrl() { return coverUrl; }
+  public void setCoverUrl(String coverUrl) { this.coverUrl = coverUrl; }
 }

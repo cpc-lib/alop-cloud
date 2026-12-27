@@ -75,14 +75,26 @@ public class JdbcAssetRepository {
       BigDecimal monthlyRent, String orientation, Integer distanceMeters,
       String nearbyLandmark, String districtName,
       BigDecimal longitude, BigDecimal latitude, String highlights,
-      String listingStatus, long dataVersion) {
+      String listingStatus, long dataVersion, String coverUrl) {
+    public ListingProfileRecord(
+        long resourceUnitId, long tenantId, String cityCode, String cityName,
+        BigDecimal monthlyRent, String orientation, Integer distanceMeters,
+        String nearbyLandmark, String districtName,
+        BigDecimal longitude, BigDecimal latitude, String highlights,
+        String listingStatus, long dataVersion) {
+      this(resourceUnitId, tenantId, cityCode, cityName, monthlyRent, orientation,
+          distanceMeters, nearbyLandmark, districtName, longitude, latitude, highlights,
+          listingStatus, dataVersion, null);
+    }
+
     public ListingProfileRecord(
         long resourceUnitId, long tenantId, String cityCode, String cityName,
         BigDecimal monthlyRent, String orientation, Integer distanceMeters,
         String nearbyLandmark, String districtName,
         BigDecimal longitude, BigDecimal latitude, String highlights) {
       this(resourceUnitId, tenantId, cityCode, cityName, monthlyRent, orientation,
-          distanceMeters, nearbyLandmark, districtName, longitude, latitude, highlights, "PUBLISHED", 1L);
+          distanceMeters, nearbyLandmark, districtName, longitude, latitude, highlights,
+          "PUBLISHED", 1L, null);
     }
   }
 
@@ -194,12 +206,15 @@ public class JdbcAssetRepository {
             : (existing.getDataVersion() == null ? 0L : existing.getDataVersion()) + 1L;
         String status = (profile.listingStatus() == null || profile.listingStatus().isBlank())
             ? "PUBLISHED" : profile.listingStatus().trim().toUpperCase(Locale.ROOT);
+        String preservedCoverUrl = profile.coverUrl() != null
+            ? profile.coverUrl()
+            : (existing == null ? null : existing.getCoverUrl());
         ListingProfileRecord persisted = new ListingProfileRecord(
             profile.resourceUnitId(), profile.tenantId(), profile.cityCode(), profile.cityName(),
             profile.monthlyRent(), profile.orientation(), profile.distanceMeters(),
             profile.nearbyLandmark(), profile.districtName(),
             profile.longitude(), profile.latitude(), profile.highlights(),
-            status, nextVersion);
+            status, nextVersion, preservedCoverUrl);
         if (existing == null) {
           mapper.insertListingProfile(
               persisted.resourceUnitId(), persisted.tenantId(), persisted.cityCode(), persisted.cityName(),
@@ -251,7 +266,7 @@ public class JdbcAssetRepository {
             existing.getDistanceMeters(), existing.getNearbyLandmark(),
             existing.getDistrictName(),
             existing.getLongitude(), existing.getLatitude(),
-            existing.getHighlights(), "OFFLINE", nextVersion);
+            existing.getHighlights(), "OFFLINE", nextVersion, existing.getCoverUrl());
         if (outboxHook != null) {
           outboxHook.accept(session.getConnection(), persisted);
         }

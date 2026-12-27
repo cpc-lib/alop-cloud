@@ -81,6 +81,7 @@
     <result column="highlights" property="highlights"/>
     <result column="listing_status" property="listingStatus"/>
     <result column="data_version" property="dataVersion"/>
+    <result column="cover_url" property="coverUrl"/>
   </resultMap>
 
   <resultMap id="OfferingRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.OfferingRowEntity">
@@ -330,7 +331,7 @@
   <select id="findListingProfile" resultMap="ListingProfileRowMap">
     SELECT resource_unit_id, tenant_id, city_code, city_name, monthly_rent, orientation,
            distance_meters, nearby_landmark, district_name, longitude, latitude, highlights,
-           listing_status, data_version
+           listing_status, data_version, cover_url
     FROM resource_listing_profile
     WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
   </select>

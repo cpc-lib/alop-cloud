@@ -127,11 +127,13 @@ class ListingSearchExternalVersionAndOfflineTest {
          "data":{"resourceUnitId":501,"assetId":1,"resourceCode":"APT-501","resourceName":"静安南向一居",
                  "resourceType":"APARTMENT_UNIT","cityCode":"SHANGHAI","cityName":"上海",
                  "monthlyRent":5600,"area":58.5,"orientation":"SOUTH","distanceMeters":300,
-                 "nearbyLandmark":"2号线静安寺站","longitude":121.445,"latitude":31.224}}
+                 "nearbyLandmark":"2号线静安寺站","longitude":121.445,"latitude":31.224,
+                 "coverUrl":"http://rustfs/alop-listings-public/9001/cover.jpg"}}
         """;
     var pub = SearchProjectionMessageParser.parseListingEvent(pubJson, SearchProjectionMessageParser.LISTING_PUBLISHED_EVENT);
     assertEquals("PUBLISHED", pub.listingDocument().status());
     assertEquals("SHANGHAI", pub.listingDocument().cityCode());
+    assertEquals("http://rustfs/alop-listings-public/9001/cover.jpg", pub.listingDocument().coverUrl());
     assertEquals(2L, pub.aggregateVersion());
 
     String offJson = pubJson
@@ -139,6 +141,7 @@ class ListingSearchExternalVersionAndOfflineTest {
         .replace("\"aggregateVersion\":2", "\"aggregateVersion\":3");
     var off = SearchProjectionMessageParser.parseListingEvent(offJson, SearchProjectionMessageParser.LISTING_OFFLINE_EVENT);
     assertEquals("OFFLINE", off.listingDocument().status());
+    assertEquals("http://rustfs/alop-listings-public/9001/cover.jpg", off.listingDocument().coverUrl());
     assertEquals(3L, off.aggregateVersion());
   }
 
