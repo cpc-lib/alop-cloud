@@ -2,14 +2,8 @@ package cc.ivera.alop.asset.infrastructure.config;
 
 import cc.ivera.alop.asset.application.service.AssetGovernanceService;
 import cc.ivera.alop.asset.application.service.AssetHierarchyService;
-import cc.ivera.alop.asset.application.service.GeoCodingService;
 import cc.ivera.alop.asset.application.service.UtilityParkingService;
-import cc.ivera.alop.asset.domain.geo.GeoCodingModels.GeoCredentialResolver;
-import cc.ivera.alop.asset.domain.geo.GeoCodingModels.GeoMode;
-import cc.ivera.alop.asset.domain.geo.GeoCodingModels.ResolvedCredential;
-import cc.ivera.alop.asset.infrastructure.geo.AmapWebServiceGeoAdapter;
 import cc.ivera.alop.asset.infrastructure.persistence.repository.JdbcAssetRepository;
-import java.util.Optional;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.datascope.DataScopeTargetResolver;
@@ -60,25 +54,5 @@ public class AssetServiceConfiguration {
   @Bean
   AssetGovernanceService assetGovernanceService(SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
     return new AssetGovernanceService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
-  }
-
-  @Bean
-  AmapWebServiceGeoAdapter amapWebServiceGeoAdapter(
-      @Value("${alop.geo.amap.base-url:https://restapi.amap.com}") String baseUrl) {
-    return new AmapWebServiceGeoAdapter(baseUrl);
-  }
-
-  @Bean
-  GeoCodingService geoCodingService(
-      AmapWebServiceGeoAdapter adapter,
-      @Value("${alop.geo.amap.web-service-key:}") String platformKey,
-      @Value("${alop.geo.amap.monthly-quota:5000}") int monthlyQuota) {
-    GeoCredentialResolver resolver = tenantId -> {
-      if (platformKey == null || platformKey.isBlank()) {
-        return Optional.empty();
-      }
-      return Optional.of(new ResolvedCredential(GeoMode.PLATFORM_MANAGED, platformKey.trim(), monthlyQuota));
-    };
-    return new GeoCodingService(adapter, resolver, Clock.systemUTC());
   }
 }

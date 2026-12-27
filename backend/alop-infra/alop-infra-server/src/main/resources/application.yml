@@ -25,6 +25,11 @@ server:
     min-response-size: 1024
     mime-types: application/json,text/plain,text/html,text/css,application/javascript
 alop:
+  geo:
+    amap:
+      base-url: ${ALOP_AMAP_BASE_URL:https://restapi.amap.com}
+      web-service-key: ${ALOP_AMAP_WEB_SERVICE_KEY:}
+      monthly-quota: ${ALOP_AMAP_MONTHLY_QUOTA:5000}
   security:
     downstream:
       jwk-set-uri: ${ALOP_JWT_JWK_SET_URI:}

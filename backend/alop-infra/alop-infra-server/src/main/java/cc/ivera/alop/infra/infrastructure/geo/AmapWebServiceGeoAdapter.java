@@ -1,9 +1,9 @@
-package cc.ivera.alop.asset.infrastructure.geo;
+package cc.ivera.alop.infra.infrastructure.geo;
 
-import cc.ivera.alop.asset.domain.geo.GeoCodingModels.GeoCodingPort;
-import cc.ivera.alop.asset.domain.geo.GeoCodingModels.GeoMode;
-import cc.ivera.alop.asset.domain.geo.GeoCodingModels.GeoResult;
-import cc.ivera.alop.asset.domain.geo.GeoCodingModels.GeoStatus;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoCodingPort;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoMode;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoResult;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoStatus;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;

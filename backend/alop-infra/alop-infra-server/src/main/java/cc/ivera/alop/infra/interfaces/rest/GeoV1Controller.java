@@ -1,7 +1,7 @@
-package cc.ivera.alop.asset.interfaces.rest;
+package cc.ivera.alop.infra.interfaces.rest;
 
-import cc.ivera.alop.asset.application.service.GeoCodingService;
-import cc.ivera.alop.asset.domain.geo.GeoCodingModels.GeoResult;
+import cc.ivera.alop.infra.application.service.GeoCodingService;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoResult;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.RequirePermission;

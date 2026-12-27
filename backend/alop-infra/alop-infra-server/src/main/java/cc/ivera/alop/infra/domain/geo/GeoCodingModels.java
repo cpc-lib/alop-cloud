@@ -1,4 +1,4 @@
-package cc.ivera.alop.asset.domain.geo;
+package cc.ivera.alop.infra.domain.geo;
 
 import java.math.BigDecimal;
 import java.util.Optional;

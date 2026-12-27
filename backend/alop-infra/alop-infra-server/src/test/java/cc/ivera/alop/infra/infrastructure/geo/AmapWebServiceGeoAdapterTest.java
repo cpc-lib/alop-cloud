@@ -1,11 +1,11 @@
-package cc.ivera.alop.asset.infrastructure.geo;
+package cc.ivera.alop.infra.infrastructure.geo;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-import cc.ivera.alop.asset.domain.geo.GeoCodingModels.GeoMode;
-import cc.ivera.alop.asset.domain.geo.GeoCodingModels.GeoResult;
-import cc.ivera.alop.asset.domain.geo.GeoCodingModels.GeoStatus;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoMode;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoResult;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoStatus;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 
