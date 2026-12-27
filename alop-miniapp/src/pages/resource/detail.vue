@@ -126,6 +126,28 @@ function goReserve() {
   uni.navigateTo({ url })
 }
 
+function openAmapNavigation() {
+  const lat = Number(detail.value?.latitude)
+  const lng = Number(detail.value?.longitude)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    uni.showToast({ title: '该房源暂无精确坐标', icon: 'none' })
+    return
+  }
+  const name = encodeURIComponent(detail.value?.resourceName || detail.value?.nearbyLandmark || '房源位置')
+  // #ifdef H5
+  const url = `https://uri.amap.com/marker?position=${lng},${lat}&name=${name}&coordinate=gaode&callnative=1`
+  window.open(url, '_blank', 'noopener,noreferrer')
+  // #endif
+  // #ifndef H5
+  uni.openLocation({
+    latitude: lat,
+    longitude: lng,
+    name: detail.value?.resourceName || '房源位置',
+    address: detail.value?.nearbyLandmark || detail.value?.districtName || ''
+  })
+  // #endif
+}
+
 onLoad((query) => {
   if (query?.id) {
     resourceId.value = String(query.id)
@@ -218,7 +240,16 @@ onLoad((query) => {
             </view>
             <view class="m-kv-row">
               <text class="m-kv-label">临近地铁 / 地标</text>
-              <text class="m-kv-val">{{ detail.nearbyLandmark ? `${detail.nearbyLandmark} (${distanceDisplay})` : distanceDisplay }}</text>
+              <view style="display: flex; align-items: center; gap: 12rpx">
+                <text class="m-kv-val">{{ detail.nearbyLandmark ? `${detail.nearbyLandmark} (${distanceDisplay})` : distanceDisplay }}</text>
+                <text
+                  v-if="detail.latitude != null && detail.longitude != null"
+                  style="color: var(--m-accent, #0f766e); font-size: 24rpx; font-weight: 600"
+                  @click="openAmapNavigation"
+                >
+                  高德导航 ›
+                </text>
+              </view>
             </view>
             <view class="m-kv-row">
               <text class="m-kv-label">核定容量</text>
