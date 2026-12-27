@@ -183,7 +183,7 @@ def generate_init_sql() -> None:
         ROOT / "backend" / "alop-operations" / "alop-operations-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__hr_leave_request.sql",
     ])
     infra_geo_sql = read_sqls([
-        ROOT / "backend" / "alop-infra" / "alop-infra-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__tenant_geo_config.sql",
+        ROOT / "backend" / "alop-infra" / "alop-infra-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__tenant_geo_config.sql",
     ])
 
     seed_sql = f"""
