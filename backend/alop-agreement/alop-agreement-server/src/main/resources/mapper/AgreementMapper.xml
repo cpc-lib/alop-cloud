@@ -75,6 +75,74 @@
     <result column="version" property="version"/>
   </resultMap>
 
+  <resultMap id="HandoverItemRowResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.HandoverItemRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="handover_order_id" property="handoverOrderId"/>
+    <result column="item_type" property="itemType"/>
+    <result column="item_name" property="itemName"/>
+    <result column="before_value" property="beforeValue"/>
+    <result column="after_value" property="afterValue"/>
+    <result column="amount" property="amount"/>
+    <result column="evidence_file_id" property="evidenceFileId"/>
+  </resultMap>
+
+  <resultMap id="RenewalPriorityRowResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.RenewalPriorityRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="agreement_id" property="agreementId"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="resource_unit_id" property="resourceUnitId"/>
+    <result column="priority_start" property="priorityStart"/>
+    <result column="priority_end" property="priorityEnd"/>
+    <result column="priority_mode" property="priorityMode"/>
+    <result column="status" property="status"/>
+    <result column="decision_at" property="decisionAt"/>
+    <result column="decision_by" property="decisionBy"/>
+    <result column="decision_reason" property="decisionReason"/>
+  </resultMap>
+
+  <resultMap id="PrelistingRecordRowResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.PrelistingRecordRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="agreement_id" property="agreementId"/>
+    <result column="renewal_priority_id" property="renewalPriorityId"/>
+    <result column="resource_unit_id" property="resourceUnitId"/>
+    <result column="listing_no" property="listingNo"/>
+    <result column="asking_monthly_rent" property="askingMonthlyRent"/>
+    <result column="currency" property="currency"/>
+    <result column="available_from_date" property="availableFromDate"/>
+    <result column="earliest_prelist_date" property="earliestPrelistDate"/>
+    <result column="incumbent_can_bid" property="incumbentCanBid"/>
+    <result column="status" property="status"/>
+    <result column="winning_bid_id" property="winningBidId"/>
+    <result column="published_by" property="publishedBy"/>
+    <result column="published_at" property="publishedAt"/>
+    <result column="remark" property="remark"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="RenewalBiddingEntryRowResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.RenewalBiddingEntryRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="prelisting_id" property="prelistingId"/>
+    <result column="agreement_id" property="agreementId"/>
+    <result column="bidder_type" property="bidderType"/>
+    <result column="bidder_customer_id" property="bidderCustomerId"/>
+    <result column="bidder_name" property="bidderName"/>
+    <result column="bid_monthly_rent" property="bidMonthlyRent"/>
+    <result column="proposed_term_months" property="proposedTermMonths"/>
+    <result column="currency" property="currency"/>
+    <result column="remark" property="remark"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+  </resultMap>
+
   <insert id="insertAgreement">
     INSERT INTO agreement (
       id, tenant_id, agreement_no, agreement_type, customer_id,
@@ -341,5 +409,149 @@
     SELECT COUNT(1) FROM sale_cancellation
     WHERE tenant_id = #{tenantId} AND status IN ('DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'EXECUTING')
   </select>
+
+  <select id="findFirstAgreementResourceUnitId" resultType="java.lang.Long">
+    SELECT resource_unit_id FROM agreement_item
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+    ORDER BY id ASC
+    LIMIT 1
+  </select>
+
+  <select id="listHandoversByAgreement" resultMap="HandoverOrderRowResultMap">
+    SELECT id, handover_no, agreement_id, handover_type, planned_at, completed_at, status, signed_file_id
+    FROM handover_order
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+    ORDER BY id DESC
+  </select>
+
+  <select id="findHandoverOrderById" resultMap="HandoverOrderRowResultMap">
+    SELECT id, handover_no, agreement_id, handover_type, planned_at, completed_at, status, signed_file_id
+    FROM handover_order
+    WHERE tenant_id = #{tenantId} AND id = #{handoverOrderId}
+  </select>
+
+  <insert id="insertMoveOutHandover">
+    INSERT INTO handover_order (
+      id, tenant_id, handover_no, agreement_id, handover_type, planned_at, completed_at, status, signed_file_id
+    ) VALUES (
+      #{id}, #{tenantId}, #{handoverNo}, #{agreementId}, 'MOVE_OUT', #{plannedAt}, NULL, 'IN_PROGRESS', NULL
+    )
+  </insert>
+
+  <select id="listHandoverItemsByOrder" resultMap="HandoverItemRowResultMap">
+    SELECT id, tenant_id, handover_order_id, item_type, item_name, before_value, after_value,
+           amount, evidence_file_id
+    FROM handover_item
+    WHERE tenant_id = #{tenantId} AND handover_order_id = #{handoverOrderId}
+    ORDER BY id ASC
+  </select>
+
+  <insert id="insertHandoverItemRow">
+    INSERT INTO handover_item (
+      id, tenant_id, handover_order_id, item_type, item_name, before_value, after_value,
+      amount, evidence_file_id
+    ) VALUES (
+      #{id}, #{tenantId}, #{handoverOrderId}, #{itemType}, #{itemName}, #{beforeValue},
+      #{afterValue}, #{amount}, #{evidenceFileId}
+    )
+  </insert>
+
+  <select id="findLatestRenewalPriority" resultMap="RenewalPriorityRowResultMap">
+    SELECT id, tenant_id, agreement_id, customer_id, resource_unit_id, priority_start,
+           priority_end, priority_mode, status, decision_at, decision_by, decision_reason
+    FROM renewal_priority
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <insert id="insertRenewalPriorityRow">
+    INSERT INTO renewal_priority (
+      id, tenant_id, agreement_id, customer_id, resource_unit_id, priority_start,
+      priority_end, priority_mode, status, decision_at, decision_by, decision_reason
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{customerId}, #{resourceUnitId}, #{priorityStart},
+      #{priorityEnd}, #{priorityMode}, #{status}, NULL, NULL, NULL
+    )
+  </insert>
+
+  <update id="updateRenewalPriorityDecision">
+    UPDATE renewal_priority
+    SET status = #{targetStatus}, decision_at = #{decisionAt}, decision_by = #{decisionBy},
+        decision_reason = #{decisionReason}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND status = #{expectedStatus}
+  </update>
+
+  <select id="findPrelistingByAgreement" resultMap="PrelistingRecordRowResultMap">
+    SELECT id, tenant_id, agreement_id, renewal_priority_id, resource_unit_id, listing_no,
+           asking_monthly_rent, currency, available_from_date, earliest_prelist_date,
+           incumbent_can_bid, status, winning_bid_id, published_by, published_at, remark, version
+    FROM prelisting_record
+    WHERE tenant_id = #{tenantId} AND agreement_id = #{agreementId}
+  </select>
+
+  <insert id="insertPrelistingRecord">
+    INSERT INTO prelisting_record (
+      id, tenant_id, agreement_id, renewal_priority_id, resource_unit_id, listing_no,
+      asking_monthly_rent, currency, available_from_date, earliest_prelist_date,
+      incumbent_can_bid, status, winning_bid_id, published_by, published_at, remark,
+      version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{renewalPriorityId}, #{resourceUnitId}, #{listingNo},
+      #{askingMonthlyRent}, #{currency}, #{availableFromDate}, #{earliestPrelistDate},
+      #{incumbentCanBid}, 'PRE_LISTED', NULL, #{publishedBy}, #{publishedAt}, #{remark},
+      0, #{publishedAt}, #{publishedAt}
+    )
+  </insert>
+
+  <update id="awardPrelistingRecord">
+    UPDATE prelisting_record
+    SET status = 'AWARDED', winning_bid_id = #{winningBidId}, version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{prelistingId}
+      AND status = 'PRE_LISTED' AND version = #{expectedVersion}
+  </update>
+
+  <select id="listBidsByPrelisting" resultMap="RenewalBiddingEntryRowResultMap">
+    SELECT id, tenant_id, prelisting_id, agreement_id, bidder_type, bidder_customer_id,
+           bidder_name, bid_monthly_rent, proposed_term_months, currency, remark, status,
+           version, created_at
+    FROM renewal_bidding_entry
+    WHERE tenant_id = #{tenantId} AND prelisting_id = #{prelistingId}
+    ORDER BY bid_monthly_rent DESC, id ASC
+  </select>
+
+  <select id="findBidById" resultMap="RenewalBiddingEntryRowResultMap">
+    SELECT id, tenant_id, prelisting_id, agreement_id, bidder_type, bidder_customer_id,
+           bidder_name, bid_monthly_rent, proposed_term_months, currency, remark, status,
+           version, created_at
+    FROM renewal_bidding_entry
+    WHERE tenant_id = #{tenantId} AND id = #{bidId}
+  </select>
+
+  <insert id="insertRenewalBid">
+    INSERT INTO renewal_bidding_entry (
+      id, tenant_id, prelisting_id, agreement_id, bidder_type, bidder_customer_id,
+      bidder_name, bid_monthly_rent, proposed_term_months, currency, remark, status,
+      version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{prelistingId}, #{agreementId}, #{bidderType}, #{bidderCustomerId},
+      #{bidderName}, #{bidMonthlyRent}, #{proposedTermMonths}, #{currency}, #{remark}, 'OPEN',
+      0, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="markBidAwarded">
+    UPDATE renewal_bidding_entry
+    SET status = 'AWARDED', version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{bidId}
+      AND status = 'OPEN' AND version = #{expectedVersion}
+  </update>
+
+  <update id="markCompetingBidsOutbid">
+    UPDATE renewal_bidding_entry
+    SET status = 'OUTBID', version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND prelisting_id = #{prelistingId}
+      AND id != #{winningBidId} AND status = 'OPEN'
+  </update>
 
 </mapper>

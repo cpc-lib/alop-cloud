@@ -170,6 +170,107 @@ export const agreementApi = {
     ),
 };
 
+export interface DepositWithdrawOrderResult {
+  withdrawNo: string;
+  agreementId: number;
+  depositAccountId: number;
+  amount: number;
+  currency: string;
+  channel: string;
+  status: string;
+  providerBillNo?: string | null;
+}
+
+export interface HandoverOrderSummary {
+  id: number;
+  handoverNo: string;
+  agreementId: number;
+  handoverType: string;
+  plannedAt: string | null;
+  completedAt: string | null;
+  status: string;
+  signedFileId: number | null;
+}
+
+export interface HandoverItemSummary {
+  id: number;
+  handoverOrderId: number;
+  itemType: string;
+  itemName: string;
+  beforeValue: string | null;
+  afterValue: string | null;
+  amount: number;
+  evidenceFileId: number | null;
+}
+
+export interface RenewalPrioritySummary {
+  id: number;
+  agreementId: number;
+  customerId: number;
+  resourceUnitId: number;
+  priorityStart: string | null;
+  priorityEnd: string | null;
+  priorityMode: string;
+  status: string;
+  decisionAt: string | null;
+  decisionBy: number | null;
+  decisionReason: string | null;
+}
+
+export interface PrelistingSummary {
+  id: number;
+  agreementId: number;
+  renewalPriorityId: number | null;
+  resourceUnitId: number;
+  listingNo: string;
+  askingMonthlyRent: number;
+  currency: string;
+  availableFromDate: string;
+  earliestPrelistDate: string;
+  incumbentCanBid: boolean;
+  status: string;
+  winningBidId: number | null;
+  publishedBy: number | null;
+  publishedAt: string | null;
+  remark: string | null;
+  version: number;
+}
+
+export interface BiddingEntrySummary {
+  id: number;
+  prelistingId: number;
+  agreementId: number;
+  bidderType: 'INCUMBENT' | 'PROSPECT' | string;
+  bidderCustomerId: number;
+  bidderName: string;
+  bidMonthlyRent: number;
+  proposedTermMonths: number;
+  currency: string;
+  remark: string | null;
+  status: 'OPEN' | 'AWARDED' | 'OUTBID' | 'WITHDRAWN' | string;
+  version: number;
+  createdAt: string | null;
+}
+
+export interface RenewalOverview {
+  agreementId: number;
+  agreementNo: string;
+  customerId: number;
+  agreementStatus: string;
+  currency: string;
+  endTime: string | null;
+  earliestPrelistDate: string;
+  availableFromDate: string;
+  daysUntilExpiry: number;
+  inPrelistWindow: boolean;
+  canPrelist: boolean;
+  incumbentCanBid: boolean;
+  prelistBlockReason: string | null;
+  renewalPriority: RenewalPrioritySummary | null;
+  prelisting: PrelistingSummary | null;
+  bids: BiddingEntrySummary[];
+}
+
 export const depositApi = {
   getByAgreement: (agreementId: number | string) =>
     apiRequest<SecurityDepositAccount>(`/api/admin/v1/security-deposits/${agreementId}`, { method: 'GET' }),
@@ -189,6 +290,93 @@ export const depositApi = {
     apiRequest<SecurityDepositAccount>(`/api/admin/v1/security-deposits/${agreementId}/settle`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  createWithdraw: (
+    agreementId: number | string,
+    payload: {
+      amount?: number;
+      channel?: string;
+      payeeName: string;
+      payeeAccount: string;
+      payeeBankName?: string;
+      credentialRef?: string;
+      reason?: string;
+    },
+  ) =>
+    apiRequest<DepositWithdrawOrderResult>(`/api/admin/v1/security-deposits/${agreementId}/create-withdraw`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+};
+
+export const handoverAdminApi = {
+  listByAgreement: (agreementId: number | string) =>
+    apiRequest<{ items: HandoverOrderSummary[] }>(`/api/admin/v1/agreements/${agreementId}/handovers`, {
+      method: 'GET',
+    }),
+  ensureMoveOut: (agreementId: number | string) =>
+    apiRequest<HandoverOrderSummary>(`/api/admin/v1/agreements/${agreementId}/handovers/move-out`, {
+      method: 'POST',
+    }),
+  listItems: (handoverOrderId: number | string) =>
+    apiRequest<{ items: HandoverItemSummary[] }>(`/api/admin/v1/agreements/handovers/${handoverOrderId}/items`, {
+      method: 'GET',
+    }),
+  addItem: (
+    handoverOrderId: number | string,
+    payload: {
+      itemType: string;
+      itemName: string;
+      beforeValue?: string;
+      afterValue?: string;
+      unitPrice?: number;
+      amount?: number;
+      evidenceFileId?: number;
+    },
+  ) =>
+    apiRequest<HandoverItemSummary>(`/api/admin/v1/agreements/handovers/${handoverOrderId}/items`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+};
+
+export const renewalAdminApi = {
+  getOverview: (agreementId: number | string) =>
+    apiRequest<RenewalOverview>(`/api/admin/v1/agreements/${agreementId}/renewal`, { method: 'GET' }),
+  openWindow: (agreementId: number | string, priorityMode = 'MATCH_OFFER', windowDays = 90) =>
+    apiRequest<RenewalPrioritySummary>(`/api/admin/v1/agreements/${agreementId}/renewal/open`, {
+      method: 'POST',
+      body: JSON.stringify({ priorityMode, windowDays }),
+    }),
+  recordDecision: (agreementId: number | string, decision: 'RENEW_REQUESTED' | 'DECLINED', reason?: string) =>
+    apiRequest<RenewalPrioritySummary>(`/api/admin/v1/agreements/${agreementId}/renewal/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, reason }),
+    }),
+  publishPrelisting: (agreementId: number | string, askingMonthlyRent: number, remark?: string) =>
+    apiRequest<PrelistingSummary>(`/api/admin/v1/agreements/${agreementId}/prelisting`, {
+      method: 'POST',
+      body: JSON.stringify({ askingMonthlyRent, remark }),
+    }),
+  submitBid: (
+    agreementId: number | string,
+    payload: {
+      bidderType: 'INCUMBENT' | 'PROSPECT';
+      bidderCustomerId?: number;
+      bidderName?: string;
+      bidMonthlyRent: number;
+      proposedTermMonths?: number;
+      remark?: string;
+    },
+  ) =>
+    apiRequest<BiddingEntrySummary>(`/api/admin/v1/agreements/${agreementId}/prelisting/bids`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  awardBid: (agreementId: number | string, bidId: number | string, prelistingVersion: number) =>
+    apiRequest<PrelistingSummary>(`/api/admin/v1/agreements/${agreementId}/prelisting/bids/${bidId}/award`, {
+      method: 'POST',
+      body: JSON.stringify({ prelistingVersion }),
     }),
 };
 

@@ -1,7 +1,29 @@
 # ALOP Cloud 真实进度台账（PROGRESS）
 
-> 更新时间：2026-12-26  
+> 更新时间：2026-12-27  
 > 当前主干：`main`（冻结基线 `spec/alop-v7.0/` 零改动，`git diff --exit-code -- spec/alop-v7.0/` 退出码 `0`）
+
+---
+
+## 0.0 2026-12-27 最新交付（押金退回出款桥接、退租验收抄表联动、到期前90天预挂网与原租户保留竞租闭环）
+
+- **押金结算 → 一键生成 `alop-payment` `DEPOSIT_REFUND` 待复核出款单**：
+  - `alop-finance` 新增 `FinancePaymentWithdrawPort` 与 `HttpFinancePaymentWithdrawAdapter`（镜像 `alop-ap` 内部 Token 鉴权 `POST /internal/payment/v1/withdraws`，严禁跨库直写；未配置 URL/Token 时 fail-closed 返回 `503`）。
+  - `FinanceEnterpriseService.createDepositWithdrawOrder` 与 `POST /api/admin/v1/security-deposits/{agreementId}/create-withdraw`（`@RequirePermission("finance:deposit:refund")`，强类型零 `Map`）生成幂等出款单号 `WD-DEP-{agreementId}-V{version}`，并写入不可变 `audit_log`（`DEPOSIT_WITHDRAW_CREATED`）。
+  - 修复 `docker-compose.local.yml` 中 `alop-finance` 缺失 `ALOP_PAYMENT_INTERNAL_BASE_URL` 与 `alop-payment` 缺失 `ALOP_INTERNAL_AUTH_TOKEN` 导致内部桥接 `503` 的问题。
+  - 实时 E2E 验证：`988003` 扣除 `¥251.00` 并释放 `¥14,749.00` 后一键生成 `WD-DEP-988003-V1`（`DEPOSIT_REFUND` / `BANK_FALLBACK` / `PENDING_REVIEW`），幂等重试通过，`alop_payment.withdraw_order` 与管理端「支付与退款 → 提现 / 退押金审批工作台」实时可见。
+- **退租验收抄表（水电燃气读数自动算费 → 一键带入押金扣款项）**：
+  - 复用 `alop_agreement.handover_order` 与 `handover_item`（零重复建表），新增 `HandoverItemRowEntity` 与 `AgreementRenewalAndHandoverService` 验收接口（网关对齐路径 `/api/admin/v1/agreements/handovers/{handoverOrderId}/items`）。
+  - 支持按 `unitPrice` 与 `beforeValue`/`afterValue` 自动算费 `amount = (after - before) × unitPrice`（表底倒走拦截 `400 INVALID_METER_READING`）；拆出独立 `DepositSettlementDrawer.tsx` 提供「录入抄表/损耗」与「一键带入扣款项」。
+- **续租意向、到期前 90 天不续租预挂网与原租户保留竞租资格**：
+  - 冻结基线外新增扩展迁移 `V102__renewal_and_prelisting_bidding.sql`（`prelisting_record`、`renewal_bidding_entry`，乐观锁 `version` CAS），同步至 `scripts/start_local_stack.py` 与 `scripts/seed_demo_data.py`（预置 `988903` `MOVE_OUT` 及水/电抄表明细）。
+  - 严格强制业务红线：仅当合同处于**到期前 90 天内**（否则 `409 PRELIST_TOO_EARLY_BEFORE_90_DAYS`）且原租户登记**「暂不续租」**（否则 `409 RENEWAL_NOT_DECLINED`）时允许预挂网（`available_from_date = end_date + 1`），同事务经 `inLocalTransaction` 写入 `agreement.prelisting.published.v1` Outbox 事件（实测 `PUBLISHED`、`retry_count=0`）。
+  - **原租户（`INCUMBENT`）在放弃续租触发预挂网后仍永久保留竞租资格**（`incumbent_can_bid = 1`），可与新意向租户（`PROSPECT`）同台竞价并支持 CAS 定标（`AWARDED` / `OUTBID`）。
+  - 管理端新增 `RenewalPrelistDrawer.tsx`，用户端 `alop-miniapp/src/pages/agreement/detail.vue` 新增「续租意向与预挂网竞租」卡片（实测 `alice` 隔离与 `PRE-988003-5424` 竞租报价提交）。
+- **验证与回归**：
+  - 单测：`alop-agreement-server` **70/70 PASS**、`alop-finance-server` **33/33 PASS**（含 90 天窗口拦截、原租户竞租定标、IDOR 隔离、表底校验与出款桥接 `503` fail-closed）；**27/27 Maven Reactor 打包通过**。
+  - 前端构建：`alop-admin-web`（`tsc --noEmit && vite build` `7.45s`）、`alop-miniapp` `build:h5` 与 `build:mp-weixin` 全部通过；零相对导入、零无类型 `Map`、`SPEC_EXIT=0`。
+  - 双端浏览器 E2E（`5173` 管理端双抽屉 + 提现队列、`5174` 用户端合同详情页）：`0` JS 报错、`0` 登录后 4xx/5xx。
 
 ---
 

@@ -428,6 +428,7 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: payment-client
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
       ALOP_PAYMENT_CALLBACK_SECRET: ${ALOP_LOCAL_PAYMENT_CALLBACK_SECRET:-}
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
@@ -472,6 +473,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_finance?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
+      ALOP_PAYMENT_INTERNAL_BASE_URL: http://alop-payment:48111
       ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local

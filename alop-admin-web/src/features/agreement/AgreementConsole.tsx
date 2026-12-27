@@ -1,17 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   App as AntApp,
   Button,
-  Descriptions,
-  Drawer,
   Empty,
-  Input,
-  InputNumber,
   Popconfirm,
   Select,
   Space,
   Steps,
-  Switch,
   Table,
   Tag,
 } from 'antd';
@@ -20,23 +15,20 @@ import {
   ArrowClockwise,
   CheckCircle,
   FileText,
+  Gavel,
   PaperPlaneTilt,
   PenNib,
-  Plus,
-  Trash,
   Wallet,
-  WarningCircle,
   XCircle,
 } from '@phosphor-icons/react';
 import {
   agreementApi,
-  depositApi,
   reservationApi,
   type AgreementListItem,
-  type SecurityDepositAccount,
-  type SecurityDepositTx,
 } from '@/api/business';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
+import { DepositSettlementDrawer } from '@/features/agreement/DepositSettlementDrawer';
+import { RenewalPrelistDrawer } from '@/features/agreement/RenewalPrelistDrawer';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
 
@@ -57,12 +49,6 @@ type AgreementStage =
   | 'TERMINATED'
   | 'CLOSED';
 
-interface DeductionDraft {
-  key: string;
-  receivableId: number;
-  amount: number;
-}
-
 const AGREEMENT_STATUS_META: Record<string, { label: string; color: string }> = {
   DRAFT: { label: '草稿', color: 'default' },
   SUBMITTED: { label: '审批中', color: 'processing' },
@@ -78,22 +64,6 @@ const AGREEMENT_STATUS_META: Record<string, { label: string; color: string }> = 
   EXPIRED: { label: '已到期', color: 'default' },
   TERMINATED: { label: '已终止', color: 'red' },
   CLOSED: { label: '已结清关闭', color: 'purple' },
-};
-
-const DEPOSIT_STATUS_META: Record<string, { label: string; color: string }> = {
-  HELD: { label: '在押托管', color: 'blue' },
-  PARTIALLY_DEDUCTED: { label: '部分抵扣', color: 'orange' },
-  REFUNDING: { label: '退款中', color: 'cyan' },
-  REFUNDED: { label: '已全额退还', color: 'green' },
-  CLOSED: { label: '已结清', color: 'purple' },
-};
-
-const TX_TYPE_LABEL: Record<string, string> = {
-  RECEIPT: '押金收取',
-  DEDUCTION: '违约/损耗抵扣',
-  REFUND_SUCCESS: '押金退还',
-  REFUND_RESERVE: '退款冻结',
-  REFUND_RELEASE: '冻结释放',
 };
 
 function canTerminateStatus(status: string): boolean {
@@ -120,17 +90,10 @@ export const AgreementConsole: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [loadingList, setLoadingList] = useState(false);
 
-  // Move-out Deposit Settlement Drawer state
+  // Move-out Deposit Settlement & Renewal/Pre-listing drawers
   const [settleDrawerOpen, setSettleDrawerOpen] = useState(false);
+  const [renewalDrawerOpen, setRenewalDrawerOpen] = useState(false);
   const [activeAgreement, setActiveAgreement] = useState<AgreementListItem | null>(null);
-  const [depositAccount, setDepositAccount] = useState<SecurityDepositAccount | null>(null);
-  const [depositTxs, setDepositTxs] = useState<SecurityDepositTx[]>([]);
-  const [depositLoading, setDepositLoading] = useState(false);
-  const [depositError, setDepositError] = useState('');
-  const [deductions, setDeductions] = useState<DeductionDraft[]>([]);
-  const [refundRemaining, setRefundRemaining] = useState(true);
-  const [settleReason, setSettleReason] = useState('退租验收结算及剩余押金原路退回');
-  const [settling, setSettling] = useState(false);
   const [closeReason, setCloseReason] = useState('NORMAL_EXPIRY');
 
   useEffect(() => {
@@ -154,49 +117,15 @@ export const AgreementConsole: React.FC = () => {
     void loadAgreements();
   }, [loadAgreements]);
 
-  const loadDepositDetail = useCallback(async (agId: number) => {
-    setDepositLoading(true);
-    setDepositError('');
-    try {
-      const [acct, txRes] = await Promise.all([
-        depositApi.getByAgreement(agId),
-        depositApi.listTransactions(agId).catch(() => ({ items: [] })),
-      ]);
-      setDepositAccount(acct);
-      setDepositTxs(Array.isArray(txRes?.items) ? txRes.items : []);
-    } catch (err) {
-      setDepositAccount(null);
-      setDepositTxs([]);
-      setDepositError(err instanceof Error ? err.message : '暂未查到该合同的押金托管账户');
-    } finally {
-      setDepositLoading(false);
-    }
-  }, []);
-
   const openSettleDrawer = (row: AgreementListItem) => {
     setActiveAgreement(row);
-    setDeductions([]);
-    setRefundRemaining(true);
-    setSettleReason('退租验收结算及剩余押金原路退回');
     setSettleDrawerOpen(true);
-    void loadDepositDetail(row.id);
   };
 
-  const deductionTotal = useMemo(
-    () => deductions.reduce((sum, d) => sum + (Number(d.amount) || 0), 0),
-    [deductions],
-  );
-
-  const estimatedRefund = useMemo(() => {
-    if (!depositAccount) return 0;
-    const rem = Number(depositAccount.availableBalance) - deductionTotal;
-    return refundRemaining ? Math.max(0, rem) : 0;
-  }, [depositAccount, deductionTotal, refundRemaining]);
-
-  const overDeducted = useMemo(
-    () => Boolean(depositAccount && deductionTotal > Number(depositAccount.availableBalance)),
-    [depositAccount, deductionTotal],
-  );
+  const openRenewalDrawer = (row: AgreementListItem) => {
+    setActiveAgreement(row);
+    setRenewalDrawerOpen(true);
+  };
 
   const handleCancelReservation = async () => {
     try {
@@ -290,37 +219,6 @@ export const AgreementConsole: React.FC = () => {
     }
   };
 
-  const handleSettleDeposit = async () => {
-    if (!activeAgreement || !depositAccount) return;
-    if (overDeducted) {
-      message.warning('扣款合计超过当前可用押金余额');
-      return;
-    }
-    const validDeductions = deductions
-      .filter((d) => d.amount > 0)
-      .map((d) => ({ receivableId: d.receivableId, amount: d.amount }));
-    setSettling(true);
-    try {
-      const updated = await depositApi.settle(activeAgreement.id, {
-        version: depositAccount.version,
-        deductions: validDeductions,
-        refundRemaining,
-        reason: settleReason.trim() || '退租押金结算',
-      });
-      setDepositAccount(updated);
-      setDeductions([]);
-      const txRes = await depositApi.listTransactions(activeAgreement.id).catch(() => ({ items: [] }));
-      setDepositTxs(Array.isArray(txRes?.items) ? txRes.items : []);
-      message.success(
-        `押金结算完成 · 当前余额 ${fmtMoney(updated.availableBalance)}（状态：${DEPOSIT_STATUS_META[updated.status]?.label ?? updated.status}）`,
-      );
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '押金结算失败');
-    } finally {
-      setSettling(false);
-    }
-  };
-
   const columns: ColumnsType<AgreementListItem> = [
     {
       title: '合同编号',
@@ -359,7 +257,7 @@ export const AgreementConsole: React.FC = () => {
     {
       title: '操作',
       key: 'actions',
-      width: 280,
+      width: 380,
       render: (_, row) => (
         <Space size={6} wrap>
           {row.status === 'DRAFT' && (
@@ -376,6 +274,15 @@ export const AgreementConsole: React.FC = () => {
               </Button>
             </PermissionGuard>
           )}
+          <PermissionGuard code="agreement:create">
+            <Button
+              size="small"
+              icon={<Gavel size={13} />}
+              onClick={() => openRenewalDrawer(row)}
+            >
+              续租/预挂网
+            </Button>
+          </PermissionGuard>
           {canTerminateStatus(row.status) && (
             <PermissionGuard code="agreement:terminate">
               <Popconfirm
@@ -397,7 +304,7 @@ export const AgreementConsole: React.FC = () => {
               icon={<Wallet size={13} />}
               onClick={() => openSettleDrawer(row)}
             >
-              押金结算
+              押金/抄表
             </Button>
           </PermissionGuard>
           {row.status === 'TERMINATING' && (
@@ -420,44 +327,6 @@ export const AgreementConsole: React.FC = () => {
     },
   ];
 
-  const txColumns: ColumnsType<SecurityDepositTx> = [
-    {
-      title: '类型',
-      dataIndex: 'transactionType',
-      key: 'transactionType',
-      width: 112,
-      render: (v: string) => <Tag style={{ marginInlineEnd: 0 }}>{TX_TYPE_LABEL[v] ?? v}</Tag>,
-    },
-    {
-      title: '金额',
-      dataIndex: 'amount',
-      key: 'amount',
-      width: 100,
-      render: (v: number, r) => (
-        <strong
-          className="alop-mono"
-          style={{ color: r.transactionType === 'DEDUCTION' ? '#b91c1c' : r.transactionType === 'REFUND_SUCCESS' ? '#0f766e' : undefined }}
-        >
-          {fmtMoney(v)}
-        </strong>
-      ),
-    },
-    {
-      title: '说明',
-      dataIndex: 'reason',
-      key: 'reason',
-      ellipsis: true,
-      render: (v) => v || '-',
-    },
-    {
-      title: '时间',
-      dataIndex: 'occurredAt',
-      key: 'occurredAt',
-      width: 150,
-      render: (v?: string | null) => (v ? v.replace('T', ' ').slice(0, 19) : '-'),
-    },
-  ];
-
   const stageOrder: AgreementStage[] = ['DRAFT', 'APPROVING', 'SIGNED', 'EFFECTIVE', 'TERMINATING', 'CLOSED'];
   const normalizedStage: AgreementStage =
     agreementStatus === 'ACTIVE'
@@ -471,9 +340,9 @@ export const AgreementConsole: React.FC = () => {
     <section className="alop-custom-view" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <ConsoleHeader
         icon={<FileText size={20} weight="duotone" />}
-        title="合同履约、退租与押金结算工作台"
-        code="Agreement & Deposit Settlement"
-        description="覆盖合同起草审批签署、退租发起（EFFECTIVE/EXPIRING → TERMINATING）、押金多笔抵扣结算与财务 fail-closed 关闭门禁。"
+        title="合同履约、续租预挂网与退租押金工作台"
+        code="Agreement · Renewal Pre-listing · Deposit"
+        description="覆盖合同起草签署、退租验收抄表联动扣款、押金结算一键推送 alop-payment 待复核出款单、到期前 90 天不续租预挂网及原租户保留竞租资格。"
       />
 
       <div className="alop-panel">
@@ -605,164 +474,17 @@ export const AgreementConsole: React.FC = () => {
         </div>
       </div>
 
-      <Drawer
-        title={`押金托管与退租结算 · ${activeAgreement?.agreementNo ?? ''}`}
+      <DepositSettlementDrawer
         open={settleDrawerOpen}
+        agreement={activeAgreement}
         onClose={() => setSettleDrawerOpen(false)}
-        width={620}
-      >
-        {depositLoading ? (
-          <div style={{ padding: 32, textAlign: 'center', color: 'var(--alop-ink-muted)' }}>加载押金账户中…</div>
-        ) : depositError ? (
-          <div className="alop-callout alop-callout-info" style={{ gap: 8 }}>
-            <WarningCircle size={18} />
-            <span>{depositError}</span>
-          </div>
-        ) : depositAccount ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <Descriptions size="small" bordered column={2}>
-              <Descriptions.Item label="押金账户状态">
-                <Tag color={DEPOSIT_STATUS_META[depositAccount.status]?.color ?? 'default'}>
-                  {DEPOSIT_STATUS_META[depositAccount.status]?.label ?? depositAccount.status}
-                </Tag>
-              </Descriptions.Item>
-              <Descriptions.Item label="乐观锁版本">v{depositAccount.version}</Descriptions.Item>
-              <Descriptions.Item label="应收 / 实收押金">
-                <span className="alop-mono">
-                  {fmtMoney(depositAccount.requiredAmount)} / {fmtMoney(depositAccount.receivedAmount)}
-                </span>
-              </Descriptions.Item>
-              <Descriptions.Item label="可用押金余额">
-                <strong className="alop-mono" style={{ color: '#0f766e' }}>
-                  {fmtMoney(depositAccount.availableBalance)}
-                </strong>
-              </Descriptions.Item>
-              <Descriptions.Item label="累计已抵扣">
-                <span className="alop-mono">{fmtMoney(depositAccount.deductedAmount)}</span>
-              </Descriptions.Item>
-              <Descriptions.Item label="累计已退还">
-                <span className="alop-mono">{fmtMoney(depositAccount.refundedAmount)}</span>
-              </Descriptions.Item>
-            </Descriptions>
+      />
 
-            {Number(depositAccount.availableBalance) > 0 && (
-              <PermissionGuard code="finance:deposit:settle">
-                <div className="alop-panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong>发起退租抵扣与结算</strong>
-                    <Button
-                      size="small"
-                      icon={<Plus size={13} />}
-                      onClick={() =>
-                        setDeductions((prev) => [
-                          ...prev,
-                          { key: String(Date.now() + prev.length), receivableId: 0, amount: 0 },
-                        ])
-                      }
-                    >
-                      添加扣款项（欠租/损耗/水电）
-                    </Button>
-                  </div>
-
-                  {deductions.map((item) => (
-                    <Space key={item.key} align="center" wrap>
-                      <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>应收单 ID</span>
-                      <InputNumber
-                        min={0}
-                        size="small"
-                        value={item.receivableId}
-                        onChange={(v) =>
-                          setDeductions((prev) =>
-                            prev.map((d) => (d.key === item.key ? { ...d, receivableId: Number(v ?? 0) } : d)),
-                          )
-                        }
-                        style={{ width: 140 }}
-                      />
-                      <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>抵扣金额 (¥)</span>
-                      <InputNumber
-                        min={0}
-                        precision={2}
-                        size="small"
-                        value={item.amount}
-                        onChange={(v) =>
-                          setDeductions((prev) =>
-                            prev.map((d) => (d.key === item.key ? { ...d, amount: Number(v ?? 0) } : d)),
-                          )
-                        }
-                        style={{ width: 130 }}
-                      />
-                      <Button
-                        size="small"
-                        danger
-                        icon={<Trash size={13} />}
-                        onClick={() => setDeductions((prev) => prev.filter((d) => d.key !== item.key))}
-                      />
-                    </Space>
-                  ))}
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13 }}>
-                    <span>退回剩余押金</span>
-                    <Switch checked={refundRemaining} onChange={setRefundRemaining} />
-                  </div>
-
-                  <Input
-                    value={settleReason}
-                    onChange={(e) => setSettleReason(e.target.value)}
-                    placeholder="填写退租结算备注（写入不可变 audit_log）"
-                  />
-
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      padding: '10px 12px',
-                      borderRadius: 8,
-                      background: overDeducted ? '#fff1f0' : 'var(--alop-surface-subtle, #f8fafc)',
-                      border: `1px solid ${overDeducted ? '#ffa39e' : 'var(--alop-border)'}`,
-                      fontSize: 13,
-                    }}
-                  >
-                    <span>
-                      扣款合计：<strong className="alop-mono">{fmtMoney(deductionTotal)}</strong>
-                    </span>
-                    <span>
-                      预计退还：
-                      <strong className="alop-mono" style={{ color: overDeducted ? '#cf1322' : '#0f766e' }}>
-                        {overDeducted ? '余额不足' : fmtMoney(estimatedRefund)}
-                      </strong>
-                    </span>
-                  </div>
-
-                  <Popconfirm
-                    title="确认执行退租押金结算？"
-                    description={`抵扣 ${fmtMoney(deductionTotal)}，退还 ${fmtMoney(estimatedRefund)}；操作写入审计日志。`}
-                    okText="确认结算"
-                    cancelText="取消"
-                    disabled={overDeducted}
-                    onConfirm={() => void handleSettleDeposit()}
-                  >
-                    <Button type="primary" loading={settling} disabled={overDeducted}>
-                      执行押金结算
-                    </Button>
-                  </Popconfirm>
-                </div>
-              </PermissionGuard>
-            )}
-
-            <div>
-              <div style={{ fontWeight: 600, marginBottom: 8 }}>押金变动明细（{depositTxs.length}）</div>
-              <Table<SecurityDepositTx>
-                size="small"
-                rowKey="id"
-                columns={txColumns}
-                dataSource={depositTxs}
-                pagination={false}
-                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无押金流水" /> }}
-              />
-            </div>
-          </div>
-        ) : null}
-      </Drawer>
+      <RenewalPrelistDrawer
+        open={renewalDrawerOpen}
+        agreement={activeAgreement}
+        onClose={() => setRenewalDrawerOpen(false)}
+      />
     </section>
   );
 };

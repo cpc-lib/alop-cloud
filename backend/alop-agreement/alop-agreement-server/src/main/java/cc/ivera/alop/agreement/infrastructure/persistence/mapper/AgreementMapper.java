@@ -3,9 +3,14 @@ package cc.ivera.alop.agreement.infrastructure.persistence.mapper;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.AgreementItemRowEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.AgreementPartyRowEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.AgreementRowEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.HandoverItemRowEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.HandoverOrderRowEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.PrelistingRecordRowEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.RenewalBiddingEntryRowEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.RenewalPriorityRowEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.ResourceTransferRowEntity;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -190,4 +195,123 @@ public interface AgreementMapper {
   long countUnknownSaleFilings(@Param("tenantId") long tenantId);
 
   long countOpenSaleCancellations(@Param("tenantId") long tenantId);
+
+  Long findFirstAgreementResourceUnitId(
+      @Param("tenantId") long tenantId,
+      @Param("agreementId") long agreementId);
+
+  List<HandoverOrderRowEntity> listHandoversByAgreement(
+      @Param("tenantId") long tenantId,
+      @Param("agreementId") long agreementId);
+
+  HandoverOrderRowEntity findHandoverOrderById(
+      @Param("tenantId") long tenantId,
+      @Param("handoverOrderId") long handoverOrderId);
+
+  int insertMoveOutHandover(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("handoverNo") String handoverNo,
+      @Param("agreementId") long agreementId,
+      @Param("plannedAt") LocalDateTime plannedAt);
+
+  List<HandoverItemRowEntity> listHandoverItemsByOrder(
+      @Param("tenantId") long tenantId,
+      @Param("handoverOrderId") long handoverOrderId);
+
+  int insertHandoverItemRow(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("handoverOrderId") long handoverOrderId,
+      @Param("itemType") String itemType,
+      @Param("itemName") String itemName,
+      @Param("beforeValue") String beforeValue,
+      @Param("afterValue") String afterValue,
+      @Param("amount") BigDecimal amount,
+      @Param("evidenceFileId") Long evidenceFileId);
+
+  RenewalPriorityRowEntity findLatestRenewalPriority(
+      @Param("tenantId") long tenantId,
+      @Param("agreementId") long agreementId);
+
+  int insertRenewalPriorityRow(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("agreementId") long agreementId,
+      @Param("customerId") long customerId,
+      @Param("resourceUnitId") long resourceUnitId,
+      @Param("priorityStart") LocalDateTime priorityStart,
+      @Param("priorityEnd") LocalDateTime priorityEnd,
+      @Param("priorityMode") String priorityMode,
+      @Param("status") String status);
+
+  int updateRenewalPriorityDecision(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedStatus") String expectedStatus,
+      @Param("targetStatus") String targetStatus,
+      @Param("decisionAt") LocalDateTime decisionAt,
+      @Param("decisionBy") long decisionBy,
+      @Param("decisionReason") String decisionReason);
+
+  PrelistingRecordRowEntity findPrelistingByAgreement(
+      @Param("tenantId") long tenantId,
+      @Param("agreementId") long agreementId);
+
+  int insertPrelistingRecord(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("agreementId") long agreementId,
+      @Param("renewalPriorityId") Long renewalPriorityId,
+      @Param("resourceUnitId") long resourceUnitId,
+      @Param("listingNo") String listingNo,
+      @Param("askingMonthlyRent") BigDecimal askingMonthlyRent,
+      @Param("currency") String currency,
+      @Param("availableFromDate") LocalDate availableFromDate,
+      @Param("earliestPrelistDate") LocalDate earliestPrelistDate,
+      @Param("incumbentCanBid") int incumbentCanBid,
+      @Param("publishedBy") long publishedBy,
+      @Param("publishedAt") LocalDateTime publishedAt,
+      @Param("remark") String remark);
+
+  int awardPrelistingRecord(
+      @Param("tenantId") long tenantId,
+      @Param("prelistingId") long prelistingId,
+      @Param("winningBidId") long winningBidId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("now") LocalDateTime now);
+
+  List<RenewalBiddingEntryRowEntity> listBidsByPrelisting(
+      @Param("tenantId") long tenantId,
+      @Param("prelistingId") long prelistingId);
+
+  RenewalBiddingEntryRowEntity findBidById(
+      @Param("tenantId") long tenantId,
+      @Param("bidId") long bidId);
+
+  int insertRenewalBid(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("prelistingId") long prelistingId,
+      @Param("agreementId") long agreementId,
+      @Param("bidderType") String bidderType,
+      @Param("bidderCustomerId") long bidderCustomerId,
+      @Param("bidderName") String bidderName,
+      @Param("bidMonthlyRent") BigDecimal bidMonthlyRent,
+      @Param("proposedTermMonths") int proposedTermMonths,
+      @Param("currency") String currency,
+      @Param("remark") String remark,
+      @Param("now") LocalDateTime now);
+
+  int markBidAwarded(
+      @Param("tenantId") long tenantId,
+      @Param("bidId") long bidId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("now") LocalDateTime now);
+
+  int markCompetingBidsOutbid(
+      @Param("tenantId") long tenantId,
+      @Param("prelistingId") long prelistingId,
+      @Param("winningBidId") long winningBidId,
+      @Param("now") LocalDateTime now);
 }

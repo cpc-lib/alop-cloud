@@ -15,6 +15,7 @@ import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -23,6 +24,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -146,10 +148,118 @@ public class FinanceEnterpriseService {
       "LEASE_SETTLEMENT_APPROVAL_REQUIRED", 409, false,
       "Lease deposit settlement requires APPROVED lease-settlement-approval workflow");
 
+  public static final ErrorDefinition DEPOSIT_REFUND_AMOUNT_ZERO = new ErrorDefinition(
+      "DEPOSIT_REFUND_AMOUNT_ZERO", 409, false,
+      "No refundable or available security deposit balance exists for this agreement");
+
+  public static final ErrorDefinition PAYMENT_WITHDRAW_BRIDGE_NOT_CONFIGURED = new ErrorDefinition(
+      "PAYMENT_WITHDRAW_BRIDGE_NOT_CONFIGURED", 503, false,
+      "alop-payment withdraw bridge is not configured");
+
   private WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
+  private volatile FinancePaymentWithdrawPort paymentWithdrawPort;
 
   public void setWorkflowApprovalPort(WorkflowApprovalPort port) {
     this.workflowApprovalPort = port == null ? WorkflowApprovalPort.disabled() : port;
+  }
+
+  public void setPaymentWithdrawPort(FinancePaymentWithdrawPort paymentWithdrawPort) {
+    this.paymentWithdrawPort = paymentWithdrawPort;
+  }
+
+  public record DepositWithdrawOrderResult(
+      String withdrawNo,
+      long agreementId,
+      long depositAccountId,
+      BigDecimal amount,
+      String currency,
+      String channel,
+      String status,
+      String providerBillNo) {}
+
+  public DepositWithdrawOrderResult createDepositWithdrawOrder(
+      long tenantId,
+      long agreementId,
+      BigDecimal amountOverride,
+      String channel,
+      String payeeName,
+      String payeeAccount,
+      String payeeBankName,
+      String credentialRef,
+      String reason,
+      long actorUserId) throws SQLException {
+    FinancePaymentWithdrawPort port = this.paymentWithdrawPort;
+    if (port == null) {
+      throw new BusinessException(PAYMENT_WITHDRAW_BRIDGE_NOT_CONFIGURED);
+    }
+    String normChannel = (channel == null || channel.isBlank())
+        ? "BANK_FALLBACK" : channel.trim().toUpperCase(Locale.ROOT);
+    String normCredentialRef = (credentialRef == null || credentialRef.isBlank())
+        ? "tenant-" + tenantId + "-default" : credentialRef.trim();
+    boolean requiresRealName = "BANK_FALLBACK".equals(normChannel)
+        || "WECHAT_TRANSFER".equals(normChannel)
+        || "ALIPAY_TRANSFER".equals(normChannel);
+    if (requiresRealName && (payeeName == null || payeeName.isBlank())) {
+      throw new IllegalArgumentException("payeeName is required for channel " + normChannel);
+    }
+    if ("BANK_FALLBACK".equals(normChannel) && (payeeAccount == null || payeeAccount.isBlank())) {
+      throw new IllegalArgumentException("payeeAccount is required for BANK_FALLBACK");
+    }
+
+    SecurityDepositAccountView account = getSecurityDepositByAgreement(tenantId, agreementId);
+    BigDecimal available = account.availableBalance() == null ? BigDecimal.ZERO : account.availableBalance();
+    BigDecimal refunded = account.refundedAmount() == null ? BigDecimal.ZERO : account.refundedAmount();
+    BigDecimal maxAllowed = available.compareTo(BigDecimal.ZERO) > 0 ? available : refunded;
+    if (maxAllowed.compareTo(BigDecimal.ZERO) <= 0) {
+      throw new BusinessException(DEPOSIT_REFUND_AMOUNT_ZERO);
+    }
+    BigDecimal amount = (amountOverride != null ? amountOverride : maxAllowed).setScale(2, RoundingMode.HALF_UP);
+    if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+      throw new IllegalArgumentException("withdraw amount must be positive");
+    }
+    if (amount.compareTo(maxAllowed) > 0) {
+      throw new BusinessException(INSUFFICIENT_DEPOSIT_BALANCE);
+    }
+
+    String withdrawNo = "WD-DEP-" + agreementId + "-V" + account.version();
+    FinancePaymentWithdrawPort.CreateDepositWithdrawRes bridgeRes = port.createWithdrawOrder(
+        new FinancePaymentWithdrawPort.CreateDepositWithdrawReq(
+            tenantId,
+            actorUserId,
+            withdrawNo,
+            account.id(),
+            normChannel,
+            "TENANT_DIRECT",
+            normCredentialRef,
+            amount,
+            account.currency(),
+            payeeName,
+            payeeAccount,
+            payeeBankName,
+            null));
+
+    if (auditLogWriter != null) {
+      Instant now = clock.instant();
+      inLocalTransaction((mapper, conn) -> {
+        auditLogWriter.append(conn, AuditLogEntry.simple(
+            tenantId, actorUserId, "SECURITY_DEPOSIT", account.id(), "DEPOSIT_WITHDRAW_CREATED",
+            "{\"version\":" + account.version() + ",\"status\":\"" + account.status() + "\"}",
+            "{\"withdrawNo\":\"" + withdrawNo + "\",\"amount\":\"" + amount.toPlainString()
+                + "\",\"channel\":\"" + normChannel + "\",\"paymentStatus\":\"" + bridgeRes.status() + "\"}",
+            reason != null && !reason.isBlank() ? reason : "押金结算生成待复核出款单",
+            null, now));
+        return null;
+      });
+    }
+    return new DepositWithdrawOrderResult(
+        bridgeRes.withdrawNo(),
+        agreementId,
+        account.id(),
+        amount,
+        account.currency(),
+        normChannel,
+        bridgeRes.status(),
+        bridgeRes.providerBillNo());
   }
 
   public SecurityDepositAccountView settleSecurityDeposit(

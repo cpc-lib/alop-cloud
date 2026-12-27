@@ -180,6 +180,7 @@ def generate_init_sql() -> None:
         flyway / "agreement" / "V3__agreement_party_resource_transfer.sql",
         ROOT / "backend" / "alop-agreement" / "alop-agreement-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_presale_extension.sql",
         ROOT / "backend" / "alop-agreement" / "alop-agreement-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__agreement_domain_extension.sql",
+        ROOT / "backend" / "alop-agreement" / "alop-agreement-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__renewal_and_prelisting_bidding.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     invoice_sql = read_sqls([

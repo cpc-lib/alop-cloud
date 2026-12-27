@@ -1,0 +1,47 @@
+-- Extension DDL outside frozen spec/alop-v7.0/ for 90-day pre-listing & incumbent-eligible competitive bidding.
+CREATE TABLE IF NOT EXISTS prelisting_record (
+  id BIGINT NOT NULL,
+  tenant_id BIGINT NOT NULL,
+  agreement_id BIGINT NOT NULL,
+  renewal_priority_id BIGINT NULL,
+  resource_unit_id BIGINT NOT NULL DEFAULT 0,
+  listing_no VARCHAR(64) NOT NULL,
+  asking_monthly_rent DECIMAL(18,2) NOT NULL,
+  currency CHAR(3) NOT NULL DEFAULT 'CNY',
+  available_from_date DATE NOT NULL,
+  earliest_prelist_date DATE NOT NULL,
+  incumbent_can_bid TINYINT NOT NULL DEFAULT 1,
+  status VARCHAR(32) NOT NULL,
+  winning_bid_id BIGINT NULL,
+  published_by BIGINT NULL,
+  published_at DATETIME(3) NOT NULL,
+  remark VARCHAR(512) NULL,
+  version INT NOT NULL DEFAULT 0,
+  created_at DATETIME(3) NOT NULL,
+  updated_at DATETIME(3) NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_prelist_ag (tenant_id, agreement_id),
+  UNIQUE KEY uk_prelist_no (tenant_id, listing_no),
+  KEY idx_prelist_status (tenant_id, status, available_from_date)
+);
+
+CREATE TABLE IF NOT EXISTS renewal_bidding_entry (
+  id BIGINT NOT NULL,
+  tenant_id BIGINT NOT NULL,
+  prelisting_id BIGINT NOT NULL,
+  agreement_id BIGINT NOT NULL,
+  bidder_type VARCHAR(24) NOT NULL,
+  bidder_customer_id BIGINT NOT NULL,
+  bidder_name VARCHAR(128) NOT NULL,
+  bid_monthly_rent DECIMAL(18,2) NOT NULL,
+  proposed_term_months INT NOT NULL DEFAULT 12,
+  currency CHAR(3) NOT NULL DEFAULT 'CNY',
+  remark VARCHAR(512) NULL,
+  status VARCHAR(24) NOT NULL,
+  version INT NOT NULL DEFAULT 0,
+  created_at DATETIME(3) NOT NULL,
+  updated_at DATETIME(3) NOT NULL,
+  PRIMARY KEY (id),
+  KEY idx_bid_prelist (tenant_id, prelisting_id, status, bid_monthly_rent),
+  KEY idx_bid_customer (tenant_id, agreement_id, bidder_customer_id)
+);

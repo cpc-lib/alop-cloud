@@ -1,6 +1,7 @@
 package cc.ivera.alop.agreement.interfaces.rest;
 
 import cc.ivera.alop.agreement.application.service.AgreementLifecycleService;
+import cc.ivera.alop.agreement.application.service.AgreementRenewalAndHandoverService;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.common.web.ApiEnvelope;
@@ -33,18 +34,28 @@ public class AppAgreementV1Controller {
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
   private final AgreementLifecycleService lifecycleService;
+  private final AgreementRenewalAndHandoverService renewalService;
+
+  public AppAgreementV1Controller(AgreementLifecycleService lifecycleService) {
+    this(lifecycleService, (AgreementRenewalAndHandoverService) null);
+  }
 
   @Autowired
-  public AppAgreementV1Controller(AgreementLifecycleService lifecycleService) {
+  public AppAgreementV1Controller(
+      AgreementLifecycleService lifecycleService,
+      AgreementRenewalAndHandoverService renewalService) {
     this.lifecycleService = Objects.requireNonNull(lifecycleService, "lifecycleService must not be null");
+    this.renewalService = renewalService;
   }
 
   public AppAgreementV1Controller(AgreementLifecycleService lifecycleService, DataSource dataSource) {
-    this(lifecycleService);
+    this(lifecycleService, (AgreementRenewalAndHandoverService) null);
     Objects.requireNonNull(dataSource, "dataSource must not be null");
   }
 
   public record AppSignReq(Integer version, String requestId) {}
+  public record AppRenewalDecisionReq(String decision, String reason) {}
+  public record AppBidReq(BigDecimal bidMonthlyRent, Integer proposedTermMonths, String remark) {}
 
   public record AppAgreementItem(
       long agreementId, String agreementNo, String agreementType, long customerId,
@@ -157,6 +168,107 @@ public class AppAgreementV1Controller {
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App handover query unavailable", tid));
+    }
+  }
+
+  @GetMapping("/agreements/{agreementId}/renewal")
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.RenewalOverviewView>>
+      getMyRenewalOverview(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    try {
+      AgreementLifecycleService.AgreementRecord rec = lifecycleService.findAgreement(actor.tenantId(), agreementId)
+          .orElse(null);
+      if (rec == null || rec.customerId() != actor.userId()) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(ApiEnvelope.error("AGREEMENT_NOT_FOUND", "Agreement not found", tid));
+      }
+      if (renewalService == null) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "Renewal service unavailable", tid));
+      }
+      return ResponseEntity.ok(ApiEnvelope.ok(
+          renewalService.getRenewalOverview(actor.tenantId(), agreementId), tid));
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
+    } catch (SQLException | RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App renewal query unavailable", tid));
+    }
+  }
+
+  @PostMapping("/agreements/{agreementId}/renewal/decision")
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.RenewalPriorityView>>
+      submitMyRenewalDecision(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestBody AppRenewalDecisionReq req,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    try {
+      AgreementLifecycleService.AgreementRecord rec = lifecycleService.findAgreement(actor.tenantId(), agreementId)
+          .orElse(null);
+      if (rec == null || rec.customerId() != actor.userId()) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(ApiEnvelope.error("AGREEMENT_NOT_FOUND", "Agreement not found", tid));
+      }
+      if (renewalService == null) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "Renewal service unavailable", tid));
+      }
+      return ResponseEntity.ok(ApiEnvelope.ok(
+          renewalService.recordRenewalDecision(
+              actor.tenantId(), agreementId, req.decision(), req.reason(), actor.userId()),
+          tid));
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
+    } catch (IllegalArgumentException ex) {
+      return ResponseEntity.badRequest()
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
+    } catch (SQLException | RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App renewal decision unavailable", tid));
+    }
+  }
+
+  @PostMapping("/agreements/{agreementId}/prelisting/bids")
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.BiddingEntryView>>
+      submitMyCompetingBid(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestBody AppBidReq req,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    try {
+      AgreementLifecycleService.AgreementRecord rec = lifecycleService.findAgreement(actor.tenantId(), agreementId)
+          .orElse(null);
+      if (rec == null || rec.customerId() != actor.userId()) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(ApiEnvelope.error("AGREEMENT_NOT_FOUND", "Agreement not found", tid));
+      }
+      if (renewalService == null) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "Renewal service unavailable", tid));
+      }
+      return ResponseEntity.ok(ApiEnvelope.ok(
+          renewalService.submitBid(
+              actor.tenantId(), agreementId, "INCUMBENT", actor.userId(),
+              "原租户 #" + actor.userId(), req.bidMonthlyRent(), req.proposedTermMonths(),
+              req.remark(), actor.userId()),
+          tid));
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
+    } catch (IllegalArgumentException ex) {
+      return ResponseEntity.badRequest()
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
+    } catch (SQLException | RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App bidding unavailable", tid));
     }
   }
 

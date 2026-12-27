@@ -2,6 +2,7 @@ package cc.ivera.alop.agreement.interfaces.rest;
 
 import cc.ivera.alop.agreement.application.service.AgreementExtensionsService;
 import cc.ivera.alop.agreement.application.service.AgreementLifecycleService;
+import cc.ivera.alop.agreement.application.service.AgreementRenewalAndHandoverService;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.common.web.ApiEnvelope;
@@ -13,6 +14,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -35,11 +37,21 @@ public class AgreementV1Controller {
 
   private final AgreementLifecycleService service;
   private final AgreementExtensionsService extensionsService;
+  private final AgreementRenewalAndHandoverService renewalAndHandoverService;
 
   public AgreementV1Controller(
       AgreementLifecycleService service, AgreementExtensionsService extensionsService) {
+    this(service, extensionsService, null);
+  }
+
+  @Autowired
+  public AgreementV1Controller(
+      AgreementLifecycleService service,
+      AgreementExtensionsService extensionsService,
+      AgreementRenewalAndHandoverService renewalAndHandoverService) {
     this.service = Objects.requireNonNull(service, "service must not be null");
     this.extensionsService = Objects.requireNonNull(extensionsService, "extensionsService must not be null");
+    this.renewalAndHandoverService = renewalAndHandoverService;
   }
 
   public record CreateAgreementReq(
@@ -61,6 +73,18 @@ public class AgreementV1Controller {
 
   public record AgreementStatusResponse(long agreementId, String status) {}
   public record ItemsResponse<T>(List<T> items) {}
+
+  public record AddHandoverItemReq(
+      String itemType, String itemName, String beforeValue, String afterValue,
+      BigDecimal unitPrice, BigDecimal amount, Long evidenceFileId) {}
+
+  public record OpenRenewalReq(String priorityMode, Integer windowDays) {}
+  public record RenewalDecisionReq(String decision, String reason) {}
+  public record PublishPrelistingReq(BigDecimal askingMonthlyRent, String remark) {}
+  public record SubmitBidReq(
+      String bidderType, Long bidderCustomerId, String bidderName,
+      BigDecimal bidMonthlyRent, Integer proposedTermMonths, String remark) {}
+  public record AwardBidReq(int prelistingVersion) {}
 
   @RequirePermission("agreement:create")
   @GetMapping("/agreements")
@@ -229,6 +253,133 @@ public class AgreementV1Controller {
         req.vehicleId(), req.effectiveFrom(), req.effectiveTo(), actor.userId()));
   }
 
+  @RequirePermission("agreement:create")
+  @GetMapping("/agreements/{agreementId}/handovers")
+  public ResponseEntity<ApiEnvelope<ItemsResponse<AgreementRenewalAndHandoverService.HandoverOrderView>>>
+      listHandovers(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> new ItemsResponse<>(
+        requireRenewalSvc().listHandoversByAgreement(actor.tenantId(), agreementId)));
+  }
+
+  @RequirePermission("agreement:terminate")
+  @PostMapping("/agreements/{agreementId}/handovers/move-out")
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.HandoverOrderView>>
+      ensureMoveOutHandover(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () ->
+        requireRenewalSvc().createMoveOutHandoverIfMissing(actor.tenantId(), agreementId));
+  }
+
+  @RequirePermission("agreement:create")
+  @GetMapping({"/agreements/handovers/{handoverOrderId}/items", "/handovers/{handoverOrderId}/items"})
+  public ResponseEntity<ApiEnvelope<ItemsResponse<AgreementRenewalAndHandoverService.HandoverItemView>>>
+      listHandoverItems(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("handoverOrderId") long handoverOrderId,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> new ItemsResponse<>(
+        requireRenewalSvc().listHandoverItems(actor.tenantId(), handoverOrderId)));
+  }
+
+  @RequirePermission("agreement:terminate")
+  @PostMapping({"/agreements/handovers/{handoverOrderId}/items", "/handovers/{handoverOrderId}/items"})
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.HandoverItemView>>
+      addHandoverItem(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("handoverOrderId") long handoverOrderId,
+          @RequestBody AddHandoverItemReq req,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> requireRenewalSvc().addHandoverItem(
+        actor.tenantId(), handoverOrderId, req.itemType(), req.itemName(),
+        req.beforeValue(), req.afterValue(), req.unitPrice(), req.amount(), req.evidenceFileId()));
+  }
+
+  @RequirePermission("agreement:create")
+  @GetMapping("/agreements/{agreementId}/renewal")
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.RenewalOverviewView>>
+      getRenewalOverview(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> requireRenewalSvc().getRenewalOverview(actor.tenantId(), agreementId));
+  }
+
+  @RequirePermission("agreement:approve")
+  @PostMapping("/agreements/{agreementId}/renewal/open")
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.RenewalPriorityView>>
+      openRenewalWindow(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestBody(required = false) OpenRenewalReq req,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    OpenRenewalReq safe = req != null ? req : new OpenRenewalReq("MATCH_OFFER", 90);
+    return execute(traceId, () -> requireRenewalSvc().openRenewalWindow(
+        actor.tenantId(), agreementId, safe.priorityMode(), safe.windowDays()));
+  }
+
+  @RequirePermission("agreement:approve")
+  @PostMapping("/agreements/{agreementId}/renewal/decision")
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.RenewalPriorityView>>
+      recordRenewalDecision(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestBody RenewalDecisionReq req,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> requireRenewalSvc().recordRenewalDecision(
+        actor.tenantId(), agreementId, req.decision(), req.reason(), actor.userId()));
+  }
+
+  @RequirePermission("agreement:approve")
+  @PostMapping("/agreements/{agreementId}/prelisting")
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.PrelistingView>>
+      publishPrelisting(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestBody PublishPrelistingReq req,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> requireRenewalSvc().publishPreListing(
+        actor.tenantId(), agreementId, req.askingMonthlyRent(), req.remark(), actor.userId()));
+  }
+
+  @RequirePermission("agreement:create")
+  @PostMapping("/agreements/{agreementId}/prelisting/bids")
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.BiddingEntryView>>
+      submitPrelistingBid(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestBody SubmitBidReq req,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> requireRenewalSvc().submitBid(
+        actor.tenantId(), agreementId, req.bidderType(), req.bidderCustomerId(),
+        req.bidderName(), req.bidMonthlyRent(), req.proposedTermMonths(),
+        req.remark(), actor.userId()));
+  }
+
+  @RequirePermission("agreement:approve")
+  @PostMapping("/agreements/{agreementId}/prelisting/bids/{bidId}/award")
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.PrelistingView>>
+      awardPrelistingBid(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @PathVariable("bidId") long bidId,
+          @RequestBody AwardBidReq req,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> requireRenewalSvc().awardBid(
+        actor.tenantId(), agreementId, bidId, req.prelistingVersion(), actor.userId()));
+  }
+
+  private AgreementRenewalAndHandoverService requireRenewalSvc() {
+    if (renewalAndHandoverService == null) {
+      throw new IllegalStateException("AgreementRenewalAndHandoverService is not configured");
+    }
+    return renewalAndHandoverService;
+  }
+
   @FunctionalInterface
   private interface SqlAction<T> { T run() throws SQLException; }
 
@@ -240,6 +391,9 @@ public class AgreementV1Controller {
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
+    } catch (IllegalArgumentException ex) {
+      return ResponseEntity.badRequest()
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "Agreement dependency unavailable", tid));

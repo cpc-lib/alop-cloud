@@ -8,6 +8,7 @@ import cc.ivera.alop.finance.application.service.FinanceEnterpriseService;
 import cc.ivera.alop.finance.application.service.ReconciliationCenterService;
 import cc.ivera.alop.finance.domain.service.FinanceDomainService;
 import cc.ivera.alop.finance.infrastructure.integration.FinanceClientAdapter;
+import cc.ivera.alop.finance.infrastructure.integration.HttpFinancePaymentWithdrawAdapter;
 import cc.ivera.alop.finance.infrastructure.integration.OutboxFinanceEventPublisher;
 import cc.ivera.alop.finance.infrastructure.persistence.repository.MybatisFinanceRepository;
 import cc.ivera.alop.finance.infrastructure.reconciliation.AlipayOfficialStatementAdapter;
@@ -64,10 +65,14 @@ public class FinanceServiceConfiguration {
       SnowflakeIdGenerator ids,
       JdbcOutboxStore outboxStore,
       ObjectProvider<InternalEventContext.Provider> contextProvider,
-      JdbcAuditLogWriter financeAuditLogWriter) {
-    return new FinanceEnterpriseService(
+      JdbcAuditLogWriter financeAuditLogWriter,
+      @Value("${alop.payment.internal-base-url:}") String paymentBaseUrl,
+      @Value("${alop.internal.auth-token:}") String internalAuthToken) {
+    FinanceEnterpriseService service = new FinanceEnterpriseService(
         sqlSessionFactory, ids::nextId, Clock.systemUTC(), outboxStore,
         contextProvider.getIfAvailable(), financeAuditLogWriter);
+    service.setPaymentWithdrawPort(new HttpFinancePaymentWithdrawAdapter(paymentBaseUrl, internalAuthToken));
+    return service;
   }
 
   @Bean

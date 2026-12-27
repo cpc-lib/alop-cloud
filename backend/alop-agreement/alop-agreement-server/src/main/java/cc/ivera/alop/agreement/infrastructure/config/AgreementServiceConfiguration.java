@@ -13,6 +13,7 @@ import cc.ivera.alop.agreement.application.saga.ResourceTransferSagaCoordinator;
 import cc.ivera.alop.agreement.application.sale.SalePresaleService;
 import cc.ivera.alop.agreement.application.service.AgreementExtensionsService;
 import cc.ivera.alop.agreement.application.service.AgreementLifecycleService;
+import cc.ivera.alop.agreement.application.service.AgreementRenewalAndHandoverService;
 import cc.ivera.alop.agreement.infrastructure.client.HttpFinanceCloseReadinessAdapter;
 import cc.ivera.alop.agreement.domain.repository.AgreementChangeRepository;
 import cc.ivera.alop.agreement.domain.repository.AgreementItemRepository;
@@ -97,6 +98,18 @@ public class AgreementServiceConfiguration {
   AgreementExtensionsService agreementExtensionsService(
       SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
     return new AgreementExtensionsService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
+  }
+
+  @Bean
+  AgreementRenewalAndHandoverService agreementRenewalAndHandoverService(
+      SqlSessionFactory sqlSessionFactory,
+      SnowflakeIdGenerator ids,
+      JdbcOutboxStore outboxStore,
+      ObjectProvider<InternalEventContext.Provider> internalContextProvider,
+      JdbcAuditLogWriter agreementAuditLogWriter) {
+    return new AgreementRenewalAndHandoverService(
+        sqlSessionFactory, ids::nextId, Clock.systemUTC(), outboxStore,
+        internalContextProvider.getIfAvailable(), agreementAuditLogWriter);
   }
 
   @Bean

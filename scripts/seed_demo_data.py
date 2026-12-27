@@ -444,7 +444,14 @@ VALUES
 INSERT IGNORE INTO handover_order
   (id, tenant_id, handover_no, agreement_id, handover_type, planned_at, completed_at, status, signed_file_id)
 VALUES
-  (988901, 100, 'HO-2026-DEMO-01', 988001, 'MOVE_IN', '2026-01-01 10:00:00.000', '2026-01-01 11:30:00.000', 'COMPLETED', NULL);
+  (988901, 100, 'HO-2026-DEMO-01', 988001, 'MOVE_IN', '2026-01-01 10:00:00.000', '2026-01-01 11:30:00.000', 'COMPLETED', NULL),
+  (988903, 100, 'HO-OUT-988003-01', 988003, 'MOVE_OUT', NOW(3), NULL, 'IN_PROGRESS', NULL);
+
+INSERT IGNORE INTO handover_item
+  (id, tenant_id, handover_order_id, item_type, item_name, before_value, after_value, amount, evidence_file_id)
+VALUES
+  (988931, 100, 988903, 'WATER_METER', '水表退租抄表（¥4.50/吨）', '120.5', '138.5', 81.00, NULL),
+  (988932, 100, 988903, 'ELECTRIC_METER', '电表退租抄表（¥0.85/度）', '1420', '1620', 170.00, NULL);
 
 USE alop_finance;
 INSERT IGNORE INTO security_deposit_account

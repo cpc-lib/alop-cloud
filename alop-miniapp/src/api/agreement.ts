@@ -11,3 +11,18 @@ export const signAgreement = (id: string | number, data: Record<string, any>) =>
 
 export const getHandover = (handoverId: string | number) =>
   request<any>({ url: `/api/app/v1/handovers/${handoverId}`, method: 'GET' })
+
+export const getRenewalOverview = (agreementId: string | number) =>
+  request<any>({ url: `/api/app/v1/agreements/${agreementId}/renewal`, method: 'GET' })
+
+export const submitRenewalDecision = (
+  agreementId: string | number,
+  data: { decision: 'RENEW_REQUESTED' | 'DECLINED'; reason?: string }
+) =>
+  request<any>({ url: `/api/app/v1/agreements/${agreementId}/renewal/decision`, method: 'POST', data })
+
+export const submitCompetingBid = (
+  agreementId: string | number,
+  data: { bidMonthlyRent: number; proposedTermMonths?: number; remark?: string }
+) =>
+  request<any>({ url: `/api/app/v1/agreements/${agreementId}/prelisting/bids`, method: 'POST', data })

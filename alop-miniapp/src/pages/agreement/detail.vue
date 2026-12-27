@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import { getAgreement } from '@/api/agreement'
+import { getAgreement, getRenewalOverview, submitCompetingBid, submitRenewalDecision } from '@/api/agreement'
 import AlopProgressBar, { type ProgressStep } from '@/components/AlopProgressBar.vue'
 
 const agreementId = ref('')
 const detail = ref<any>(null)
+const renewal = ref<any>(null)
+const renewalBusy = ref(false)
+const bidRent = ref('')
+const bidRemark = ref('')
+const renewalMsg = ref('')
 const errorMessage = ref('')
 
 const AGREEMENT_STATUS_LABEL: Record<string, string> = {
@@ -40,6 +45,19 @@ const canRefundDeposit = computed(() => {
   return ['SIGNED', 'ACTIVE', 'EFFECTIVE', 'EXPIRING', 'TERMINATING', 'TERMINATED', 'EXPIRED'].includes(s)
 })
 
+const renewalStatusLabel = computed(() => {
+  const s = String(renewal.value?.renewalPriority?.status || '')
+  if (s === 'RENEW_REQUESTED') return '已确认续租'
+  if (s === 'DECLINED') return '暂不续租（已开放90天预挂网资格）'
+  return '待表态'
+})
+
+const highestBid = computed(() => {
+  const list = renewal.value?.bids
+  if (!Array.isArray(list) || list.length === 0) return null
+  return list[0]
+})
+
 const agreementSteps = computed<ProgressStep[]>(() => {
   const status = String(detail.value?.status || 'DRAFT')
   const normalized = status === 'ACTIVE' ? 'EFFECTIVE' : status === 'PENDING_APPROVAL' || status === 'SUBMITTED' ? 'APPROVING' : status
@@ -69,8 +87,60 @@ async function loadDetail(id: string) {
   errorMessage.value = ''
   try {
     detail.value = await getAgreement(id)
+    renewal.value = await getRenewalOverview(id).catch(() => null)
+    if (renewal.value?.prelisting?.askingMonthlyRent && !bidRent.value) {
+      bidRent.value = String(renewal.value.prelisting.askingMonthlyRent)
+    }
   } catch (err: any) {
     errorMessage.value = err?.message || '获取合同详情失败'
+  }
+}
+
+async function handleRenewalDecision(decision: 'RENEW_REQUESTED' | 'DECLINED') {
+  if (!agreementId.value || renewalBusy.value) return
+  renewalBusy.value = true
+  renewalMsg.value = ''
+  errorMessage.value = ''
+  try {
+    await submitRenewalDecision(agreementId.value, {
+      decision,
+      reason: decision === 'DECLINED'
+        ? '暂不按原价续租，允许到期前90天预挂网，保留本人竞租资格'
+        : '原租户确认续租意向'
+    })
+    renewalMsg.value = decision === 'DECLINED'
+      ? '已登记暂不续租：即使房源预挂网，您仍保留竞租资格！'
+      : '已登记确认续租意向，管家将与您对接续签。'
+    renewal.value = await getRenewalOverview(agreementId.value).catch(() => renewal.value)
+  } catch (err: any) {
+    errorMessage.value = err?.message || '登记续租意向失败'
+  } finally {
+    renewalBusy.value = false
+  }
+}
+
+async function handleCompetingBid() {
+  const rentNum = Number(bidRent.value)
+  if (!agreementId.value || !Number.isFinite(rentNum) || rentNum <= 0) {
+    errorMessage.value = '请输入有效的月租竞租报价'
+    return
+  }
+  renewalBusy.value = true
+  renewalMsg.value = ''
+  errorMessage.value = ''
+  try {
+    await submitCompetingBid(agreementId.value, {
+      bidMonthlyRent: rentNum,
+      proposedTermMonths: 12,
+      remark: bidRemark.value.trim() || '原租户行使保留竞租权参与报价'
+    })
+    bidRemark.value = ''
+    renewalMsg.value = `已提交原租户竞租报价 ¥${rentNum}/月`
+    renewal.value = await getRenewalOverview(agreementId.value).catch(() => renewal.value)
+  } catch (err: any) {
+    errorMessage.value = err?.message || '提交竞租报价失败'
+  } finally {
+    renewalBusy.value = false
   }
 }
 
@@ -131,6 +201,48 @@ onLoad((query) => {
         <button v-if="canRefundDeposit" class="btn secondary" @click="goRefundDeposit">申请退押金</button>
       </view>
     </view>
+
+    <view v-if="renewal" class="card renewal-card">
+      <view class="card-top">
+        <text class="section-title">续租意向与预挂网竞租</text>
+        <text class="status-pill">{{ renewal.inPrelistWindow ? `距到期${renewal.daysUntilExpiry}天` : `最早挂网${renewal.earliestPrelistDate}` }}</text>
+      </view>
+      <text class="hint">
+        不续租且进入到期前 90 天窗口后允许提前预挂网（次日起租），但系统始终保留您的原租户竞租资格。
+      </text>
+      <view v-if="renewalMsg" class="ok-tip">{{ renewalMsg }}</view>
+      <view class="info-grid">
+        <view class="info-cell">
+          <text class="info-key">当前续租意向</text>
+          <text class="info-val">{{ renewalStatusLabel }}</text>
+        </view>
+        <view class="info-cell">
+          <text class="info-key">原租户竞租权</text>
+          <text class="info-val">{{ renewal.incumbentCanBid ? '已保留资格' : '不可竞租' }}</text>
+        </view>
+      </view>
+
+      <view v-if="!renewal.prelisting" class="actions" style="flex-direction: column;">
+        <button class="btn primary" :disabled="renewalBusy" @click="handleRenewalDecision('RENEW_REQUESTED')">确认续租意向</button>
+        <button class="btn secondary" :disabled="renewalBusy" @click="handleRenewalDecision('DECLINED')">暂不续租（允许90天预挂网·保留竞租权）</button>
+      </view>
+
+      <view v-else class="bid-box">
+        <view class="bid-meta">
+          <text class="info-key">预挂网单号：{{ renewal.prelisting.listingNo }}</text>
+          <text class="info-val">挂牌 ¥{{ renewal.prelisting.askingMonthlyRent }}/月 · {{ renewal.prelisting.availableFromDate }} 起租</text>
+          <text v-if="highestBid" class="info-key">当前最高报价：¥{{ highestBid.bidMonthlyRent }}/月（{{ highestBid.bidderType === 'INCUMBENT' ? '原租户' : '新租户' }}）</text>
+        </view>
+        <view v-if="renewal.prelisting.status === 'PRE_LISTED' && renewal.incumbentCanBid" class="bid-form">
+          <input v-model="bidRent" class="bid-input" type="digit" placeholder="输入月租竞租报价 (¥)" />
+          <input v-model="bidRemark" class="bid-input" placeholder="备注（如：可续签2年）" />
+          <button class="btn primary" :disabled="renewalBusy" @click="handleCompetingBid">原租户参与竞租报价</button>
+        </view>
+        <view v-else-if="renewal.prelisting.status === 'AWARDED'" class="ok-tip">
+          该预挂网已定标结束。
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -175,4 +287,35 @@ onLoad((query) => {
 .primary { background: var(--m-accent, #0f766e); color: #ffffff; }
 .secondary { background: var(--m-accent-soft, #e6f5f3); color: var(--m-accent, #0f766e); }
 .error { color: var(--m-danger, #b91c1c); font-size: 24rpx; margin-bottom: 12rpx; }
+.renewal-card { margin-top: 20rpx; }
+.section-title { font-size: 30rpx; font-weight: 700; color: var(--m-ink, #141b18); }
+.hint { display: block; font-size: 22rpx; line-height: 1.5; color: var(--m-ink-muted, #627069); margin-bottom: 12rpx; }
+.ok-tip {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  border-radius: 12rpx;
+  padding: 12rpx 16rpx;
+  font-size: 23rpx;
+  margin-top: 10rpx;
+}
+.bid-box { margin-top: 16rpx; display: flex; flex-direction: column; gap: 12rpx; }
+.bid-meta {
+  background: var(--m-surface-subtle, #f7f9f8);
+  border: 1px solid var(--m-border, #dfe4e1);
+  border-radius: 12rpx;
+  padding: 14rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.bid-form { display: flex; flex-direction: column; gap: 12rpx; }
+.bid-input {
+  height: 76rpx;
+  padding: 0 20rpx;
+  border-radius: 12rpx;
+  border: 1px solid var(--m-border, #dfe4e1);
+  background: #ffffff;
+  font-size: 26rpx;
+}
 </style>

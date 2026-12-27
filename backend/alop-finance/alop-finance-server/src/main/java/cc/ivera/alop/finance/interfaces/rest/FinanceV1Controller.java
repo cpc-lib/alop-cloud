@@ -53,6 +53,10 @@ public class FinanceV1Controller {
       int version, List<FinanceEnterpriseService.DepositDeductionItemCmd> deductions,
       Boolean refundRemaining, String reason) {}
 
+  public record CreateDepositWithdrawReq(
+      BigDecimal amount, String channel, String payeeName, String payeeAccount,
+      String payeeBankName, String credentialRef, String reason) {}
+
   public record DeductDepositReq(long receivableId, BigDecimal amount, String reason, int version) {}
 
   public record RefundDepositReq(BigDecimal amount, String reason, int version) {}
@@ -146,6 +150,21 @@ public class FinanceV1Controller {
     boolean refundRem = req.refundRemaining() == null || req.refundRemaining();
     return execute(traceId, () -> enterpriseService.settleSecurityDeposit(
         actor.tenantId(), agreementId, req.version(), req.deductions(), refundRem, req.reason(), actor.userId()));
+  }
+
+  @RequirePermission("finance:deposit:refund")
+  @PostMapping("/security-deposits/{agreementId}/create-withdraw")
+  public ResponseEntity<ApiEnvelope<FinanceEnterpriseService.DepositWithdrawOrderResult>> createDepositWithdraw(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("agreementId") long agreementId,
+      @RequestBody(required = false) CreateDepositWithdrawReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    CreateDepositWithdrawReq safeReq = req != null
+        ? req : new CreateDepositWithdrawReq(null, null, null, null, null, null, null);
+    return execute(traceId, () -> enterpriseService.createDepositWithdrawOrder(
+        actor.tenantId(), agreementId, safeReq.amount(), safeReq.channel(),
+        safeReq.payeeName(), safeReq.payeeAccount(), safeReq.payeeBankName(),
+        safeReq.credentialRef(), safeReq.reason(), actor.userId()));
   }
 
   @RequirePermission("finance:deposit:settle")
