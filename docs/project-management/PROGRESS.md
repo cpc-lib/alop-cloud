@@ -22,7 +22,8 @@
   - 修复 mTLS `JAVA_TOOL_OPTIONS` 下外呼公网 HTTPS 的 `SSLHandshakeException`（显式挂载 JDK 默认 `cacerts` 信任库，保持严格 TLS 校验）。
   - 落地 `V100__tenant_geo_config.sql`（仅存 `credential_ref`），支持 **`PLATFORM_MANAGED`（默认）** 与 **`TENANT_DIRECT`（租户直连）** 双模式、全局共享缓存（命中不扣配额）、按租户月度限额及乐观锁 `version` CAS（`409` 冲突映射）。
   - 管理端接入 `GeoAddressResolver`（资产录入一键解析回填坐标/商圈）与 `TenantGeoConfigPanel`（通知与租户页配置模式/配额）；用户端接入 `regeo` 逆地理定位降级与房源详情页 **「高德导航 ›」**（H5 高德 URI / 小程序 `uni.openLocation`）。
-  - 实测回归：未登录 `401`、跨租户 `403`、乐观锁 `v0→v1→v2` 与 `409` 冲突、真实高德 `OK → CACHE_HIT` 与双端浏览器 E2E 全部 PASS（`alop-infra-server` **25/25 PASS**）。
+  - 高德二期可视化（`207c56f0`、`68012660`、`47fe54e7`）：新增用户端 `pages/resource/map.vue`（联动 `userLat`/`userLng`/`maxDistanceMeters` 环形距离查询与价格气泡）、管理端数据大屏「资产地理分布图」（`echarts/core` `ScatterChart` 城市/商圈聚合与出租率），并按最小权限同步 `ALOP_AMAP_WEB_SERVICE_KEY` / `ALOP_AMAP_MONTHLY_QUOTA` 至 K8s 清单（`CHANGE_ME` 占位）。
+  - 实测回归：未登录 `401`、跨租户 `403`、乐观锁 `v0→v1→v2` 与 `409` 冲突、真实高德 `OK → CACHE_HIT`、Flyway 21 服务版本唯一性（修复 `alop-infra` `V100→V101`，`52a259b1`）与双端浏览器 E2E 全部 PASS；全仓 **85/85 模块 976/976 单测 PASS**。
 
 ---
 
@@ -57,7 +58,7 @@
 
 | 校验项 | 命令 | 结果 |
 | --- | --- | --- |
-| **全仓 85 模块后端单元测试** | `mvn -f backend/pom.xml test -B` | **956 / 956 PASS**（`FAIL=0`、`ERR=0`、`SKIP=0`） |
+| **全仓 85 模块后端单元测试** | `mvn -f backend/pom.xml test -Dmaven.compiler.useIncrementalCompilation=false -B` | **976 / 976 PASS**（`FAIL=0`、`ERR=0`、`SKIP=0`） |
 | **MySQL 8.4 + RabbitMQ 3.13 + Redis 7 集成测试** | `python scripts/verify_rabbit_mysql_docker.py` | **12 类 IT / 47 / 47 PASS**（一次性容器自动清理） |
 | **`alop-gateway` 路由与安全测试** | `mvn -f backend/pom.xml package -pl "alop-gateway" -am -B` | **40 / 40 PASS** |
 | **管理端构建与别名校验** | `npm --prefix alop-admin-web run build` | **PASS**（零跨目录相对导入） |

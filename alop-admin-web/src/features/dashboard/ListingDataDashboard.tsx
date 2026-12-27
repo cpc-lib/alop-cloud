@@ -420,6 +420,7 @@ export const ListingDataDashboard: React.FC = () => {
           type: 'scatter',
           data,
           symbolSize: (val: number[]) => Math.max(18, Math.min(54, 14 + (val[2] ?? 1) * 7)),
+          labelLayout: { hideOverlap: true },
           label: {
             show: true,
             position: 'top',
