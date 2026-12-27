@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { App as AntApp, ConfigProvider, Spin, Watermark, theme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import {
@@ -21,7 +21,7 @@ import {
   UsersThree,
   Wrench,
 } from '@phosphor-icons/react';
-import { fetchCurrentUser, logout, switchTenant, type LoginResponse, type MembershipView } from '@/api/auth';
+import { logout, switchTenant, type CurrentUserView, type LoginResponse, type MembershipView } from '@/api/auth';
 import { organizationApi } from '@/api/operations';
 import { UNAUTHORIZED_EVENT, getAuthToken, getSelectedTenantId, setSession } from '@/api/client';
 import { LazyChunkErrorBoundary } from '@/components/LazyChunkErrorBoundary';
@@ -117,62 +117,68 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   const [tab, setTab] = useState<TabKey>('asset');
   const [watermarkLines, setWatermarkLines] = useState<string[]>([]);
   const flow = useLeasingFlowStore();
-  const { permissions, loading: permsLoading, hasAnyPermission } = usePermissions();
+  const { currentUser, permissions, loaded: permsLoaded, hasAnyPermission } = usePermissions();
 
   useEffect(() => {
+    if (!permsLoaded) return;
     let cancelled = false;
-    Promise.all([
-      fetchCurrentUser().catch(() => null),
-      organizationApi.getMyDepartments().catch(() => []),
-    ]).then(([user, depts]) => {
-      if (cancelled) return;
-      const displayName = user?.displayName?.trim() || user?.username?.trim() || '';
-      const username = user?.username?.trim() || '';
-      const sortedDepts = Array.isArray(depts)
-        ? [...depts].sort((a, b) => Number(Boolean(b.isPrimary)) - Number(Boolean(a.isPrimary)))
-        : [];
-      const deptLabel =
-        sortedDepts.length > 0
-          ? sortedDepts.map((d) => d.orgName).filter(Boolean).join(' / ')
-          : activeTenantId
-            ? `租户 #${activeTenantId}`
-            : '未分配部门';
-      const today = new Date().toISOString().slice(0, 10);
-      const line1 = displayName ? `${deptLabel} · ${displayName}` : deptLabel;
-      const line2 = username ? `${username} · ${today}` : today;
-      setWatermarkLines([line1, line2]);
-    });
+    organizationApi
+      .getMyDepartments()
+      .catch(() => [])
+      .then((depts) => {
+        if (cancelled) return;
+        const displayName = currentUser?.displayName?.trim() || currentUser?.username?.trim() || '';
+        const username = currentUser?.username?.trim() || '';
+        const sortedDepts = Array.isArray(depts)
+          ? [...depts].sort((a, b) => Number(Boolean(b.isPrimary)) - Number(Boolean(a.isPrimary)))
+          : [];
+        const deptLabel =
+          sortedDepts.length > 0
+            ? sortedDepts.map((d) => d.orgName).filter(Boolean).join(' / ')
+            : activeTenantId
+              ? `租户 #${activeTenantId}`
+              : '未分配部门';
+        const today = new Date().toISOString().slice(0, 10);
+        const line1 = displayName ? `${deptLabel} · ${displayName}` : deptLabel;
+        const line2 = username ? `${username} · ${today}` : today;
+        setWatermarkLines([line1, line2]);
+      });
     return () => {
       cancelled = true;
     };
-  }, [activeTenantId]);
+  }, [activeTenantId, currentUser, permsLoaded]);
 
   const visibleGroups = useMemo(() => {
-    if (permsLoading && permissions.size === 0) {
-      return NAV_CONFIG;
+    if (!permsLoaded) {
+      return [];
     }
     return NAV_CONFIG.map((g) => ({
       group: g.group,
       items: g.items.filter((item) => hasAnyPermission(item.requiredPermissions)),
     })).filter((g) => g.items.length > 0);
-  }, [permsLoading, permissions, hasAnyPermission]);
+  }, [permsLoaded, hasAnyPermission]);
 
   const visibleItems = useMemo(
     () => visibleGroups.flatMap((g) => g.items.map((item) => ({ ...item, group: g.group }))),
     [visibleGroups],
   );
 
+  const resolvedTab: TabKey | null = useMemo(() => {
+    if (!permsLoaded || visibleItems.length === 0) return null;
+    return visibleItems.some((n) => n.key === tab) ? tab : visibleItems[0].key;
+  }, [permsLoaded, visibleItems, tab]);
+
   useEffect(() => {
-    if (!permsLoading && visibleItems.length > 0 && !visibleItems.some((n) => n.key === tab)) {
-      setTab(visibleItems[0].key);
+    if (resolvedTab && resolvedTab !== tab) {
+      setTab(resolvedTab);
     }
-  }, [permsLoading, visibleItems, tab]);
+  }, [resolvedTab, tab]);
 
   const currentNav =
-    visibleItems.find((n) => n.key === tab) ?? {
-      key: tab,
+    visibleItems.find((n) => n.key === resolvedTab) ?? {
+      key: resolvedTab ?? tab,
       group: '工作台',
-      label: '无可用菜单',
+      label: permsLoaded ? '无可用菜单' : '加载中',
       requiredPermissions: [],
       description: '',
     };
@@ -278,8 +284,8 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     key={item.key}
                     type="button"
                     onClick={() => setTab(item.key)}
-                    aria-current={tab === item.key ? 'page' : undefined}
-                    className={`alop-side-btn${tab === item.key ? ' is-active' : ''}`}
+                    aria-current={resolvedTab === item.key ? 'page' : undefined}
+                    className={`alop-side-btn${resolvedTab === item.key ? ' is-active' : ''}`}
                   >
                     <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
                       {TAB_ICONS[item.key]}
@@ -336,37 +342,49 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         </header>
 
         <main className="alop-main">
-          {(tab === 'asset' || tab === 'crm' || tab === 'agreement') && (
-            <LifecycleProgressBar
-              title="房源招租与签约全链路推进进度"
-              steps={leasingOverviewSteps}
-            />
+          {!permsLoaded ? (
+            <div style={{ display: 'flex', justifyContent: 'center', padding: 80 }}>
+              <Spin tip="正在加载权限与工作台..." />
+            </div>
+          ) : !resolvedTab ? (
+            <div className="alop-panel" style={{ textAlign: 'center', padding: 48 }}>
+              当前账号暂无可访问菜单，请联系租户管理员分配角色权限。
+            </div>
+          ) : (
+            <>
+              {(resolvedTab === 'asset' || resolvedTab === 'crm' || resolvedTab === 'agreement') && (
+                <LifecycleProgressBar
+                  title="房源招租与签约全链路推进进度"
+                  steps={leasingOverviewSteps}
+                />
+              )}
+              <LazyChunkErrorBoundary resetKey={resolvedTab}>
+                <Suspense
+                  fallback={
+                    <div style={{ display: 'flex', justifyContent: 'center', padding: 64 }}>
+                      <Spin tip="模块加载中..." />
+                    </div>
+                  }
+                >
+                  {resolvedTab === 'dashboard' && <ListingDataDashboard />}
+                  {resolvedTab === 'approval' && <ApprovalCenterConsole />}
+                  {resolvedTab === 'asset' && <AssetDashboard onNavigateCrm={() => setTab('crm')} />}
+                  {resolvedTab === 'crm' && <CrmReservationConsole onNavigateAgreement={() => setTab('agreement')} />}
+                  {resolvedTab === 'agreement' && <AgreementConsole />}
+                  {resolvedTab === 'sales' && <SalesPresaleConsole />}
+                  {resolvedTab === 'finance' && <FinanceConsole />}
+                  {resolvedTab === 'payment' && <PaymentRefundConsole />}
+                  {resolvedTab === 'invoice' && <InvoiceTaxConsole />}
+                  {resolvedTab === 'ap' && <ApOwnerConsole />}
+                  {resolvedTab === 'notification' && <NotificationTenantConsole />}
+                  {resolvedTab === 'org' && <OrganizationConsole />}
+                  {resolvedTab === 'rbac' && <RbacConsole />}
+                  {resolvedTab === 'ops' && <OperationsConsole />}
+                  {resolvedTab === 'integration-file' && <IntegrationFileConsole />}
+                </Suspense>
+              </LazyChunkErrorBoundary>
+            </>
           )}
-          <LazyChunkErrorBoundary resetKey={tab}>
-            <Suspense
-              fallback={
-                <div style={{ display: 'flex', justifyContent: 'center', padding: 64 }}>
-                  <Spin tip="模块加载中..." />
-                </div>
-              }
-            >
-              {tab === 'dashboard' && <ListingDataDashboard />}
-              {tab === 'approval' && <ApprovalCenterConsole />}
-              {tab === 'asset' && <AssetDashboard onNavigateCrm={() => setTab('crm')} />}
-              {tab === 'crm' && <CrmReservationConsole onNavigateAgreement={() => setTab('agreement')} />}
-              {tab === 'agreement' && <AgreementConsole />}
-              {tab === 'sales' && <SalesPresaleConsole />}
-              {tab === 'finance' && <FinanceConsole />}
-              {tab === 'payment' && <PaymentRefundConsole />}
-              {tab === 'invoice' && <InvoiceTaxConsole />}
-              {tab === 'ap' && <ApOwnerConsole />}
-              {tab === 'notification' && <NotificationTenantConsole />}
-              {tab === 'org' && <OrganizationConsole />}
-              {tab === 'rbac' && <RbacConsole />}
-              {tab === 'ops' && <OperationsConsole />}
-              {tab === 'integration-file' && <IntegrationFileConsole />}
-            </Suspense>
-          </LazyChunkErrorBoundary>
         </main>
       </div>
       </div>
@@ -392,12 +410,11 @@ export const App: React.FC = () => {
     window.localStorage.setItem('alop_theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
 
-  useEffect(() => {
-    if (!token || memberships.length > 0) return;
-    fetchCurrentUser()
-      .then((u) => setMemberships(u.memberships ?? []))
-      .catch(() => {});
-  }, [token, memberships.length]);
+  const handleUserLoaded = useCallback((user: CurrentUserView | null) => {
+    if (user?.memberships && user.memberships.length > 0) {
+      setMemberships(user.memberships);
+    }
+  }, []);
 
   const handleLoginSuccess = (res: LoginResponse) => {
     setToken(res.token);
@@ -472,7 +489,7 @@ export const App: React.FC = () => {
   return (
     <ConfigProvider locale={zhCN} theme={antTheme}>
       <AntApp>
-        <PermissionProvider token={token} tenantId={activeTenantId}>
+        <PermissionProvider token={token} tenantId={activeTenantId} onUserLoaded={handleUserLoaded}>
           <WorkspaceShell
             activeTenantId={activeTenantId}
             memberships={memberships}

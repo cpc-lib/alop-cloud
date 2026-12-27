@@ -50,6 +50,53 @@ function buildOrgTree(rows: OrgUnit[]): OrgTreeRow[] {
   return roots;
 }
 
+function distinctOrgIds(items: Array<{ orgId?: number | null }>): number[] {
+  return Array.from(
+    new Set(items.map((it) => it.orgId).filter((id): id is number => typeof id === 'number' && id > 0)),
+  ).sort((a, b) => a - b);
+}
+
+function renderScopeCard(
+  title: string,
+  data: ScopedListResult<{ orgId?: number | null }> | null,
+) {
+  if (!data) {
+    return (
+      <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--alop-border)' }}>
+        <div style={{ fontWeight: 600, marginBottom: 6 }}>{title}</div>
+        <Tag>无接口权限 / 未授权</Tag>
+      </div>
+    );
+  }
+  const hitOrgs = distinctOrgIds(data.items);
+  return (
+    <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--alop-border)' }}>
+      <div style={{ fontWeight: 600, marginBottom: 6 }}>{title}</div>
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+        <Tag color="cyan" style={{ marginInlineEnd: 0 }}>{data.effectiveScope}</Tag>
+        <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+          可见 {data.items.length} 条
+        </span>
+      </div>
+      <div style={{ fontSize: 12, marginTop: 6, color: 'var(--alop-ink-muted)' }}>
+        授权部门域：{data.allowedOrgIds.length ? data.allowedOrgIds.join(', ') : '全租户'}
+      </div>
+      <div style={{ fontSize: 12, marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+        <span style={{ color: 'var(--alop-ink-muted)' }}>命中部门：</span>
+        {hitOrgs.length > 0 ? (
+          hitOrgs.map((oid) => (
+            <Tag key={oid} color="blue" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+              #{oid}
+            </Tag>
+          ))
+        ) : (
+          <span style={{ color: 'var(--alop-ink-muted)' }}>—</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export const OrganizationConsole: React.FC = () => {
   const { message } = AntApp.useApp();
   const [parentId, setParentId] = useState<number | null>(null);
@@ -336,140 +383,141 @@ export const OrganizationConsole: React.FC = () => {
           </p>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div className="alop-panel">
-            <div className="alop-panel-head">
-              <h2 className="alop-page-h2">
-                部门成员明细{selectedOrg ? ` · ${selectedOrg.orgName}` : ''}
-              </h2>
-              {selectedOrg ? (
-                <Tag color="blue">{selectedMembers.length} 人</Tag>
-              ) : null}
-            </div>
-            <Table<MembershipDepartmentView>
-              className="alop-org-table"
-              size="small"
-              rowKey="id"
-              loading={membersLoading}
-              columns={memberColumns}
-              dataSource={selectedMembers}
-              scroll={{ x: 'max-content' }}
-              pagination={false}
-              locale={{
-                emptyText: (
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={selectedOrg ? '该部门暂无直属或兼职成员' : '请先在左侧选择部门'}
-                  />
-                ),
-              }}
-            />
+        <div className="alop-panel">
+          <div className="alop-panel-head">
+            <h2 className="alop-page-h2">
+              部门成员明细{selectedOrg ? ` · ${selectedOrg.orgName}` : ''}
+            </h2>
+            {selectedOrg ? (
+              <Tag color="blue">{selectedMembers.length} 人</Tag>
+            ) : null}
           </div>
-          <div className="alop-panel">
-            <div className="alop-panel-head">
-              <h2 className="alop-page-h2">新增部门 / 组织节点</h2>
-            </div>
-            <div className="alop-form-stack">
-              <div className="alop-inline-field">
-                <label>上级部门 / 公司</label>
-                <Select
-                  value={parentId ?? 0}
-                  onChange={(v) => setParentId(v === 0 ? null : v)}
-                  options={parentOptions}
+          <Table<MembershipDepartmentView>
+            className="alop-org-table"
+            size="small"
+            rowKey="id"
+            loading={membersLoading}
+            columns={memberColumns}
+            dataSource={selectedMembers}
+            scroll={{ x: 'max-content' }}
+            pagination={false}
+            locale={{
+              emptyText: (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={selectedOrg ? '该部门暂无直属或兼职成员' : '请先在左侧选择部门'}
                 />
-              </div>
-              <div className="alop-inline-field">
-                <label htmlFor="org-code">部门编码</label>
-                <input
-                  id="org-code"
-                  value={orgCode}
-                  onChange={(e) => setOrgCode(e.target.value)}
-                  placeholder="例如：DEPT-LEGAL"
-                />
-              </div>
-              <div className="alop-inline-field">
-                <label htmlFor="org-name">部门名称</label>
-                <input
-                  id="org-name"
-                  value={orgName}
-                  onChange={(e) => setOrgName(e.target.value)}
-                  placeholder="例如：法务合规部"
-                />
-              </div>
-              <div className="alop-inline-field">
-                <label htmlFor="org-type">节点类型</label>
-                <select id="org-type" value={orgType} onChange={(e) => setOrgType(e.target.value)}>
-                  <option value="DEPARTMENT">部门 (DEPARTMENT)</option>
-                  <option value="PROJECT">项目 (PROJECT)</option>
-                  <option value="REGION">区域 (REGION)</option>
-                  <option value="COMPANY">公司 (COMPANY)</option>
-                </select>
-              </div>
-              <PermissionGuard code="organization:team:manage">
-                <button
-                  type="button"
-                  className="alop-action-primary"
-                  disabled={busy}
-                  onClick={async () => {
-                    if (!orgCode.trim() || !orgName.trim()) {
-                      message.warning('请填写部门编码与名称');
-                      return;
-                    }
-                    const created = await run(`创建${orgName}`, () =>
-                      organizationApi.createOrg({
-                        parentId,
-                        orgCode: orgCode.trim(),
-                        orgName: orgName.trim(),
-                        orgType,
-                      }),
-                    );
-                    if (created) {
-                      setOrgCode('');
-                      setOrgName('');
-                      void loadOrgs(true);
-                    }
-                  }}
-                >
-                  <Plus size={15} weight="bold" aria-hidden="true" />
-                  <span>新增部门 / 组织</span>
-                </button>
-              </PermissionGuard>
-            </div>
-          </div>
+              ),
+            }}
+          />
+        </div>
+      </div>
 
-          <div className="alop-panel">
-            <div className="alop-panel-head">
-              <h2 className="alop-page-h2">新建房源管理团队</h2>
-              <UsersThree size={16} style={{ color: 'var(--alop-ink-muted)' }} aria-hidden="true" />
+      <div className="alop-form-row-2" style={{ gap: 16 }}>
+        <div className="alop-panel">
+          <div className="alop-panel-head">
+            <h2 className="alop-page-h2">新增部门 / 组织节点</h2>
+          </div>
+          <div className="alop-form-stack">
+            <div className="alop-inline-field">
+              <label>上级部门 / 公司</label>
+              <Select
+                value={parentId ?? 0}
+                onChange={(v) => setParentId(v === 0 ? null : v)}
+                options={parentOptions}
+              />
             </div>
-            <div className="alop-form-stack">
-              <div className="alop-inline-field">
-                <label htmlFor="team-code">团队编码</label>
-                <input
-                  id="team-code"
-                  value={teamCode}
-                  onChange={(e) => setTeamCode(e.target.value)}
-                />
-              </div>
-              <div className="alop-inline-field">
-                <label htmlFor="team-name">团队名称</label>
-                <input
-                  id="team-name"
-                  value={teamName}
-                  onChange={(e) => setTeamName(e.target.value)}
-                />
-              </div>
-              <PermissionGuard code="organization:team:manage">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => run('创建管理团队', () => organizationApi.createTeam({ teamCode, teamName }))}
-                >
-                  <Plus size={15} weight="bold" aria-hidden="true" />
-                  <span>创建管理团队</span>
-                </button>
-              </PermissionGuard>
+            <div className="alop-inline-field">
+              <label htmlFor="org-code">部门编码</label>
+              <input
+                id="org-code"
+                value={orgCode}
+                onChange={(e) => setOrgCode(e.target.value)}
+                placeholder="例如：DEPT-LEGAL"
+              />
             </div>
+            <div className="alop-inline-field">
+              <label htmlFor="org-name">部门名称</label>
+              <input
+                id="org-name"
+                value={orgName}
+                onChange={(e) => setOrgName(e.target.value)}
+                placeholder="例如：法务合规部"
+              />
+            </div>
+            <div className="alop-inline-field">
+              <label htmlFor="org-type">节点类型</label>
+              <select id="org-type" value={orgType} onChange={(e) => setOrgType(e.target.value)}>
+                <option value="DEPARTMENT">部门 (DEPARTMENT)</option>
+                <option value="PROJECT">项目 (PROJECT)</option>
+                <option value="REGION">区域 (REGION)</option>
+                <option value="COMPANY">公司 (COMPANY)</option>
+              </select>
+            </div>
+            <PermissionGuard code="organization:team:manage">
+              <button
+                type="button"
+                className="alop-action-primary"
+                disabled={busy}
+                onClick={async () => {
+                  if (!orgCode.trim() || !orgName.trim()) {
+                    message.warning('请填写部门编码与名称');
+                    return;
+                  }
+                  const created = await run(`创建${orgName}`, () =>
+                    organizationApi.createOrg({
+                      parentId,
+                      orgCode: orgCode.trim(),
+                      orgName: orgName.trim(),
+                      orgType,
+                    }),
+                  );
+                  if (created) {
+                    setOrgCode('');
+                    setOrgName('');
+                    void loadOrgs(true);
+                  }
+                }}
+              >
+                <Plus size={15} weight="bold" aria-hidden="true" />
+                <span>新增部门 / 组织</span>
+              </button>
+            </PermissionGuard>
+          </div>
+        </div>
+
+        <div className="alop-panel">
+          <div className="alop-panel-head">
+            <h2 className="alop-page-h2">新建房源管理团队</h2>
+            <UsersThree size={16} style={{ color: 'var(--alop-ink-muted)' }} aria-hidden="true" />
+          </div>
+          <div className="alop-form-stack">
+            <div className="alop-inline-field">
+              <label htmlFor="team-code">团队编码</label>
+              <input
+                id="team-code"
+                value={teamCode}
+                onChange={(e) => setTeamCode(e.target.value)}
+              />
+            </div>
+            <div className="alop-inline-field">
+              <label htmlFor="team-name">团队名称</label>
+              <input
+                id="team-name"
+                value={teamName}
+                onChange={(e) => setTeamName(e.target.value)}
+              />
+            </div>
+            <PermissionGuard code="organization:team:manage">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => run('创建管理团队', () => organizationApi.createTeam({ teamCode, teamName }))}
+              >
+                <Plus size={15} weight="bold" aria-hidden="true" />
+                <span>创建管理团队</span>
+              </button>
+            </PermissionGuard>
           </div>
         </div>
       </div>
@@ -489,54 +537,9 @@ export const OrganizationConsole: React.FC = () => {
           </button>
         </div>
         <div className="alop-form-row-3">
-          <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--alop-border)' }}>
-            <div style={{ fontWeight: 600, marginBottom: 6 }}>资产（alop-asset）</div>
-            {scopedAssets ? (
-              <>
-                <Tag color="cyan">{scopedAssets.effectiveScope}</Tag>
-                <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
-                  可见 {scopedAssets.items.length} 条
-                </span>
-                <div style={{ fontSize: 12, marginTop: 6, color: 'var(--alop-ink-muted)' }}>
-                  部门域：{scopedAssets.allowedOrgIds.length ? scopedAssets.allowedOrgIds.join(', ') : '全租户'}
-                </div>
-              </>
-            ) : (
-              <Tag>无权限 / 未加载</Tag>
-            )}
-          </div>
-          <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--alop-border)' }}>
-            <div style={{ fontWeight: 600, marginBottom: 6 }}>客户（alop-crm）</div>
-            {scopedCustomers ? (
-              <>
-                <Tag color="cyan">{scopedCustomers.effectiveScope}</Tag>
-                <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
-                  可见 {scopedCustomers.items.length} 条
-                </span>
-                <div style={{ fontSize: 12, marginTop: 6, color: 'var(--alop-ink-muted)' }}>
-                  部门域：{scopedCustomers.allowedOrgIds.length ? scopedCustomers.allowedOrgIds.join(', ') : '全租户'}
-                </div>
-              </>
-            ) : (
-              <Tag>无权限 / 未加载</Tag>
-            )}
-          </div>
-          <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--alop-border)' }}>
-            <div style={{ fontWeight: 600, marginBottom: 6 }}>账单（alop-billing）</div>
-            {scopedBills ? (
-              <>
-                <Tag color="cyan">{scopedBills.effectiveScope}</Tag>
-                <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
-                  可见 {scopedBills.items.length} 条
-                </span>
-                <div style={{ fontSize: 12, marginTop: 6, color: 'var(--alop-ink-muted)' }}>
-                  部门域：{scopedBills.allowedOrgIds.length ? scopedBills.allowedOrgIds.join(', ') : '全租户'}
-                </div>
-              </>
-            ) : (
-              <Tag>无权限 / 未加载</Tag>
-            )}
-          </div>
+          {renderScopeCard('资产（alop-asset）', scopedAssets)}
+          {renderScopeCard('客户（alop-crm）', scopedCustomers)}
+          {renderScopeCard('账单（alop-billing）', scopedBills)}
         </div>
       </div>
 

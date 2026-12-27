@@ -12,7 +12,7 @@ import {
   Plus,
   SquaresFour,
 } from '@phosphor-icons/react';
-import { assetApi, reservationApi } from '@/api/business';
+import { assetApi, reservationApi, type ScopedAssetItem, type ScopedListResult } from '@/api/business';
 import { GeoAddressResolver } from '@/features/asset/GeoAddressResolver';
 import { ResourceMediaStudio } from '@/features/asset/ResourceMediaStudio';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
@@ -138,6 +138,7 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
   const [cityStats, setCityStats] = useState<CityStatItem[]>([]);
   const [reservationCount, setReservationCount] = useState<number>(0);
   const [loadingTable, setLoadingTable] = useState<boolean>(false);
+  const [scopedAssetInfo, setScopedAssetInfo] = useState<ScopedListResult<ScopedAssetItem> | null>(null);
 
   const [keyword, setKeyword] = useState('');
   const [cityFilter, setCityFilter] = useState<string>('ALL');
@@ -302,6 +303,21 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
   useEffect(() => {
     loadLiveOverview();
   }, [loadLiveOverview]);
+
+  useEffect(() => {
+    let cancelled = false;
+    assetApi
+      .listScopedAssets(50)
+      .then((res) => {
+        if (!cancelled) setScopedAssetInfo(res);
+      })
+      .catch(() => {
+        if (!cancelled) setScopedAssetInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const filteredResources = useMemo(() => {
     const q = keyword.trim().toLowerCase();
@@ -637,6 +653,24 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
 
   return (
     <section className="alop-custom-view" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {scopedAssetInfo && (
+        <div className="alop-callout alop-callout-info" style={{ padding: '8px 14px' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 13 }}>
+            <strong>当前资产数据权限域：</strong>
+            <Tag color={scopedAssetInfo.effectiveScope === 'ALL' ? 'green' : 'cyan'} style={{ marginInlineEnd: 0 }}>
+              <span className="alop-mono">{scopedAssetInfo.effectiveScope}</span>
+            </Tag>
+            <span>
+              {scopedAssetInfo.allowedOrgIds.length > 0
+                ? `授权部门（含兼职）：${scopedAssetInfo.allowedOrgIds.map((id) => `#${id}`).join(' / ')}`
+                : '全租户数据'}
+            </span>
+            <span style={{ color: 'var(--alop-ink-muted)' }}>
+              · 可见楼栋资产 {scopedAssetInfo.items.length} 栋
+            </span>
+          </span>
+        </div>
+      )}
       {/* Unified Flat Metric Strip */}
       <div className="alop-metrics-bar">
         <div className="alop-metric-cell">

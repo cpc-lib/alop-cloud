@@ -63,6 +63,11 @@
     - **实测捕获并修复 `AssetMediaService` Spring Boot 事务 bug**：`SqlSessionFactoryBean` 下的 `openSession(false)` 默认 `autoCommit=true`，导致 `JdbcOutboxStore` 抛出 `Outbox operations require an explicit local transaction`（`HTTP 500`）。已为 `AssetMediaService` 增加 `inLocalTransaction` 本地 JDBC 事务封装（兼容 Spring 与独立 MyBatis），`alop-asset-server` **31/31 PASS**。
     - **本地全量 `alop-local-e2e`（`30/30 healthy`）实测闭环**：为 `alop-asset` 补齐 RabbitMQ 依赖与 `ALOP_OUTBOX_RELAY_ENABLED=true` 后实测切换房源 `9001` 封面并发布 `MINIAPP`：`mq_outbox` 写入 `asset.listing.published.v1`（`v5`/`v6` → `PUBLISHED`），3 秒内 ES `_doc/100:9001` 从 `v2` 自动刷新至 `v6` 的 `coverUrl`，恢复后 1 秒自动回到 `v8` 原封面（零双写、零手工补 ES）。
     - **跨服务 DataScope 实时预览 API 与浏览器双视角验收**：`alice`（`49` 权限）可见 `部门与组织` 预览卡片全部 `ALL`（资产 `20` 条 / 客户 `4` 条 / 账单 `4` 条，API 全量含 `[6002, 6003, 6005]`）；`manager`（`14` 权限）侧边栏正确隐藏 `部门与组织`（RBAC fail-closed），API 返回 `ORG_AND_SUB` / `allowedOrgIds=[6002, 6005]`（资产 `4` 条 / 客户 `3` 条，过滤掉 `6003`；账单 `403 TENANT_ACCESS_DENIED`）。
+- **管理端权限门控去重与 DataScope 可视化打磨（2026-12-27）**：
+  - [PermissionProvider.tsx](file:///d:/release/alop-cloud/alop-admin-web/src/permissions/PermissionProvider.tsx) 与 [App.tsx](file:///d:/release/alop-cloud/alop-admin-web/src/App.tsx)：合并登录/刷新时重复的 `GET /api/admin/v1/auth/me` 请求（**3 次 → 1 次**），并在权限加载完成后再渲染侧边栏与受控模块（同步计算 `resolvedTab`），彻底消除 `manager` 登录瞬间短暂挂载 `OrganizationConsole` 触发 `403` 的现象（浏览器实测登录及后续 `12/12` 请求全 `200`，零 `403`、零 JS 错误）。
+  - [OrganizationConsole.tsx](file:///d:/release/alop-cloud/alop-admin-web/src/features/organization/OrganizationConsole.tsx)：将「新增部门 / 组织节点」与「新建房源管理团队」重构为对称双列排布（消除左侧空白），跨服务 DataScope 预览卡片补齐「命中部门」标签（`alice` 三卡均展示 `#6002`、`#6003`、`#6005`）与清晰的无权限提示。
+  - [AssetDashboard.tsx](file:///d:/release/alop-cloud/alop-admin-web/src/features/asset/AssetDashboard.tsx)：顶部新增只读「当前资产数据权限域」状态条，`manager` 登录后直接可见 `ORG_AND_SUB · 授权部门（含兼职）：#6002 / #6005 · 可见楼栋资产 4 栋`。
+  - 构建校验：`alop-admin-web` `tsc --noEmit && vite build` 通过（`8.82s`），`src/` 零跨目录相对导入。
 
 ---
 
