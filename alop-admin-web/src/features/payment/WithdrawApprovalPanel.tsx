@@ -15,6 +15,16 @@ const STATUS_COLOR: Record<string, string> = {
   FAILED: 'red',
 };
 
+const STATUS_LABEL: Record<string, string> = {
+  FROZEN: '额度已冻结',
+  PENDING_REVIEW: '待双人复核',
+  SUBMITTED: '通道处理中',
+  WAIT_USER_CONFIRM: '待用户确认收款',
+  UNKNOWN: '查单中 · 严禁重发',
+  SUCCEEDED: '已到账',
+  FAILED: '已失败',
+};
+
 const SOURCE_LABEL: Record<string, string> = {
   DEPOSIT_REFUND: '退押金',
   OVERPAYMENT_REFUND: '多收款退回',
@@ -109,8 +119,8 @@ export const WithdrawApprovalPanel: React.FC = () => {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      width: 132,
-      render: (v: string) => <Tag color={STATUS_COLOR[v] || 'default'}>{v}</Tag>,
+      width: 148,
+      render: (v: string) => <Tag color={STATUS_COLOR[v] || 'default'}>{STATUS_LABEL[v] || v}</Tag>,
     },
     {
       title: '操作',

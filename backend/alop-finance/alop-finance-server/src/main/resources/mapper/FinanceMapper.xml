@@ -72,6 +72,19 @@
     <id column="id" property="id"/>
   </resultMap>
 
+  <resultMap id="SecurityDepositTransactionRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositTransactionRowEntity">
+    <id column="id" property="id"/>
+    <result column="deposit_account_id" property="depositAccountId"/>
+    <result column="transaction_type" property="transactionType"/>
+    <result column="source_type" property="sourceType"/>
+    <result column="source_id" property="sourceId"/>
+    <result column="amount" property="amount"/>
+    <result column="currency" property="currency"/>
+    <result column="occurred_at" property="occurredAt"/>
+    <result column="reason" property="reason"/>
+    <result column="created_by" property="createdBy"/>
+  </resultMap>
+
   <resultMap id="RefundReservationRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.RefundReservationRowEntity">
     <id column="id" property="id"/>
     <result column="tenant_id" property="tenantId"/>
@@ -475,6 +488,15 @@
     WHERE tenant_id = #{tenantId}
       AND deposit_account_id = #{depositAccountId}
       AND idempotency_key = #{idempotencyKey}
+  </select>
+
+  <select id="listSecurityDepositTransactions" resultMap="SecurityDepositTransactionRowMap">
+    SELECT id, deposit_account_id, transaction_type, source_type, source_id,
+           amount, currency, occurred_at, reason, created_by
+    FROM security_deposit_transaction
+    WHERE tenant_id = #{tenantId} AND deposit_account_id = #{depositAccountId}
+    ORDER BY id DESC
+    LIMIT 100
   </select>
 
   <select id="findReceivableForDepositDeduction" resultMap="ReceivableRowMap">

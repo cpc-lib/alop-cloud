@@ -67,6 +67,17 @@ class AgreementLifecycleServiceTest {
     outboxSvc.sign(10L, ag2.id(), 1, "req-sign-002");
     outboxSvc.requestTermination(10L, ag2.id(), 2);
     outboxSvc.close(10L, ag2.id(), 3, "NORMAL_EXPIRY");
+
+    // Verify EFFECTIVE agreement can transition directly to TERMINATING per SPEC state machine
+    AgreementLifecycleService.AgreementRecord agEff = outboxSvc.createDraft(
+        10L, "AG-003", "LEASE", 503L, 603L, 703L,
+        Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-12-31T00:00:00Z"),
+        "CNY", new BigDecimal("80000.00"), new BigDecimal("15000.00"));
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("UPDATE agreement SET status = 'EFFECTIVE', version = 1 WHERE id = " + agEff.id());
+    }
+    outboxSvc.requestTermination(10L, agEff.id(), 1);
+    assertEquals("TERMINATING", outboxSvc.findAgreement(10L, agEff.id()).orElseThrow().status());
     try (Connection conn = ds.getConnection();
          Statement st = conn.createStatement();
          java.sql.ResultSet rs = st.executeQuery(

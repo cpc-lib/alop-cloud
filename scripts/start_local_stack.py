@@ -162,6 +162,13 @@ def generate_init_sql() -> None:
         flyway / "payment" / "V2__payment_domain_hardening.sql",
         flyway / "integration" / "V1__init.sql",
     ])
+    finance_sql = read_sqls([
+        flyway / "finance" / "V1__init.sql",
+        flyway / "finance" / "V2__refund_amount_reservation.sql",
+        flyway / "finance" / "V3__security_deposit_unidentified_collection.sql",
+        ROOT / "backend" / "alop-finance" / "alop-finance-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_finance_extension.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
     notification_sql = read_sqls([
         flyway / "notification" / "V1__init_notification.sql",
         flyway / "integration" / "V1__init.sql",
@@ -297,6 +304,10 @@ USE alop_billing;
 CREATE DATABASE IF NOT EXISTS alop_payment CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE alop_payment;
 {payment_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_finance CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_finance;
+{finance_sql}
 
 CREATE DATABASE IF NOT EXISTS alop_notification CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE alop_notification;

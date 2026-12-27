@@ -63,6 +63,16 @@ public class AgreementV1Controller {
   public record ItemsResponse<T>(List<T> items) {}
 
   @RequirePermission("agreement:create")
+  @GetMapping("/agreements")
+  public ResponseEntity<ApiEnvelope<ItemsResponse<AgreementLifecycleService.CustomerAgreementSummary>>> list(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "status", required = false) String status,
+      @RequestParam(value = "limit", defaultValue = "50") int limit,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> new ItemsResponse<>(service.listAgreements(actor.tenantId(), status, limit)));
+  }
+
+  @RequirePermission("agreement:create")
   @PostMapping("/agreements")
   public ResponseEntity<ApiEnvelope<Object>> create(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -120,9 +130,10 @@ public class AgreementV1Controller {
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestParam(value = "version", defaultValue = "0") int version,
+      @RequestParam(value = "reason", defaultValue = "NORMAL_EXPIRY") String reason,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
-      service.close(actor.tenantId(), agreementId, version);
+      service.close(actor.tenantId(), agreementId, version, reason);
       return new AgreementStatusResponse(agreementId, "CLOSED");
     });
   }

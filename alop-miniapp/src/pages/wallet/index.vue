@@ -171,6 +171,9 @@ onLoad((query) => {
       refundSourceType.value = 'DEPOSIT_REFUND'
       refundSourceId.value = String(query.agreementId)
     }
+    if (query?.amount) {
+      refundAmount.value = String(query.amount)
+    }
   }
 })
 

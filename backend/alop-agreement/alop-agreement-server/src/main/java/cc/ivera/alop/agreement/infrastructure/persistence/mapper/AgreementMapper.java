@@ -71,6 +71,17 @@ public interface AgreementMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("now") LocalDateTime now);
 
+  int requestAgreementTermination(
+      @Param("tenantId") long tenantId,
+      @Param("agreementId") long agreementId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("now") LocalDateTime now);
+
+  List<AgreementRowEntity> listAgreements(
+      @Param("tenantId") long tenantId,
+      @Param("status") String status,
+      @Param("limit") int limit);
+
   List<AgreementRowEntity> listMyAgreements(
       @Param("tenantId") long tenantId,
       @Param("customerId") long customerId);

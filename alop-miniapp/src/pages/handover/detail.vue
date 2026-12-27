@@ -4,6 +4,7 @@ import { onLoad } from '@dcloudio/uni-app'
 import { getHandover } from '@/api/agreement'
 
 const handoverId = ref('')
+const agreementHintId = ref('')
 const detail = ref<any>(null)
 const errorMessage = ref('')
 
@@ -22,12 +23,17 @@ onLoad((query) => {
   if (query?.id) {
     handoverId.value = String(query.id)
     loadDetail()
+  } else if (query?.agreementId) {
+    agreementHintId.value = String(query.agreementId)
   }
 })
 </script>
 
 <template>
   <view class="m-page">
+    <view v-if="agreementHintId && !detail" class="m-card" style="margin-bottom: 16rpx; font-size: 24rpx; color: #475569;">
+      当前关联合同 #{{ agreementHintId }}。请输入物业管家提供的入住/退租交接单 ID 查询明细（示例：988901）。
+    </view>
     <view class="m-card search-row">
       <input v-model="handoverId" class="m-input" style="flex: 1" placeholder="输入交接单 ID" />
       <button class="m-btn-sm" style="height: 84rpx; line-height: 84rpx" @click="loadDetail">查询</button>

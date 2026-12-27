@@ -104,7 +104,54 @@ export const reservationApi = {
     }),
 };
 
+export interface AgreementListItem {
+  id: number;
+  agreementNo: string;
+  agreementType: string;
+  customerId: number;
+  startTime: string | null;
+  endTime: string | null;
+  currency: string;
+  totalAmount: number;
+  depositAmount: number;
+  status: string;
+  version: number;
+}
+
+export interface SecurityDepositAccount {
+  id: number;
+  tenantId: number;
+  agreementId: number;
+  customerId: number;
+  currency: string;
+  requiredAmount: number;
+  receivedAmount: number;
+  deductedAmount: number;
+  refundedAmount: number;
+  availableBalance: number;
+  status: string;
+  version: number;
+}
+
+export interface SecurityDepositTx {
+  id: number;
+  depositAccountId: number;
+  transactionType: string;
+  sourceType: string;
+  sourceId: number | null;
+  amount: number;
+  currency: string;
+  occurredAt: string | null;
+  reason: string | null;
+  createdBy: number | null;
+}
+
 export const agreementApi = {
+  listAgreements: (status?: string, limit = 50) => {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (status) q.set('status', status);
+    return apiRequest<{ items: AgreementListItem[] }>(`/api/admin/v1/agreements?${q.toString()}`, { method: 'GET' });
+  },
   createAgreement: (payload: Record<string, unknown>) =>
     apiRequest('/api/admin/v1/agreements', { method: 'POST', body: JSON.stringify(payload) }),
   submitAgreement: (agreementId: number | string, version = 0) =>
@@ -113,6 +160,35 @@ export const agreementApi = {
     apiRequest(`/api/admin/v1/agreements/${agreementId}/sign`, {
       method: 'POST',
       body: JSON.stringify({ version, requestId }),
+    }),
+  terminateAgreement: (agreementId: number | string, version: number) =>
+    apiRequest(`/api/admin/v1/agreements/${agreementId}/terminate?version=${version}`, { method: 'POST' }),
+  closeAgreement: (agreementId: number | string, version: number, reason = 'NORMAL_EXPIRY') =>
+    apiRequest(
+      `/api/admin/v1/agreements/${agreementId}/close?version=${version}&reason=${encodeURIComponent(reason)}`,
+      { method: 'POST' },
+    ),
+};
+
+export const depositApi = {
+  getByAgreement: (agreementId: number | string) =>
+    apiRequest<SecurityDepositAccount>(`/api/admin/v1/security-deposits/${agreementId}`, { method: 'GET' }),
+  listTransactions: (agreementId: number | string) =>
+    apiRequest<{ items: SecurityDepositTx[] }>(`/api/admin/v1/security-deposits/${agreementId}/transactions`, {
+      method: 'GET',
+    }),
+  settle: (
+    agreementId: number | string,
+    payload: {
+      version: number;
+      deductions: Array<{ receivableId: number; amount: number }>;
+      refundRemaining: boolean;
+      reason: string;
+    },
+  ) =>
+    apiRequest<SecurityDepositAccount>(`/api/admin/v1/security-deposits/${agreementId}/settle`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 };
 

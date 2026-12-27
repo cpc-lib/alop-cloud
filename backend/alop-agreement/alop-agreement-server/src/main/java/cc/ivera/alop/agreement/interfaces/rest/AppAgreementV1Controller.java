@@ -84,7 +84,7 @@ public class AppAgreementV1Controller {
   }
 
   @GetMapping("/agreements/{agreementId}")
-  public ResponseEntity<ApiEnvelope<AgreementLifecycleService.AgreementRecord>> getMyAgreement(
+  public ResponseEntity<ApiEnvelope<AppAgreementItem>> getMyAgreement(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("agreementId") long agreementId,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
@@ -97,7 +97,11 @@ public class AppAgreementV1Controller {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(ApiEnvelope.error("AGREEMENT_NOT_FOUND", "Agreement not found", tid));
       }
-      return ResponseEntity.ok(ApiEnvelope.ok(rec, tid));
+      AppAgreementItem item = new AppAgreementItem(
+          rec.id(), rec.agreementNo(), rec.agreementType(), rec.customerId(),
+          toInstant(rec.startTime()), toInstant(rec.endTime()), rec.currency(),
+          rec.totalAmount(), rec.depositAmount(), rec.status(), rec.version());
+      return ResponseEntity.ok(ApiEnvelope.ok(item, tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App agreement query unavailable", tid));

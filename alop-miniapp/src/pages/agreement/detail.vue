@@ -8,14 +8,47 @@ const agreementId = ref('')
 const detail = ref<any>(null)
 const errorMessage = ref('')
 
+const AGREEMENT_STATUS_LABEL: Record<string, string> = {
+  DRAFT: '草稿待提交',
+  SUBMITTED: '审批中',
+  PENDING_APPROVAL: '审批中',
+  APPROVING: '审批中',
+  APPROVED: '已通过待签署',
+  WAITING_SIGNATURE: '待签署',
+  SIGNED: '已签署',
+  ACTIVE: '履约中',
+  EFFECTIVE: '履约中',
+  EXPIRING: '即将到期',
+  TERMINATING: '退租结算中',
+  TERMINATED: '已终止',
+  EXPIRED: '已到期',
+  CLOSED: '已结清关闭'
+}
+
+const statusText = computed(() => {
+  const s = String(detail.value?.status || 'DRAFT')
+  return AGREEMENT_STATUS_LABEL[s] || s
+})
+
+const canSign = computed(() => {
+  const s = String(detail.value?.status || '')
+  return ['DRAFT', 'SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'WAITING_SIGNATURE'].includes(s)
+})
+
+const canRefundDeposit = computed(() => {
+  const s = String(detail.value?.status || '')
+  return ['SIGNED', 'ACTIVE', 'EFFECTIVE', 'EXPIRING', 'TERMINATING', 'TERMINATED', 'EXPIRED'].includes(s)
+})
+
 const agreementSteps = computed<ProgressStep[]>(() => {
   const status = String(detail.value?.status || 'DRAFT')
-  const order = ['DRAFT', 'APPROVING', 'SIGNED', 'EFFECTIVE', 'CLOSED']
-  const idx = order.indexOf(status)
+  const normalized = status === 'ACTIVE' ? 'EFFECTIVE' : status === 'PENDING_APPROVAL' || status === 'SUBMITTED' ? 'APPROVING' : status
+  const order = ['DRAFT', 'APPROVING', 'SIGNED', 'EFFECTIVE', 'TERMINATING', 'CLOSED']
+  const idx = order.indexOf(normalized)
   const endedAbnormal = status === 'TERMINATED' || status === 'EXPIRED'
 
   const stateAt = (stepIdx: number): ProgressStep['state'] => {
-    if (endedAbnormal && stepIdx === 4) return 'error'
+    if (endedAbnormal && stepIdx === 5) return 'error'
     if (idx < 0) return stepIdx === 0 ? 'active' : 'pending'
     if (stepIdx < idx) return 'done'
     if (stepIdx === idx) return status === 'CLOSED' ? 'done' : 'active'
@@ -23,11 +56,12 @@ const agreementSteps = computed<ProgressStep[]>(() => {
   }
 
   return [
-    { key: 'draft', label: '草稿', desc: 'DRAFT', state: stateAt(0) },
-    { key: 'approving', label: '审批', desc: 'APPROVING', state: stateAt(1) },
-    { key: 'signed', label: '已签署', desc: 'SIGNED', state: stateAt(2) },
-    { key: 'effective', label: '履约中', desc: 'EFFECTIVE', state: stateAt(3) },
-    { key: 'closed', label: endedAbnormal ? '到期/终止' : '已结清', desc: endedAbnormal ? status : 'CLOSED', state: stateAt(4) }
+    { key: 'draft', label: '草稿', desc: '待提交', state: stateAt(0) },
+    { key: 'approving', label: '审批', desc: '审核中', state: stateAt(1) },
+    { key: 'signed', label: '已签署', desc: '已锁定', state: stateAt(2) },
+    { key: 'effective', label: '履约中', desc: '正常', state: stateAt(3) },
+    { key: 'terminating', label: '退租', desc: '结算中', state: stateAt(4) },
+    { key: 'closed', label: endedAbnormal ? '已终止' : '已结清', desc: endedAbnormal ? statusText.value : '关闭', state: stateAt(5) }
   ]
 })
 
@@ -46,11 +80,14 @@ function goSign() {
 }
 
 function goHandover() {
-  uni.navigateTo({ url: `/pages/handover/detail?id=${agreementId.value}` })
+  uni.navigateTo({ url: `/pages/handover/detail?agreementId=${agreementId.value}` })
 }
 
 function goRefundDeposit() {
-  uni.navigateTo({ url: `/pages/wallet/index?action=refund&agreementId=${agreementId.value}` })
+  const amt = detail.value?.depositAmount != null ? String(detail.value.depositAmount) : ''
+  const q = new URLSearchParams({ action: 'refund', agreementId: agreementId.value })
+  if (amt) q.set('amount', amt)
+  uni.navigateTo({ url: `/pages/wallet/index?${q.toString()}` })
 }
 
 onLoad((query) => {
@@ -67,7 +104,7 @@ onLoad((query) => {
     <view v-if="detail" class="card">
       <view class="card-top">
         <text class="title">{{ detail.agreementNo }}</text>
-        <text class="status-pill">{{ detail.status }}</text>
+        <text class="status-pill">{{ statusText }}</text>
       </view>
       <AlopProgressBar title="合同签署与履约进度" :steps="agreementSteps" />
       <view class="info-grid">
@@ -85,13 +122,13 @@ onLoad((query) => {
         </view>
         <view class="info-cell">
           <text class="info-key">租期起止</text>
-          <text class="info-val">{{ detail.startTime }} - {{ detail.endTime }}</text>
+          <text class="info-val">{{ (detail.startTime || '').slice(0, 10) || '-' }} 至 {{ (detail.endTime || '').slice(0, 10) || '-' }}</text>
         </view>
       </view>
       <view class="actions">
-        <button class="btn primary" @click="goSign">在线签署</button>
-        <button class="btn secondary" @click="goHandover">查看交接单</button>
-        <button class="btn secondary" @click="goRefundDeposit">申请退押金</button>
+        <button v-if="canSign" class="btn primary" @click="goSign">在线签署</button>
+        <button class="btn secondary" @click="goHandover">查验交接单</button>
+        <button v-if="canRefundDeposit" class="btn secondary" @click="goRefundDeposit">申请退押金</button>
       </view>
     </view>
   </view>

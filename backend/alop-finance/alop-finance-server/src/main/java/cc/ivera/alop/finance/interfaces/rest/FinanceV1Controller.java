@@ -125,6 +125,17 @@ public class FinanceV1Controller {
     return execute(traceId, () -> enterpriseService.getSecurityDepositByAgreement(actor.tenantId(), agreementId));
   }
 
+  @RequirePermission("finance:deposit:view")
+  @GetMapping("/security-deposits/{agreementId}/transactions")
+  public ResponseEntity<ApiEnvelope<ItemsResponse<FinanceEnterpriseService.SecurityDepositTransactionView>>>
+      listSecurityDepositTransactions(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> new ItemsResponse<>(
+        enterpriseService.listSecurityDepositTransactionsByAgreement(actor.tenantId(), agreementId)));
+  }
+
   @RequirePermission("finance:deposit:settle")
   @PostMapping("/security-deposits/{agreementId}/settle")
   public ResponseEntity<ApiEnvelope<Object>> settleSecurityDeposit(

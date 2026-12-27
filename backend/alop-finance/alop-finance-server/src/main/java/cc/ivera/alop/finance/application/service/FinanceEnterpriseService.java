@@ -1,6 +1,7 @@
 package cc.ivera.alop.finance.application.service;
 
 import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositTransactionRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.UnidentifiedCollectionRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.mapper.FinanceMapper;
 import cc.ivera.alop.framework.audit.AuditLogEntry;
@@ -14,6 +15,7 @@ import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import java.math.BigDecimal;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
@@ -97,6 +99,10 @@ public class FinanceEnterpriseService {
       BigDecimal requiredAmount, BigDecimal receivedAmount, BigDecimal deductedAmount,
       BigDecimal refundedAmount, BigDecimal availableBalance, String status, int version) {}
 
+  public record SecurityDepositTransactionView(
+      long id, long depositAccountId, String transactionType, String sourceType, Long sourceId,
+      BigDecimal amount, String currency, Instant occurredAt, String reason, Long createdBy) {}
+
   public record DepositDeductionItemCmd(long receivableId, BigDecimal amount) {}
 
   public record UnidentifiedCollectionView(
@@ -114,6 +120,27 @@ public class FinanceEnterpriseService {
       return mapDeposit(r);
     }
   }
+
+  public List<SecurityDepositTransactionView> listSecurityDepositTransactionsByAgreement(
+      long tenantId, long agreementId) throws SQLException {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      FinanceMapper mapper = session.getMapper(FinanceMapper.class);
+      SecurityDepositRowEntity acct = mapper.findSecurityDepositByAgreement(tenantId, agreementId);
+      if (acct == null) {
+        return List.of();
+      }
+      return mapper.listSecurityDepositTransactions(tenantId, acct.getId()).stream()
+          .map(tx -> new SecurityDepositTransactionView(
+              tx.getId(), tx.getDepositAccountId(), tx.getTransactionType(),
+              tx.getSourceType(), tx.getSourceId(), tx.getAmount(), tx.getCurrency(),
+              toInstant(tx.getOccurredAt()), tx.getReason(), tx.getCreatedBy()))
+          .toList();
+    }
+  }
+
+  public static final ErrorDefinition INSUFFICIENT_DEPOSIT_BALANCE = new ErrorDefinition(
+      "INSUFFICIENT_DEPOSIT_BALANCE", 409, false,
+      "Deduction total exceeds available security deposit balance");
 
   public static final ErrorDefinition LEASE_SETTLEMENT_APPROVAL_REQUIRED = new ErrorDefinition(
       "LEASE_SETTLEMENT_APPROVAL_REQUIRED", 409, false,
@@ -134,69 +161,65 @@ public class FinanceEnterpriseService {
         throw new BusinessException(LEASE_SETTLEMENT_APPROVAL_REQUIRED);
       }
     }
-    LocalDateTime nowDt = toUtc(clock.instant());
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      boolean committed = false;
-      try {
-        FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-        SecurityDepositRowEntity acctRow = mapper.findSecurityDepositByAgreement(tenantId, agreementId);
-        if (acctRow == null) {
-          throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
-        }
-        SecurityDepositAccountView account = mapDeposit(acctRow);
-        BigDecimal deductionTotal = BigDecimal.ZERO;
-        if (deductions != null) {
-          for (DepositDeductionItemCmd item : deductions) {
-            if (item.amount() == null || item.amount().compareTo(BigDecimal.ZERO) <= 0) {
-              throw new IllegalArgumentException("deduction amount must be positive");
-            }
-            deductionTotal = deductionTotal.add(item.amount());
+    Instant now = clock.instant();
+    LocalDateTime nowDt = toUtc(now);
+    return inLocalTransaction((mapper, conn) -> {
+      SecurityDepositRowEntity acctRow = mapper.findSecurityDepositByAgreement(tenantId, agreementId);
+      if (acctRow == null) {
+        throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
+      }
+      SecurityDepositAccountView account = mapDeposit(acctRow);
+      BigDecimal deductionTotal = BigDecimal.ZERO;
+      if (deductions != null) {
+        for (DepositDeductionItemCmd item : deductions) {
+          if (item.amount() == null || item.amount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("deduction amount must be positive");
           }
-        }
-        if (account.availableBalance().compareTo(deductionTotal) < 0) {
-          session.rollback();
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-        }
-        BigDecimal remaining = account.availableBalance().subtract(deductionTotal);
-        BigDecimal refundAmt = refundRemaining ? remaining : BigDecimal.ZERO;
-        BigDecimal newBalance = remaining.subtract(refundAmt);
-        String nextStatus = refundAmt.compareTo(BigDecimal.ZERO) > 0
-            ? "REFUNDED"
-            : (newBalance.compareTo(BigDecimal.ZERO) == 0
-                ? "CLOSED"
-                : (deductionTotal.compareTo(BigDecimal.ZERO) > 0 ? "PARTIALLY_DEDUCTED" : account.status()));
-
-        if (mapper.settleSecurityDeposit(
-            tenantId, account.id(), expectedVersion, deductionTotal, refundAmt, newBalance, nextStatus, nowDt) != 1) {
-          session.rollback();
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-        }
-        if (deductions != null) {
-          for (DepositDeductionItemCmd item : deductions) {
-            mapper.insertSecurityDepositTransaction(
-                idGenerator.getAsLong(), tenantId, account.id(), "DEDUCTION", "RECEIVABLE",
-                item.receivableId(), item.amount(), account.currency(), reason, null, actorUserId, nowDt);
-          }
-        }
-        if (refundAmt.compareTo(BigDecimal.ZERO) > 0) {
-          mapper.insertSecurityDepositTransaction(
-              idGenerator.getAsLong(), tenantId, account.id(), "REFUND_SUCCESS", "AGREEMENT",
-              agreementId, refundAmt, account.currency(), reason, null, actorUserId, nowDt);
-        }
-        SecurityDepositRowEntity updated = mapper.findSecurityDepositById(tenantId, account.id());
-        if (updated == null) {
-          throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
-        }
-        SecurityDepositAccountView view = mapDeposit(updated);
-        session.commit();
-        committed = true;
-        return view;
-      } finally {
-        if (!committed) {
-          session.rollback();
+          deductionTotal = deductionTotal.add(item.amount());
         }
       }
-    }
+      if (account.availableBalance().compareTo(deductionTotal) < 0) {
+        throw new BusinessException(INSUFFICIENT_DEPOSIT_BALANCE);
+      }
+      BigDecimal remaining = account.availableBalance().subtract(deductionTotal);
+      BigDecimal refundAmt = refundRemaining ? remaining : BigDecimal.ZERO;
+      BigDecimal newBalance = remaining.subtract(refundAmt);
+      String nextStatus = refundAmt.compareTo(BigDecimal.ZERO) > 0
+          ? "REFUNDED"
+          : (newBalance.compareTo(BigDecimal.ZERO) == 0
+              ? "CLOSED"
+              : (deductionTotal.compareTo(BigDecimal.ZERO) > 0 ? "PARTIALLY_DEDUCTED" : account.status()));
+
+      if (mapper.settleSecurityDeposit(
+          tenantId, account.id(), expectedVersion, deductionTotal, refundAmt, newBalance, nextStatus, nowDt) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      if (deductions != null) {
+        for (DepositDeductionItemCmd item : deductions) {
+          mapper.insertSecurityDepositTransaction(
+              idGenerator.getAsLong(), tenantId, account.id(), "DEDUCTION", "RECEIVABLE",
+              item.receivableId(), item.amount(), account.currency(), reason, null, actorUserId, nowDt);
+        }
+      }
+      if (refundAmt.compareTo(BigDecimal.ZERO) > 0) {
+        mapper.insertSecurityDepositTransaction(
+            idGenerator.getAsLong(), tenantId, account.id(), "REFUND_SUCCESS", "AGREEMENT",
+            agreementId, refundAmt, account.currency(), reason, null, actorUserId, nowDt);
+      }
+      if (auditLogWriter != null) {
+        auditLogWriter.append(conn, AuditLogEntry.simple(
+            tenantId, actorUserId, "SECURITY_DEPOSIT", account.id(), "DEPOSIT_SETTLED",
+            "{\"availableBalance\":\"" + account.availableBalance().toPlainString() + "\",\"version\":" + expectedVersion + "}",
+            "{\"deductionTotal\":\"" + deductionTotal.toPlainString() + "\",\"refundAmount\":\"" + refundAmt.toPlainString()
+                + "\",\"availableBalance\":\"" + newBalance.toPlainString() + "\",\"status\":\"" + nextStatus + "\"}",
+            reason, null, now));
+      }
+      SecurityDepositRowEntity updated = mapper.findSecurityDepositById(tenantId, account.id());
+      if (updated == null) {
+        throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
+      }
+      return mapDeposit(updated);
+    });
   }
 
   public SecurityDepositAccountView deductSecurityDeposit(
@@ -221,51 +244,80 @@ public class FinanceEnterpriseService {
     }
     Instant now = clock.instant();
     LocalDateTime nowDt = toUtc(now);
+    return inLocalTransaction((mapper, conn) -> {
+      SecurityDepositRowEntity acctRow = mapper.findSecurityDepositById(tenantId, depositAccountId);
+      if (acctRow == null) {
+        throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
+      }
+      SecurityDepositAccountView account = mapDeposit(acctRow);
+      BigDecimal newBalance = account.availableBalance().subtract(amount);
+      String nextStatus = "DEDUCT".equals(txType)
+          ? "PARTIALLY_DEDUCTED"
+          : (newBalance.compareTo(BigDecimal.ZERO) == 0 ? "REFUNDED" : "REFUNDING");
+      int updated = "DEDUCT".equals(txType)
+          ? mapper.deductSecurityDeposit(tenantId, depositAccountId, expectedVersion, amount, nextStatus, nowDt)
+          : mapper.refundSecurityDeposit(tenantId, depositAccountId, expectedVersion, amount, nextStatus, nowDt);
+      if (updated != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      mapper.insertSecurityDepositTransaction(
+          idGenerator.getAsLong(), tenantId, depositAccountId,
+          "DEDUCT".equals(txType) ? "DEDUCTION" : "REFUND_SUCCESS", sourceType,
+          sourceId, amount, account.currency(), reason, null, actorUserId, nowDt);
+      if (auditLogWriter != null) {
+        BigDecimal afterBalance = account.availableBalance().subtract(amount);
+        String action = "DEDUCT".equals(txType) ? "DEPOSIT_DEDUCTED" : "DEPOSIT_REFUNDED";
+        auditLogWriter.append(conn, AuditLogEntry.simple(
+            tenantId, actorUserId, "SECURITY_DEPOSIT", depositAccountId, action,
+            "{\"availableBalance\":\"" + account.availableBalance().toPlainString() + "\",\"version\":" + expectedVersion + "}",
+            "{\"amount\":\"" + amount.toPlainString() + "\",\"availableBalance\":\"" + afterBalance.toPlainString()
+                + "\",\"sourceType\":\"" + sourceType + "\"}",
+            reason, null, now));
+      }
+      SecurityDepositRowEntity after = mapper.findSecurityDepositById(tenantId, depositAccountId);
+      if (after == null) {
+        throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
+      }
+      return mapDeposit(after);
+    });
+  }
+
+  @FunctionalInterface
+  private interface TxWork<T> {
+    T apply(FinanceMapper mapper, Connection conn) throws SQLException;
+  }
+
+  private <T> T inLocalTransaction(TxWork<T> work) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      boolean committed = false;
+      FinanceMapper mapper = session.getMapper(FinanceMapper.class);
+      Connection conn = session.getConnection();
+      boolean manageAutoCommit = false;
       try {
-        FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-        SecurityDepositRowEntity acctRow = mapper.findSecurityDepositById(tenantId, depositAccountId);
-        if (acctRow == null) {
-          throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
+        if (conn.getAutoCommit()) {
+          conn.setAutoCommit(false);
+          manageAutoCommit = true;
         }
-        SecurityDepositAccountView account = mapDeposit(acctRow);
-        BigDecimal newBalance = account.availableBalance().subtract(amount);
-        String nextStatus = "DEDUCT".equals(txType)
-            ? "PARTIALLY_DEDUCTED"
-            : (newBalance.compareTo(BigDecimal.ZERO) == 0 ? "REFUNDED" : "REFUNDING");
-        int updated = "DEDUCT".equals(txType)
-            ? mapper.deductSecurityDeposit(tenantId, depositAccountId, expectedVersion, amount, nextStatus, nowDt)
-            : mapper.refundSecurityDeposit(tenantId, depositAccountId, expectedVersion, amount, nextStatus, nowDt);
-        if (updated != 1) {
-          session.rollback();
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        T result = work.apply(mapper, conn);
+        if (manageAutoCommit) {
+          conn.commit();
+        } else {
+          session.commit();
         }
-        mapper.insertSecurityDepositTransaction(
-            idGenerator.getAsLong(), tenantId, depositAccountId,
-            "DEDUCT".equals(txType) ? "DEDUCTION" : "REFUND_SUCCESS", sourceType,
-            sourceId, amount, account.currency(), reason, null, actorUserId, nowDt);
-        if (auditLogWriter != null) {
-          BigDecimal afterBalance = account.availableBalance().subtract(amount);
-          String action = "DEDUCT".equals(txType) ? "DEPOSIT_DEDUCTED" : "DEPOSIT_REFUNDED";
-          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
-              tenantId, actorUserId, "SECURITY_DEPOSIT", depositAccountId, action,
-              "{\"availableBalance\":\"" + account.availableBalance().toPlainString() + "\",\"version\":" + expectedVersion + "}",
-              "{\"amount\":\"" + amount.toPlainString() + "\",\"availableBalance\":\"" + afterBalance.toPlainString()
-                  + "\",\"sourceType\":\"" + sourceType + "\"}",
-              reason, null, now));
+        return result;
+      } catch (SQLException | RuntimeException ex) {
+        try {
+          if (manageAutoCommit) conn.rollback(); else session.rollback();
+        } catch (SQLException ignored) {
+          // Preserve original exception
         }
-        SecurityDepositRowEntity after = mapper.findSecurityDepositById(tenantId, depositAccountId);
-        if (after == null) {
-          throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
-        }
-        SecurityDepositAccountView view = mapDeposit(after);
-        session.commit();
-        committed = true;
-        return view;
+        throw ex;
       } finally {
-        if (!committed) {
-          session.rollback();
+        if (manageAutoCommit) {
+          try {
+            conn.setAutoCommit(true);
+          } catch (SQLException ignored) {
+            // Reset by pool
+          }
         }
       }
     }

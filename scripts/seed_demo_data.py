@@ -77,14 +77,20 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4054, 'platform:integration:retry', 'Retry Integration Tasks', 'integration'),
   (4055, 'audit:view', 'View Audit Logs', 'audit'),
   (4056, 'tax:rule:manage', 'Manage Tax Rules', 'tax'),
-  (4057, 'tax:rule:publish', 'Publish Tax Rules', 'tax');
+  (4057, 'tax:rule:publish', 'Publish Tax Rules', 'tax'),
+  (4058, 'finance:deposit:view', 'View Security Deposits', 'finance'),
+  (4059, 'finance:deposit:settle', 'Settle Security Deposits', 'finance'),
+  (4060, 'finance:deposit:refund', 'Refund Security Deposits', 'finance');
 
 INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4041), (3001, 4042), (3001, 4043), (3001, 4044), (3001, 4045),
   (3001, 4046), (3001, 4047), (3001, 4048), (3001, 4049),
   (3001, 4050), (3001, 4051), (3001, 4052), (3001, 4053),
   (3001, 4054), (3001, 4055), (3001, 4056), (3001, 4057),
-  (3012, 4008), (3012, 4055);
+  (3001, 4058), (3001, 4059), (3001, 4060),
+  (3011, 4058), (3011, 4059), (3011, 4060),
+  (3012, 4008), (3012, 4055), (3012, 4058), (3012, 4059), (3012, 4060),
+  (3013, 4058);
 
 INSERT IGNORE INTO tenant_user_membership (id, tenant_id, user_id, employee_no, display_name, status, version) VALUES
   (5011, 100, 1002, 'EMP-1002', '林出纳（财务）',   'ACTIVE', 0),
@@ -429,7 +435,31 @@ VALUES
   (988002, 100, 'AGR-2026-DEMO-02', 'LEASE', 1001,
    NULL, 2, 2, NULL,
    NULL, '2027-01-01 00:00:00.000', '2027-12-31 23:59:59.000', 'CNY', 96000.00, 16000.00,
-   'PENDING_APPROVAL', 'NONE', 'wf-agr-demo-02', 0, NOW(3), NOW(3));
+   'PENDING_APPROVAL', 'NONE', 'wf-agr-demo-02', 0, NOW(3), NOW(3)),
+  (988003, 100, 'AGR-2026-MOVE-OUT', 'LEASE', 1001,
+   NULL, 3, 3, NULL,
+   NOW(3), '2025-12-01 00:00:00.000', '2026-12-31 23:59:59.000', 'CNY', 60000.00, 15000.00,
+   'EFFECTIVE', 'NONE', 'wf-agr-demo-03', 1, NOW(3), NOW(3));
+
+INSERT IGNORE INTO handover_order
+  (id, tenant_id, handover_no, agreement_id, handover_type, planned_at, completed_at, status, signed_file_id)
+VALUES
+  (988901, 100, 'HO-2026-DEMO-01', 988001, 'MOVE_IN', '2026-01-01 10:00:00.000', '2026-01-01 11:30:00.000', 'COMPLETED', NULL);
+
+USE alop_finance;
+INSERT IGNORE INTO security_deposit_account
+  (id, tenant_id, agreement_id, customer_id, currency, required_amount, received_amount,
+   deducted_amount, refunded_amount, reserved_refund_amount, available_balance, status, version, created_at, updated_at)
+VALUES
+  (986001, 100, 988001, 1001, 'CNY', 12000.00, 12000.00, 0.00, 0.00, 0.00, 12000.00, 'HELD', 0, NOW(3), NOW(3)),
+  (986003, 100, 988003, 1001, 'CNY', 15000.00, 15000.00, 0.00, 0.00, 0.00, 15000.00, 'HELD', 0, NOW(3), NOW(3));
+
+INSERT IGNORE INTO security_deposit_transaction
+  (id, tenant_id, deposit_account_id, transaction_type, source_type, source_id, amount, currency,
+   occurred_at, reason, idempotency_key, created_by, created_at)
+VALUES
+  (986101, 100, 986001, 'RECEIPT', 'AGREEMENT', 988001, 12000.00, 'CNY', NOW(3), '签约收取履约押金', 'seed-dep-988001', 1001, NOW(3)),
+  (986103, 100, 986003, 'RECEIPT', 'AGREEMENT', 988003, 15000.00, 'CNY', NOW(3), '签约收取履约押金', 'seed-dep-988003', 1001, NOW(3));
 
 -- =====================================================================
 -- 12. alop_invoice: sample electronic invoice for Alice (userId=1001)

@@ -8,6 +8,7 @@ import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBat
 import cc.ivera.alop.finance.infrastructure.persistence.entity.RefundReservationRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.RefundReservationTargetRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositTransactionRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositTxRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.UnidentifiedCollectionRowEntity;
 import java.math.BigDecimal;
@@ -284,6 +285,10 @@ public interface FinanceMapper {
       @Param("tenantId") long tenantId,
       @Param("depositAccountId") long depositAccountId,
       @Param("idempotencyKey") String idempotencyKey);
+
+  List<SecurityDepositTransactionRowEntity> listSecurityDepositTransactions(
+      @Param("tenantId") long tenantId,
+      @Param("depositAccountId") long depositAccountId);
 
   ReceivableRowEntity findReceivableForDepositDeduction(
       @Param("tenantId") long tenantId,

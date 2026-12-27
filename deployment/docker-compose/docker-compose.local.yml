@@ -472,6 +472,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_finance?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
@@ -848,6 +849,10 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: "5672"
+      ALOP_OUTBOX_RELAY_ENABLED: "true"
+      ALOP_AGREEMENT_FINANCE_CLOSE_GATE_ENABLED: "true"
+      ALOP_FINANCE_INTERNAL_BASE_URL: http://alop-finance:48112
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
