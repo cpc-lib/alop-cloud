@@ -6,7 +6,9 @@ import cc.ivera.alop.infra.application.service.SystemInfraService;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoCredentialResolver;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoMode;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.ResolvedCredential;
+import cc.ivera.alop.infra.domain.repository.IntegrationTaskRepository;
 import cc.ivera.alop.infra.infrastructure.geo.AmapWebServiceGeoAdapter;
+import cc.ivera.alop.infra.infrastructure.persistence.repository.MyBatisIntegrationTaskRepository;
 import java.time.Clock;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -31,6 +33,11 @@ public class InfraServiceConfiguration {
       @Value("${spring.application.name:alop-infra}") String serviceName,
       @Value("${spring.profiles.active:default}") String activeProfile) {
     return new SystemInfraService(sqlSessionFactory, ids::nextId, Clock.systemUTC(), serviceName, activeProfile);
+  }
+
+  @Bean
+  IntegrationTaskRepository integrationTaskRepository(SqlSessionFactory sqlSessionFactory) {
+    return new MyBatisIntegrationTaskRepository(sqlSessionFactory);
   }
 
   @Bean

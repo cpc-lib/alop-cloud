@@ -1,3 +1,5 @@
+import { reverseGeocode } from '@/api/geo'
+
 export interface CitySelection {
   code: string
   name: string
@@ -168,7 +170,7 @@ export function requestCurrentLocation(): Promise<UserLocation> {
   return new Promise((resolve, reject) => {
     uni.getLocation({
       type: 'gcj02',
-      success: (res) => {
+      success: async (res) => {
         const lat = Number(res.latitude)
         const lng = Number(res.longitude)
         let nearest = LANDMARK_PRESETS[0]
@@ -180,14 +182,32 @@ export function requestCurrentLocation(): Promise<UserLocation> {
             nearest = p
           }
         }
-        const cityMatch = bestDist <= 50_000 ? findCityByCodeOrName(nearest.cityCode) : null
+        let cityMatch = bestDist <= 50_000 ? findCityByCodeOrName(nearest.cityCode) : null
+        let label = bestDist <= 3000 ? `${nearest.label}附近` : cityMatch ? `${cityMatch.name}当前位置` : '当前位置'
+        let address = `${label} (${lat.toFixed(4)}, ${lng.toFixed(4)})`
+
+        // Prefer backend AMap georegeo (alop-infra) when configured; fail-safe fallback to preset landmarks.
+        try {
+          const geo = await reverseGeocode(lat, lng)
+          if (geo && (geo.status === 'OK' || geo.status === 'CACHE_HIT')) {
+            if (geo.city) {
+              const matched = findCityByCodeOrName(geo.city.replace(/市$/, ''))
+              if (matched) cityMatch = matched
+            }
+            const shortLabel = [geo.district, geo.township || geo.street].filter(Boolean).join('·')
+            if (shortLabel) label = shortLabel
+            if (geo.formattedAddress) address = geo.formattedAddress
+          }
+        } catch {
+          // Unauthenticated or unconfigured key — keep landmark preset fallback.
+        }
+
         if (cityMatch) {
           saveCity(cityMatch)
         }
-        const label = bestDist <= 3000 ? `${nearest.label}附近` : cityMatch ? `${cityMatch.name}当前位置` : '当前位置'
         const loc: UserLocation = {
           label,
-          address: `${label} (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+          address,
           latitude: Number(lat.toFixed(6)),
           longitude: Number(lng.toFixed(6)),
           cityCode: cityMatch?.code,

@@ -13,6 +13,7 @@ import {
   SquaresFour,
 } from '@phosphor-icons/react';
 import { assetApi, reservationApi } from '@/api/business';
+import { GeoAddressResolver } from '@/features/asset/GeoAddressResolver';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
 
@@ -1025,6 +1026,16 @@ export const AssetDashboard: React.FC<AssetDashboardProps> = ({ onNavigateCrm })
                 placeholder="例如 2号线静安寺站"
               />
             </div>
+
+            <GeoAddressResolver
+              defaultCity={cityCode}
+              onResolved={(res) => {
+                if (res.longitude != null) setLongitude(String(res.longitude));
+                if (res.latitude != null) setLatitude(String(res.latitude));
+                if (res.district) setDistrictName(res.district);
+                if (res.formattedAddress && !nearbyLandmark.trim()) setNearbyLandmark(res.formattedAddress);
+              }}
+            />
 
             <div className="alop-form-row-2">
               <div className="alop-inline-field">

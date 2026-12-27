@@ -1,4 +1,4 @@
-import { request } from '@/api/request'
+import { request } from '@/utils/request'
 
 export interface GeoResult {
   status: 'OK' | 'CACHE_HIT' | 'NOT_CONFIGURED' | 'QUOTA_EXCEEDED' | 'PROVIDER_ERROR'
