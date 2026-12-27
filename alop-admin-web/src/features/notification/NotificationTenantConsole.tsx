@@ -12,6 +12,7 @@ import {
 import { notificationTenantApi } from '@/api/operations';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
+import { TenantGeoConfigPanel } from '@/features/notification/TenantGeoConfigPanel';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 interface RuleRow {
@@ -321,6 +322,8 @@ export const NotificationTenantConsole: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <TenantGeoConfigPanel />
 
       <PayloadInspector result={result} />
     </section>

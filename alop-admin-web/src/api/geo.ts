@@ -29,6 +29,26 @@ export interface GeoUsageView {
   cacheSize: number;
 }
 
+export interface GeoConfigView {
+  tenantId: number;
+  mode: 'PLATFORM_MANAGED' | 'TENANT_DIRECT';
+  provider: string;
+  credentialRef?: string | null;
+  monthlyQuota: number;
+  status: string;
+  version: number;
+  tenantDirectActive: boolean;
+  platformFallbackConfigured: boolean;
+}
+
+export interface UpsertGeoConfigCmd {
+  mode: 'PLATFORM_MANAGED' | 'TENANT_DIRECT';
+  credentialRef?: string | null;
+  monthlyQuota?: number;
+  status?: string;
+  expectedVersion?: number;
+}
+
 export const geoApi = {
   geocode: (address: string, city?: string) =>
     apiRequest<GeoResult>('/api/admin/v1/geo/geocode', {
@@ -40,4 +60,10 @@ export const geoApi = {
       method: 'GET',
     }),
   getUsage: () => apiRequest<GeoUsageView>('/api/admin/v1/geo/usage', { method: 'GET' }),
+  getConfig: () => apiRequest<GeoConfigView>('/api/admin/v1/geo/config', { method: 'GET' }),
+  updateConfig: (payload: UpsertGeoConfigCmd) =>
+    apiRequest<GeoConfigView>('/api/admin/v1/geo/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
 };
