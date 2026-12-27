@@ -343,6 +343,10 @@ function clearKeyword() {
   fetchList()
 }
 
+function goMap() {
+  uni.navigateTo({ url: '/pages/resource/map' })
+}
+
 function goDetail(id: number | string) {
   uni.navigateTo({ url: `/pages/resource/detail?id=${id}` })
 }
@@ -399,7 +403,15 @@ onShow(() => {
           </view>
           <text class="head-title">发现好房</text>
         </view>
-        <text class="head-count">{{ items.length }} 套在租</text>
+        <view style="display: flex; align-items: center; gap: 14rpx">
+          <text
+            style="font-size: 24rpx; font-weight: 600; color: #0f766e; background: #f0fdfa; border: 1rpx solid #99f6e4; padding: 6rpx 16rpx; border-radius: 999rpx"
+            @click="goMap"
+          >
+            地图找房
+          </text>
+          <text class="head-count">{{ items.length }} 套在租</text>
+        </view>
       </view>
 
       <!-- User Location Setting Strip -->
