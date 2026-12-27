@@ -177,25 +177,28 @@ export const OrganizationConsole: React.FC = () => {
     {
       title: '账号',
       key: 'username',
-      width: 130,
+      width: 92,
       render: (_, row) => {
         const user = usersByMembership.get(row.membershipId);
         return <span className="alop-mono">{user?.username || '-'}</span>;
       },
     },
     {
-      title: '归属类型',
+      title: '归属',
       dataIndex: 'isPrimary',
       key: 'isPrimary',
-      width: 96,
+      width: 72,
       render: (isPrimary: boolean) => (
-        <Tag color={isPrimary ? 'blue' : 'gold'}>{isPrimary ? '主部门' : '兼职'}</Tag>
+        <Tag color={isPrimary ? 'blue' : 'gold'} style={{ marginInlineEnd: 0 }}>
+          {isPrimary ? '主部门' : '兼职'}
+        </Tag>
       ),
     },
     {
-      title: '岗位 / 职务',
+      title: '岗位',
       dataIndex: 'title',
       key: 'title',
+      width: 72,
       render: (v) => v || '-',
     },
   ];
@@ -211,38 +214,42 @@ export const OrganizationConsole: React.FC = () => {
       title: '编码',
       dataIndex: 'orgCode',
       key: 'orgCode',
-      width: 140,
+      width: 108,
       render: (v) => <span className="alop-mono">{v || '-'}</span>,
     },
     {
       title: '类型',
       dataIndex: 'orgType',
       key: 'orgType',
-      width: 90,
+      width: 64,
       render: (v: string) => {
         const meta = ORG_TYPE_META[v] ?? { label: v || '节点', color: 'default' };
-        return <Tag color={meta.color}>{meta.label}</Tag>;
+        return <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>{meta.label}</Tag>;
       },
     },
     {
       title: '层级',
       dataIndex: 'levelNo',
       key: 'levelNo',
-      width: 70,
+      width: 52,
       render: (v) => <span className="alop-mono">L{v ?? 1}</span>,
     },
     {
       title: '人数',
       key: 'memberCount',
-      width: 76,
-      render: (_, row) => <Tag color="blue">{memberCounts.get(row.id) ?? 0} 人</Tag>,
+      width: 64,
+      render: (_, row) => <Tag color="blue" style={{ marginInlineEnd: 0 }}>{memberCounts.get(row.id) ?? 0} 人</Tag>,
     },
     {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      width: 80,
-      render: (v) => <Tag color={v === 'ACTIVE' ? 'green' : 'default'}>{v === 'ACTIVE' ? '启用' : v}</Tag>,
+      width: 64,
+      render: (v) => (
+        <Tag color={v === 'ACTIVE' ? 'green' : 'default'} style={{ marginInlineEnd: 0 }}>
+          {v === 'ACTIVE' ? '启用' : v}
+        </Tag>
+      ),
     },
   ];
 
@@ -267,7 +274,7 @@ export const OrganizationConsole: React.FC = () => {
         </span>
       </div>
 
-      <div className="alop-split-grid">
+      <div className="alop-split-grid alop-org-split">
         <div className="alop-panel">
           <div className="alop-toolbar">
             <h2 className="alop-page-h2">公司与部门树（{orgs.length}）</h2>
@@ -279,11 +286,13 @@ export const OrganizationConsole: React.FC = () => {
             </PermissionGuard>
           </div>
           <Table<OrgTreeRow>
+            className="alop-org-table"
             size="middle"
             rowKey="id"
             loading={busy}
             columns={columns}
             dataSource={treeData}
+            scroll={{ x: 'max-content' }}
             expandable={{
               expandedRowKeys: expandedKeys,
               onExpandedRowsChange: (keys) => setExpandedKeys([...keys]),
@@ -316,11 +325,13 @@ export const OrganizationConsole: React.FC = () => {
               ) : null}
             </div>
             <Table<MembershipDepartmentView>
+              className="alop-org-table"
               size="small"
               rowKey="id"
               loading={membersLoading}
               columns={memberColumns}
               dataSource={selectedMembers}
+              scroll={{ x: 'max-content' }}
               pagination={false}
               locale={{
                 emptyText: (
