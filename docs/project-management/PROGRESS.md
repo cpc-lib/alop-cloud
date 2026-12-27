@@ -29,6 +29,10 @@
   - `alop-operations` 新增 `NearbyTechnicianRecommender`（纯领域 `GCJ-02` Haversine 距离 + 在办工单 + 评分综合排序），管理端 `WorkOrderBillingDispatchPanel` 接入「附近师傅距离推荐」与一键「选中派单」。
   - 真实 MySQL 8.4 + RabbitMQ 3.13 + Redis 7 集成测试回归 `python scripts/verify_rabbit_mysql_docker.py` → **`IT_EXIT=0`**（12 类 IT 全部通过，容器零残留）。
   - 部门体系全链路打通：`alop-organization`（`48102`）纳入本地 Compose 与 `start_local_stack.py`/`seed_demo_data.py`，侧边栏更名为「部门与组织」并自动展开两级部门树 + 统计人数；新增扩展表 `V100__membership_department_rel.sql` 支持 **1 个主部门 + N 个兼职/副部门** 多对多绑定与跨部门筛选（`alop-organization-server` **12/12 PASS**、浏览器 E2E 零报错）。
+- **部门树点击下钻成员、多部门 DataScope 联动与 `alop-infra` Redis 分布式地理缓存**：
+  - 管理端 `OrganizationConsole.tsx` 新增部门树点击下钻成员明细卡片（联动 `GET /api/admin/v1/organizations/{orgId}/members` 与 `iamRbacApi.listUsers()`，区分「主部门 / 兼职」与岗位，实测点击「招商租赁部」与「财务结算部」零报错）。
+  - `alop-organization` `OrganizationDataScopeService` 联动 `membership_department_rel`，在 `ORG_ONLY` / `ORG_AND_SUB` 下自动合并主部门与兼职部门及其子树（`alop-organization-server` **13/13 PASS**；实测 `alice` 对兼职部门 `6005` `allowed: true`、对其他部门 `6003` `allowed: false`）。
+  - `alop-infra` 接入 `GeoCacheStore` + `RedisGeoCacheStore`（前缀 `alop:geo:v1:`，`geo`/`regeo` TTL `7d`、`poi` TTL `30d`，Redis 故障自动降级内存），补齐 `spring-boot-starter-data-redis`、Compose Redis 依赖与 K8s `SPRING_DATA_REDIS_PASSWORD`（`services.yaml` / `external-secrets.example.yaml` 全部 `CHANGE_ME` 占位，`11/11` YAML 校验通过，`alop-infra-server` **28/28 PASS**，实测 `OK → CACHE_HIT` 与 `redis-cli TTL=2592000`）。
 
 ---
 

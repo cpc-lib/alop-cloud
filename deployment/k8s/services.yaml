@@ -459,6 +459,11 @@ spec:
               key: ALOP_MTLS_STORE_PASSWORD
         - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
           value: infra-client
+        - name: SPRING_DATA_REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATA_REDIS_PASSWORD
         - name: ALOP_AMAP_WEB_SERVICE_KEY
           valueFrom:
             secretKeyRef:

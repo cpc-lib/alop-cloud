@@ -6,9 +6,11 @@ import cc.ivera.alop.organization.domain.policy.DataScopeType;
 import cc.ivera.alop.organization.infrastructure.persistence.repository.JdbcOrganizationRepository;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import java.util.function.LongSupplier;
 
@@ -19,16 +21,25 @@ public class OrganizationDataScopeService {
 
   private final JdbcOrganizationRepository repository;
   private final LongSupplier idGenerator;
+  private final MembershipDepartmentService membershipDepartmentService;
 
   private static final SnowflakeIdGenerator DEFAULT_IDS = new SnowflakeIdGenerator(30);
 
   public OrganizationDataScopeService(JdbcOrganizationRepository repository) {
-    this(repository, DEFAULT_IDS::nextId);
+    this(repository, DEFAULT_IDS::nextId, null);
   }
 
   public OrganizationDataScopeService(JdbcOrganizationRepository repository, LongSupplier idGenerator) {
+    this(repository, idGenerator, null);
+  }
+
+  public OrganizationDataScopeService(
+      JdbcOrganizationRepository repository,
+      LongSupplier idGenerator,
+      MembershipDepartmentService membershipDepartmentService) {
     this.repository = Objects.requireNonNull(repository, "repository must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
+    this.membershipDepartmentService = membershipDepartmentService;
   }
 
   public JdbcOrganizationRepository.OrgUnit createOrganizationUnit(
@@ -107,6 +118,8 @@ public class OrganizationDataScopeService {
 
   /**
    * Resolves concrete org/team IDs for microservice-local {@code DataScopeSqlBuilder.buildScopedPredicate}.
+   * For ORG_ONLY / ORG_AND_SUB, merges the primary orgId with all active secondary departments
+   * from {@code membership_department_rel}.
    */
   public ResolvedScope resolveScopeTargets(
       long tenantId, long membershipId, Long orgId, DataScopeType scopeType, Instant now) throws SQLException {
@@ -115,24 +128,54 @@ public class OrganizationDataScopeService {
     }
     return switch (scopeType) {
       case ALL, SELF -> new ResolvedScope(List.of(), List.of());
-      case ORG_ONLY -> orgId == null || orgId <= 0
-          ? new ResolvedScope(List.of(), List.of())
-          : new ResolvedScope(
-              repository.findOrgUnit(tenantId, orgId).filter(o -> "ACTIVE".equals(o.status())).isPresent()
-                  ? List.of(orgId) : List.of(),
-              List.of());
-      case ORG_AND_SUB -> orgId == null || orgId <= 0
-          ? new ResolvedScope(List.of(), List.of())
-          : new ResolvedScope(repository.findSubtreeOrgIds(tenantId, orgId), List.of());
+      case ORG_ONLY -> {
+        Set<Long> effective = effectiveOrgIds(tenantId, membershipId, orgId);
+        Set<Long> active = new LinkedHashSet<>();
+        for (Long oid : effective) {
+          if (repository.findOrgUnit(tenantId, oid).filter(o -> "ACTIVE".equals(o.status())).isPresent()) {
+            active.add(oid);
+          }
+        }
+        yield new ResolvedScope(List.copyOf(active), List.of());
+      }
+      case ORG_AND_SUB -> {
+        Set<Long> effective = effectiveOrgIds(tenantId, membershipId, orgId);
+        Set<Long> subtree = new LinkedHashSet<>();
+        for (Long oid : effective) {
+          subtree.addAll(repository.findSubtreeOrgIds(tenantId, oid));
+        }
+        yield new ResolvedScope(List.copyOf(subtree), List.of());
+      }
       case TEAM -> membershipId <= 0
           ? new ResolvedScope(List.of(), List.of())
           : new ResolvedScope(List.of(), repository.findActiveTeamIdsForMembership(tenantId, membershipId, now));
     };
   }
 
+  private Set<Long> effectiveOrgIds(long tenantId, long membershipId, Long primaryOrgId) {
+    Set<Long> ids = new LinkedHashSet<>();
+    if (primaryOrgId != null && primaryOrgId > 0) {
+      ids.add(primaryOrgId);
+    }
+    if (membershipDepartmentService != null && membershipId > 0) {
+      try {
+        for (MembershipDepartmentService.MembershipDepartmentView v :
+            membershipDepartmentService.listByMembership(tenantId, membershipId)) {
+          if (v.orgId() > 0) {
+            ids.add(v.orgId());
+          }
+        }
+      } catch (RuntimeException ignored) {
+        // Fail-safe: if extension table is absent, keep primaryOrgId only.
+      }
+    }
+    return ids;
+  }
+
   /**
-   * Evaluates row-level access combining DataScope policy, Organization subtree path,
-   * ManagementTeam resource responsibility, and explicit ResourceACL grants.
+   * Evaluates row-level access combining DataScope policy, Organization subtree path
+   * (merging primary + secondary departments), ManagementTeam resource responsibility,
+   * and explicit ResourceACL grants.
    */
   public boolean canAccessResource(
       long tenantId,
@@ -150,19 +193,26 @@ public class OrganizationDataScopeService {
     if (dataScope == DataScopeType.ALL) {
       return true;
     }
-    if (dataScope == DataScopeType.ORG_ONLY && userOrgId != null && userOrgId.equals(resourceOrgId)) {
-      return true;
-    }
-    if (dataScope == DataScopeType.ORG_AND_SUB && userOrgId != null && resourceOrgId != null) {
-      if (userOrgId.equals(resourceOrgId)) {
+    if (dataScope == DataScopeType.ORG_ONLY && resourceOrgId != null) {
+      if (effectiveOrgIds(tenantId, membershipId, userOrgId).contains(resourceOrgId)) {
         return true;
       }
-      Optional<JdbcOrganizationRepository.OrgUnit> userOrg = repository.findOrgUnit(tenantId, userOrgId);
+    }
+    if (dataScope == DataScopeType.ORG_AND_SUB && resourceOrgId != null) {
+      Set<Long> effective = effectiveOrgIds(tenantId, membershipId, userOrgId);
+      if (effective.contains(resourceOrgId)) {
+        return true;
+      }
       Optional<JdbcOrganizationRepository.OrgUnit> resOrg = repository.findOrgUnit(tenantId, resourceOrgId);
-      if (userOrg.isPresent() && resOrg.isPresent()) {
-        String prefix = userOrg.get().path() + "/";
-        if (resOrg.get().path().startsWith(prefix)) {
-          return true;
+      if (resOrg.isPresent()) {
+        for (Long oid : effective) {
+          Optional<JdbcOrganizationRepository.OrgUnit> userOrg = repository.findOrgUnit(tenantId, oid);
+          if (userOrg.isPresent()) {
+            String prefix = userOrg.get().path() + "/";
+            if (resOrg.get().path().startsWith(prefix)) {
+              return true;
+            }
+          }
         }
       }
     }

@@ -32,6 +32,8 @@ export const organizationApi = {
     apiRequest<OrgUnit>('/api/admin/v1/organizations', { method: 'POST', body: JSON.stringify(payload) }),
   listMembershipDepartments: () =>
     apiRequest<MembershipDepartmentView[]>('/api/admin/v1/organizations/memberships', { method: 'GET' }),
+  listOrgMembers: (orgId: number) =>
+    apiRequest<MembershipDepartmentView[]>(`/api/admin/v1/organizations/${orgId}/members`, { method: 'GET' }),
   replaceMembershipDepartments: (membershipId: number, departments: DeptAssignment[]) =>
     apiRequest<MembershipDepartmentView[]>(
       `/api/admin/v1/organizations/memberships/${membershipId}/departments`,

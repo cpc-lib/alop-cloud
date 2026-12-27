@@ -1,6 +1,7 @@
 package cc.ivera.alop.infra.domain.geo;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -113,6 +114,24 @@ public final class GeoCodingModels {
 
   public interface GeoCredentialResolver {
     Optional<ResolvedCredential> resolve(long tenantId);
+  }
+
+  public interface GeoCacheStore {
+    Optional<GeoResult> getGeo(String key);
+
+    void putGeo(String key, GeoResult result, Duration ttl);
+
+    Optional<PoiAroundResult> getPoi(String key);
+
+    void putPoi(String key, PoiAroundResult result, Duration ttl);
+
+    default int size() {
+      return 0;
+    }
+
+    default String backend() {
+      return "IN_MEMORY";
+    }
   }
 
   public interface GeoCodingPort {

@@ -12,6 +12,11 @@ spring:
       idle-timeout: 600000
       max-lifetime: 1800000
       leak-detection-threshold: 10000
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+      timeout: ${ALOP_REDIS_TIMEOUT:1s}
   flyway:
     enabled: ${ALOP_FLYWAY_ENABLED:false}
     locations: classpath:db/migration,classpath:db/extensions

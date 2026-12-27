@@ -1,5 +1,6 @@
 package cc.ivera.alop.infra.application.service;
 
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoCacheStore;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoCodingPort;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoCredentialResolver;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoMode;
@@ -21,12 +22,14 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Multi-tenant geocoding orchestration with:
  * - Global shared cache (cache hits do NOT consume tenant quota)
+ * - Pluggable distributed cache store (Redis in multi-replica prod, in-memory default/fallback)
  * - Per-tenant monthly quota counter (soft degradation when exceeded)
  * - Default PLATFORM_MANAGED mode with extensible TENANT_DIRECT credential resolver
  */
 public class GeoCodingService {
 
   private static final int MAX_CACHE_ENTRIES = 10_000;
+  private static final Duration POI_CACHE_TTL = Duration.ofDays(30);
 
   public record GeoUsageView(
       long tenantId,
@@ -37,30 +40,34 @@ public class GeoCodingService {
       int monthlyQuota,
       int cacheSize) {}
 
-  private record CacheEntry(GeoResult result, Instant expiresAt) {}
-  private record PoiCacheEntry(PoiAroundResult result, Instant expiresAt) {}
-
-  private static final Duration POI_CACHE_TTL = Duration.ofDays(30);
-
   private final GeoCodingPort port;
   private final GeoCredentialResolver credentialResolver;
   private final Clock clock;
   private final Duration cacheTtl;
+  private final GeoCacheStore cacheStore;
 
-  private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
-  private final ConcurrentHashMap<String, PoiCacheEntry> poiCache = new ConcurrentHashMap<>();
   private final ConcurrentHashMap<String, AtomicLong> usageCounters = new ConcurrentHashMap<>();
 
   public GeoCodingService(GeoCodingPort port, GeoCredentialResolver credentialResolver, Clock clock) {
-    this(port, credentialResolver, clock, Duration.ofDays(7));
+    this(port, credentialResolver, clock, Duration.ofDays(7), new InMemoryGeoCacheStore(clock));
   }
 
   public GeoCodingService(
       GeoCodingPort port, GeoCredentialResolver credentialResolver, Clock clock, Duration cacheTtl) {
+    this(port, credentialResolver, clock, cacheTtl, new InMemoryGeoCacheStore(clock));
+  }
+
+  public GeoCodingService(
+      GeoCodingPort port,
+      GeoCredentialResolver credentialResolver,
+      Clock clock,
+      Duration cacheTtl,
+      GeoCacheStore cacheStore) {
     this.port = Objects.requireNonNull(port, "port must not be null");
     this.credentialResolver = Objects.requireNonNull(credentialResolver, "credentialResolver must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
     this.cacheTtl = cacheTtl == null ? Duration.ofDays(7) : cacheTtl;
+    this.cacheStore = cacheStore == null ? new InMemoryGeoCacheStore(clock) : cacheStore;
   }
 
   public GeoResult geocode(long tenantId, String address, String city) {
@@ -73,9 +80,9 @@ public class GeoCodingService {
     GeoMode mode = credOpt.map(ResolvedCredential::mode).orElse(GeoMode.PLATFORM_MANAGED);
 
     String cacheKey = "geo:" + normCity.toLowerCase(Locale.ROOT) + ":" + normAddr.toLowerCase(Locale.ROOT);
-    GeoResult cached = getCached(cacheKey);
-    if (cached != null) {
-      return cached.asCacheHit(mode);
+    Optional<GeoResult> cached = cacheStore.getGeo(cacheKey);
+    if (cached.isPresent()) {
+      return cached.get().asCacheHit(mode);
     }
 
     if (credOpt.isEmpty() || credOpt.get().apiKey() == null || credOpt.get().apiKey().isBlank()) {
@@ -88,7 +95,7 @@ public class GeoCodingService {
 
     GeoResult result = port.geocode(cred.apiKey(), cred.mode(), normAddr, normCity);
     if (result.status() == GeoStatus.OK) {
-      putCache(cacheKey, result);
+      cacheStore.putGeo(cacheKey, result, cacheTtl);
     }
     return result;
   }
@@ -102,9 +109,9 @@ public class GeoCodingService {
 
     // Round to 4 decimals (~10m precision) to maximize shared cache hit rate across tenants.
     String cacheKey = String.format(Locale.ROOT, "regeo:%.4f:%.4f:%d", latitude, longitude, radiusMeters);
-    GeoResult cached = getCached(cacheKey);
-    if (cached != null) {
-      return cached.asCacheHit(mode);
+    Optional<GeoResult> cached = cacheStore.getGeo(cacheKey);
+    if (cached.isPresent()) {
+      return cached.get().asCacheHit(mode);
     }
 
     if (credOpt.isEmpty() || credOpt.get().apiKey() == null || credOpt.get().apiKey().isBlank()) {
@@ -117,7 +124,7 @@ public class GeoCodingService {
 
     GeoResult result = port.reverseGeocode(cred.apiKey(), cred.mode(), latitude, longitude, radiusMeters);
     if (result.status() == GeoStatus.OK) {
-      putCache(cacheKey, result);
+      cacheStore.putGeo(cacheKey, result, cacheTtl);
     }
     return result;
   }
@@ -132,12 +139,9 @@ public class GeoCodingService {
     GeoMode mode = credOpt.map(ResolvedCredential::mode).orElse(GeoMode.PLATFORM_MANAGED);
 
     String cacheKey = String.format(Locale.ROOT, "poi:%s:%.4f:%.4f:%d", normCat, latitude, longitude, radiusMeters);
-    PoiCacheEntry cached = poiCache.get(cacheKey);
-    if (cached != null) {
-      if (!clock.instant().isAfter(cached.expiresAt())) {
-        return cached.result().asCacheHit(mode);
-      }
-      poiCache.remove(cacheKey);
+    Optional<PoiAroundResult> cached = cacheStore.getPoi(cacheKey);
+    if (cached.isPresent()) {
+      return cached.get().asCacheHit(mode);
     }
 
     if (credOpt.isEmpty() || credOpt.get().apiKey() == null || credOpt.get().apiKey().isBlank()) {
@@ -150,10 +154,7 @@ public class GeoCodingService {
 
     PoiAroundResult result = port.searchAround(cred.apiKey(), cred.mode(), latitude, longitude, normCat, radiusMeters);
     if (result.status() == GeoStatus.OK) {
-      if (poiCache.size() >= MAX_CACHE_ENTRIES) {
-        poiCache.clear();
-      }
-      poiCache.put(cacheKey, new PoiCacheEntry(result, clock.instant().plus(POI_CACHE_TTL)));
+      cacheStore.putPoi(cacheKey, result, POI_CACHE_TTL);
     }
     return result;
   }
@@ -164,26 +165,11 @@ public class GeoCodingService {
     boolean configured = credOpt.isPresent() && credOpt.get().apiKey() != null && !credOpt.get().apiKey().isBlank();
     int quota = credOpt.map(ResolvedCredential::monthlyQuota).orElse(0);
     return new GeoUsageView(
-        tenantId, currentPeriod(), mode, configured, currentUsage(tenantId), quota, cache.size() + poiCache.size());
+        tenantId, currentPeriod(), mode, configured, currentUsage(tenantId), quota, cacheStore.size());
   }
 
-  private GeoResult getCached(String key) {
-    CacheEntry entry = cache.get(key);
-    if (entry == null) {
-      return null;
-    }
-    if (clock.instant().isAfter(entry.expiresAt())) {
-      cache.remove(key);
-      return null;
-    }
-    return entry.result();
-  }
-
-  private void putCache(String key, GeoResult result) {
-    if (cache.size() >= MAX_CACHE_ENTRIES) {
-      cache.clear();
-    }
-    cache.put(key, new CacheEntry(result, clock.instant().plus(cacheTtl)));
+  public String cacheBackend() {
+    return cacheStore.backend();
   }
 
   private boolean consumeQuota(long tenantId, int monthlyQuota) {
@@ -210,5 +196,65 @@ public class GeoCodingService {
 
   private String currentPeriod() {
     return YearMonth.now(clock.withZone(ZoneOffset.UTC)).toString();
+  }
+
+  public static final class InMemoryGeoCacheStore implements GeoCacheStore {
+    private record CacheEntry(GeoResult result, Instant expiresAt) {}
+    private record PoiCacheEntry(PoiAroundResult result, Instant expiresAt) {}
+
+    private final Clock clock;
+    private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, PoiCacheEntry> poiCache = new ConcurrentHashMap<>();
+
+    public InMemoryGeoCacheStore(Clock clock) {
+      this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    }
+
+    @Override
+    public Optional<GeoResult> getGeo(String key) {
+      CacheEntry entry = cache.get(key);
+      if (entry == null) {
+        return Optional.empty();
+      }
+      if (clock.instant().isAfter(entry.expiresAt())) {
+        cache.remove(key);
+        return Optional.empty();
+      }
+      return Optional.of(entry.result());
+    }
+
+    @Override
+    public void putGeo(String key, GeoResult result, Duration ttl) {
+      if (cache.size() >= MAX_CACHE_ENTRIES) {
+        cache.clear();
+      }
+      cache.put(key, new CacheEntry(result, clock.instant().plus(ttl)));
+    }
+
+    @Override
+    public Optional<PoiAroundResult> getPoi(String key) {
+      PoiCacheEntry entry = poiCache.get(key);
+      if (entry == null) {
+        return Optional.empty();
+      }
+      if (clock.instant().isAfter(entry.expiresAt())) {
+        poiCache.remove(key);
+        return Optional.empty();
+      }
+      return Optional.of(entry.result());
+    }
+
+    @Override
+    public void putPoi(String key, PoiAroundResult result, Duration ttl) {
+      if (poiCache.size() >= MAX_CACHE_ENTRIES) {
+        poiCache.clear();
+      }
+      poiCache.put(key, new PoiCacheEntry(result, clock.instant().plus(ttl)));
+    }
+
+    @Override
+    public int size() {
+      return cache.size() + poiCache.size();
+    }
   }
 }

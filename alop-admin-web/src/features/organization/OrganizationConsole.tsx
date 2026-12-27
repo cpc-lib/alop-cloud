@@ -8,7 +8,8 @@ import {
   TreeStructure,
   UsersThree,
 } from '@phosphor-icons/react';
-import { organizationApi, type OrgUnit } from '@/api/operations';
+import { organizationApi, type MembershipDepartmentView, type OrgUnit } from '@/api/operations';
+import { iamRbacApi, type TenantUserView } from '@/api/iam';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
@@ -59,15 +60,34 @@ export const OrganizationConsole: React.FC = () => {
   const [orgs, setOrgs] = useState<OrgUnit[]>([]);
   const [expandedKeys, setExpandedKeys] = useState<React.Key[]>([]);
   const [memberCounts, setMemberCounts] = useState<Map<number, number>>(new Map());
+  const [usersByMembership, setUsersByMembership] = useState<Map<number, TenantUserView>>(new Map());
+  const [selectedOrg, setSelectedOrg] = useState<OrgUnit | null>(null);
+  const [selectedMembers, setSelectedMembers] = useState<MembershipDepartmentView[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<OperationResult | null>(null);
+
+  const loadOrgMembers = useCallback(async (org: OrgUnit) => {
+    setSelectedOrg(org);
+    setMembersLoading(true);
+    try {
+      const list = await organizationApi.listOrgMembers(org.id);
+      setSelectedMembers(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setSelectedMembers([]);
+      message.error(err instanceof Error ? err.message : '加载部门成员失败');
+    } finally {
+      setMembersLoading(false);
+    }
+  }, [message]);
 
   const loadOrgs = useCallback(async (silent = false) => {
     setBusy(true);
     try {
-      const [data, memRes] = await Promise.all([
+      const [data, memRes, usersRes] = await Promise.all([
         organizationApi.listOrgs(),
         organizationApi.listMembershipDepartments().catch(() => []),
+        iamRbacApi.listUsers(1, 100).catch(() => []),
       ]);
       const arr = Array.isArray(data) ? data : [];
       setOrgs(arr);
@@ -77,6 +97,19 @@ export const OrganizationConsole: React.FC = () => {
         memRes.forEach((m) => counts.set(m.orgId, (counts.get(m.orgId) ?? 0) + 1));
       }
       setMemberCounts(counts);
+      const userMap = new Map<number, TenantUserView>();
+      if (Array.isArray(usersRes)) {
+        usersRes.forEach((u) => userMap.set(u.membershipId, u));
+      }
+      setUsersByMembership(userMap);
+      if (arr.length > 0) {
+        const current = selectedOrg ? arr.find((o) => o.id === selectedOrg.id) : undefined;
+        const target = current ?? arr[0];
+        void loadOrgMembers(target);
+      } else {
+        setSelectedOrg(null);
+        setSelectedMembers([]);
+      }
       if (!silent) message.success(`已加载 ${arr.length} 个部门/组织节点`);
     } catch (err) {
       if (!silent) {
@@ -85,11 +118,12 @@ export const OrganizationConsole: React.FC = () => {
     } finally {
       setBusy(false);
     }
-  }, [message]);
+  }, [loadOrgMembers, message, selectedOrg]);
 
   useEffect(() => {
     void loadOrgs(true);
-  }, [loadOrgs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const treeData = useMemo(() => buildOrgTree(orgs), [orgs]);
 
@@ -130,6 +164,41 @@ export const OrganizationConsole: React.FC = () => {
       setBusy(false);
     }
   };
+
+  const memberColumns: ColumnsType<MembershipDepartmentView> = [
+    {
+      title: '姓名',
+      key: 'displayName',
+      render: (_, row) => {
+        const user = usersByMembership.get(row.membershipId);
+        return <strong>{user?.displayName || `成员 #${row.membershipId}`}</strong>;
+      },
+    },
+    {
+      title: '账号',
+      key: 'username',
+      width: 130,
+      render: (_, row) => {
+        const user = usersByMembership.get(row.membershipId);
+        return <span className="alop-mono">{user?.username || '-'}</span>;
+      },
+    },
+    {
+      title: '归属类型',
+      dataIndex: 'isPrimary',
+      key: 'isPrimary',
+      width: 96,
+      render: (isPrimary: boolean) => (
+        <Tag color={isPrimary ? 'blue' : 'gold'}>{isPrimary ? '主部门' : '兼职'}</Tag>
+      ),
+    },
+    {
+      title: '岗位 / 职务',
+      dataIndex: 'title',
+      key: 'title',
+      render: (v) => v || '-',
+    },
+  ];
 
   const columns: ColumnsType<OrgTreeRow> = [
     {
@@ -219,14 +288,50 @@ export const OrganizationConsole: React.FC = () => {
               expandedRowKeys: expandedKeys,
               onExpandedRowsChange: (keys) => setExpandedKeys([...keys]),
             }}
+            onRow={(record) => ({
+              onClick: () => void loadOrgMembers(record),
+              style: {
+                cursor: 'pointer',
+                background: selectedOrg?.id === record.id ? 'rgba(22, 119, 255, 0.08)' : undefined,
+              },
+            })}
             pagination={false}
             locale={{
               emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无部门数据" />,
             }}
           />
+          <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+            提示：点击任意部门行，右侧将下钻展示该部门的主部门及兼职成员明细。
+          </p>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="alop-panel">
+            <div className="alop-panel-head">
+              <h2 className="alop-page-h2">
+                部门成员明细{selectedOrg ? ` · ${selectedOrg.orgName}` : ''}
+              </h2>
+              {selectedOrg ? (
+                <Tag color="blue">{selectedMembers.length} 人</Tag>
+              ) : null}
+            </div>
+            <Table<MembershipDepartmentView>
+              size="small"
+              rowKey="id"
+              loading={membersLoading}
+              columns={memberColumns}
+              dataSource={selectedMembers}
+              pagination={false}
+              locale={{
+                emptyText: (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={selectedOrg ? '该部门暂无直属或兼职成员' : '请先在左侧选择部门'}
+                  />
+                ),
+              }}
+            />
+          </div>
           <div className="alop-panel">
             <div className="alop-panel-head">
               <h2 className="alop-page-h2">新增部门 / 组织节点</h2>

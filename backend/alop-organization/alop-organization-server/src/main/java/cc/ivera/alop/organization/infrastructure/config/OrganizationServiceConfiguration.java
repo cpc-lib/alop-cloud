@@ -27,14 +27,16 @@ public class OrganizationServiceConfiguration {
   }
 
   @Bean
-  OrganizationDataScopeService organizationDataScopeService(
-      JdbcOrganizationRepository repository, SnowflakeIdGenerator ids) {
-    return new OrganizationDataScopeService(repository, ids::nextId);
-  }
-
-  @Bean
   MembershipDepartmentService membershipDepartmentService(
       SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
     return new MembershipDepartmentService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
+  }
+
+  @Bean
+  OrganizationDataScopeService organizationDataScopeService(
+      JdbcOrganizationRepository repository,
+      SnowflakeIdGenerator ids,
+      MembershipDepartmentService membershipDepartmentService) {
+    return new OrganizationDataScopeService(repository, ids::nextId, membershipDepartmentService);
   }
 }

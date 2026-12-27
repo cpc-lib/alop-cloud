@@ -5,14 +5,19 @@ import cc.ivera.alop.infra.application.service.GeoCodingService;
 import cc.ivera.alop.infra.application.service.SystemInfraService;
 import cc.ivera.alop.infra.domain.repository.IntegrationTaskRepository;
 import cc.ivera.alop.infra.infrastructure.geo.AmapWebServiceGeoAdapter;
+import cc.ivera.alop.infra.infrastructure.geo.RedisGeoCacheStore;
 import cc.ivera.alop.infra.infrastructure.geo.TenantAwareGeoCredentialResolver;
 import cc.ivera.alop.infra.infrastructure.persistence.repository.MyBatisIntegrationTaskRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
+import java.time.Duration;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.mybatis.spring.annotation.MapperScan;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 @Configuration(proxyBeanMethods = false)
 @MapperScan("cc.ivera.alop.infra.infrastructure.persistence.mapper")
@@ -56,7 +61,20 @@ public class InfraServiceConfiguration {
   @Bean
   GeoCodingService geoCodingService(
       AmapWebServiceGeoAdapter adapter,
-      TenantAwareGeoCredentialResolver credentialResolver) {
-    return new GeoCodingService(adapter, credentialResolver, Clock.systemUTC());
+      TenantAwareGeoCredentialResolver credentialResolver,
+      ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+      ObjectProvider<ObjectMapper> objectMapperProvider) {
+    Clock clock = Clock.systemUTC();
+    StringRedisTemplate redisTemplate = redisTemplateProvider.getIfAvailable();
+    if (redisTemplate != null) {
+      ObjectMapper mapper = objectMapperProvider.getIfAvailable(ObjectMapper::new);
+      return new GeoCodingService(
+          adapter,
+          credentialResolver,
+          clock,
+          Duration.ofDays(7),
+          new RedisGeoCacheStore(redisTemplate, mapper, clock));
+    }
+    return new GeoCodingService(adapter, credentialResolver, clock);
   }
 }
