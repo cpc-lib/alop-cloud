@@ -7,6 +7,7 @@ import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoStatus;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -14,9 +15,15 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Objects;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManagerFactory;
 
 /**
  * AMap Web Service API v3 adapter for geocoding and reverse geocoding.
@@ -35,9 +42,36 @@ public class AmapWebServiceGeoAdapter implements GeoCodingPort {
   public AmapWebServiceGeoAdapter(String baseUrl) {
     this(
         baseUrl,
-        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build(),
+        defaultPublicHttpsClient(),
         new ObjectMapper(),
         Duration.ofSeconds(5));
+  }
+
+  /**
+   * Builds an HttpClient anchored to the JDK's default public cacerts truststore so external
+   * HTTPS calls to restapi.amap.com remain strictly verified even when the JVM sets a custom
+   * internal mTLS javax.net.ssl.trustStore.
+   */
+  private static HttpClient defaultPublicHttpsClient() {
+    HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3));
+    String javaHome = System.getProperty("java.home");
+    if (javaHome != null && !javaHome.isBlank()) {
+      Path cacerts = Path.of(javaHome, "lib", "security", "cacerts");
+      if (Files.isReadable(cacerts)) {
+        try (InputStream in = Files.newInputStream(cacerts)) {
+          KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());
+          ks.load(in, "changeit".toCharArray());
+          TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+          tmf.init(ks);
+          SSLContext ctx = SSLContext.getInstance("TLS");
+          ctx.init(null, tmf.getTrustManagers(), null);
+          builder.sslContext(ctx);
+        } catch (IOException | GeneralSecurityException ignored) {
+          // Fall back to JVM default SSLContext.
+        }
+      }
+    }
+    return builder.build();
   }
 
   public AmapWebServiceGeoAdapter(
