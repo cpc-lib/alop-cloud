@@ -25,3 +25,33 @@ export function reverseGeocode(lat: number, lng: number, radius = 1000) {
     method: 'GET'
   })
 }
+
+export interface PoiItem {
+  name: string | null
+  type: string | null
+  address: string | null
+  distanceMeters: number
+  longitude: number | null
+  latitude: number | null
+}
+
+export interface PoiAroundResult {
+  status: 'OK' | 'CACHE_HIT' | 'NOT_CONFIGURED' | 'QUOTA_EXCEEDED' | 'PROVIDER_ERROR'
+  provider: string
+  mode: 'PLATFORM_MANAGED' | 'TENANT_DIRECT'
+  category: string
+  items: PoiItem[]
+  message?: string | null
+}
+
+export function fetchPoiAround(
+  lat: number,
+  lng: number,
+  category: 'subway' | 'mall' | 'hospital' | 'school' = 'subway',
+  radius = 2000
+) {
+  return request<PoiAroundResult>({
+    url: `/api/app/v1/geo/poi-around?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}&category=${encodeURIComponent(category)}&radius=${radius}`,
+    method: 'GET'
+  })
+}

@@ -92,4 +92,30 @@ class AmapWebServiceGeoAdapterTest {
     assertEquals(GeoStatus.PROVIDER_ERROR, result.status());
     assertEquals("AMap error: INVALID_USER_KEY", result.message());
   }
+
+  @Test
+  void parsePoiAroundResponse_extractsPoiListAndDistances() throws Exception {
+    String json = """
+        {
+          "status": "1",
+          "info": "OK",
+          "pois": [
+            {
+              "name": "静安寺(地铁站)",
+              "type": "交通设施服务;地铁站;地铁站",
+              "address": "2号线;7号线;14号线",
+              "distance": "285",
+              "location": "121.446000,31.223800"
+            }
+          ]
+        }
+        """;
+    var res = adapter.parsePoiAroundResponse(json, GeoMode.PLATFORM_MANAGED, "subway");
+    assertEquals(GeoStatus.OK, res.status());
+    assertEquals("subway", res.category());
+    assertEquals(1, res.items().size());
+    assertEquals("静安寺(地铁站)", res.items().get(0).name());
+    assertEquals(285, res.items().get(0).distanceMeters());
+    assertEquals(new BigDecimal("121.446000"), res.items().get(0).longitude());
+  }
 }

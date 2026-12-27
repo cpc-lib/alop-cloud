@@ -5,6 +5,7 @@ import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoCredentialResolver;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoMode;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoResult;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoStatus;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.PoiAroundResult;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.ResolvedCredential;
 import java.time.Clock;
 import java.time.Duration;
@@ -37,6 +38,9 @@ public class GeoCodingService {
       int cacheSize) {}
 
   private record CacheEntry(GeoResult result, Instant expiresAt) {}
+  private record PoiCacheEntry(PoiAroundResult result, Instant expiresAt) {}
+
+  private static final Duration POI_CACHE_TTL = Duration.ofDays(30);
 
   private final GeoCodingPort port;
   private final GeoCredentialResolver credentialResolver;
@@ -44,6 +48,7 @@ public class GeoCodingService {
   private final Duration cacheTtl;
 
   private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, PoiCacheEntry> poiCache = new ConcurrentHashMap<>();
   private final ConcurrentHashMap<String, AtomicLong> usageCounters = new ConcurrentHashMap<>();
 
   public GeoCodingService(GeoCodingPort port, GeoCredentialResolver credentialResolver, Clock clock) {
@@ -117,13 +122,49 @@ public class GeoCodingService {
     return result;
   }
 
+  public PoiAroundResult poiAround(
+      long tenantId, double latitude, double longitude, String category, int radiusMeters) {
+    String normCat = (category == null || category.isBlank()) ? "subway" : category.trim().toLowerCase(Locale.ROOT);
+    if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      return PoiAroundResult.error(GeoMode.PLATFORM_MANAGED, normCat, "Invalid latitude/longitude range");
+    }
+    Optional<ResolvedCredential> credOpt = credentialResolver.resolve(tenantId);
+    GeoMode mode = credOpt.map(ResolvedCredential::mode).orElse(GeoMode.PLATFORM_MANAGED);
+
+    String cacheKey = String.format(Locale.ROOT, "poi:%s:%.4f:%.4f:%d", normCat, latitude, longitude, radiusMeters);
+    PoiCacheEntry cached = poiCache.get(cacheKey);
+    if (cached != null) {
+      if (!clock.instant().isAfter(cached.expiresAt())) {
+        return cached.result().asCacheHit(mode);
+      }
+      poiCache.remove(cacheKey);
+    }
+
+    if (credOpt.isEmpty() || credOpt.get().apiKey() == null || credOpt.get().apiKey().isBlank()) {
+      return PoiAroundResult.notConfigured(mode, normCat);
+    }
+    ResolvedCredential cred = credOpt.get();
+    if (cred.mode() == GeoMode.PLATFORM_MANAGED && !consumeQuota(tenantId, cred.monthlyQuota())) {
+      return PoiAroundResult.quotaExceeded(mode, normCat, currentUsage(tenantId), cred.monthlyQuota());
+    }
+
+    PoiAroundResult result = port.searchAround(cred.apiKey(), cred.mode(), latitude, longitude, normCat, radiusMeters);
+    if (result.status() == GeoStatus.OK) {
+      if (poiCache.size() >= MAX_CACHE_ENTRIES) {
+        poiCache.clear();
+      }
+      poiCache.put(cacheKey, new PoiCacheEntry(result, clock.instant().plus(POI_CACHE_TTL)));
+    }
+    return result;
+  }
+
   public GeoUsageView getUsage(long tenantId) {
     Optional<ResolvedCredential> credOpt = credentialResolver.resolve(tenantId);
     GeoMode mode = credOpt.map(ResolvedCredential::mode).orElse(GeoMode.PLATFORM_MANAGED);
     boolean configured = credOpt.isPresent() && credOpt.get().apiKey() != null && !credOpt.get().apiKey().isBlank();
     int quota = credOpt.map(ResolvedCredential::monthlyQuota).orElse(0);
     return new GeoUsageView(
-        tenantId, currentPeriod(), mode, configured, currentUsage(tenantId), quota, cache.size());
+        tenantId, currentPeriod(), mode, configured, currentUsage(tenantId), quota, cache.size() + poiCache.size());
   }
 
   private GeoResult getCached(String key) {

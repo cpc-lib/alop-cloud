@@ -1,6 +1,7 @@
 package cc.ivera.alop.infra.domain.geo;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -71,6 +72,43 @@ public final class GeoCodingModels {
     }
   }
 
+  public record PoiItem(
+      String name,
+      String type,
+      String address,
+      int distanceMeters,
+      BigDecimal longitude,
+      BigDecimal latitude) {}
+
+  public record PoiAroundResult(
+      GeoStatus status,
+      String provider,
+      GeoMode mode,
+      String category,
+      List<PoiItem> items,
+      String message) {
+
+    public static PoiAroundResult notConfigured(GeoMode mode, String category) {
+      return new PoiAroundResult(
+          GeoStatus.NOT_CONFIGURED, "AMAP", mode, category, List.of(),
+          "AMap Web Service API key is not configured (set ALOP_AMAP_WEB_SERVICE_KEY)");
+    }
+
+    public static PoiAroundResult quotaExceeded(GeoMode mode, String category, long used, int limit) {
+      return new PoiAroundResult(
+          GeoStatus.QUOTA_EXCEEDED, "AMAP", mode, category, List.of(),
+          "Monthly geo quota exceeded (" + used + "/" + limit + ")");
+    }
+
+    public static PoiAroundResult error(GeoMode mode, String category, String message) {
+      return new PoiAroundResult(GeoStatus.PROVIDER_ERROR, "AMAP", mode, category, List.of(), message);
+    }
+
+    public PoiAroundResult asCacheHit(GeoMode effectiveMode) {
+      return new PoiAroundResult(GeoStatus.CACHE_HIT, provider, effectiveMode, category, items, message);
+    }
+  }
+
   public record ResolvedCredential(GeoMode mode, String apiKey, int monthlyQuota) {}
 
   public interface GeoCredentialResolver {
@@ -81,5 +119,10 @@ public final class GeoCodingModels {
     GeoResult geocode(String apiKey, GeoMode mode, String address, String city);
 
     GeoResult reverseGeocode(String apiKey, GeoMode mode, double latitude, double longitude, int radiusMeters);
+
+    default PoiAroundResult searchAround(
+        String apiKey, GeoMode mode, double latitude, double longitude, String category, int radiusMeters) {
+      return PoiAroundResult.error(mode, category, "POI around search not supported by adapter");
+    }
   }
 }

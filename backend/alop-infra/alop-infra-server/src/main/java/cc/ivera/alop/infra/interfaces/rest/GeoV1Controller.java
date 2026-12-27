@@ -6,6 +6,7 @@ import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.infra.application.service.GeoCodingService;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoResult;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.PoiAroundResult;
 import cc.ivera.alop.infra.infrastructure.geo.TenantAwareGeoCredentialResolver;
 import java.util.Objects;
 import java.util.UUID;
@@ -103,6 +104,31 @@ public class GeoV1Controller {
       @RequestParam(value = "radius", defaultValue = "1000") int radius,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     GeoResult res = geoCodingService.reverseGeocode(actor.tenantId(), lat, lng, radius);
+    return ResponseEntity.ok(ApiEnvelope.ok(res, tid(traceId)));
+  }
+
+  @RequirePermission("asset:view")
+  @GetMapping("/api/admin/v1/geo/poi-around")
+  public ResponseEntity<ApiEnvelope<PoiAroundResult>> adminPoiAround(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam("lat") double lat,
+      @RequestParam("lng") double lng,
+      @RequestParam(value = "category", defaultValue = "subway") String category,
+      @RequestParam(value = "radius", defaultValue = "2000") int radius,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    PoiAroundResult res = geoCodingService.poiAround(actor.tenantId(), lat, lng, category, radius);
+    return ResponseEntity.ok(ApiEnvelope.ok(res, tid(traceId)));
+  }
+
+  @GetMapping("/api/app/v1/geo/poi-around")
+  public ResponseEntity<ApiEnvelope<PoiAroundResult>> appPoiAround(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam("lat") double lat,
+      @RequestParam("lng") double lng,
+      @RequestParam(value = "category", defaultValue = "subway") String category,
+      @RequestParam(value = "radius", defaultValue = "2000") int radius,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    PoiAroundResult res = geoCodingService.poiAround(actor.tenantId(), lat, lng, category, radius);
     return ResponseEntity.ok(ApiEnvelope.ok(res, tid(traceId)));
   }
 

@@ -4,8 +4,12 @@ import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoCodingPort;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoMode;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoResult;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoStatus;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.PoiAroundResult;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.PoiItem;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
+import java.util.List;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
@@ -129,6 +133,79 @@ public class AmapWebServiceGeoAdapter implements GeoCodingPort {
       }
       return GeoResult.error(mode, "AMap regeo request failed: " + ex.getClass().getSimpleName());
     }
+  }
+
+  @Override
+  public PoiAroundResult searchAround(
+      String apiKey, GeoMode mode, double latitude, double longitude, String category, int radiusMeters) {
+    if (apiKey == null || apiKey.isBlank()) {
+      return PoiAroundResult.notConfigured(mode, category);
+    }
+    String normCat = (category == null || category.isBlank()) ? "subway" : category.trim().toLowerCase(Locale.ROOT);
+    String types = switch (normCat) {
+      case "subway" -> "150500";
+      case "bus" -> "150700";
+      case "mall" -> "060100";
+      case "hospital" -> "090100";
+      case "school" -> "141200";
+      default -> "150500";
+    };
+    int safeRadius = Math.max(100, Math.min(5000, radiusMeters));
+    String location = String.format(Locale.ROOT, "%.6f,%.6f", longitude, latitude);
+    String url = baseUrl
+        + "/v3/place/around?output=JSON&offset=8&page=1&key=" + enc(apiKey.trim())
+        + "&location=" + enc(location)
+        + "&types=" + enc(types)
+        + "&radius=" + safeRadius;
+    try {
+      String body = get(url);
+      return parsePoiAroundResponse(body, mode, normCat);
+    } catch (IOException | InterruptedException ex) {
+      if (ex instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+      }
+      return PoiAroundResult.error(mode, normCat, "AMap place/around request failed: " + ex.getClass().getSimpleName());
+    }
+  }
+
+  PoiAroundResult parsePoiAroundResponse(String body, GeoMode mode, String category) throws IOException {
+    JsonNode root = objectMapper.readTree(body);
+    if (!"1".equals(text(root, "status"))) {
+      return PoiAroundResult.error(mode, category, "AMap error: " + fallback(text(root, "info"), "UNKNOWN"));
+    }
+    JsonNode pois = root.path("pois");
+    List<PoiItem> items = new ArrayList<>();
+    if (pois.isArray()) {
+      for (JsonNode p : pois) {
+        String loc = text(p, "location");
+        BigDecimal lon = null;
+        BigDecimal lat = null;
+        if (loc != null && loc.contains(",")) {
+          String[] parts = loc.split(",");
+          if (parts.length == 2) {
+            lon = parseDecimal(parts[0]);
+            lat = parseDecimal(parts[1]);
+          }
+        }
+        String distRaw = text(p, "distance");
+        int dist = 0;
+        if (distRaw != null) {
+          try {
+            dist = (int) Math.round(Double.parseDouble(distRaw));
+          } catch (NumberFormatException ignored) {
+            dist = 0;
+          }
+        }
+        items.add(new PoiItem(
+            text(p, "name"),
+            text(p, "type"),
+            text(p, "address"),
+            dist,
+            lon,
+            lat));
+      }
+    }
+    return new PoiAroundResult(GeoStatus.OK, "AMAP", mode, category, List.copyOf(items), null);
   }
 
   private String get(String url) throws IOException, InterruptedException {

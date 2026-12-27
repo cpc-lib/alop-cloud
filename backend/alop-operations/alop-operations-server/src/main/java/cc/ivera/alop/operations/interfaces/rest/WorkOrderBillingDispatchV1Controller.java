@@ -6,6 +6,7 @@ import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import cc.ivera.alop.operations.application.service.WorkOrderBillingDispatchService;
+import cc.ivera.alop.operations.domain.dispatch.NearbyTechnicianRecommender;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -73,6 +74,26 @@ public class WorkOrderBillingDispatchV1Controller {
       String afterFileIds) {}
 
   public record DispatchItemsResponse<T>(List<T> items) {}
+
+  public record RecommendDispatchReq(
+      double orderLat,
+      double orderLng,
+      Integer maxDistanceMeters,
+      Integer limit,
+      List<NearbyTechnicianRecommender.TechnicianLocation> candidates) {}
+
+  @RequirePermission("asset:edit")
+  @PostMapping("/dispatch/recommend")
+  public ResponseEntity<ApiEnvelope<DispatchItemsResponse<NearbyTechnicianRecommender.TechnicianRecommendation>>>
+      recommendTechnicians(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @RequestBody RecommendDispatchReq req,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    int safeLimit = req.limit() == null ? 5 : req.limit();
+    List<NearbyTechnicianRecommender.TechnicianRecommendation> ranked = NearbyTechnicianRecommender.recommend(
+        req.orderLat(), req.orderLng(), req.candidates(), req.maxDistanceMeters(), safeLimit);
+    return execute(traceId, () -> new DispatchItemsResponse<>(ranked));
+  }
 
   @RequirePermission("asset:edit")
   @GetMapping("/{workOrderId}/charge")
