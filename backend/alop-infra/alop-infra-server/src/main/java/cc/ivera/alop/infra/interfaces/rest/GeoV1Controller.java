@@ -1,5 +1,6 @@
 package cc.ivera.alop.infra.interfaces.rest;
 
+import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
@@ -8,6 +9,7 @@ import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoResult;
 import cc.ivera.alop.infra.infrastructure.geo.TenantAwareGeoCredentialResolver;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -84,7 +86,13 @@ public class GeoV1Controller {
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody TenantAwareGeoCredentialResolver.UpsertGeoConfigCmd req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return ResponseEntity.ok(ApiEnvelope.ok(credentialResolver.upsertConfig(actor.tenantId(), req), tid(traceId)));
+    String id = tid(traceId);
+    try {
+      return ResponseEntity.ok(ApiEnvelope.ok(credentialResolver.upsertConfig(actor.tenantId(), req), id));
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(new ApiEnvelope<>(ex.error().code(), ex.getMessage(), null, id));
+    }
   }
 
   @GetMapping("/api/app/v1/geo/regeo")
