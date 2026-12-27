@@ -1,15 +1,17 @@
 package cc.ivera.alop.infra.interfaces.rest;
 
-import cc.ivera.alop.infra.application.service.GeoCodingService;
-import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoResult;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
+import cc.ivera.alop.infra.application.service.GeoCodingService;
+import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoResult;
+import cc.ivera.alop.infra.infrastructure.geo.TenantAwareGeoCredentialResolver;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -27,9 +29,13 @@ public class GeoV1Controller {
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
   private final GeoCodingService geoCodingService;
+  private final TenantAwareGeoCredentialResolver credentialResolver;
 
-  public GeoV1Controller(GeoCodingService geoCodingService) {
+  public GeoV1Controller(
+      GeoCodingService geoCodingService,
+      TenantAwareGeoCredentialResolver credentialResolver) {
     this.geoCodingService = Objects.requireNonNull(geoCodingService, "geoCodingService must not be null");
+    this.credentialResolver = Objects.requireNonNull(credentialResolver, "credentialResolver must not be null");
   }
 
   public record GeocodeRequest(String address, String city) {}
@@ -62,6 +68,23 @@ public class GeoV1Controller {
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return ResponseEntity.ok(ApiEnvelope.ok(geoCodingService.getUsage(actor.tenantId()), tid(traceId)));
+  }
+
+  @RequirePermission("asset:view")
+  @GetMapping("/api/admin/v1/geo/config")
+  public ResponseEntity<ApiEnvelope<TenantAwareGeoCredentialResolver.GeoConfigView>> adminGetConfig(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return ResponseEntity.ok(ApiEnvelope.ok(credentialResolver.getConfig(actor.tenantId()), tid(traceId)));
+  }
+
+  @RequirePermission("asset:edit")
+  @PutMapping("/api/admin/v1/geo/config")
+  public ResponseEntity<ApiEnvelope<TenantAwareGeoCredentialResolver.GeoConfigView>> adminUpsertConfig(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody TenantAwareGeoCredentialResolver.UpsertGeoConfigCmd req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return ResponseEntity.ok(ApiEnvelope.ok(credentialResolver.upsertConfig(actor.tenantId(), req), tid(traceId)));
   }
 
   @GetMapping("/api/app/v1/geo/regeo")

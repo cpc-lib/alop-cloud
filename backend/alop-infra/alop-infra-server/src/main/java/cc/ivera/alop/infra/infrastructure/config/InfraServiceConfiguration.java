@@ -3,14 +3,11 @@ package cc.ivera.alop.infra.infrastructure.config;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.infra.application.service.GeoCodingService;
 import cc.ivera.alop.infra.application.service.SystemInfraService;
-import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoCredentialResolver;
-import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoMode;
-import cc.ivera.alop.infra.domain.geo.GeoCodingModels.ResolvedCredential;
 import cc.ivera.alop.infra.domain.repository.IntegrationTaskRepository;
 import cc.ivera.alop.infra.infrastructure.geo.AmapWebServiceGeoAdapter;
+import cc.ivera.alop.infra.infrastructure.geo.TenantAwareGeoCredentialResolver;
 import cc.ivera.alop.infra.infrastructure.persistence.repository.MyBatisIntegrationTaskRepository;
 import java.time.Clock;
-import java.util.Optional;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.annotation.Value;
@@ -47,16 +44,19 @@ public class InfraServiceConfiguration {
   }
 
   @Bean
-  GeoCodingService geoCodingService(
-      AmapWebServiceGeoAdapter adapter,
+  TenantAwareGeoCredentialResolver tenantAwareGeoCredentialResolver(
+      SqlSessionFactory sqlSessionFactory,
+      SnowflakeIdGenerator ids,
       @Value("${alop.geo.amap.web-service-key:}") String platformKey,
       @Value("${alop.geo.amap.monthly-quota:5000}") int monthlyQuota) {
-    GeoCredentialResolver resolver = tenantId -> {
-      if (platformKey == null || platformKey.isBlank()) {
-        return Optional.empty();
-      }
-      return Optional.of(new ResolvedCredential(GeoMode.PLATFORM_MANAGED, platformKey.trim(), monthlyQuota));
-    };
-    return new GeoCodingService(adapter, resolver, Clock.systemUTC());
+    return new TenantAwareGeoCredentialResolver(
+        sqlSessionFactory, ids::nextId, Clock.systemUTC(), platformKey, monthlyQuota);
+  }
+
+  @Bean
+  GeoCodingService geoCodingService(
+      AmapWebServiceGeoAdapter adapter,
+      TenantAwareGeoCredentialResolver credentialResolver) {
+    return new GeoCodingService(adapter, credentialResolver, Clock.systemUTC());
   }
 }
