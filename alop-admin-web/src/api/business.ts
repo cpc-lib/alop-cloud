@@ -1,6 +1,43 @@
 import { apiRequest } from '@/api/client';
 
+export interface ScopedListResult<T> {
+  effectiveScope: string;
+  allowedOrgIds: number[];
+  allowedTeamIds: number[];
+  items: T[];
+}
+
+export interface ScopedAssetItem {
+  id: number;
+  assetCode: string;
+  assetName: string;
+  assetType: string;
+  cityCode?: string | null;
+  status: string;
+  orgId?: number | null;
+}
+
+export interface ScopedCustomerItem {
+  id: number;
+  customerNo: string;
+  customerName: string;
+  customerType: string;
+  status: string;
+  orgId?: number | null;
+}
+
+export interface ScopedBillItem {
+  id: number;
+  billNo: string;
+  payableAmount: number;
+  dueDate?: string | null;
+  status: string;
+  orgId?: number | null;
+}
+
 export const assetApi = {
+  listScopedAssets: (limit = 50) =>
+    apiRequest<ScopedListResult<ScopedAssetItem>>(`/api/admin/v1/assets?limit=${limit}`, { method: 'GET' }),
   createAsset: (payload: Record<string, unknown>) =>
     apiRequest('/api/admin/v1/assets', { method: 'POST', body: JSON.stringify(payload) }),
   submitAsset: (assetId: number | string, version = 0) =>
@@ -80,6 +117,10 @@ export const agreementApi = {
 };
 
 export const crmApi = {
+  listScopedCustomers: (limit = 50) =>
+    apiRequest<ScopedListResult<ScopedCustomerItem>>(`/api/admin/v1/customers?limit=${limit}`, { method: 'GET' }),
+  listScopedBills: (limit = 50) =>
+    apiRequest<ScopedListResult<ScopedBillItem>>(`/api/admin/v1/bills?limit=${limit}`, { method: 'GET' }),
   createLead: (payload: Record<string, unknown>) =>
     apiRequest('/api/admin/v1/leads', { method: 'POST', body: JSON.stringify(payload) }),
   convertLead: (leadId: number | string, payload: Record<string, unknown>) =>

@@ -568,13 +568,52 @@ VALUES
 USE alop_file;
 INSERT IGNORE INTO tenant_storage_quota (tenant_id, max_storage_bytes, used_storage_bytes, version)
 VALUES (100, 10737418240, 0, 0);
+
+-- =====================================================================
+-- 17. Cross-service DataScope org_id bindings & RustFS media showcase
+-- =====================================================================
+UPDATE alop_asset.asset SET org_id = 6002 WHERE tenant_id = 100 AND id IN (101, 401) AND org_id IS NULL;
+UPDATE alop_asset.asset SET org_id = 6005 WHERE tenant_id = 100 AND id IN (201, 501) AND org_id IS NULL;
+UPDATE alop_asset.asset SET org_id = 6003 WHERE tenant_id = 100 AND id = 301 AND org_id IS NULL;
+UPDATE alop_crm.customer SET org_id = 6002 WHERE tenant_id = 100 AND id IN (1001, 981004) AND org_id IS NULL;
+UPDATE alop_crm.customer SET org_id = 6005 WHERE tenant_id = 100 AND id = 981002 AND org_id IS NULL;
+UPDATE alop_crm.customer SET org_id = 6003 WHERE tenant_id = 100 AND id = 981003 AND org_id IS NULL;
+UPDATE alop_billing.bill SET org_id = 6002 WHERE tenant_id = 100 AND id = 982001 AND org_id IS NULL;
+UPDATE alop_billing.bill SET org_id = 6005 WHERE tenant_id = 100 AND id = 982002 AND org_id IS NULL;
+UPDATE alop_billing.bill SET org_id = 6003 WHERE tenant_id = 100 AND id IN (982003, 982004) AND org_id IS NULL;
+
+USE alop_asset;
+INSERT IGNORE INTO resource_media
+  (id, tenant_id, asset_id, resource_unit_id, file_id, media_type, room_tag, public_url, thumb_url, is_cover, sort_order, caption, status, version, created_at, updated_at)
+VALUES
+  (91001, 100, 101, 9001, NULL, 'IMAGE',      'LIVING',     'http://localhost:49000/alop-listings-public/t/100/listing/9001/cover-loft.jpg',    'http://localhost:49000/alop-listings-public/t/100/listing/9001/cover-loft.jpg',    1, 1, '朝南阳光 Loft 主视觉', 'ACTIVE', 0, NOW(3), NOW(3)),
+  (91002, 100, 101, 9001, NULL, 'IMAGE',      'BEDROOM',    'http://localhost:49000/alop-listings-public/t/100/listing/9001/living-apt.jpg',    'http://localhost:49000/alop-listings-public/t/100/listing/9001/living-apt.jpg',    0, 2, '精装卧室实景',         'ACTIVE', 0, NOW(3), NOW(3)),
+  (91003, 100, 101, 9001, NULL, 'FLOOR_PLAN', 'FLOOR_PLAN', 'http://localhost:49000/alop-listings-public/t/100/listing/9001/office-ref.jpg',    'http://localhost:49000/alop-listings-public/t/100/listing/9001/office-ref.jpg',    0, 3, '功能分区参考',         'ACTIVE', 0, NOW(3), NOW(3)),
+  (91004, 100, 101, 9002, NULL, 'IMAGE',      'LIVING',     'http://localhost:49000/alop-listings-public/t/100/listing/9002/cover-office.jpg',  'http://localhost:49000/alop-listings-public/t/100/listing/9002/cover-office.jpg',  1, 1, '12F 精装办公空间',     'ACTIVE', 0, NOW(3), NOW(3)),
+  (91005, 100, 101, 9003, NULL, 'IMAGE',      'SHOPFRONT',  'http://localhost:49000/alop-listings-public/t/100/listing/9003/cover-shop.jpg',    'http://localhost:49000/alop-listings-public/t/100/listing/9003/cover-shop.jpg',    1, 1, '1F 临街旺铺实景',      'ACTIVE', 0, NOW(3), NOW(3)),
+  (91006, 100, 101, 9004, NULL, 'IMAGE',      'PARKING',    'http://localhost:49000/alop-listings-public/t/100/listing/9004/cover-parking.jpg', 'http://localhost:49000/alop-listings-public/t/100/listing/9004/cover-parking.jpg', 1, 1, 'B2 充电桩专属车位',    'ACTIVE', 0, NOW(3), NOW(3));
+
+INSERT IGNORE INTO listing_media
+  (id, tenant_id, listing_id, resource_unit_id, source_media_id, channel, file_id, media_type, room_tag, public_url, thumb_url, is_cover, sort_order, caption, watermarked, status, version, created_at, updated_at)
+VALUES
+  (92001, 100, 9001, 9001, 91001, 'MINIAPP', NULL, 'IMAGE',      'LIVING',     'http://localhost:49000/alop-listings-public/t/100/listing/9001/cover-loft.jpg',    'http://localhost:49000/alop-listings-public/t/100/listing/9001/cover-loft.jpg',    1, 1, '朝南阳光 Loft 主视觉', 0, 'ACTIVE', 0, NOW(3), NOW(3)),
+  (92002, 100, 9001, 9001, 91002, 'MINIAPP', NULL, 'IMAGE',      'BEDROOM',    'http://localhost:49000/alop-listings-public/t/100/listing/9001/living-apt.jpg',    'http://localhost:49000/alop-listings-public/t/100/listing/9001/living-apt.jpg',    0, 2, '精装卧室实景',         0, 'ACTIVE', 0, NOW(3), NOW(3)),
+  (92003, 100, 9001, 9001, 91003, 'MINIAPP', NULL, 'FLOOR_PLAN', 'FLOOR_PLAN', 'http://localhost:49000/alop-listings-public/t/100/listing/9001/office-ref.jpg',    'http://localhost:49000/alop-listings-public/t/100/listing/9001/office-ref.jpg',    0, 3, '功能分区参考',         0, 'ACTIVE', 0, NOW(3), NOW(3)),
+  (92004, 100, 9002, 9002, 91004, 'MINIAPP', NULL, 'IMAGE',      'LIVING',     'http://localhost:49000/alop-listings-public/t/100/listing/9002/cover-office.jpg',  'http://localhost:49000/alop-listings-public/t/100/listing/9002/cover-office.jpg',  1, 1, '12F 精装办公空间',     0, 'ACTIVE', 0, NOW(3), NOW(3)),
+  (92005, 100, 9003, 9003, 91005, 'MINIAPP', NULL, 'IMAGE',      'SHOPFRONT',  'http://localhost:49000/alop-listings-public/t/100/listing/9003/cover-shop.jpg',    'http://localhost:49000/alop-listings-public/t/100/listing/9003/cover-shop.jpg',    1, 1, '1F 临街旺铺实景',      0, 'ACTIVE', 0, NOW(3), NOW(3)),
+  (92006, 100, 9004, 9004, 91006, 'MINIAPP', NULL, 'IMAGE',      'PARKING',    'http://localhost:49000/alop-listings-public/t/100/listing/9004/cover-parking.jpg', 'http://localhost:49000/alop-listings-public/t/100/listing/9004/cover-parking.jpg', 1, 1, 'B2 充电桩专属车位',    0, 'ACTIVE', 0, NOW(3), NOW(3));
+
+UPDATE resource_listing_profile SET cover_url = 'http://localhost:49000/alop-listings-public/t/100/listing/9001/cover-loft.jpg'    WHERE tenant_id = 100 AND resource_unit_id = 9001 AND cover_url IS NULL;
+UPDATE resource_listing_profile SET cover_url = 'http://localhost:49000/alop-listings-public/t/100/listing/9002/cover-office.jpg'  WHERE tenant_id = 100 AND resource_unit_id = 9002 AND cover_url IS NULL;
+UPDATE resource_listing_profile SET cover_url = 'http://localhost:49000/alop-listings-public/t/100/listing/9003/cover-shop.jpg'    WHERE tenant_id = 100 AND resource_unit_id = 9003 AND cover_url IS NULL;
+UPDATE resource_listing_profile SET cover_url = 'http://localhost:49000/alop-listings-public/t/100/listing/9004/cover-parking.jpg' WHERE tenant_id = 100 AND resource_unit_id = 9004 AND cover_url IS NULL;
 """
 
 ES_LISTINGS = [
-    {"id": "100:9001", "tenantId": 100, "resourceUnitId": 9001, "assetId": 101, "resourceCode": "APT-A802", "title": "云杉公寓 · 静安精选 Loft", "resourceType": "APARTMENT_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 5200.0, "area": 58.5, "orientation": "SOUTH", "distanceMeters": 300, "status": "PUBLISHED", "sourceVersion": 1},
-    {"id": "100:9002", "tenantId": 100, "resourceUnitId": 9002, "assetId": 101, "resourceCode": "SUITE-B1201", "title": "中环商务中心 A座 · 12F 精装办公", "resourceType": "OFFICE_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 18800.0, "area": 145.0, "orientation": "SOUTHEAST", "distanceMeters": 480, "status": "PUBLISHED", "sourceVersion": 1},
-    {"id": "100:9003", "tenantId": 100, "resourceUnitId": 9003, "assetId": 101, "resourceCode": "SHOP-C103", "title": "梧桐里街区 · 1F 临街旺铺", "resourceType": "RETAIL_SHOP", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 14500.0, "area": 86.0, "orientation": "SOUTH", "distanceMeters": 620, "status": "PUBLISHED", "sourceVersion": 1},
-    {"id": "100:9004", "tenantId": 100, "resourceUnitId": 9004, "assetId": 101, "resourceCode": "PARK-P208", "title": "云杉 B2 充电桩专属车位", "resourceType": "PARKING_SPACE", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 680.0, "area": 15.0, "orientation": "NORTH", "distanceMeters": 150, "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9001", "tenantId": 100, "resourceUnitId": 9001, "assetId": 101, "resourceCode": "APT-A802", "title": "云杉公寓 · 静安精选 Loft", "resourceType": "APARTMENT_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 5200.0, "area": 58.5, "orientation": "SOUTH", "distanceMeters": 300, "coverUrl": "http://localhost:49000/alop-listings-public/t/100/listing/9001/cover-loft.jpg", "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9002", "tenantId": 100, "resourceUnitId": 9002, "assetId": 101, "resourceCode": "SUITE-B1201", "title": "中环商务中心 A座 · 12F 精装办公", "resourceType": "OFFICE_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 18800.0, "area": 145.0, "orientation": "SOUTHEAST", "distanceMeters": 480, "coverUrl": "http://localhost:49000/alop-listings-public/t/100/listing/9002/cover-office.jpg", "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9003", "tenantId": 100, "resourceUnitId": 9003, "assetId": 101, "resourceCode": "SHOP-C103", "title": "梧桐里街区 · 1F 临街旺铺", "resourceType": "RETAIL_SHOP", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 14500.0, "area": 86.0, "orientation": "SOUTH", "distanceMeters": 620, "coverUrl": "http://localhost:49000/alop-listings-public/t/100/listing/9003/cover-shop.jpg", "status": "PUBLISHED", "sourceVersion": 1},
+    {"id": "100:9004", "tenantId": 100, "resourceUnitId": 9004, "assetId": 101, "resourceCode": "PARK-P208", "title": "云杉 B2 充电桩专属车位", "resourceType": "PARKING_SPACE", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 680.0, "area": 15.0, "orientation": "NORTH", "distanceMeters": 150, "coverUrl": "http://localhost:49000/alop-listings-public/t/100/listing/9004/cover-parking.jpg", "status": "PUBLISHED", "sourceVersion": 1},
     {"id": "100:9005", "tenantId": 100, "resourceUnitId": 9005, "assetId": 101, "resourceCode": "APT-D405", "title": "静安青年公寓 · 阳光开间", "resourceType": "APARTMENT_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 3400.0, "area": 36.0, "orientation": "EAST", "distanceMeters": 420, "status": "PUBLISHED", "sourceVersion": 1},
     {"id": "100:9006", "tenantId": 100, "resourceUnitId": 9006, "assetId": 101, "resourceCode": "APT-E1602", "title": "云杉华府 · 南北通透两居", "resourceType": "APARTMENT_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 8600.0, "area": 96.0, "orientation": "NORTH_SOUTH", "distanceMeters": 850, "status": "PUBLISHED", "sourceVersion": 1},
     {"id": "100:9007", "tenantId": 100, "resourceUnitId": 9007, "assetId": 101, "resourceCode": "APT-F1108", "title": "苏河湾公寓 · 景观一居", "resourceType": "APARTMENT_UNIT", "cityCode": "SHANGHAI", "cityName": "上海", "monthlyRent": 6400.0, "area": 66.0, "orientation": "SOUTHEAST", "distanceMeters": 380, "status": "PUBLISHED", "sourceVersion": 1},

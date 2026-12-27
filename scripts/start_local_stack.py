@@ -133,6 +133,9 @@ def generate_init_sql() -> None:
         flyway / "asset" / "V2__utility_meter_and_parking.sql",
         ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_asset_extension.sql",
         ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__resource_listing_profile.sql",
+        ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__asset_certificate_and_ownership.sql",
+        ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V103__asset_org_scope.sql",
+        ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V104__resource_and_listing_media.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     reservation_sql = read_sqls([
@@ -143,12 +146,15 @@ def generate_init_sql() -> None:
         flyway / "crm" / "V1__init.sql",
         flyway / "crm" / "V2__customer_vehicle.sql",
         flyway / "crm" / "V3__notification_contact_verification.sql",
+        ROOT / "backend" / "alop-crm" / "alop-crm-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__crm_org_scope.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     billing_sql = read_sqls([
         flyway / "billing" / "V1__init.sql",
         flyway / "billing" / "V2__utility_property_parking_billing.sql",
         flyway / "billing" / "V3__utility_usage_period.sql",
+        ROOT / "backend" / "alop-billing" / "alop-billing-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_billing_extension.sql",
+        ROOT / "backend" / "alop-billing" / "alop-billing-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__billing_org_scope.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     payment_sql = read_sqls([

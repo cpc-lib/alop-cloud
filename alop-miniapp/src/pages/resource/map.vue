@@ -26,6 +26,7 @@ interface ListingItem {
   distanceMeters?: number | null
   latitude?: number | string | null
   longitude?: number | string | null
+  coverUrl?: string
   coverImage?: string
 }
 

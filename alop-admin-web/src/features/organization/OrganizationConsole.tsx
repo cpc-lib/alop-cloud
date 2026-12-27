@@ -9,6 +9,7 @@ import {
   UsersThree,
 } from '@phosphor-icons/react';
 import { organizationApi, type MembershipDepartmentView, type OrgUnit } from '@/api/operations';
+import { assetApi, crmApi, type ScopedAssetItem, type ScopedBillItem, type ScopedCustomerItem, type ScopedListResult } from '@/api/business';
 import { iamRbacApi, type TenantUserView } from '@/api/iam';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
@@ -64,8 +65,28 @@ export const OrganizationConsole: React.FC = () => {
   const [selectedOrg, setSelectedOrg] = useState<OrgUnit | null>(null);
   const [selectedMembers, setSelectedMembers] = useState<MembershipDepartmentView[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
+  const [scopedAssets, setScopedAssets] = useState<ScopedListResult<ScopedAssetItem> | null>(null);
+  const [scopedCustomers, setScopedCustomers] = useState<ScopedListResult<ScopedCustomerItem> | null>(null);
+  const [scopedBills, setScopedBills] = useState<ScopedListResult<ScopedBillItem> | null>(null);
+  const [scopeLoading, setScopeLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<OperationResult | null>(null);
+
+  const loadScopedPreview = useCallback(async () => {
+    setScopeLoading(true);
+    try {
+      const [a, c, b] = await Promise.all([
+        assetApi.listScopedAssets(20).catch(() => null),
+        crmApi.listScopedCustomers(20).catch(() => null),
+        crmApi.listScopedBills(20).catch(() => null),
+      ]);
+      setScopedAssets(a);
+      setScopedCustomers(c);
+      setScopedBills(b);
+    } finally {
+      setScopeLoading(false);
+    }
+  }, []);
 
   const loadOrgMembers = useCallback(async (org: OrgUnit) => {
     setSelectedOrg(org);
@@ -122,6 +143,7 @@ export const OrganizationConsole: React.FC = () => {
 
   useEffect(() => {
     void loadOrgs(true);
+    void loadScopedPreview();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -448,6 +470,72 @@ export const OrganizationConsole: React.FC = () => {
                 </button>
               </PermissionGuard>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="alop-panel">
+        <div className="alop-toolbar">
+          <div>
+            <h2 className="alop-page-h2">跨服务数据权限实时预览（资产 / 客户 / 账单）</h2>
+            <p className="alop-panel-subtitle">
+              直接调用 <code>alop-asset</code> / <code>alop-crm</code> / <code>alop-billing</code>，经{' '}
+              <code>HttpOrganizationDataScopeResolver</code> 实时向 <code>alop-organization</code> 合并主部门与兼职部门过滤。
+            </p>
+          </div>
+          <button type="button" disabled={scopeLoading} onClick={() => void loadScopedPreview()}>
+            <ArrowClockwise size={14} aria-hidden="true" />
+            <span>重新探测</span>
+          </button>
+        </div>
+        <div className="alop-form-row-3">
+          <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--alop-border)' }}>
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>资产（alop-asset）</div>
+            {scopedAssets ? (
+              <>
+                <Tag color="cyan">{scopedAssets.effectiveScope}</Tag>
+                <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+                  可见 {scopedAssets.items.length} 条
+                </span>
+                <div style={{ fontSize: 12, marginTop: 6, color: 'var(--alop-ink-muted)' }}>
+                  部门域：{scopedAssets.allowedOrgIds.length ? scopedAssets.allowedOrgIds.join(', ') : '全租户'}
+                </div>
+              </>
+            ) : (
+              <Tag>无权限 / 未加载</Tag>
+            )}
+          </div>
+          <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--alop-border)' }}>
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>客户（alop-crm）</div>
+            {scopedCustomers ? (
+              <>
+                <Tag color="cyan">{scopedCustomers.effectiveScope}</Tag>
+                <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+                  可见 {scopedCustomers.items.length} 条
+                </span>
+                <div style={{ fontSize: 12, marginTop: 6, color: 'var(--alop-ink-muted)' }}>
+                  部门域：{scopedCustomers.allowedOrgIds.length ? scopedCustomers.allowedOrgIds.join(', ') : '全租户'}
+                </div>
+              </>
+            ) : (
+              <Tag>无权限 / 未加载</Tag>
+            )}
+          </div>
+          <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--alop-border)' }}>
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>账单（alop-billing）</div>
+            {scopedBills ? (
+              <>
+                <Tag color="cyan">{scopedBills.effectiveScope}</Tag>
+                <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+                  可见 {scopedBills.items.length} 条
+                </span>
+                <div style={{ fontSize: 12, marginTop: 6, color: 'var(--alop-ink-muted)' }}>
+                  部门域：{scopedBills.allowedOrgIds.length ? scopedBills.allowedOrgIds.join(', ') : '全租户'}
+                </div>
+              </>
+            ) : (
+              <Tag>无权限 / 未加载</Tag>
+            )}
           </div>
         </div>
       </div>

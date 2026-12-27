@@ -47,6 +47,11 @@
   - 新增 `V104__resource_and_listing_media.sql`（`resource_listing_profile` 扩展 `cover_file_id` / `cover_url` / `gallery_json`，并新建 `resource_media` 私有图库表 + `listing_media` 多渠道快照表）。
   - `alop-asset` 新增强类型 `AssetMediaMapper.{java,xml}`、`AssetMediaService` 与 `AssetMediaV1Controller`（CRUD / 拖拽排序 / 设为封面 / 多渠道发布 / 匿名公开接口 `/api/app/v1/public/resources/media`），`alop-search` `ListingSearchDocument` 与 ES 同步 `coverUrl`；`alop-gateway` 补充 `/api/app/v1/public/resources/media` 与 `/api/admin/v1/listings/**`（`40/40` 策略与路由测试 PASS）。
   - 本地 RustFS 创建 `alop-assets-private` 与公开读 `alop-listings-public` 双桶并上传实景图；管理端 `AssetDashboard` 集成 **`ResourceMediaStudio`**（直传 RustFS / URL 添加 / 拖拽排序 / 设封面 / 渠道发布）；用户端 `PropertyCard` 优先渲染 `coverUrl`，`detail.vue` 升级多图 `<swiper>` 轮播与「全部 / 实景 / 户型」切换；`alop-asset-server` **31/31**、`alop-search-server` **17/17**、双前端构建全部 PASS。
+- **管理端全局防篡改水印、从零启动脚本同步与 983/983 总回归**：
+  - `alop-organization` 新增本人只读接口 `GET /api/admin/v1/organizations/my-departments`（零越权），管理端接入 Ant Design `<Watermark>`（显示**部门 + 姓名 + 账号 + 日期**，字号 `14`、倾角 `-22°`、间距 `[160, 120]`、浅/深色自适应透明度 `0.09/0.095`，浏览器实测通过）。
+  - `scripts/start_local_stack.py` 补齐 `V102`–`V104`（`alop_asset`）、`V100__crm_org_scope.sql`（`alop_crm`）、`V100`/`V101`（`alop_billing`）；`scripts/seed_demo_data.py` 补齐 `org_id` 部门归属、`resource_media`/`listing_media`、`cover_url` 与 ES `coverUrl`。
+  - `OrganizationConsole` 新增「跨服务数据权限实时预览（资产 / 客户 / 账单）」卡片，联动 `GET /api/admin/v1/{assets,customers,bills}`；`map.vue` 补充 `coverUrl` 类型。
+  - **全仓总回归**：**85/85 Maven 模块、`39` 个测试模块 `983/983 PASS`**（`FAIL=0`、`ERR=0`、`SKIP=0`）；双前端（`alop-admin-web`、`alop-miniapp` H5 + `mp-weixin`）构建全部通过。
 
 ---
 
@@ -81,7 +86,7 @@
 
 | 校验项 | 命令 | 结果 |
 | --- | --- | --- |
-| **全仓 85 模块后端单元测试** | `mvn -f backend/pom.xml test -Dmaven.compiler.useIncrementalCompilation=false -B` | **982 / 982 PASS**（`FAIL=0`、`ERR=0`、`SKIP=0`） |
+| **全仓 85 模块后端单元测试** | `mvn -f backend/pom.xml test -Dmaven.compiler.useIncrementalCompilation=false -B` | **983 / 983 PASS**（`FAIL=0`、`ERR=0`、`SKIP=0`） |
 | **MySQL 8.4 + RabbitMQ 3.13 + Redis 7 集成测试** | `python scripts/verify_rabbit_mysql_docker.py` | **12 类 IT / 47 / 47 PASS**（一次性容器自动清理） |
 | **`alop-gateway` 路由与安全测试** | `mvn -f backend/pom.xml package -pl "alop-gateway" -am -B` | **40 / 40 PASS** |
 | **管理端构建与别名校验** | `npm --prefix alop-admin-web run build` | **PASS**（零跨目录相对导入） |
