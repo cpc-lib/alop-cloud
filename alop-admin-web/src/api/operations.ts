@@ -26,8 +26,17 @@ export interface DeptAssignment {
   title?: string | null;
 }
 
+export interface MyDepartmentView {
+  orgId: number;
+  orgName: string;
+  isPrimary: boolean;
+  title?: string | null;
+}
+
 export const organizationApi = {
   listOrgs: () => apiRequest<OrgUnit[]>('/api/admin/v1/organizations', { method: 'GET' }),
+  getMyDepartments: () =>
+    apiRequest<MyDepartmentView[]>('/api/admin/v1/organizations/my-departments', { method: 'GET' }),
   createOrg: (payload: { parentId?: number | null; orgCode: string; orgName: string; orgType?: string }) =>
     apiRequest<OrgUnit>('/api/admin/v1/organizations', { method: 'POST', body: JSON.stringify(payload) }),
   listMembershipDepartments: () =>

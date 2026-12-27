@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
-import { App as AntApp, ConfigProvider, Spin, theme } from 'antd';
+import { App as AntApp, ConfigProvider, Spin, Watermark, theme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import {
   Bell,
@@ -22,6 +22,7 @@ import {
   Wrench,
 } from '@phosphor-icons/react';
 import { fetchCurrentUser, logout, switchTenant, type LoginResponse, type MembershipView } from '@/api/auth';
+import { organizationApi } from '@/api/operations';
 import { UNAUTHORIZED_EVENT, getAuthToken, getSelectedTenantId, setSession } from '@/api/client';
 import { LazyChunkErrorBoundary } from '@/components/LazyChunkErrorBoundary';
 import { LifecycleProgressBar, type LifecycleStepItem } from '@/components/LifecycleProgressBar';
@@ -114,8 +115,37 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   onLogout,
 }) => {
   const [tab, setTab] = useState<TabKey>('asset');
+  const [watermarkLines, setWatermarkLines] = useState<string[]>([]);
   const flow = useLeasingFlowStore();
   const { permissions, loading: permsLoading, hasAnyPermission } = usePermissions();
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      fetchCurrentUser().catch(() => null),
+      organizationApi.getMyDepartments().catch(() => []),
+    ]).then(([user, depts]) => {
+      if (cancelled) return;
+      const displayName = user?.displayName?.trim() || user?.username?.trim() || '';
+      const username = user?.username?.trim() || '';
+      const sortedDepts = Array.isArray(depts)
+        ? [...depts].sort((a, b) => Number(Boolean(b.isPrimary)) - Number(Boolean(a.isPrimary)))
+        : [];
+      const deptLabel =
+        sortedDepts.length > 0
+          ? sortedDepts.map((d) => d.orgName).filter(Boolean).join(' / ')
+          : activeTenantId
+            ? `租户 #${activeTenantId}`
+            : '未分配部门';
+      const today = new Date().toISOString().slice(0, 10);
+      const line1 = displayName ? `${deptLabel} · ${displayName}` : deptLabel;
+      const line2 = username ? `${username} · ${today}` : today;
+      setWatermarkLines([line1, line2]);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTenantId]);
 
   const visibleGroups = useMemo(() => {
     if (permsLoading && permissions.size === 0) {
@@ -215,7 +245,18 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   ];
 
   return (
-    <div className="alop-workspace-shell">
+    <Watermark
+      content={watermarkLines}
+      zIndex={1200}
+      rotate={-20}
+      gap={[120, 100]}
+      font={{
+        color: darkMode ? 'rgba(226, 232, 240, 0.065)' : 'rgba(15, 23, 42, 0.055)',
+        fontSize: 13,
+        fontWeight: 500,
+      }}
+    >
+      <div className="alop-workspace-shell">
       <aside className="alop-sidebar" aria-label="主业务导航">
         <div className="alop-sidebar-brand">
           <span className="alop-brand-mark" aria-hidden="true">
@@ -328,7 +369,8 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           </LazyChunkErrorBoundary>
         </main>
       </div>
-    </div>
+      </div>
+    </Watermark>
   );
 };
 

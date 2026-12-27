@@ -64,6 +64,31 @@ public class OrganizationV1Controller {
   public record TeamIdResponse(long teamId) {}
   public record AclIdResponse(long aclId) {}
   public record AllowedResponse(boolean allowed) {}
+  public record MyDepartmentView(long orgId, String orgName, boolean isPrimary, String title) {}
+
+  @GetMapping("/organizations/my-departments")
+  public ResponseEntity<ApiEnvelope<List<MyDepartmentView>>> getMyDepartments(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> {
+      if (membershipDepartmentService == null) {
+        return List.of();
+      }
+      var orgs = service.listOrganizationTree(actor.tenantId());
+      var orgNames = orgs.stream()
+          .collect(java.util.stream.Collectors.toMap(
+              JdbcOrganizationRepository.OrgUnit::id,
+              JdbcOrganizationRepository.OrgUnit::orgName,
+              (a, b) -> a));
+      return membershipDepartmentService.listByMembership(actor.tenantId(), actor.membershipId()).stream()
+          .map(m -> new MyDepartmentView(
+              m.orgId(),
+              orgNames.getOrDefault(m.orgId(), "部门 #" + m.orgId()),
+              m.isPrimary(),
+              m.title()))
+          .toList();
+    });
+  }
 
   @RequirePermission("organization:team:manage")
   @PostMapping("/organizations")
