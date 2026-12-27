@@ -447,6 +447,13 @@ VALUES
   (988901, 100, 'HO-2026-DEMO-01', 988001, 'MOVE_IN', '2026-01-01 10:00:00.000', '2026-01-01 11:30:00.000', 'COMPLETED', NULL),
   (988903, 100, 'HO-OUT-988003-01', 988003, 'MOVE_OUT', NOW(3), NULL, 'IN_PROGRESS', NULL);
 
+INSERT IGNORE INTO agreement_item
+  (id, tenant_id, agreement_id, resource_unit_id, offering_id, start_time, end_time,
+   unit_price, quantity, discount_amount, amount, effective_from, effective_to, status)
+VALUES
+  (988103, 100, 988003, 9001, 1, '2025-12-01 00:00:00.000', '2026-12-31 23:59:59.000',
+   5000.00000000, 12.000000, 0.00, 60000.00, '2025-12-01 00:00:00.000', '2026-12-31 23:59:59.000', 'ACTIVE');
+
 INSERT IGNORE INTO handover_item
   (id, tenant_id, handover_order_id, item_type, item_name, before_value, after_value, amount, evidence_file_id)
 VALUES

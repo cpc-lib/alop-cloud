@@ -136,6 +136,7 @@ def generate_init_sql() -> None:
         ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__asset_certificate_and_ownership.sql",
         ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V103__asset_org_scope.sql",
         ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V104__resource_and_listing_media.sql",
+        ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V105__resource_prelisting_projection.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     reservation_sql = read_sqls([

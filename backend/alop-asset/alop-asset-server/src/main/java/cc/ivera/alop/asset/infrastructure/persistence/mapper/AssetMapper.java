@@ -300,4 +300,12 @@ public interface AssetMapper {
       @Param("now") LocalDateTime now);
 
   long countOutboxByStatus(@Param("status") String status);
+
+  int markListingProfilePrelisted(
+      @Param("tenantId") long tenantId,
+      @Param("resourceUnitId") long resourceUnitId,
+      @Param("prelistingNo") String prelistingNo,
+      @Param("availableFrom") java.time.LocalDate availableFrom,
+      @Param("askingRent") BigDecimal askingRent,
+      @Param("incumbentCanBid") int incumbentCanBid);
 }

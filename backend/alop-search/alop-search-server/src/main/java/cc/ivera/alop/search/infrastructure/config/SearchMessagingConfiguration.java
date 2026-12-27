@@ -108,6 +108,21 @@ public class SearchMessagingConfiguration {
   }
 
   @Bean
+  Queue prelistingPublishedSearchQueue(
+      @Value("${alop.search.consumer.prelisting-published-queue:alop-search.prelisting-published}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding prelistingPublishedSearchBinding(
+      @Qualifier("prelistingPublishedSearchQueue") Queue prelistingPublishedSearchQueue,
+      TopicExchange searchEventsExchange) {
+    return BindingBuilder.bind(prelistingPublishedSearchQueue)
+        .to(searchEventsExchange)
+        .with(SearchProjectionConsumer.PRELISTING_PUBLISHED_EVENT);
+  }
+
+  @Bean
   SearchProjectionConsumer searchProjectionConsumer(
       DataSource dataSource,
       SnowflakeIdGenerator ids,

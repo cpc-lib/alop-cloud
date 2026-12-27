@@ -327,6 +327,13 @@ public interface FinanceMapper {
       @Param("nextStatus") String nextStatus,
       @Param("now") LocalDateTime now);
 
+  int updateSecurityDepositStatus(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("nextStatus") String nextStatus,
+      @Param("now") LocalDateTime now);
+
   int insertSecurityDepositTransaction(
       @Param("id") long id,
       @Param("tenantId") long tenantId,

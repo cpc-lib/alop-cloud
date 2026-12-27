@@ -34,6 +34,9 @@ class AppResourceV1ControllerTest {
           + "district_name VARCHAR(128) NULL, longitude DECIMAL(10,7) NULL, latitude DECIMAL(10,7) NULL, "
           + "highlights VARCHAR(512) NULL, listing_status VARCHAR(32) NOT NULL DEFAULT 'PUBLISHED', "
           + "cover_url VARCHAR(512) NULL, gallery_json TEXT NULL, "
+          + "prelisted TINYINT NOT NULL DEFAULT 0, prelisting_no VARCHAR(64) NULL, "
+          + "prelist_available_from DATE NULL, prelist_asking_rent DECIMAL(18,2) NULL, "
+          + "prelist_incumbent_can_bid TINYINT NOT NULL DEFAULT 0, "
           + "data_version BIGINT NOT NULL DEFAULT 1, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
       st.execute("INSERT INTO resource_unit VALUES "
           + "(701, 10, 1, 2, 'ROOM-101', 'Suite 101 South', 'APARTMENT_UNIT', 62.00, 2, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0),"

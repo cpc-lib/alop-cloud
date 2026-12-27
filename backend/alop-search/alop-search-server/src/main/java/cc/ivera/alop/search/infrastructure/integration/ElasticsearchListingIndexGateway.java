@@ -77,6 +77,40 @@ public class ElasticsearchListingIndexGateway implements SearchListingGateway {
   }
 
   @Override
+  public boolean markPrelisted(PrelistingUpdate update) {
+    Objects.requireNonNull(update, "update must not be null");
+    String docId = update.tenantId() + ":" + update.resourceUnitId();
+    String encodedId = URLEncoder.encode(docId, StandardCharsets.UTF_8);
+    String url = baseUrl + "/" + indexAlias + "/_update/" + encodedId + "?refresh=wait_for";
+    ObjectNode root = MAPPER.createObjectNode();
+    ObjectNode doc = root.putObject("doc");
+    doc.put("prelisted", true);
+    if (update.prelistingNo() != null && !update.prelistingNo().isBlank()) {
+      doc.put("prelistingNo", update.prelistingNo().trim());
+    }
+    if (update.availableFromDate() != null && !update.availableFromDate().isBlank()) {
+      doc.put("availableFromDate", update.availableFromDate().trim());
+    }
+    if (update.askingMonthlyRent() != null) {
+      doc.put("prelistAskingRent", update.askingMonthlyRent());
+    }
+    doc.put("incumbentCanBid", update.incumbentCanBid());
+    try {
+      HttpResponse<String> resp = send("POST", url, MAPPER.writeValueAsString(root));
+      if (resp.statusCode() == 404) {
+        return false;
+      }
+      if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+        throw new IllegalStateException("ES prelisting update failed with HTTP " + resp.statusCode() + ": " + resp.body());
+      }
+      return true;
+    } catch (IOException | InterruptedException ex) {
+      if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+      throw new IllegalStateException("Failed to update prelisting flags in Elasticsearch", ex);
+    }
+  }
+
+  @Override
   public List<ListingSearchHit> searchPublished(ListingSearchQuery query) {
     Objects.requireNonNull(query, "query must not be null");
     String url = baseUrl + "/" + indexAlias + "/_search";
@@ -272,6 +306,13 @@ public class ElasticsearchListingIndexGateway implements SearchListingGateway {
     if (d.distanceMeters() != null) node.put("distanceMeters", d.distanceMeters());
     if (d.highlights() != null) node.put("highlights", d.highlights());
     if (d.coverUrl() != null) node.put("coverUrl", d.coverUrl());
+    if (Boolean.TRUE.equals(d.prelisted())) {
+      node.put("prelisted", true);
+      if (d.prelistingNo() != null) node.put("prelistingNo", d.prelistingNo());
+      if (d.availableFromDate() != null) node.put("availableFromDate", d.availableFromDate());
+      if (d.prelistAskingRent() != null) node.put("prelistAskingRent", d.prelistAskingRent());
+      if (d.incumbentCanBid() != null) node.put("incumbentCanBid", d.incumbentCanBid());
+    }
     if (d.hasGeoPoint()) {
       ObjectNode loc = node.putObject("location");
       loc.put("lat", d.latitude());
@@ -395,7 +436,12 @@ public class ElasticsearchListingIndexGateway implements SearchListingGateway {
           loc.hasNonNull("lon") ? loc.path("lon").decimalValue() : null,
           loc.hasNonNull("lat") ? loc.path("lat").decimalValue() : null,
           textOrNull(src, "highlights"),
-          textOrNull(src, "coverUrl"));
+          textOrNull(src, "coverUrl"),
+          src.hasNonNull("prelisted") ? src.path("prelisted").asBoolean() : null,
+          textOrNull(src, "prelistingNo"),
+          textOrNull(src, "availableFromDate"),
+          decimalOrNull(src, "prelistAskingRent"),
+          src.hasNonNull("incumbentCanBid") ? src.path("incumbentCanBid").asBoolean() : null);
       Integer distFromUser = null;
       if (useGeo && h.has("sort") && h.path("sort").isArray() && !h.path("sort").isEmpty()
           && h.path("sort").get(0).isNumber()) {

@@ -282,7 +282,13 @@ onLoad((query) => {
       <template v-if="detail">
         <view class="badge-line">
           <text class="m-badge">{{ TYPE_LABEL[detail.resourceType] || detail.resourceType }}</text>
-          <text class="avail-text">{{ STATUS_LABEL[detail.physicalStatus] || '随时入住' }}</text>
+          <text v-if="detail.prelisted" class="avail-text" style="color: #b45309; background: #fef3c7; padding: 4rpx 14rpx; border-radius: 999rpx; font-weight: 700;">
+            即将可租 · {{ detail.availableFromDate || '待定' }}起
+          </text>
+          <text v-else class="avail-text">{{ STATUS_LABEL[detail.physicalStatus] || '随时入住' }}</text>
+        </view>
+        <view v-if="detail.prelisted" style="margin-top: 10rpx; padding: 12rpx 18rpx; border-radius: 14rpx; background: #fffbeb; border: 1px solid #fde68a; font-size: 23rpx; color: #92400e;">
+          提前90天预挂网房源（单号 {{ detail.prelistingNo }}）· {{ detail.availableFromDate }} 起租{{ detail.incumbentCanBid ? ' · 原租户保留竞租资格' : '' }}
         </view>
 
         <view class="detail-title">{{ detail.resourceName }}</view>

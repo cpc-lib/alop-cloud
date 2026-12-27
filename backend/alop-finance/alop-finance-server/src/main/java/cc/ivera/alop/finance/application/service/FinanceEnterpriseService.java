@@ -177,6 +177,114 @@ public class FinanceEnterpriseService {
       String status,
       String providerBillNo) {}
 
+  public record WithdrawStatusSyncResult(
+      long depositAccountId,
+      String withdrawNo,
+      String depositStatus,
+      String recordedTxType,
+      boolean idempotentReplay) {}
+
+  public WithdrawStatusSyncResult applyDepositWithdrawStatus(
+      long tenantId,
+      long depositAccountId,
+      long withdrawId,
+      String withdrawNo,
+      String paymentStatus,
+      BigDecimal amount,
+      String currency,
+      String providerBillNo,
+      String failReason,
+      Long reviewerId) throws SQLException {
+    if (withdrawNo == null || withdrawNo.isBlank() || paymentStatus == null || paymentStatus.isBlank()) {
+      throw new IllegalArgumentException("withdrawNo and status are required");
+    }
+    String normStatus = paymentStatus.trim().toUpperCase(Locale.ROOT);
+    BigDecimal normAmount = (amount == null ? BigDecimal.ZERO : amount).setScale(2, RoundingMode.HALF_UP);
+    if (normAmount.compareTo(BigDecimal.ZERO) < 0) {
+      throw new IllegalArgumentException("amount must be non-negative");
+    }
+    String rawKey = "WD-CB-" + withdrawNo.trim() + "-" + normStatus;
+    String idemKey = rawKey.length() <= 128 ? rawKey : rawKey.substring(0, 128);
+    Instant now = clock.instant();
+    LocalDateTime nowDt = toUtc(now);
+    long actorId = reviewerId == null ? 0L : reviewerId;
+
+    return inLocalTransaction((mapper, conn) -> {
+      SecurityDepositRowEntity acct = mapper.findSecurityDepositById(tenantId, depositAccountId);
+      if (acct == null) {
+        throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
+      }
+      var existing = mapper.findSecurityDepositTransactionByIdempotencyKey(
+          tenantId, depositAccountId, idemKey);
+      if (existing != null) {
+        return new WithdrawStatusSyncResult(
+            depositAccountId, withdrawNo.trim(), acct.getStatus(), "DUPLICATE", true);
+      }
+      int expectedVer = acct.getVersion() == null ? 0 : acct.getVersion();
+      BigDecimal available = acct.getAvailableBalance() == null ? BigDecimal.ZERO : acct.getAvailableBalance();
+      String txType;
+      String nextStatus;
+      String auditAction;
+      String reason;
+
+      switch (normStatus) {
+        case "SUCCEEDED" -> {
+          txType = "REFUND_CONFIRMED";
+          auditAction = "DEPOSIT_WITHDRAW_SUCCEEDED";
+          reason = "出款单 " + withdrawNo + " 已出款成功"
+              + (providerBillNo != null && !providerBillNo.isBlank() ? "（渠道单号 " + providerBillNo + "）" : "");
+          if (normAmount.compareTo(BigDecimal.ZERO) > 0 && available.compareTo(normAmount) >= 0) {
+            nextStatus = available.subtract(normAmount).compareTo(BigDecimal.ZERO) == 0 ? "CLOSED" : "REFUNDING";
+            if (mapper.refundSecurityDeposit(tenantId, depositAccountId, expectedVer, normAmount, nextStatus, nowDt) != 1) {
+              throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+            }
+          } else {
+            nextStatus = "CLOSED";
+            if (mapper.updateSecurityDepositStatus(tenantId, depositAccountId, expectedVer, nextStatus, nowDt) != 1) {
+              throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+            }
+          }
+        }
+        case "FAILED" -> {
+          txType = "REFUND_FAILED";
+          auditAction = "DEPOSIT_WITHDRAW_FAILED";
+          nextStatus = "REFUND_FAILED";
+          reason = "出款单 " + withdrawNo + " 出款失败"
+              + (failReason != null && !failReason.isBlank() ? "：" + failReason : "");
+          if (mapper.updateSecurityDepositStatus(tenantId, depositAccountId, expectedVer, nextStatus, nowDt) != 1) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+        }
+        default -> {
+          txType = "UNKNOWN".equals(normStatus) ? "REFUND_UNKNOWN" : "REFUND_PROCESSING";
+          auditAction = "DEPOSIT_WITHDRAW_" + normStatus;
+          nextStatus = "CLOSED".equals(acct.getStatus()) ? "CLOSED" : "REFUNDING";
+          reason = "出款单 " + withdrawNo + " 状态更新为 " + normStatus
+              + (failReason != null && !failReason.isBlank() ? "：" + failReason : "");
+          if (!nextStatus.equals(acct.getStatus())) {
+            if (mapper.updateSecurityDepositStatus(tenantId, depositAccountId, expectedVer, nextStatus, nowDt) != 1) {
+              throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+            }
+          }
+        }
+      }
+
+      String curr = (currency == null || currency.isBlank()) ? acct.getCurrency() : currency.trim().toUpperCase(Locale.ROOT);
+      mapper.insertSecurityDepositTransaction(
+          idGenerator.getAsLong(), tenantId, depositAccountId, txType, "WITHDRAW_ORDER",
+          withdrawId, normAmount, curr, reason, idemKey, actorId, nowDt);
+      if (auditLogWriter != null) {
+        auditLogWriter.append(conn, AuditLogEntry.simple(
+            tenantId, actorId, "SECURITY_DEPOSIT", depositAccountId, auditAction,
+            "{\"status\":\"" + acct.getStatus() + "\",\"version\":" + expectedVer + "}",
+            "{\"withdrawNo\":\"" + withdrawNo + "\",\"paymentStatus\":\"" + normStatus
+                + "\",\"depositStatus\":\"" + nextStatus + "\",\"amount\":\"" + normAmount.toPlainString() + "\"}",
+            reason, null, now));
+      }
+      return new WithdrawStatusSyncResult(depositAccountId, withdrawNo.trim(), nextStatus, txType, false);
+    });
+  }
+
   public DepositWithdrawOrderResult createDepositWithdrawOrder(
       long tenantId,
       long agreementId,

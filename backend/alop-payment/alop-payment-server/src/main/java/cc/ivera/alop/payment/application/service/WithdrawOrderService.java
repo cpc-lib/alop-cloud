@@ -63,6 +63,11 @@ public class WithdrawOrderService {
   private final Map<String, PayoutChannelPort> adapters;
   private WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
   private BigDecimal dualApprovalThreshold = DUAL_REVIEW_THRESHOLD;
+  private volatile DepositWithdrawSyncPort depositWithdrawSyncPort;
+
+  public void setDepositWithdrawSyncPort(DepositWithdrawSyncPort depositWithdrawSyncPort) {
+    this.depositWithdrawSyncPort = depositWithdrawSyncPort;
+  }
 
   public void setWorkflowApprovalGate(WorkflowApprovalPort port, BigDecimal threshold) {
     this.workflowApprovalPort = port == null ? WorkflowApprovalPort.disabled() : port;
@@ -291,7 +296,9 @@ public class WithdrawOrderService {
     transition(
         tenantId, withdrawId, expectedVersion + 1, outcome,
         result.providerBillNo(), result.failReason(), null, null, finishedAt, toUtc(clock.instant()));
-    return getOrderOrThrow(tenantId, withdrawId);
+    WithdrawOrderView updated = getOrderOrThrow(tenantId, withdrawId);
+    notifyFinanceIfDepositRefund(tenantId, updated, reviewerId);
+    return updated;
   }
 
   /**
@@ -317,7 +324,9 @@ public class WithdrawOrderService {
     transition(
         tenantId, withdrawId, expectedVersion, outcome,
         result.providerBillNo(), result.failReason(), null, null, finishedAt, now);
-    return getOrderOrThrow(tenantId, withdrawId);
+    WithdrawOrderView updated = getOrderOrThrow(tenantId, withdrawId);
+    notifyFinanceIfDepositRefund(tenantId, updated, updated.reviewedBy());
+    return updated;
   }
 
   /**
@@ -361,7 +370,27 @@ public class WithdrawOrderService {
     }
     LocalDateTime now = toUtc(clock.instant());
     transition(tenantId, withdrawId, expectedVersion, "SUCCEEDED", null, null, null, null, now, now);
-    return getOrderOrThrow(tenantId, withdrawId);
+    WithdrawOrderView updated = getOrderOrThrow(tenantId, withdrawId);
+    notifyFinanceIfDepositRefund(tenantId, updated, updated.reviewedBy());
+    return updated;
+  }
+
+  private void notifyFinanceIfDepositRefund(long tenantId, WithdrawOrderView order, Long reviewerId) {
+    DepositWithdrawSyncPort port = this.depositWithdrawSyncPort;
+    if (port == null || order == null || !"DEPOSIT_REFUND".equals(order.sourceType())) {
+      return;
+    }
+    port.syncDepositWithdrawStatus(new DepositWithdrawSyncPort.WithdrawStatusSyncReq(
+        tenantId,
+        order.id(),
+        order.withdrawNo(),
+        order.sourceId(),
+        order.status(),
+        order.amount(),
+        order.currency(),
+        order.providerBillNo(),
+        order.failReason(),
+        reviewerId));
   }
 
   private WithdrawOrderView getOrderOrThrow(long tenantId, long withdrawId) {

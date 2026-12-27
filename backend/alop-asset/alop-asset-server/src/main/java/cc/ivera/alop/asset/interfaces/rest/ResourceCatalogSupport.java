@@ -218,6 +218,15 @@ final class ResourceCatalogSupport {
     if (r.getGalleryJson() != null && !r.getGalleryJson().isBlank()) {
       item.put("galleryJson", r.getGalleryJson().trim());
     }
+    if (Boolean.TRUE.equals(r.getPrelisted())) {
+      item.put("prelisted", true);
+      if (r.getPrelistingNo() != null) item.put("prelistingNo", r.getPrelistingNo());
+      if (r.getPrelistAvailableFrom() != null) item.put("availableFromDate", r.getPrelistAvailableFrom().toString());
+      if (r.getPrelistAskingRent() != null) item.put("prelistAskingRent", r.getPrelistAskingRent());
+      item.put("incumbentCanBid", Boolean.TRUE.equals(r.getPrelistIncumbentCanBid()));
+    } else {
+      item.put("prelisted", false);
+    }
     return item;
   }
 

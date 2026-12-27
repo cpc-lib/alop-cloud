@@ -7,6 +7,7 @@ import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.payment.application.service.PaymentLifecycleService;
 import cc.ivera.alop.payment.application.service.PaymentService;
 import cc.ivera.alop.payment.application.service.WithdrawOrderService;
+import cc.ivera.alop.payment.infrastructure.integration.HttpDepositWithdrawSyncAdapter;
 import cc.ivera.alop.payment.infrastructure.payout.AlipayUniTransferAdapter;
 import cc.ivera.alop.payment.infrastructure.payout.BankFallbackPayoutAdapter;
 import cc.ivera.alop.payment.infrastructure.payout.WechatV3TransferBillAdapter;
@@ -61,8 +62,11 @@ public class PaymentServiceConfiguration {
 
   @Bean
   WithdrawOrderService withdrawOrderService(
-      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
-    return new WithdrawOrderService(
+      SqlSessionFactory sqlSessionFactory,
+      SnowflakeIdGenerator ids,
+      @Value("${alop.finance.internal-base-url:}") String financeBaseUrl,
+      @Value("${alop.internal.auth-token:}") String internalAuthToken) {
+    WithdrawOrderService svc = new WithdrawOrderService(
         sqlSessionFactory,
         ids::nextId,
         Clock.systemUTC(),
@@ -72,5 +76,7 @@ public class PaymentServiceConfiguration {
             AlipayUniTransferAdapter.failClosed("ALIPAY_REFUND"),
             AlipayUniTransferAdapter.failClosed("ALIPAY_TRANSFER"),
             new BankFallbackPayoutAdapter()));
+    svc.setDepositWithdrawSyncPort(new HttpDepositWithdrawSyncAdapter(financeBaseUrl, internalAuthToken));
+    return svc;
   }
 }

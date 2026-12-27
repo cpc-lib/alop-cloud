@@ -5,7 +5,26 @@
 
 ---
 
-## 0.0 2026-12-27 最新交付（押金退回出款桥接、退租验收抄表联动、到期前90天预挂网与原租户保留竞租闭环）
+## 0.0 2026-12-27 最新交付（预挂网事件异步投影「即将可租」与出款状态回写财务闭环）
+
+- **Loop A — `agreement.prelisting.published.v1` → RabbitMQ → `alop-search` (ES) + `alop-asset` → 用户端「即将可租」角标**：
+  - `alop-search` 扩展 `ListingSearchDocument`（`prelisted`、`prelistingNo`、`availableFromDate`、`prelistAskingRent`、`incumbentCanBid`，保留向后兼容构造器），在 `SearchMessagingConfiguration` / `SearchProjectionConsumer` 订阅 `agreement.prelisting.published.v1`（`alop-search.prelisting-published` 队列 + `JdbcInboxDeduplicator` 幂等），经 `ElasticsearchListingIndexGateway.markPrelisted` 执行 ES **局部 `_update` 更新**（实测 `100:9001` 更新成功且完整保留 `coverUrl`）。
+  - `alop-asset` 新增扩展迁移 `V105__resource_prelisting_projection.sql`（同步至 `scripts/start_local_stack.py`），启用 `ALOP_ASSET_CONSUMER_ENABLED=true` 并新增 `PrelistingPublishedConsumer`（修复 `AssetMessagingConfiguration` 双队列 / 双 `TopicExchange` 缺失 `@Qualifier` 导致 Spring Boot 3.5 启动冲突），经 `PreparedStatement` 同事务更新 `resource_listing_profile`；`ResourceCatalogSupport` 透出预挂网字段至 `/api/app/v1/public/resources/**`。
+  - `alop-miniapp` `PropertyCard.vue` 与 `pages/resource/detail.vue` 新增琥珀金「**即将可租 · MM-DD起**」角标、「**原租户可竞租**」标签及预挂网单号/起租日提示条。
+  - `scripts/seed_demo_data.py` 补充 `alop_agreement.agreement_item` `988103`（绑定 `988003 → 9001`）。
+- **Loop B — `alop-payment` `DEPOSIT_REFUND` 审批/出款结果 → `alop-finance` 状态回写**：
+  - `alop-payment` 新增 `DepositWithdrawSyncPort` 与 `HttpDepositWithdrawSyncAdapter`，在 `WithdrawOrderService`（`approveAndDispatch`、`reconcileUnknown`、`confirmUserReceipt`）中仅对 `DEPOSIT_REFUND` 出款单推送状态至 `alop-finance` `POST /internal/v1/security-deposits/withdraw-status`（使用 `InternalTokenVerifier.HEADER_NAME` = `X-Internal-Token`；失败仅记日志不回滚外部真实出款结果）。
+  - `alop-finance` 在 `FinanceInternalController` 增加强类型 fail-closed（`503`/`403`）接收端点，`FinanceEnterpriseService.applyDepositWithdrawStatus` 按 `WD-CB-{withdrawNo}-{status}` 幂等键写 `security_deposit_transaction`（`REFUND_CONFIRMED` / `REFUND_FAILED` / `REFUND_PROCESSING` / `REFUND_UNKNOWN`）并推动账户状态至 `CLOSED` / `REFUND_FAILED` / `REFUNDING`，同步写 `audit_log`。
+  - 管理端 `DepositSettlementDrawer.tsx` 补齐「已结算待出款确认 / 出款成功回写 / 已出款结清 / 出款失败待重试」中文标签；`docker-compose.local.yml` 为 `alop-payment` 增加 `ALOP_FINANCE_INTERNAL_BASE_URL`、为 `alop-asset` 开启 `ALOP_ASSET_CONSUMER_ENABLED=true`。
+- **验证与回归**：
+  - 单测：`alop-search-server` **18/18 PASS**、`alop-asset-server` **32/32 PASS**、`alop-finance-server` 与 `alop-payment-server` 全部通过（含 `SearchPrelistingConsumerTest`、`PrelistingPublishedConsumerTest`、`FinanceDepositWithdrawCallbackTest`）。
+  - 前端构建：`alop-admin-web`（`10.15s`）、`alop-miniapp` `build:h5` 与 `build:mp-weixin` 均通过；`SPEC_EXIT=0`、零相对导入、零无类型 `Map`。
+  - 实时全链路 E2E：`evt-prelist-e2e-9001-v1` 经 Outbox → RabbitMQ → `alop_search.mq_inbox` / `alop_asset.mq_inbox` 双双 `PROCESSED`，ES `100:9001` 与公开接口 `9001` 均返回 `prelisted=true`、`2027-01-01`、`coverUrl` 未丢；`withdraw-status` 错 Token 拦截 `403`、`SUCCEEDED` 推进 `986003` 至 `CLOSED`（`v2`）、重放 `idempotentReplay=true`。
+  - 浏览器 E2E：`5174` 房源列表卡片渲染「即将可租 · 01-01起」与「原租户可竞租」及实景封面图、详情页渲染预挂网提示条，`5173` 管理端抽屉展示「已出款结清（v2）」及「出款成功回写 ¥14,749.00（`BANK-RCPT-20261227-01`）」，零 JS 报错。
+
+---
+
+## 0.0a 2026-12-27 交付（押金退回出款桥接、退租验收抄表联动、到期前90天预挂网与原租户保留竞租闭环）
 
 - **押金结算 → 一键生成 `alop-payment` `DEPOSIT_REFUND` 待复核出款单**：
   - `alop-finance` 新增 `FinancePaymentWithdrawPort` 与 `HttpFinancePaymentWithdrawAdapter`（镜像 `alop-ap` 内部 Token 鉴权 `POST /internal/payment/v1/withdraws`，严禁跨库直写；未配置 URL/Token 时 fail-closed 返回 `503`）。

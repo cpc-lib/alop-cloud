@@ -33,7 +33,12 @@ public record ListingSearchDocument(
     BigDecimal longitude,
     BigDecimal latitude,
     String highlights,
-    String coverUrl) {
+    String coverUrl,
+    Boolean prelisted,
+    String prelistingNo,
+    String availableFromDate,
+    BigDecimal prelistAskingRent,
+    Boolean incumbentCanBid) {
 
   public static final String DOC_TYPE = "LISTING";
   public static final String STATUS_PUBLISHED = "PUBLISHED";
@@ -50,7 +55,8 @@ public record ListingSearchDocument(
       String sourceEventId,
       long sourceVersion) {
     this(tenantId, listingId, listingNo, assetId, title, status, sourceEventId, sourceVersion,
-        null, null, null, null, null, null, null, null, null, null, null, null, null);
+        null, null, null, null, null, null, null, null, null, null, null, null, null,
+        null, null, null, null, null);
   }
 
   /** Backwards-compatible 20-arg constructor without coverUrl. */
@@ -77,7 +83,37 @@ public record ListingSearchDocument(
       String highlights) {
     this(tenantId, listingId, listingNo, assetId, title, status, sourceEventId, sourceVersion,
         resourceType, cityCode, cityName, districtName, monthlyRent, area, orientation,
-        distanceMeters, nearbyLandmark, longitude, latitude, highlights, null);
+        distanceMeters, nearbyLandmark, longitude, latitude, highlights, null,
+        null, null, null, null, null);
+  }
+
+  /** Backwards-compatible 21-arg constructor without prelisting fields. */
+  public ListingSearchDocument(
+      long tenantId,
+      long listingId,
+      String listingNo,
+      long assetId,
+      String title,
+      String status,
+      String sourceEventId,
+      long sourceVersion,
+      String resourceType,
+      String cityCode,
+      String cityName,
+      String districtName,
+      BigDecimal monthlyRent,
+      BigDecimal area,
+      String orientation,
+      Integer distanceMeters,
+      String nearbyLandmark,
+      BigDecimal longitude,
+      BigDecimal latitude,
+      String highlights,
+      String coverUrl) {
+    this(tenantId, listingId, listingNo, assetId, title, status, sourceEventId, sourceVersion,
+        resourceType, cityCode, cityName, districtName, monthlyRent, area, orientation,
+        distanceMeters, nearbyLandmark, longitude, latitude, highlights, coverUrl,
+        null, null, null, null, null);
   }
 
   public ListingSearchDocument {
@@ -101,6 +137,20 @@ public record ListingSearchDocument(
     nearbyLandmark = trimToNull(nearbyLandmark);
     highlights = trimToNull(highlights);
     coverUrl = trimToNull(coverUrl);
+    prelistingNo = trimToNull(prelistingNo);
+    availableFromDate = trimToNull(availableFromDate);
+  }
+
+  public ListingSearchDocument withPrelisting(
+      String prelistingNo,
+      String availableFromDate,
+      BigDecimal prelistAskingRent,
+      boolean incumbentCanBid) {
+    return new ListingSearchDocument(
+        tenantId, listingId, listingNo, assetId, title, status, sourceEventId, sourceVersion,
+        resourceType, cityCode, cityName, districtName, monthlyRent, area, orientation,
+        distanceMeters, nearbyLandmark, longitude, latitude, highlights, coverUrl,
+        Boolean.TRUE, prelistingNo, availableFromDate, prelistAskingRent, incumbentCanBid);
   }
 
   public boolean isOffline() {

@@ -550,6 +550,15 @@
       AND version = #{expectedVersion} AND available_balance &gt;= #{amount}
   </update>
 
+  <update id="updateSecurityDepositStatus">
+    UPDATE security_deposit_account
+    SET status = #{nextStatus},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND version = #{expectedVersion}
+  </update>
+
   <insert id="insertSecurityDepositTransaction">
     INSERT INTO security_deposit_transaction (
       id, tenant_id, deposit_account_id, transaction_type,

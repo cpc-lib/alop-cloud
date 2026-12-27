@@ -1,13 +1,17 @@
 package cc.ivera.alop.finance.interfaces.rest;
 
 import cc.ivera.alop.finance.application.service.FinanceAllocationService;
+import cc.ivera.alop.finance.application.service.FinanceEnterpriseService;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.web.ApiEnvelope;
+import cc.ivera.alop.framework.security.InternalTokenVerifier;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,9 +28,21 @@ import org.springframework.web.bind.annotation.RestController;
 public class FinanceInternalController {
 
   private final FinanceAllocationService service;
+  private final FinanceEnterpriseService enterpriseService;
+  private final InternalTokenVerifier tokenVerifier;
 
   public FinanceInternalController(FinanceAllocationService service) {
+    this(service, null, "");
+  }
+
+  @Autowired
+  public FinanceInternalController(
+      FinanceAllocationService service,
+      FinanceEnterpriseService enterpriseService,
+      @Value("${alop.internal.auth-token:}") String internalAuthToken) {
     this.service = Objects.requireNonNull(service, "service must not be null");
+    this.enterpriseService = enterpriseService;
+    this.tokenVerifier = new InternalTokenVerifier(internalAuthToken);
   }
 
   public record QuoteReq(long customerId, List<FinanceAllocationService.PaymentTargetItemCmd> targets) {}
@@ -41,6 +57,11 @@ public class FinanceInternalController {
   public record ReasonReq(String reasonCode, String reason) {}
 
   public record ReserveQuotaReq(long invoiceApplicationId, long allocationId, BigDecimal amount) {}
+
+  public record DepositWithdrawStatusReq(
+      long tenantId, long withdrawId, String withdrawNo, long depositAccountId,
+      String status, BigDecimal amount, String currency, String providerBillNo,
+      String failReason, Long reviewerId) {}
 
   @PostMapping("/payment-targets/quote")
   public ResponseEntity<ApiEnvelope<Object>> quote(
@@ -93,6 +114,32 @@ public class FinanceInternalController {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.reserveInvoiceQuota(
         tenantId, req.invoiceApplicationId(), req.allocationId(), req.amount()));
+  }
+
+  @PostMapping("/security-deposits/withdraw-status")
+  public ResponseEntity<ApiEnvelope<FinanceEnterpriseService.WithdrawStatusSyncResult>>
+      syncDepositWithdrawStatus(
+          @RequestHeader(value = InternalTokenVerifier.HEADER_NAME, required = false) String token,
+          @RequestBody DepositWithdrawStatusReq req,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    InternalTokenVerifier.Result auth = tokenVerifier.verify(token);
+    if (auth == InternalTokenVerifier.Result.NOT_CONFIGURED) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("INTERNAL_AUTH_NOT_CONFIGURED", "Internal auth token is not configured", tid));
+    }
+    if (auth == InternalTokenVerifier.Result.DENIED) {
+      return ResponseEntity.status(HttpStatus.FORBIDDEN)
+          .body(ApiEnvelope.error("INTERNAL_ACCESS_DENIED", "Invalid internal auth token", tid));
+    }
+    if (enterpriseService == null) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("FINANCE_UNAVAILABLE", "FinanceEnterpriseService is not configured", tid));
+    }
+    return execute(tid, () -> enterpriseService.applyDepositWithdrawStatus(
+        req.tenantId(), req.depositAccountId(), req.withdrawId(), req.withdrawNo(),
+        req.status(), req.amount(), req.currency(), req.providerBillNo(),
+        req.failReason(), req.reviewerId()));
   }
 
   @FunctionalInterface

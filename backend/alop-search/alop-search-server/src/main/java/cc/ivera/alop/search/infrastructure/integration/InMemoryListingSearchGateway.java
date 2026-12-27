@@ -36,6 +36,20 @@ public class InMemoryListingSearchGateway implements SearchListingGateway {
     return applied.get();
   }
 
+  @Override
+  public boolean markPrelisted(PrelistingUpdate update) {
+    Objects.requireNonNull(update, "update must not be null");
+    String key = update.tenantId() + ":" + update.resourceUnitId();
+    AtomicBoolean updated = new AtomicBoolean(false);
+    docs.computeIfPresent(key, (k, existing) -> {
+      updated.set(true);
+      return existing.withPrelisting(
+          update.prelistingNo(), update.availableFromDate(),
+          update.askingMonthlyRent(), update.incumbentCanBid());
+    });
+    return updated.get();
+  }
+
   public Optional<ListingSearchDocument> findRaw(long tenantId, long listingId) {
     return Optional.ofNullable(docs.get(tenantId + ":" + listingId));
   }

@@ -53,8 +53,15 @@ const coverImage = computed(() => {
   }
 })
 
+const isPrelisted = computed(() => Boolean(props.item?.prelisted))
 const typeText = computed(() => TYPE_LABEL[props.item?.resourceType] || '精选空间')
-const statusText = computed(() => STATUS_LABEL[props.item?.physicalStatus || 'AVAILABLE'] || '可租')
+const statusText = computed(() => {
+  if (isPrelisted.value) {
+    const d = String(props.item?.availableFromDate || '').slice(5, 10)
+    return d ? `即将可租 · ${d}起` : '即将可租'
+  }
+  return STATUS_LABEL[props.item?.physicalStatus || 'AVAILABLE'] || '可租'
+})
 const orientationText = computed(() =>
   props.item?.orientation ? ORIENTATION_LABEL[props.item.orientation] || props.item.orientation : ''
 )
@@ -75,6 +82,7 @@ const distanceText = computed(() => {
 
 const displayTags = computed<string[]>(() => {
   const tags: string[] = []
+  if (isPrelisted.value && props.item?.incumbentCanBid) tags.push('原租户可竞租')
   if (orientationText.value) tags.push(orientationText.value)
   if (Array.isArray(props.item?.highlights)) {
     for (const h of props.item.highlights) {
@@ -105,7 +113,7 @@ const formattedPrice = computed(() => {
       <view class="photo-scrim" />
       <view class="photo-badges">
         <text class="glass-pill">{{ typeText }}</text>
-        <text class="status-pill">{{ statusText }}</text>
+        <text :class="['status-pill', isPrelisted ? 'status-prelist' : '']">{{ statusText }}</text>
       </view>
     </view>
 
@@ -201,6 +209,11 @@ const formattedPrice = computed(() => {
   color: #0e6f64;
   font-size: 21rpx;
   font-weight: 700;
+}
+.status-prelist {
+  background: rgba(254, 243, 199, 0.96);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.35);
 }
 .card-body {
   padding: 24rpx 26rpx 26rpx;

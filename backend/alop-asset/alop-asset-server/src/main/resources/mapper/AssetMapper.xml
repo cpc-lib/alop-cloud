@@ -58,6 +58,11 @@
     <result column="data_version" property="dataVersion"/>
     <result column="cover_url" property="coverUrl"/>
     <result column="gallery_json" property="galleryJson"/>
+    <result column="prelisted" property="prelisted"/>
+    <result column="prelisting_no" property="prelistingNo"/>
+    <result column="prelist_available_from" property="prelistAvailableFrom"/>
+    <result column="prelist_asking_rent" property="prelistAskingRent"/>
+    <result column="prelist_incumbent_can_bid" property="prelistIncumbentCanBid"/>
   </resultMap>
 
   <resultMap id="AppResourceCityRowMap" type="cc.ivera.alop.asset.infrastructure.persistence.entity.AppResourceCityRowEntity">
@@ -221,6 +226,9 @@
            p.city_code, p.city_name, p.monthly_rent, p.orientation, p.distance_meters,
            p.nearby_landmark, p.district_name, p.longitude, p.latitude, p.highlights,
            p.cover_url, p.gallery_json,
+           COALESCE(p.prelisted, 0) AS prelisted,
+           p.prelisting_no, p.prelist_available_from, p.prelist_asking_rent,
+           COALESCE(p.prelist_incumbent_can_bid, 0) AS prelist_incumbent_can_bid,
            COALESCE(p.listing_status, 'PUBLISHED') AS listing_status,
            COALESCE(p.data_version, 1) AS data_version
     FROM resource_unit r
@@ -241,6 +249,9 @@
            p.city_code, p.city_name, p.monthly_rent, p.orientation, p.distance_meters,
            p.nearby_landmark, p.district_name, p.longitude, p.latitude, p.highlights,
            p.cover_url, p.gallery_json,
+           COALESCE(p.prelisted, 0) AS prelisted,
+           p.prelisting_no, p.prelist_available_from, p.prelist_asking_rent,
+           COALESCE(p.prelist_incumbent_can_bid, 0) AS prelist_incumbent_can_bid,
            COALESCE(p.listing_status, 'PUBLISHED') AS listing_status,
            COALESCE(p.data_version, 1) AS data_version
     FROM resource_unit r
@@ -543,5 +554,16 @@
   <select id="countOutboxByStatus" resultType="long">
     SELECT COUNT(1) FROM mq_outbox WHERE status = #{status}
   </select>
+
+  <update id="markListingProfilePrelisted">
+    UPDATE resource_listing_profile
+    SET prelisted = 1,
+        prelisting_no = #{prelistingNo},
+        prelist_available_from = #{availableFrom},
+        prelist_asking_rent = #{askingRent},
+        prelist_incumbent_can_bid = #{incumbentCanBid},
+        data_version = data_version + 1
+    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+  </update>
 
 </mapper>

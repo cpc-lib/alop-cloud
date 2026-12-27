@@ -68,12 +68,30 @@ public interface SearchListingGateway {
       List<BucketCount> orientations,
       List<RangeBucketCount> distanceBands) {}
 
+  record PrelistingUpdate(
+      long tenantId,
+      long resourceUnitId,
+      String prelistingNo,
+      String availableFromDate,
+      BigDecimal askingMonthlyRent,
+      boolean incumbentCanBid,
+      String sourceEventId,
+      long aggregateVersion) {}
+
   /**
    * Indexes or logically updates a listing using {@code external_gte} semantics.
    *
    * @return {@code true} if written, {@code false} if rejected as stale (HTTP 409)
    */
   boolean upsertVersioned(ListingSearchDocument document);
+
+  /**
+   * Partially overlays pre-listing metadata onto an existing listing document
+   * without overwriting cover image, title, geo point, or highlights.
+   */
+  default boolean markPrelisted(PrelistingUpdate update) {
+    return false;
+  }
 
   List<ListingSearchHit> searchPublished(ListingSearchQuery query);
 

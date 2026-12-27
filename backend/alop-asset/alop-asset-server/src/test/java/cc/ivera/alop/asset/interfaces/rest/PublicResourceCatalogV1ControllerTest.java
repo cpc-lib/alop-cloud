@@ -76,6 +76,11 @@ class PublicResourceCatalogV1ControllerTest {
             highlights VARCHAR(512) NULL,
             cover_url VARCHAR(512) NULL,
             gallery_json TEXT NULL,
+            prelisted TINYINT NOT NULL DEFAULT 0,
+            prelisting_no VARCHAR(64) NULL,
+            prelist_available_from DATE NULL,
+            prelist_asking_rent DECIMAL(18,2) NULL,
+            prelist_incumbent_can_bid TINYINT NOT NULL DEFAULT 0,
             listing_status VARCHAR(32) NOT NULL DEFAULT 'PUBLISHED',
             data_version BIGINT NOT NULL DEFAULT 1,
             updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP

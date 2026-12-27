@@ -47,15 +47,20 @@ const DEPOSIT_STATUS_META: Record<string, { label: string; color: string }> = {
   HELD: { label: '在押托管', color: 'blue' },
   PAID: { label: '在押已实收', color: 'blue' },
   PARTIALLY_DEDUCTED: { label: '部分抵扣', color: 'orange' },
-  REFUNDING: { label: '退款中', color: 'cyan' },
-  REFUNDED: { label: '已全额退还', color: 'green' },
-  CLOSED: { label: '已结清', color: 'purple' },
+  REFUNDING: { label: '退款出款中', color: 'cyan' },
+  REFUNDED: { label: '已结算待出款确认', color: 'geekblue' },
+  REFUND_FAILED: { label: '出款失败待重试', color: 'red' },
+  CLOSED: { label: '已出款结清', color: 'green' },
 };
 
 const TX_TYPE_LABEL: Record<string, string> = {
   RECEIPT: '押金收取',
   DEDUCTION: '违约/损耗抵扣',
-  REFUND_SUCCESS: '押金退还',
+  REFUND_SUCCESS: '押金结算释放',
+  REFUND_CONFIRMED: '出款成功回写',
+  REFUND_FAILED: '出款失败回写',
+  REFUND_PROCESSING: '出款处理中',
+  REFUND_UNKNOWN: '出款待查证',
   REFUND_RESERVE: '退款冻结',
   REFUND_RELEASE: '冻结释放',
 };
@@ -386,9 +391,9 @@ export const DepositSettlementDrawer: React.FC<DepositSettlementDrawerProps> = (
         <strong
           className="alop-mono"
           style={{
-            color: r.transactionType === 'DEDUCTION'
+            color: r.transactionType === 'DEDUCTION' || r.transactionType === 'REFUND_FAILED'
               ? '#b91c1c'
-              : r.transactionType === 'REFUND_SUCCESS' ? '#0f766e' : undefined,
+              : r.transactionType === 'REFUND_SUCCESS' || r.transactionType === 'REFUND_CONFIRMED' ? '#0f766e' : undefined,
           }}
         >
           {fmtMoney(v)}

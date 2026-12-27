@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -34,12 +35,14 @@ public class SearchProjectionConsumer {
   public static final String RESOURCE_SOLD_EVENT = "asset.resource.sold.v1";
   public static final String LISTING_PUBLISHED_EVENT = "asset.listing.published.v1";
   public static final String LISTING_OFFLINE_EVENT = "asset.listing.offline.v1";
+  public static final String PRELISTING_PUBLISHED_EVENT = "agreement.prelisting.published.v1";
 
   public static final String AGREEMENT_CLOSED_GROUP = "alop-search.agreement-closed";
   public static final String COLLECTION_CREATED_GROUP = "alop-search.collection-created";
   public static final String RESOURCE_SOLD_GROUP = "alop-search.resource-sold";
   public static final String LISTING_PUBLISHED_GROUP = "alop-search.listing-published";
   public static final String LISTING_OFFLINE_GROUP = "alop-search.listing-offline";
+  public static final String PRELISTING_PUBLISHED_GROUP = "alop-search.prelisting-published";
 
   private static final Logger log = LoggerFactory.getLogger(SearchProjectionConsumer.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -104,6 +107,113 @@ public class SearchProjectionConsumer {
       ackMode = "MANUAL")
   public void onListingOffline(Message message, Channel channel) throws IOException {
     handleListingDelivery(message, channel, LISTING_OFFLINE_EVENT);
+  }
+
+  @RabbitListener(
+      queues = "${alop.search.consumer.prelisting-published-queue:alop-search.prelisting-published}",
+      ackMode = "MANUAL")
+  public void onPrelistingPublished(Message message, Channel channel) throws IOException {
+    long tag = message.getMessageProperties().getDeliveryTag();
+    try {
+      String payload = new String(message.getBody(), StandardCharsets.UTF_8);
+      processPrelistingPayload(payload);
+      channel.basicAck(tag, false);
+    } catch (IllegalArgumentException ex) {
+      log.warn("Rejecting malformed prelisting event: {}", ex.getMessage());
+      channel.basicNack(tag, false, false);
+    } catch (SQLException | RuntimeException ex) {
+      log.warn("Requeueing prelisting event after transient failure: {}", ex.getMessage());
+      channel.basicNack(tag, false, true);
+    }
+  }
+
+  /**
+   * Consumes {@code agreement.prelisting.published.v1} idempotently via Inbox, indexes the
+   * {@code PRELISTING} record in {@code search_document}, and partially overlays pre-listing
+   * metadata ({@code prelisted=true}, {@code availableFromDate}, {@code incumbentCanBid})
+   * onto the existing ES listing document without clearing coverUrl or geo fields.
+   */
+  public boolean processPrelistingPayload(String payloadJson) throws SQLException {
+    JsonNode root;
+    try {
+      root = MAPPER.readTree(payloadJson);
+    } catch (Exception ex) {
+      throw new IllegalArgumentException("Invalid JSON event payload", ex);
+    }
+    if (root == null) {
+      throw new IllegalArgumentException("Empty JSON event payload");
+    }
+    String eventType = root.path("eventType").asText("");
+    if (!PRELISTING_PUBLISHED_EVENT.equals(eventType)) {
+      throw new IllegalArgumentException("Unexpected eventType: " + eventType);
+    }
+    String eventId = root.path("eventId").asText("").trim();
+    long tenantId = parsePositiveLong(root.path("tenantId").asText(""), "tenantId");
+    long aggregateVersion = root.path("aggregateVersion").asLong(0L);
+    JsonNode data = root.path("data");
+    if (eventId.isBlank() || data == null || data.isMissingNode()) {
+      throw new IllegalArgumentException("Missing eventId or data object");
+    }
+    long prelistingId = requirePositiveLong(data, "prelistingId");
+    long resourceUnitId = data.path("resourceUnitId").asLong(0L);
+    String listingNo = requireText(data, "listingNo");
+    String agreementNo = data.path("agreementNo").asText("").trim();
+    String availableFromDate = requireText(data, "availableFromDate");
+    BigDecimal askingRent = data.hasNonNull("askingMonthlyRent")
+        ? parseDecimalSafe(data.path("askingMonthlyRent").asText("")) : null;
+    boolean incumbentCanBid = data.path("incumbentCanBid").asBoolean(true);
+
+    String safeEventId = truncate(eventId, 64);
+    String keywords = listingNo + " " + agreementNo + " PRE_LISTED 即将可租 " + availableFromDate
+        + (incumbentCanBid ? " 原租户可竞租" : "");
+    SearchIndexDocument mysqlDoc = new SearchIndexDocument(
+        tenantId, "PRELISTING", prelistingId, listingNo, keywords, "PRE_LISTED", safeEventId, aggregateVersion);
+
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      boolean rolledBack = false;
+      try {
+        boolean applied = inbox.consume(
+            conn,
+            internalContextProvider.context(),
+            "alop-search",
+            tenantId,
+            PRELISTING_PUBLISHED_GROUP,
+            safeEventId,
+            aggregateVersion,
+            txConn -> {
+              repository.upsert(txConn, mysqlDoc, true);
+              if (listingGateway != null && resourceUnitId > 0) {
+                listingGateway.markPrelisted(new SearchListingGateway.PrelistingUpdate(
+                    tenantId, resourceUnitId, listingNo, availableFromDate,
+                    askingRent, incumbentCanBid, safeEventId, aggregateVersion));
+              }
+            });
+        conn.commit();
+        committed = true;
+        return applied;
+      } catch (SQLException | RuntimeException | Error ex) {
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
+        throw ex;
+      } finally {
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
+      }
+    }
+  }
+
+  private static BigDecimal parseDecimalSafe(String raw) {
+    if (raw == null || raw.isBlank()) return null;
+    try {
+      return new BigDecimal(raw.trim());
+    } catch (NumberFormatException ex) {
+      return null;
+    }
   }
 
   private void handleListingDelivery(Message message, Channel channel, String expectedEventType) throws IOException {

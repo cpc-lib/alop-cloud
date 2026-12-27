@@ -35,6 +35,11 @@ public class ResourceUnitRowEntity {
   private Long dataVersion;
   private String coverUrl;
   private String galleryJson;
+  private Boolean prelisted;
+  private String prelistingNo;
+  private java.time.LocalDate prelistAvailableFrom;
+  private BigDecimal prelistAskingRent;
+  private Boolean prelistIncumbentCanBid;
 
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
@@ -94,4 +99,14 @@ public class ResourceUnitRowEntity {
   public void setCoverUrl(String coverUrl) { this.coverUrl = coverUrl; }
   public String getGalleryJson() { return galleryJson; }
   public void setGalleryJson(String galleryJson) { this.galleryJson = galleryJson; }
+  public Boolean getPrelisted() { return prelisted; }
+  public void setPrelisted(Boolean prelisted) { this.prelisted = prelisted; }
+  public String getPrelistingNo() { return prelistingNo; }
+  public void setPrelistingNo(String prelistingNo) { this.prelistingNo = prelistingNo; }
+  public java.time.LocalDate getPrelistAvailableFrom() { return prelistAvailableFrom; }
+  public void setPrelistAvailableFrom(java.time.LocalDate prelistAvailableFrom) { this.prelistAvailableFrom = prelistAvailableFrom; }
+  public BigDecimal getPrelistAskingRent() { return prelistAskingRent; }
+  public void setPrelistAskingRent(BigDecimal prelistAskingRent) { this.prelistAskingRent = prelistAskingRent; }
+  public Boolean getPrelistIncumbentCanBid() { return prelistIncumbentCanBid; }
+  public void setPrelistIncumbentCanBid(Boolean prelistIncumbentCanBid) { this.prelistIncumbentCanBid = prelistIncumbentCanBid; }
 }
