@@ -112,9 +112,9 @@ export const NAV_CONFIG: NavGroupConfig[] = [
       },
       {
         key: 'org',
-        label: '组织与数据域',
+        label: '部门与组织',
         requiredPermissions: ['organization:team:manage'],
-        description: '组织架构、管理团队与行级数据域 ACL',
+        description: '公司/部门组织树、房源责任团队与行级数据域',
       },
       {
         key: 'rbac',

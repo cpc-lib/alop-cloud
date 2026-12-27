@@ -492,6 +492,32 @@ VALUES
    '2026-12-29 09:00:00.000', '2026-12-30 18:00:00.000', 2.0, 'Year-end annual leave', NULL,
    'PENDING', 'wf-leave-demo-02', NULL, NULL, NULL,
    0, NOW(3), NOW(3));
+
+-- =====================================================================
+-- 15. alop_organization: department hierarchy, teams & member bindings
+-- =====================================================================
+USE alop_organization;
+
+INSERT IGNORE INTO organization_unit
+  (id, tenant_id, parent_id, org_code, org_name, org_type, path, level_no, status)
+VALUES
+  (6001, 100, NULL, 'HQ',         '云杉资管总部', 'COMPANY',    '/6001/',      1, 'ACTIVE'),
+  (6002, 100, 6001, 'DEPT-OPS',   '资产运营部',   'DEPARTMENT', '/6001/6002/', 2, 'ACTIVE'),
+  (6003, 100, 6001, 'DEPT-FIN',   '财务结算部',   'DEPARTMENT', '/6001/6003/', 2, 'ACTIVE'),
+  (6004, 100, 6001, 'DEPT-ENG',   '工程维修部',   'DEPARTMENT', '/6001/6004/', 2, 'ACTIVE'),
+  (6005, 100, 6001, 'DEPT-SALES', '招商租赁部',   'DEPARTMENT', '/6001/6005/', 2, 'ACTIVE');
+
+INSERT IGNORE INTO management_team
+  (id, tenant_id, team_code, team_name, status)
+VALUES
+  (6101, 100, 'TEAM-SH-CORE', '上海静安运营团队', 'ACTIVE'),
+  (6102, 100, 'TEAM-BJ-CBD',  '北京国贸招商团队', 'ACTIVE');
+
+UPDATE alop_iam.tenant_user_membership SET primary_org_id = 6001 WHERE tenant_id = 100 AND user_id = 1001 AND primary_org_id IS NULL;
+UPDATE alop_iam.tenant_user_membership SET primary_org_id = 6003 WHERE tenant_id = 100 AND user_id = 1002 AND primary_org_id IS NULL;
+UPDATE alop_iam.tenant_user_membership SET primary_org_id = 6003 WHERE tenant_id = 100 AND user_id = 1003 AND primary_org_id IS NULL;
+UPDATE alop_iam.tenant_user_membership SET primary_org_id = 6002 WHERE tenant_id = 100 AND user_id = 1004 AND primary_org_id IS NULL;
+UPDATE alop_iam.tenant_user_membership SET primary_org_id = 6004 WHERE tenant_id = 100 AND user_id = 1005 AND primary_org_id IS NULL;
 """
 
 ES_LISTINGS = [

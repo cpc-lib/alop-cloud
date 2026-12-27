@@ -31,6 +31,7 @@ import {
   type RoleRecord,
   type TenantUserView,
 } from '@/api/iam';
+import { organizationApi, type OrgUnit } from '@/api/operations';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { ALL_NAV_CONFIG_ITEMS } from '@/config/navigation';
 import { PermissionGuard, usePermissions } from '@/permissions/PermissionProvider';
@@ -71,9 +72,11 @@ export const RbacConsole: React.FC = () => {
 
   const [users, setUsers] = useState<TenantUserView[]>([]);
   const [roles, setRoles] = useState<RoleRecord[]>([]);
+  const [orgs, setOrgs] = useState<OrgUnit[]>([]);
   const [permTree, setPermTree] = useState<PermissionNode[]>([]);
   const [loading, setLoading] = useState(false);
   const [keyword, setKeyword] = useState('');
+  const [orgFilter, setOrgFilter] = useState<number | null>(null);
 
   // Create User Modal
   const [createUserOpen, setCreateUserOpen] = useState(false);
@@ -95,16 +98,34 @@ export const RbacConsole: React.FC = () => {
 
   const loadAll = useCallback(async (searchKw?: string) => {
     setLoading(true);
-    const [uRes, rRes, pRes] = await Promise.allSettled([
+    const [uRes, rRes, pRes, oRes] = await Promise.allSettled([
       iamRbacApi.listUsers(1, 50, searchKw),
       iamRbacApi.listRoles(),
       iamRbacApi.getPermissions(),
+      organizationApi.listOrgs(),
     ]);
     if (uRes.status === 'fulfilled') setUsers(asArray<TenantUserView>(uRes.value));
     if (rRes.status === 'fulfilled') setRoles(asArray<RoleRecord>(rRes.value));
     if (pRes.status === 'fulfilled') setPermTree(asArray<PermissionNode>(pRes.value));
+    if (oRes.status === 'fulfilled') setOrgs(asArray<OrgUnit>(oRes.value));
     setLoading(false);
   }, []);
+
+  const orgNameMap = useMemo(() => {
+    const m = new Map<number, string>();
+    orgs.forEach((o) => m.set(o.id, o.orgName));
+    return m;
+  }, [orgs]);
+
+  const orgOptions = useMemo(
+    () => orgs.map((o) => ({ label: `${o.orgName} (${o.orgCode})`, value: o.id })),
+    [orgs],
+  );
+
+  const filteredUsers = useMemo(
+    () => (orgFilter ? users.filter((u) => u.primaryOrgId === orgFilter) : users),
+    [users, orgFilter],
+  );
 
   useEffect(() => {
     void loadAll();
@@ -128,6 +149,7 @@ export const RbacConsole: React.FC = () => {
         displayName: vals.displayName,
         initialPassword: vals.initialPassword,
         roleIds: vals.roleIds ?? [],
+        organizationUnitId: vals.organizationUnitId ?? undefined,
       });
       message.success(`已新增人员 ${vals.displayName}`);
       setCreateUserOpen(false);
@@ -238,6 +260,17 @@ export const RbacConsole: React.FC = () => {
       render: (v) => <span className="alop-mono" style={{ fontWeight: 600 }}>{v}</span>,
     },
     { title: '人员姓名', dataIndex: 'displayName' },
+    {
+      title: '所属部门',
+      dataIndex: 'primaryOrgId',
+      width: 140,
+      render: (v?: number | null) =>
+        v ? (
+          <Tag color="geekblue">{orgNameMap.get(v) ?? `部门 #${v}`}</Tag>
+        ) : (
+          <Tag color="default">外部/未分配</Tag>
+        ),
+    },
     {
       title: '成员 ID',
       dataIndex: 'membershipId',
@@ -373,14 +406,24 @@ export const RbacConsole: React.FC = () => {
               children: (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div className="alop-toolbar">
-                    <Input.Search
-                      allowClear
-                      placeholder="按账号或姓名搜索"
-                      style={{ maxWidth: 280 }}
-                      value={keyword}
-                      onChange={(e) => setKeyword(e.target.value)}
-                      onSearch={(val) => void loadAll(val)}
-                    />
+                    <Space size={8} wrap>
+                      <Input.Search
+                        allowClear
+                        placeholder="按账号或姓名搜索"
+                        style={{ maxWidth: 240 }}
+                        value={keyword}
+                        onChange={(e) => setKeyword(e.target.value)}
+                        onSearch={(val) => void loadAll(val)}
+                      />
+                      <Select
+                        allowClear
+                        placeholder="按部门筛选"
+                        style={{ width: 190 }}
+                        value={orgFilter ?? undefined}
+                        onChange={(v) => setOrgFilter(v ?? null)}
+                        options={orgOptions}
+                      />
+                    </Space>
                     <PermissionGuard code="tenant:user:manage">
                       <Button
                         type="primary"
@@ -396,7 +439,7 @@ export const RbacConsole: React.FC = () => {
                     rowKey="userId"
                     loading={loading}
                     columns={userCols}
-                    dataSource={users}
+                    dataSource={filteredUsers}
                     pagination={{ pageSize: 10, hideOnSinglePage: true }}
                     locale={{ emptyText: <Empty description="暂无租户人员数据" /> }}
                   />
@@ -541,6 +584,9 @@ export const RbacConsole: React.FC = () => {
             rules={[{ required: true, min: 8, message: '密码至少 8 位且包含大小写/数字/符号' }]}
           >
             <Input.Password placeholder="例如：DemoPass#2026" />
+          </Form.Item>
+          <Form.Item name="organizationUnitId" label="所属部门">
+            <Select allowClear placeholder="选择所属部门" options={orgOptions} />
           </Form.Item>
           <Form.Item name="roleIds" label="分配角色">
             <Select mode="multiple" placeholder="选择角色" options={roleOptions} />

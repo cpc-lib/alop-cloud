@@ -185,6 +185,9 @@ def generate_init_sql() -> None:
     infra_geo_sql = read_sqls([
         ROOT / "backend" / "alop-infra" / "alop-infra-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__tenant_geo_config.sql",
     ])
+    organization_sql = read_sqls([
+        flyway / "organization" / "V1__init.sql",
+    ])
 
     seed_sql = f"""
 CREATE DATABASE IF NOT EXISTS alop_iam CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -386,6 +389,10 @@ CREATE TABLE IF NOT EXISTS secret_ref (
   updated_at TIMESTAMP NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 {infra_geo_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_organization CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_organization;
+{organization_sql}
 """
     (GEN_DIR / "init.sql").write_text(seed_sql, encoding="utf-8")
     print(f"[SQL] Built multi-schema init.sql under {GEN_DIR / 'init.sql'}")
@@ -403,7 +410,8 @@ def build_artifacts() -> None:
         "alop-payment/alop-payment-server,alop-notification/alop-notification-server,"
         "alop-workflow/alop-workflow-server,alop-agreement/alop-agreement-server,"
         "alop-invoice/alop-invoice-server,alop-operations/alop-operations-server,"
-        "alop-infra/alop-infra-server,alop-search/alop-search-server",
+        "alop-infra/alop-infra-server,alop-organization/alop-organization-server,"
+        "alop-search/alop-search-server",
         "-am", "package", "-DskipTests", "-Dmaven.compiler.useIncrementalCompilation=false", "-B",
     ])
     run([npm_exe, "run", "build"], cwd=ROOT / "alop-admin-web")

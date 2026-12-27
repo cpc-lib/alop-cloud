@@ -1,9 +1,20 @@
 import { apiRequest } from '@/api/client';
 
+export interface OrgUnit {
+  id: number;
+  parentId?: number | null;
+  orgCode: string;
+  orgName: string;
+  orgType: string;
+  path?: string;
+  levelNo?: number;
+  status?: string;
+}
+
 export const organizationApi = {
-  listOrgs: () => apiRequest('/api/admin/v1/organizations', { method: 'GET' }),
-  createOrg: (payload: { parentId?: number; orgCode: string; orgName: string; orgType?: string }) =>
-    apiRequest('/api/admin/v1/organizations', { method: 'POST', body: JSON.stringify(payload) }),
+  listOrgs: () => apiRequest<OrgUnit[]>('/api/admin/v1/organizations', { method: 'GET' }),
+  createOrg: (payload: { parentId?: number | null; orgCode: string; orgName: string; orgType?: string }) =>
+    apiRequest<OrgUnit>('/api/admin/v1/organizations', { method: 'POST', body: JSON.stringify(payload) }),
   createTeam: (payload: { teamCode: string; teamName: string }) =>
     apiRequest('/api/admin/v1/management-teams', { method: 'POST', body: JSON.stringify(payload) }),
   evaluateDataScope: (payload: Record<string, unknown>) =>
