@@ -57,15 +57,26 @@ export const OrganizationConsole: React.FC = () => {
   const [teamCode, setTeamCode] = useState('TEAM-NORTH');
   const [teamName, setTeamName] = useState('北区招商管理团队');
   const [orgs, setOrgs] = useState<OrgUnit[]>([]);
+  const [expandedKeys, setExpandedKeys] = useState<React.Key[]>([]);
+  const [memberCounts, setMemberCounts] = useState<Map<number, number>>(new Map());
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<OperationResult | null>(null);
 
   const loadOrgs = useCallback(async (silent = false) => {
     setBusy(true);
     try {
-      const data = await organizationApi.listOrgs();
+      const [data, memRes] = await Promise.all([
+        organizationApi.listOrgs(),
+        organizationApi.listMembershipDepartments().catch(() => []),
+      ]);
       const arr = Array.isArray(data) ? data : [];
       setOrgs(arr);
+      setExpandedKeys(arr.map((o) => o.id));
+      const counts = new Map<number, number>();
+      if (Array.isArray(memRes)) {
+        memRes.forEach((m) => counts.set(m.orgId, (counts.get(m.orgId) ?? 0) + 1));
+      }
+      setMemberCounts(counts);
       if (!silent) message.success(`已加载 ${arr.length} 个部门/组织节点`);
     } catch (err) {
       if (!silent) {
@@ -152,6 +163,12 @@ export const OrganizationConsole: React.FC = () => {
       render: (v) => <span className="alop-mono">L{v ?? 1}</span>,
     },
     {
+      title: '人数',
+      key: 'memberCount',
+      width: 76,
+      render: (_, row) => <Tag color="blue">{memberCounts.get(row.id) ?? 0} 人</Tag>,
+    },
+    {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
@@ -198,7 +215,10 @@ export const OrganizationConsole: React.FC = () => {
             loading={busy}
             columns={columns}
             dataSource={treeData}
-            expandable={{ defaultExpandAllRows: true }}
+            expandable={{
+              expandedRowKeys: expandedKeys,
+              onExpandedRowsChange: (keys) => setExpandedKeys([...keys]),
+            }}
             pagination={false}
             locale={{
               emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无部门数据" />,

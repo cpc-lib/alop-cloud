@@ -24,6 +24,11 @@
   - 管理端接入 `GeoAddressResolver`（资产录入一键解析回填坐标/商圈）与 `TenantGeoConfigPanel`（通知与租户页配置模式/配额）；用户端接入 `regeo` 逆地理定位降级与房源详情页 **「高德导航 ›」**（H5 高德 URI / 小程序 `uni.openLocation`）。
   - 高德二期可视化（`207c56f0`、`68012660`、`47fe54e7`）：新增用户端 `pages/resource/map.vue`（联动 `userLat`/`userLng`/`maxDistanceMeters` 环形距离查询与价格气泡）、管理端数据大屏「资产地理分布图」（`echarts/core` `ScatterChart` 城市/商圈聚合与出租率），并按最小权限同步 `ALOP_AMAP_WEB_SERVICE_KEY` / `ALOP_AMAP_MONTHLY_QUOTA` 至 K8s 清单（`CHANGE_ME` 占位）。
   - 实测回归：未登录 `401`、跨租户 `403`、乐观锁 `v0→v1→v2` 与 `409` 冲突、真实高德 `OK → CACHE_HIT`、Flyway 21 服务版本唯一性（修复 `alop-infra` `V100→V101`，`52a259b1`）与双端浏览器 E2E 全部 PASS；全仓 **85/85 模块 976/976 单测 PASS**。
+- **周边配套 POI、附近师傅派单推荐与部门多对多体系（`7756613e`、`a6a45996`、`aec71670`、`7a947963`）**：
+  - `alop-infra` 接入高德 `/v3/place/around`（`subway`/`bus`/`mall`/`hospital`/`school`，**30 天全局共享缓存**），用户端 `detail.vue` 新增「周边配套（2km）」Tab 与一键高德导航（实测 `OK → CACHE_HIT`）。
+  - `alop-operations` 新增 `NearbyTechnicianRecommender`（纯领域 `GCJ-02` Haversine 距离 + 在办工单 + 评分综合排序），管理端 `WorkOrderBillingDispatchPanel` 接入「附近师傅距离推荐」与一键「选中派单」。
+  - 真实 MySQL 8.4 + RabbitMQ 3.13 + Redis 7 集成测试回归 `python scripts/verify_rabbit_mysql_docker.py` → **`IT_EXIT=0`**（12 类 IT 全部通过，容器零残留）。
+  - 部门体系全链路打通：`alop-organization`（`48102`）纳入本地 Compose 与 `start_local_stack.py`/`seed_demo_data.py`，侧边栏更名为「部门与组织」并自动展开两级部门树 + 统计人数；新增扩展表 `V100__membership_department_rel.sql` 支持 **1 个主部门 + N 个兼职/副部门** 多对多绑定与跨部门筛选（`alop-organization-server` **12/12 PASS**、浏览器 E2E 零报错）。
 
 ---
 
