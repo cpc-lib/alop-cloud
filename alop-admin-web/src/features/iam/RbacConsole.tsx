@@ -31,7 +31,11 @@ import {
   type RoleRecord,
   type TenantUserView,
 } from '@/api/iam';
-import { organizationApi, type OrgUnit } from '@/api/operations';
+import {
+  organizationApi,
+  type MembershipDepartmentView,
+  type OrgUnit,
+} from '@/api/operations';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { ALL_NAV_CONFIG_ITEMS } from '@/config/navigation';
 import { PermissionGuard, usePermissions } from '@/permissions/PermissionProvider';
@@ -73,10 +77,16 @@ export const RbacConsole: React.FC = () => {
   const [users, setUsers] = useState<TenantUserView[]>([]);
   const [roles, setRoles] = useState<RoleRecord[]>([]);
   const [orgs, setOrgs] = useState<OrgUnit[]>([]);
+  const [memDepts, setMemDepts] = useState<MembershipDepartmentView[]>([]);
   const [permTree, setPermTree] = useState<PermissionNode[]>([]);
   const [loading, setLoading] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [orgFilter, setOrgFilter] = useState<number | null>(null);
+
+  // Multi-department assignment modal
+  const [deptTarget, setDeptTarget] = useState<TenantUserView | null>(null);
+  const [primaryOrgId, setPrimaryOrgId] = useState<number | null>(null);
+  const [secondaryOrgIds, setSecondaryOrgIds] = useState<number[]>([]);
 
   // Create User Modal
   const [createUserOpen, setCreateUserOpen] = useState(false);
@@ -98,18 +108,30 @@ export const RbacConsole: React.FC = () => {
 
   const loadAll = useCallback(async (searchKw?: string) => {
     setLoading(true);
-    const [uRes, rRes, pRes, oRes] = await Promise.allSettled([
+    const [uRes, rRes, pRes, oRes, mdRes] = await Promise.allSettled([
       iamRbacApi.listUsers(1, 50, searchKw),
       iamRbacApi.listRoles(),
       iamRbacApi.getPermissions(),
       organizationApi.listOrgs(),
+      organizationApi.listMembershipDepartments(),
     ]);
     if (uRes.status === 'fulfilled') setUsers(asArray<TenantUserView>(uRes.value));
     if (rRes.status === 'fulfilled') setRoles(asArray<RoleRecord>(rRes.value));
     if (pRes.status === 'fulfilled') setPermTree(asArray<PermissionNode>(pRes.value));
     if (oRes.status === 'fulfilled') setOrgs(asArray<OrgUnit>(oRes.value));
+    if (mdRes.status === 'fulfilled') setMemDepts(asArray<MembershipDepartmentView>(mdRes.value));
     setLoading(false);
   }, []);
+
+  const deptsByMembership = useMemo(() => {
+    const map = new Map<number, MembershipDepartmentView[]>();
+    memDepts.forEach((d) => {
+      const list = map.get(d.membershipId) ?? [];
+      list.push(d);
+      map.set(d.membershipId, list);
+    });
+    return map;
+  }, [memDepts]);
 
   const orgNameMap = useMemo(() => {
     const m = new Map<number, string>();
@@ -122,10 +144,43 @@ export const RbacConsole: React.FC = () => {
     [orgs],
   );
 
-  const filteredUsers = useMemo(
-    () => (orgFilter ? users.filter((u) => u.primaryOrgId === orgFilter) : users),
-    [users, orgFilter],
-  );
+  const filteredUsers = useMemo(() => {
+    if (!orgFilter) return users;
+    return users.filter((u) => {
+      if (u.primaryOrgId === orgFilter) return true;
+      const rels = deptsByMembership.get(u.membershipId) ?? [];
+      return rels.some((r) => r.orgId === orgFilter);
+    });
+  }, [users, orgFilter, deptsByMembership]);
+
+  const openDeptModal = (row: TenantUserView) => {
+    const rels = deptsByMembership.get(row.membershipId) ?? [];
+    const primary = rels.find((r) => r.isPrimary)?.orgId ?? row.primaryOrgId ?? null;
+    const secondary = rels
+      .filter((r) => !r.isPrimary && r.orgId !== primary)
+      .map((r) => r.orgId);
+    setPrimaryOrgId(primary);
+    setSecondaryOrgIds(secondary);
+    setDeptTarget(row);
+  };
+
+  const handleSaveDepts = async () => {
+    if (!deptTarget) return;
+    const departments = [
+      ...(primaryOrgId ? [{ orgId: primaryOrgId, isPrimary: true }] : []),
+      ...secondaryOrgIds
+        .filter((id) => id !== primaryOrgId)
+        .map((orgId) => ({ orgId, isPrimary: false })),
+    ];
+    try {
+      await organizationApi.replaceMembershipDepartments(deptTarget.membershipId, departments);
+      message.success(`已更新 ${deptTarget.displayName} 的所属与兼职部门`);
+      setDeptTarget(null);
+      void loadAll(keyword);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '更新部门失败');
+    }
+  };
 
   useEffect(() => {
     void loadAll();
@@ -261,15 +316,29 @@ export const RbacConsole: React.FC = () => {
     },
     { title: '人员姓名', dataIndex: 'displayName' },
     {
-      title: '所属部门',
-      dataIndex: 'primaryOrgId',
-      width: 140,
-      render: (v?: number | null) =>
-        v ? (
-          <Tag color="geekblue">{orgNameMap.get(v) ?? `部门 #${v}`}</Tag>
-        ) : (
-          <Tag color="default">外部/未分配</Tag>
-        ),
+      title: '所属部门（主 / 兼职）',
+      key: 'departments',
+      width: 220,
+      render: (_, row) => {
+        const rels = deptsByMembership.get(row.membershipId) ?? [];
+        if (rels.length === 0) {
+          return row.primaryOrgId ? (
+            <Tag color="geekblue">{orgNameMap.get(row.primaryOrgId) ?? `部门 #${row.primaryOrgId}`}</Tag>
+          ) : (
+            <Tag color="default">外部/未分配</Tag>
+          );
+        }
+        return (
+          <Space size={4} wrap>
+            {rels.map((r) => (
+              <Tag key={r.orgId} color={r.isPrimary ? 'geekblue' : 'cyan'} style={{ margin: 0 }}>
+                {r.isPrimary ? '主·' : '兼·'}
+                {orgNameMap.get(r.orgId) ?? `#${r.orgId}`}
+              </Tag>
+            ))}
+          </Space>
+        );
+      },
     },
     {
       title: '成员 ID',
@@ -294,9 +363,14 @@ export const RbacConsole: React.FC = () => {
     {
       title: '操作',
       key: 'actions',
-      width: 170,
+      width: 220,
       render: (_, row) => (
-        <Space size={4}>
+        <Space size={2}>
+          <PermissionGuard code="organization:team:manage">
+            <Button size="small" type="link" onClick={() => openDeptModal(row)}>
+              部门
+            </Button>
+          </PermissionGuard>
           <PermissionGuard code="tenant:user:manage">
             <Button
               size="small"
@@ -621,6 +695,39 @@ export const RbacConsole: React.FC = () => {
             <Select mode="multiple" allowClear placeholder="选择新角色列表" options={roleOptions} />
           </Form.Item>
         </Form>
+      </Modal>
+
+      {/* Multi-Department Assignment Modal */}
+      <Modal
+        title={`分配部门（主 / 兼职）· ${deptTarget?.displayName ?? ''}`}
+        open={!!deptTarget}
+        onCancel={() => setDeptTarget(null)}
+        onOk={() => void handleSaveDepts()}
+        okText="保存部门关系"
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="alop-inline-field">
+            <label>主部门（唯一归属，用于汇报与 DataScope）</label>
+            <Select
+              allowClear
+              placeholder="选择主部门"
+              value={primaryOrgId ?? undefined}
+              onChange={(v) => setPrimaryOrgId(v ?? null)}
+              options={orgOptions}
+            />
+          </div>
+          <div className="alop-inline-field">
+            <label>兼职 / 副部门（支持多选）</label>
+            <Select
+              mode="multiple"
+              allowClear
+              placeholder="选择兼职部门"
+              value={secondaryOrgIds}
+              onChange={(vals) => setSecondaryOrgIds(vals)}
+              options={orgOptions.filter((o) => o.value !== primaryOrgId)}
+            />
+          </div>
+        </div>
       </Modal>
 
       {/* Disable User Modal */}

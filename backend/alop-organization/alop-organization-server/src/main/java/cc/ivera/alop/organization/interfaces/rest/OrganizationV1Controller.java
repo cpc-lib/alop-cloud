@@ -5,6 +5,7 @@ import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
+import cc.ivera.alop.organization.application.service.MembershipDepartmentService;
 import cc.ivera.alop.organization.application.service.OrganizationDataScopeService;
 import cc.ivera.alop.organization.domain.policy.DataScopeType;
 import cc.ivera.alop.organization.infrastructure.persistence.repository.JdbcOrganizationRepository;
@@ -13,10 +14,13 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -34,10 +38,21 @@ public class OrganizationV1Controller {
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
   private final OrganizationDataScopeService service;
+  private final MembershipDepartmentService membershipDepartmentService;
 
   public OrganizationV1Controller(OrganizationDataScopeService service) {
-    this.service = Objects.requireNonNull(service, "service must not be null");
+    this(service, null);
   }
+
+  @Autowired
+  public OrganizationV1Controller(
+      OrganizationDataScopeService service,
+      MembershipDepartmentService membershipDepartmentService) {
+    this.service = Objects.requireNonNull(service, "service must not be null");
+    this.membershipDepartmentService = membershipDepartmentService;
+  }
+
+  public record ReplaceDepartmentsReq(List<MembershipDepartmentService.DeptAssignment> departments) {}
 
   public record CreateOrgReq(Long parentId, String orgCode, String orgName, String orgType) {}
   public record CreateTeamReq(String teamCode, String teamName) {}
@@ -66,6 +81,37 @@ public class OrganizationV1Controller {
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.listOrganizationTree(actor.tenantId()));
+  }
+
+  @RequirePermission("organization:team:manage")
+  @GetMapping("/organizations/memberships")
+  public ResponseEntity<ApiEnvelope<List<MembershipDepartmentService.MembershipDepartmentView>>>
+      listAllMembershipDepartments(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> membershipDepartmentService.listAllActive(actor.tenantId()));
+  }
+
+  @RequirePermission("organization:team:manage")
+  @GetMapping("/organizations/{orgId}/members")
+  public ResponseEntity<ApiEnvelope<List<MembershipDepartmentService.MembershipDepartmentView>>>
+      listOrgMembers(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("orgId") long orgId,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> membershipDepartmentService.listMembersByOrg(actor.tenantId(), orgId));
+  }
+
+  @RequirePermission("organization:team:manage")
+  @PutMapping("/organizations/memberships/{membershipId}/departments")
+  public ResponseEntity<ApiEnvelope<List<MembershipDepartmentService.MembershipDepartmentView>>>
+      replaceMembershipDepartments(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("membershipId") long membershipId,
+          @RequestBody ReplaceDepartmentsReq req,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> membershipDepartmentService.replaceDepartments(
+        actor.tenantId(), membershipId, req == null ? List.of() : req.departments()));
   }
 
   @RequirePermission("organization:team:manage")

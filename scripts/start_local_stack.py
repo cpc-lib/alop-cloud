@@ -187,6 +187,7 @@ def generate_init_sql() -> None:
     ])
     organization_sql = read_sqls([
         flyway / "organization" / "V1__init.sql",
+        ROOT / "backend" / "alop-organization" / "alop-organization-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__membership_department_rel.sql",
     ])
 
     seed_sql = f"""

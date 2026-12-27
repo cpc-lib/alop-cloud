@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cc.ivera.alop.organization.infrastructure.persistence.mapper.MembershipDepartmentMapper">
+
+  <resultMap id="MembershipDepartmentRowMap" type="cc.ivera.alop.organization.infrastructure.persistence.entity.MembershipDepartmentRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="membership_id" property="membershipId"/>
+    <result column="org_id" property="orgId"/>
+    <result column="is_primary" property="isPrimary"/>
+    <result column="title" property="title"/>
+    <result column="status" property="status"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <select id="listActiveByTenant" resultMap="MembershipDepartmentRowMap">
+    SELECT id, tenant_id, membership_id, org_id, is_primary, title, status, created_at, updated_at
+    FROM membership_department_rel
+    WHERE tenant_id = #{tenantId} AND status = 'ACTIVE'
+    ORDER BY membership_id ASC, is_primary DESC, org_id ASC
+  </select>
+
+  <select id="listActiveByMembership" resultMap="MembershipDepartmentRowMap">
+    SELECT id, tenant_id, membership_id, org_id, is_primary, title, status, created_at, updated_at
+    FROM membership_department_rel
+    WHERE tenant_id = #{tenantId} AND membership_id = #{membershipId} AND status = 'ACTIVE'
+    ORDER BY is_primary DESC, org_id ASC
+  </select>
+
+  <select id="listActiveByOrg" resultMap="MembershipDepartmentRowMap">
+    SELECT id, tenant_id, membership_id, org_id, is_primary, title, status, created_at, updated_at
+    FROM membership_department_rel
+    WHERE tenant_id = #{tenantId} AND org_id = #{orgId} AND status = 'ACTIVE'
+    ORDER BY is_primary DESC, membership_id ASC
+  </select>
+
+  <delete id="deleteByMembership">
+    DELETE FROM membership_department_rel
+    WHERE tenant_id = #{tenantId} AND membership_id = #{membershipId}
+  </delete>
+
+  <insert id="insert">
+    INSERT INTO membership_department_rel (
+      id, tenant_id, membership_id, org_id, is_primary, title, status, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{membershipId}, #{orgId}, #{isPrimary}, #{title}, #{status}, #{createdAt}, #{updatedAt}
+    )
+  </insert>
+
+</mapper>

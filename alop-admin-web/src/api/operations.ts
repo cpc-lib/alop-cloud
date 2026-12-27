@@ -11,10 +11,32 @@ export interface OrgUnit {
   status?: string;
 }
 
+export interface MembershipDepartmentView {
+  id: number;
+  membershipId: number;
+  orgId: number;
+  isPrimary: boolean;
+  title?: string | null;
+  status: string;
+}
+
+export interface DeptAssignment {
+  orgId: number;
+  isPrimary: boolean;
+  title?: string | null;
+}
+
 export const organizationApi = {
   listOrgs: () => apiRequest<OrgUnit[]>('/api/admin/v1/organizations', { method: 'GET' }),
   createOrg: (payload: { parentId?: number | null; orgCode: string; orgName: string; orgType?: string }) =>
     apiRequest<OrgUnit>('/api/admin/v1/organizations', { method: 'POST', body: JSON.stringify(payload) }),
+  listMembershipDepartments: () =>
+    apiRequest<MembershipDepartmentView[]>('/api/admin/v1/organizations/memberships', { method: 'GET' }),
+  replaceMembershipDepartments: (membershipId: number, departments: DeptAssignment[]) =>
+    apiRequest<MembershipDepartmentView[]>(
+      `/api/admin/v1/organizations/memberships/${membershipId}/departments`,
+      { method: 'PUT', body: JSON.stringify({ departments }) },
+    ),
   createTeam: (payload: { teamCode: string; teamName: string }) =>
     apiRequest('/api/admin/v1/management-teams', { method: 'POST', body: JSON.stringify(payload) }),
   evaluateDataScope: (payload: Record<string, unknown>) =>

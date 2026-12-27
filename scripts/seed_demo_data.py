@@ -513,6 +513,17 @@ VALUES
   (6101, 100, 'TEAM-SH-CORE', '上海静安运营团队', 'ACTIVE'),
   (6102, 100, 'TEAM-BJ-CBD',  '北京国贸招商团队', 'ACTIVE');
 
+INSERT IGNORE INTO membership_department_rel
+  (id, tenant_id, membership_id, org_id, is_primary, title, status, created_at, updated_at)
+VALUES
+  (6201, 100, 5001, 6001, 1, '负责人',   'ACTIVE', NOW(3), NOW(3)),
+  (6202, 100, 5001, 6005, 0, '兼管招商', 'ACTIVE', NOW(3), NOW(3)),
+  (6203, 100, 5011, 6003, 1, '出纳',     'ACTIVE', NOW(3), NOW(3)),
+  (6204, 100, 5012, 6003, 1, '复核',     'ACTIVE', NOW(3), NOW(3)),
+  (6205, 100, 5013, 6002, 1, '主管',     'ACTIVE', NOW(3), NOW(3)),
+  (6206, 100, 5013, 6005, 0, '兼职带看', 'ACTIVE', NOW(3), NOW(3)),
+  (6207, 100, 5014, 6004, 1, '维修技师', 'ACTIVE', NOW(3), NOW(3));
+
 UPDATE alop_iam.tenant_user_membership SET primary_org_id = 6001 WHERE tenant_id = 100 AND user_id = 1001 AND primary_org_id IS NULL;
 UPDATE alop_iam.tenant_user_membership SET primary_org_id = 6003 WHERE tenant_id = 100 AND user_id = 1002 AND primary_org_id IS NULL;
 UPDATE alop_iam.tenant_user_membership SET primary_org_id = 6003 WHERE tenant_id = 100 AND user_id = 1003 AND primary_org_id IS NULL;

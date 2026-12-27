@@ -1,8 +1,10 @@
 package cc.ivera.alop.organization.infrastructure.config;
 
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
+import cc.ivera.alop.organization.application.service.MembershipDepartmentService;
 import cc.ivera.alop.organization.application.service.OrganizationDataScopeService;
 import cc.ivera.alop.organization.infrastructure.persistence.repository.JdbcOrganizationRepository;
+import java.time.Clock;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,5 +30,11 @@ public class OrganizationServiceConfiguration {
   OrganizationDataScopeService organizationDataScopeService(
       JdbcOrganizationRepository repository, SnowflakeIdGenerator ids) {
     return new OrganizationDataScopeService(repository, ids::nextId);
+  }
+
+  @Bean
+  MembershipDepartmentService membershipDepartmentService(
+      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
+    return new MembershipDepartmentService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
   }
 }
