@@ -1,7 +1,28 @@
 # ALOP Cloud 真实进度台账（PROGRESS）
 
-> 更新时间：2026-12-25  
+> 更新时间：2026-12-26  
 > 当前主干：`main`（冻结基线 `spec/alop-v7.0/` 零改动，`git diff --exit-code -- spec/alop-v7.0/` 退出码 `0`）
+
+---
+
+## 0.1 2026-12-26 最新交付（统一审批、动态 RBAC、前端性能与高德地图 `georegeo` 闭环）
+
+- **本地 Compose 扩容与网关路由闭环（`fc851ed5`、`2852c634`）**：
+  - `docker-compose.local.yml` 纳入 `alop-workflow`（`48104`）、`alop-agreement`（`48108`）、`alop-invoice`（`48113`）、`alop-infra`（`48103`），补齐 `application.yml` 与 `application-local.yml` 的 `/api/admin/v1/hr/leaves/**` 与 `/api/*/v1/geo/**` 路由。
+  - `start_local_stack.py` 与 `seed_demo_data.py` 同步全部新库 DDL、13 项 `agreement:*`/`invoice:*` 权限（`4041–4053`）及演示数据。
+  - 补齐用户端首页、合同、发票中文状态枚举映射。
+- **管理端人员、菜单与权限中心（`8c738f30`）**：
+  - 新增统一菜单权限配置 `alop-admin-web/src/config/navigation.ts`，侧边栏严格按登录用户权限码动态过滤（实测 `alice` 可见 14/14 项、`cashier` 动态过滤为 8/14 项）。
+  - 升级 `RbacConsole.tsx` 支持自动加载「人员信息（增/改/停用/分配角色）」、「角色与授权（按模块树勾选权限）」、「菜单与权限矩阵」。
+- **前端加载性能优化（`c51a34bb`）**：
+  - `ListingDataDashboard.tsx` 改用 `echarts/core` 按需引入，`vendor-echarts` **`1,126.65 kB` → `527.57 kB`（-53.2%）**（gzip `378.32 kB` → `180.07 kB`）。
+  - `nginx.local.conf` 与 `nginx-miniapp.local.conf` 开启 `gzip` 压缩（级别 6）与分级缓存（`/assets/*` `max-age=31536000, immutable`、`/index.html` `no-cache`）。
+- **高德地图 Web Service v3 `georegeo` 基础设施闭环（`b24850ea`、`b30cb0c5`、`a2e1ecdc`、`dc4f72da`、`7cf48e58`、`d087c5d9`、`baea713a`、`80db3ef7`）**：
+  - 后端收口于 `alop-infra`（`GeoCodingModels`、`AmapWebServiceGeoAdapter`、`GeoCodingService`、`TenantAwareGeoCredentialResolver`、`GeoV1Controller`），严格遵守 `GCJ-02` 坐标、强类型零 `Map`、无明文 Key。
+  - 修复 mTLS `JAVA_TOOL_OPTIONS` 下外呼公网 HTTPS 的 `SSLHandshakeException`（显式挂载 JDK 默认 `cacerts` 信任库，保持严格 TLS 校验）。
+  - 落地 `V100__tenant_geo_config.sql`（仅存 `credential_ref`），支持 **`PLATFORM_MANAGED`（默认）** 与 **`TENANT_DIRECT`（租户直连）** 双模式、全局共享缓存（命中不扣配额）、按租户月度限额及乐观锁 `version` CAS（`409` 冲突映射）。
+  - 管理端接入 `GeoAddressResolver`（资产录入一键解析回填坐标/商圈）与 `TenantGeoConfigPanel`（通知与租户页配置模式/配额）；用户端接入 `regeo` 逆地理定位降级与房源详情页 **「高德导航 ›」**（H5 高德 URI / 小程序 `uni.openLocation`）。
+  - 实测回归：未登录 `401`、跨租户 `403`、乐观锁 `v0→v1→v2` 与 `409` 冲突、真实高德 `OK → CACHE_HIT` 与双端浏览器 E2E 全部 PASS（`alop-infra-server` **25/25 PASS**）。
 
 ---
 

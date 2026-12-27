@@ -182,6 +182,9 @@ def generate_init_sql() -> None:
     operations_hr_sql = read_sqls([
         ROOT / "backend" / "alop-operations" / "alop-operations-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__hr_leave_request.sql",
     ])
+    infra_geo_sql = read_sqls([
+        ROOT / "backend" / "alop-infra" / "alop-infra-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__tenant_geo_config.sql",
+    ])
 
     seed_sql = f"""
 CREATE DATABASE IF NOT EXISTS alop_iam CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -348,6 +351,41 @@ CREATE TABLE IF NOT EXISTS workflow_task (
 CREATE DATABASE IF NOT EXISTS alop_operations CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE alop_operations;
 {operations_hr_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_infra CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_infra;
+CREATE TABLE IF NOT EXISTS system_config (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  config_key VARCHAR(128) NOT NULL,
+  config_value VARCHAR(1024),
+  value_type VARCHAR(32) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  version INT NOT NULL,
+  updated_at TIMESTAMP NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS system_dict (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  dict_type VARCHAR(64) NOT NULL,
+  item_code VARCHAR(64) NOT NULL,
+  item_label VARCHAR(128) NOT NULL,
+  sort_order INT NOT NULL,
+  status VARCHAR(32) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS secret_ref (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  secret_key VARCHAR(128) NOT NULL,
+  provider VARCHAR(64) NOT NULL,
+  vault_path VARCHAR(255) NOT NULL,
+  key_version INT NOT NULL,
+  masked_preview VARCHAR(64),
+  status VARCHAR(32) NOT NULL,
+  version INT NOT NULL,
+  updated_at TIMESTAMP NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+{infra_geo_sql}
 """
     (GEN_DIR / "init.sql").write_text(seed_sql, encoding="utf-8")
     print(f"[SQL] Built multi-schema init.sql under {GEN_DIR / 'init.sql'}")
@@ -365,7 +403,7 @@ def build_artifacts() -> None:
         "alop-payment/alop-payment-server,alop-notification/alop-notification-server,"
         "alop-workflow/alop-workflow-server,alop-agreement/alop-agreement-server,"
         "alop-invoice/alop-invoice-server,alop-operations/alop-operations-server,"
-        "alop-search/alop-search-server",
+        "alop-infra/alop-infra-server,alop-search/alop-search-server",
         "-am", "package", "-DskipTests", "-Dmaven.compiler.useIncrementalCompilation=false", "-B",
     ])
     run([npm_exe, "run", "build"], cwd=ROOT / "alop-admin-web")
