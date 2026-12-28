@@ -57,6 +57,14 @@ public class FinanceV1Controller {
       BigDecimal amount, String channel, String payeeName, String payeeAccount,
       String payeeBankName, String credentialRef, String reason) {}
 
+  public record RenewalDepositCarryoverReq(
+      long sourceAgreementId, long targetAgreementId, BigDecimal newRequiredAmount,
+      BigDecimal carryoverAmountOverride, Boolean createTopUpReceivable,
+      LocalDate topUpDueDate, String reason) {}
+
+  public record DepositTopUpReceiptReq(
+      int version, BigDecimal amount, String paymentRef, String reason) {}
+
   public record DeductDepositReq(long receivableId, BigDecimal amount, String reason, int version) {}
 
   public record RefundDepositReq(BigDecimal amount, String reason, int version) {}
@@ -165,6 +173,31 @@ public class FinanceV1Controller {
         actor.tenantId(), agreementId, safeReq.amount(), safeReq.channel(),
         safeReq.payeeName(), safeReq.payeeAccount(), safeReq.payeeBankName(),
         safeReq.credentialRef(), safeReq.reason(), actor.userId()));
+  }
+
+  @RequirePermission("finance:deposit:settle")
+  @PostMapping("/security-deposits/renewal-carryover")
+  public ResponseEntity<ApiEnvelope<FinanceEnterpriseService.RenewalDepositCarryoverResult>> renewalCarryover(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody RenewalDepositCarryoverReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    boolean createTopUp = req.createTopUpReceivable() == null || req.createTopUpReceivable();
+    return execute(traceId, () -> enterpriseService.carryoverDepositForRenewal(
+        actor.tenantId(), req.sourceAgreementId(), req.targetAgreementId(),
+        req.newRequiredAmount(), req.carryoverAmountOverride(), createTopUp,
+        req.topUpDueDate(), req.reason(), actor.userId()));
+  }
+
+  @RequirePermission("finance:deposit:settle")
+  @PostMapping("/security-deposits/{agreementId}/top-up-receipt")
+  public ResponseEntity<ApiEnvelope<FinanceEnterpriseService.DepositTopUpReceiptResult>> recordTopUpReceipt(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("agreementId") long agreementId,
+      @RequestBody DepositTopUpReceiptReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> enterpriseService.recordDepositTopUpReceipt(
+        actor.tenantId(), agreementId, req.version(), req.amount(),
+        req.paymentRef(), req.reason(), actor.userId()));
   }
 
   @RequirePermission("finance:deposit:settle")

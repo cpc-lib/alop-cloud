@@ -652,6 +652,9 @@ public class AgreementRenewalAndHandoverService {
       mapper.insertAgreement(
           newAgreementId, tenantId, draftNo, agreementType, winBid.getBidderCustomerId(),
           pl.getId(), winBid.getId(), startDt, endDt, currency, totalAmount, depositAmount, nowDt);
+      if ("RENEWAL".equals(agreementType)) {
+        mapper.linkPreviousAgreement(tenantId, newAgreementId, agreementId);
+      }
       long resourceUnitId = pl.getResourceUnitId() == null ? 0L : pl.getResourceUnitId();
       if (resourceUnitId > 0) {
         mapper.insertRenewalAgreementItem(

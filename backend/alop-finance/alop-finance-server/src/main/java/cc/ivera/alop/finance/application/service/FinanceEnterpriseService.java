@@ -20,6 +20,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -152,6 +153,10 @@ public class FinanceEnterpriseService {
       "DEPOSIT_REFUND_AMOUNT_ZERO", 409, false,
       "No refundable or available security deposit balance exists for this agreement");
 
+  public static final ErrorDefinition DEPOSIT_CUSTOMER_MISMATCH = new ErrorDefinition(
+      "DEPOSIT_CUSTOMER_MISMATCH", 409, false,
+      "Source and target deposit accounts must belong to the same customer");
+
   public static final ErrorDefinition PAYMENT_WITHDRAW_BRIDGE_NOT_CONFIGURED = new ErrorDefinition(
       "PAYMENT_WITHDRAW_BRIDGE_NOT_CONFIGURED", 503, false,
       "alop-payment withdraw bridge is not configured");
@@ -176,6 +181,244 @@ public class FinanceEnterpriseService {
       String channel,
       String status,
       String providerBillNo) {}
+
+  public record RenewalDepositCarryoverResult(
+      String scenario,
+      long sourceAgreementId,
+      long targetAgreementId,
+      SecurityDepositAccountView sourceAccount,
+      SecurityDepositAccountView targetAccount,
+      BigDecimal carryoverAmount,
+      BigDecimal shortfallAmount,
+      BigDecimal excessRefundableAmount,
+      String topUpReceivableNo,
+      Long topUpReceivableId,
+      boolean idempotentReplay) {}
+
+  public record DepositTopUpReceiptResult(
+      SecurityDepositAccountView account,
+      BigDecimal receivedNow,
+      BigDecimal remainingShortfall,
+      boolean idempotentReplay) {}
+
+  /**
+   * Atomically carries over held deposit from an expiring lease to its renewal agreement.
+   * Handles all three renewal deposit scenarios:
+   * - INCREASED_TOP_UP: target deposit > carried balance -> marks target TOP_UP_REQUIRED and optionally creates DEPOSIT_TOP_UP receivable.
+   * - UNCHANGED: exact transfer -> source CARRIED_OVER, target HELD.
+   * - DECREASED_REFUNDABLE: transfers required amount only -> excess stays refundable on source account.
+   */
+  public RenewalDepositCarryoverResult carryoverDepositForRenewal(
+      long tenantId,
+      long sourceAgreementId,
+      long targetAgreementId,
+      BigDecimal newRequiredAmount,
+      BigDecimal carryoverAmountOverride,
+      boolean createTopUpReceivable,
+      LocalDate topUpDueDate,
+      String reason,
+      long actorUserId) throws SQLException {
+    if (sourceAgreementId <= 0 || targetAgreementId <= 0 || sourceAgreementId == targetAgreementId) {
+      throw new IllegalArgumentException("sourceAgreementId and targetAgreementId must be distinct positive IDs");
+    }
+    if (newRequiredAmount == null || newRequiredAmount.compareTo(BigDecimal.ZERO) < 0) {
+      throw new IllegalArgumentException("newRequiredAmount must be non-negative");
+    }
+    BigDecimal reqAmt = newRequiredAmount.setScale(2, RoundingMode.HALF_UP);
+    String outKey = "CO-OUT-" + sourceAgreementId + "-" + targetAgreementId;
+    String inKey = "CO-IN-" + sourceAgreementId + "-" + targetAgreementId;
+    String topUpRecvNo = "AR-DEP-TOPUP-" + targetAgreementId;
+    LocalDate dueDate = topUpDueDate != null ? topUpDueDate : LocalDate.now(clock).plusDays(7);
+    Instant now = clock.instant();
+    LocalDateTime nowDt = toUtc(now);
+    String note = (reason != null && !reason.isBlank())
+        ? reason.trim()
+        : "续租合同 #" + targetAgreementId + " 押金结转（原合同 #" + sourceAgreementId + "）";
+
+    return inLocalTransaction((mapper, conn) -> {
+      SecurityDepositRowEntity srcRow = mapper.findSecurityDepositByAgreement(tenantId, sourceAgreementId);
+      if (srcRow == null) {
+        throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
+      }
+      SecurityDepositRowEntity tgtExisting = mapper.findSecurityDepositByAgreement(tenantId, targetAgreementId);
+      // Idempotent replay guard
+      if (mapper.findSecurityDepositTransactionByIdempotencyKey(tenantId, srcRow.getId(), outKey) != null) {
+        if (tgtExisting == null) {
+          throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
+        }
+        var existingRecv = mapper.findReceivableByNo(tenantId, topUpRecvNo);
+        BigDecimal srcAvail = defaultZero(srcRow.getAvailableBalance());
+        BigDecimal tgtAvail = defaultZero(tgtExisting.getAvailableBalance());
+        BigDecimal shortfall = tgtExisting.getRequiredAmount().subtract(tgtAvail).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        String scenario = shortfall.signum() > 0
+            ? "INCREASED_TOP_UP" : (srcAvail.signum() > 0 ? "DECREASED_REFUNDABLE" : "UNCHANGED");
+        return new RenewalDepositCarryoverResult(
+            scenario, sourceAgreementId, targetAgreementId, mapDeposit(srcRow), mapDeposit(tgtExisting),
+            tgtAvail, shortfall, srcAvail,
+            existingRecv != null ? existingRecv.getReceivableNo() : null,
+            existingRecv != null ? existingRecv.getId() : null,
+            true);
+      }
+
+      if (tgtExisting != null && !Objects.equals(tgtExisting.getCustomerId(), srcRow.getCustomerId())) {
+        throw new BusinessException(DEPOSIT_CUSTOMER_MISMATCH);
+      }
+      BigDecimal srcAvail = defaultZero(srcRow.getAvailableBalance()).setScale(2, RoundingMode.HALF_UP);
+      if (srcAvail.signum() <= 0) {
+        throw new BusinessException(DEPOSIT_REFUND_AMOUNT_ZERO);
+      }
+      BigDecimal carryover = (carryoverAmountOverride != null
+          ? carryoverAmountOverride
+          : srcAvail.min(reqAmt)).setScale(2, RoundingMode.HALF_UP);
+      if (carryover.signum() <= 0) {
+        throw new IllegalArgumentException("carryoverAmount must be positive");
+      }
+      if (carryover.compareTo(srcAvail) > 0) {
+        throw new BusinessException(INSUFFICIENT_DEPOSIT_BALANCE);
+      }
+
+      BigDecimal srcRemaining = srcAvail.subtract(carryover).setScale(2, RoundingMode.HALF_UP);
+      String srcNextStatus = srcRemaining.signum() == 0 ? "CARRIED_OVER" : "PARTIALLY_DEDUCTED";
+      int srcVer = srcRow.getVersion() == null ? 0 : srcRow.getVersion();
+      if (mapper.transferOutSecurityDeposit(tenantId, srcRow.getId(), srcVer, carryover, srcNextStatus, nowDt) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      mapper.insertSecurityDepositTransaction(
+          idGenerator.getAsLong(), tenantId, srcRow.getId(), "CARRYOVER_OUT", "AGREEMENT",
+          targetAgreementId, carryover, srcRow.getCurrency(),
+          note + "（转出至续租合同 #" + targetAgreementId + "）", outKey, actorUserId, nowDt);
+
+      long tgtId;
+      BigDecimal tgtNewRequired;
+      BigDecimal tgtNewAvail;
+      if (tgtExisting == null) {
+        tgtId = idGenerator.getAsLong();
+        tgtNewRequired = reqAmt;
+        tgtNewAvail = carryover;
+        String tgtStatus = tgtNewAvail.compareTo(tgtNewRequired) < 0 ? "TOP_UP_REQUIRED" : "HELD";
+        mapper.insertSecurityDepositAccount(
+            tgtId, tenantId, targetAgreementId, srcRow.getCustomerId(), srcRow.getCurrency(),
+            tgtNewRequired, carryover, tgtNewAvail, tgtStatus, nowDt);
+      } else {
+        tgtId = tgtExisting.getId();
+        tgtNewRequired = reqAmt.max(defaultZero(tgtExisting.getRequiredAmount())).setScale(2, RoundingMode.HALF_UP);
+        tgtNewAvail = defaultZero(tgtExisting.getAvailableBalance()).add(carryover).setScale(2, RoundingMode.HALF_UP);
+        String tgtStatus = tgtNewAvail.compareTo(tgtNewRequired) < 0 ? "TOP_UP_REQUIRED" : "HELD";
+        int tgtVer = tgtExisting.getVersion() == null ? 0 : tgtExisting.getVersion();
+        if (mapper.creditSecurityDeposit(tenantId, tgtId, tgtVer, tgtNewRequired, carryover, tgtStatus, nowDt) != 1) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+      }
+
+      BigDecimal shortfall = tgtNewRequired.subtract(tgtNewAvail).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+      String scenario = shortfall.signum() > 0
+          ? "INCREASED_TOP_UP" : (srcRemaining.signum() > 0 ? "DECREASED_REFUNDABLE" : "UNCHANGED");
+      String inReason = note + "（从原合同 #" + sourceAgreementId + " 结转"
+          + (shortfall.signum() > 0 ? "，待补交差额 ¥" + shortfall.toPlainString() : "，已足额") + "）";
+      mapper.insertSecurityDepositTransaction(
+          idGenerator.getAsLong(), tenantId, tgtId, "CARRYOVER_IN", "AGREEMENT",
+          sourceAgreementId, carryover, srcRow.getCurrency(), inReason, inKey, actorUserId, nowDt);
+
+      Long recvId = null;
+      String recvNo = null;
+      if (createTopUpReceivable && shortfall.signum() > 0) {
+        var existingRecv = mapper.findReceivableByNo(tenantId, topUpRecvNo);
+        if (existingRecv != null) {
+          recvId = existingRecv.getId();
+          recvNo = existingRecv.getReceivableNo();
+        } else {
+          recvId = idGenerator.getAsLong();
+          recvNo = topUpRecvNo;
+          // Use -targetAgreementId as sentinel bill_id to prevent collision with positive periodic Bill IDs
+          // while satisfying frozen uk_recv_bill_charge(tenant_id, bill_id, charge_type).
+          mapper.insertReceivable(
+              recvId, tenantId, recvNo, srcRow.getCustomerId(), targetAgreementId, -targetAgreementId,
+              "DEPOSIT_TOP_UP", dueDate, shortfall, nowDt);
+        }
+      }
+
+      if (auditLogWriter != null) {
+        auditLogWriter.append(conn, AuditLogEntry.simple(
+            tenantId, actorUserId, "SECURITY_DEPOSIT", tgtId, "DEPOSIT_RENEWAL_CARRIED_OVER",
+            "{\"sourceAgreementId\":" + sourceAgreementId + ",\"sourceBalance\":\"" + srcAvail.toPlainString() + "\"}",
+            "{\"scenario\":\"" + scenario + "\",\"carryoverAmount\":\"" + carryover.toPlainString()
+                + "\",\"newRequired\":\"" + tgtNewRequired.toPlainString()
+                + "\",\"shortfall\":\"" + shortfall.toPlainString()
+                + "\",\"excessRefundable\":\"" + srcRemaining.toPlainString()
+                + "\",\"topUpReceivableNo\":\"" + (recvNo == null ? "" : recvNo) + "\"}",
+            inReason, null, now));
+      }
+
+      SecurityDepositRowEntity srcAfter = mapper.findSecurityDepositById(tenantId, srcRow.getId());
+      SecurityDepositRowEntity tgtAfter = mapper.findSecurityDepositById(tenantId, tgtId);
+      return new RenewalDepositCarryoverResult(
+          scenario, sourceAgreementId, targetAgreementId,
+          mapDeposit(srcAfter), mapDeposit(tgtAfter),
+          carryover, shortfall, srcRemaining, recvNo, recvId, false);
+    });
+  }
+
+  /**
+   * Records a top-up deposit receipt when a renewed lease's required deposit exceeds the carried-over amount.
+   * Transitions status from TOP_UP_REQUIRED to HELD automatically once available balance meets requiredAmount.
+   */
+  public DepositTopUpReceiptResult recordDepositTopUpReceipt(
+      long tenantId,
+      long agreementId,
+      int expectedVersion,
+      BigDecimal amount,
+      String paymentRef,
+      String reason,
+      long actorUserId) throws SQLException {
+    if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+      throw new IllegalArgumentException("top-up receipt amount must be positive");
+    }
+    BigDecimal normAmt = amount.setScale(2, RoundingMode.HALF_UP);
+    String safeRef = (paymentRef == null || paymentRef.isBlank())
+        ? "MAN-" + idGenerator.getAsLong() : paymentRef.trim();
+    String rawKey = "TOPUP-" + agreementId + "-" + safeRef;
+    String idemKey = rawKey.length() <= 128 ? rawKey : rawKey.substring(0, 128);
+    Instant now = clock.instant();
+    LocalDateTime nowDt = toUtc(now);
+    String note = (reason != null && !reason.isBlank())
+        ? reason.trim() : "续租押金补差实收入账（凭证 " + safeRef + "）";
+
+    return inLocalTransaction((mapper, conn) -> {
+      SecurityDepositRowEntity acct = mapper.findSecurityDepositByAgreement(tenantId, agreementId);
+      if (acct == null) {
+        throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
+      }
+      if (mapper.findSecurityDepositTransactionByIdempotencyKey(tenantId, acct.getId(), idemKey) != null) {
+        BigDecimal rem = defaultZero(acct.getRequiredAmount())
+            .subtract(defaultZero(acct.getAvailableBalance())).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        return new DepositTopUpReceiptResult(mapDeposit(acct), BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP), rem, true);
+      }
+      BigDecimal required = defaultZero(acct.getRequiredAmount()).setScale(2, RoundingMode.HALF_UP);
+      BigDecimal newAvail = defaultZero(acct.getAvailableBalance()).add(normAmt).setScale(2, RoundingMode.HALF_UP);
+      BigDecimal remShortfall = required.subtract(newAvail).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+      String nextStatus = remShortfall.signum() == 0 ? "HELD" : "TOP_UP_REQUIRED";
+      if (mapper.creditSecurityDeposit(tenantId, acct.getId(), expectedVersion, required, normAmt, nextStatus, nowDt) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      mapper.insertSecurityDepositTransaction(
+          idGenerator.getAsLong(), tenantId, acct.getId(), "TOP_UP_RECEIPT", "PAYMENT_REF",
+          null, normAmt, acct.getCurrency(), note, idemKey, actorUserId, nowDt);
+      if (auditLogWriter != null) {
+        auditLogWriter.append(conn, AuditLogEntry.simple(
+            tenantId, actorUserId, "SECURITY_DEPOSIT", acct.getId(), "DEPOSIT_TOP_UP_RECEIVED",
+            "{\"availableBalance\":\"" + defaultZero(acct.getAvailableBalance()).toPlainString() + "\",\"version\":" + expectedVersion + "}",
+            "{\"receivedNow\":\"" + normAmt.toPlainString() + "\",\"newAvailable\":\"" + newAvail.toPlainString()
+                + "\",\"remainingShortfall\":\"" + remShortfall.toPlainString() + "\",\"status\":\"" + nextStatus + "\"}",
+            note, null, now));
+      }
+      SecurityDepositRowEntity after = mapper.findSecurityDepositById(tenantId, acct.getId());
+      return new DepositTopUpReceiptResult(mapDeposit(after), normAmt, remShortfall, false);
+    });
+  }
+
+  private static BigDecimal defaultZero(BigDecimal value) {
+    return value == null ? BigDecimal.ZERO : value;
+  }
 
   public record WithdrawStatusSyncResult(
       long depositAccountId,

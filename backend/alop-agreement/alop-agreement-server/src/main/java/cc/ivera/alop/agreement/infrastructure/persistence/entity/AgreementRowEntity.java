@@ -11,6 +11,7 @@ public class AgreementRowEntity {
   private String agreementType;
   private Long customerId;
   private Long sourceReservationId;
+  private Long previousAgreementId;
   private LocalDateTime startTime;
   private LocalDateTime endTime;
   private String currency;
@@ -31,6 +32,8 @@ public class AgreementRowEntity {
   public void setCustomerId(Long customerId) { this.customerId = customerId; }
   public Long getSourceReservationId() { return sourceReservationId; }
   public void setSourceReservationId(Long sourceReservationId) { this.sourceReservationId = sourceReservationId; }
+  public Long getPreviousAgreementId() { return previousAgreementId; }
+  public void setPreviousAgreementId(Long previousAgreementId) { this.previousAgreementId = previousAgreementId; }
   public LocalDateTime getStartTime() { return startTime; }
   public void setStartTime(LocalDateTime startTime) { this.startTime = startTime; }
   public LocalDateTime getEndTime() { return endTime; }

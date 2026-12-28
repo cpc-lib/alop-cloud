@@ -5,7 +5,23 @@
 
 ---
 
-## 0.0 2026-12-28 最新交付（租金规则与水电费收费规则落地优化）
+## 0.0 2026-12-28 最新交付（续租押金提高结转与补差闭环）
+
+- **合同续租源链打通（`alop-agreement`）**：
+  - 复用冻结基线 `agreement.previous_agreement_id`（零新 DDL）：`AgreementRenewalAndHandoverService.createDraftFromAwardedPrelisting` 在生成 `RENEWAL` 草稿时自动写入 `previous_agreement_id = 原合同 ID`，`CustomerAgreementSummary` 与 `AgreementListItem` 透出 `previousAgreementId`。
+- **原子双账户押金结转与补差引擎（`alop-finance`，零新表、乐观锁 CAS、强类型零 `Map`）**：
+  - `FinanceEnterpriseService.carryoverDepositForRenewal` + `POST /api/admin/v1/security-deposits/renewal-carryover`（`@RequirePermission("finance:deposit:settle")`）：严格校验同租户、同客户（跨客 `409 DEPOSIT_CUSTOMER_MISMATCH`）与幂等键 `CO-OUT-/CO-IN-{src}-{tgt}`，完整覆盖 3 种续租押金场景：
+    - **`INCREASED_TOP_UP`（押金提高）**：原账户扣减并置为 `CARRIED_OVER`（避免误走银行退款），新账户记入 `CARRYOVER_IN` 并置为 `TOP_UP_REQUIRED`，默认同事务生成 `DEPOSIT_TOP_UP` 补差应收单 `AR-DEP-TOPUP-{targetAgreementId}`（哨兵 `bill_id = -targetAgreementId` 防碰撞且满足冻结 `uk_recv_bill_charge`）。
+    - **`UNCHANGED`（押金持平）**：等额结转，原 `CARRIED_OVER` / 新 `HELD`，无补差应收。
+    - **`DECREASED_REFUNDABLE`（押金降低）**：仅转出新应押额至新账户（`HELD`），多余押金留存原账户可继续走既有 `create-withdraw` 退差。
+  - `FinanceEnterpriseService.recordDepositTopUpReceipt` + `POST /api/admin/v1/security-deposits/{agreementId}/top-up-receipt`：支持分笔/全额幂等补差实收入账（`TOP_UP_RECEIPT`），足额后自动将状态推进为 `HELD`；全程写入不可变 `audit_log`。
+- **管理端交互（`alop-admin-web`）**：
+  - `DepositSettlementDrawer.tsx` 新增「续租押金结转与补差工作台」（自动带出 `previousAgreementId`、实时读取原押金、3 场景差额预览、一键结转并可选生成 `DEPOSIT_TOP_UP` 应收单）及 `TOP_UP_REQUIRED` 卡片下的「登记补差实收」表单，补齐中文状态与流水标签。
+- **验证**：`27/27` Maven Reactor `BUILD SUCCESS`（`alop-agreement-server` **70/70 PASS**、`alop-finance-server` **36/36 PASS**，含 `FinanceDepositRenewalCarryoverTest`）；顺手修复 `AppAgreementV1ControllerTest` 泛型与 4 个 `alop-agreement` H2 内存表缺失的 `previous_agreement_id` 列；`alop-admin-web` 构建通过（`8.39s`）；实时 E2E（`988001` `¥12,000` → `988999` `¥22,400`：`INCREASED_TOP_UP` 差额 `¥10,400` → `AR-DEP-TOPUP-988999` → 幂等重放 → 分笔 `¥4,000` + `¥6,400` 推进至 `HELD` → 还原演示库）全部通过，`SPEC_EXIT=0`、零相对导入、Mapper/Controller 零无类型 `Map`。
+
+---
+
+## 0.0a 2026-12-28 交付（租金规则与水电费收费规则落地优化）
 
 - **冻结基线外新增扩展迁移 `V102__rent_and_utility_pricing_rules.sql`（同步至 `scripts/start_local_stack.py` 与 `scripts/seed_demo_data.py`）**：
   - 新增 `rent_pricing_rule` 租户级租金规则模板表（支持 `FIXED_MONTHLY` / `UNIT_AREA_MONTHLY` / `UNIT_AREA_DAILY`、`MONTHLY`/`QUARTERLY`/`SEMI_ANNUAL`/`ANNUAL` 付款周期、首期免租天数、复合递增率与间隔月数、逾期日违约金与宽限天数、`HALF_UP`/`DOWN`/`CEIL` 取整策略及乐观锁 `version` CAS）。

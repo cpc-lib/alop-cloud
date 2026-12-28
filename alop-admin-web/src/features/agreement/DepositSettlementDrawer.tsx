@@ -18,6 +18,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowRight,
+  ArrowsLeftRight,
   Bank,
   Gauge,
   Plus,
@@ -31,6 +32,7 @@ import {
   type DepositWithdrawOrderResult,
   type HandoverItemSummary,
   type HandoverOrderSummary,
+  type RenewalDepositCarryoverResult,
   type SecurityDepositAccount,
   type SecurityDepositTx,
 } from '@/api/business';
@@ -47,6 +49,8 @@ interface DeductionDraft {
 const DEPOSIT_STATUS_META: Record<string, { label: string; color: string }> = {
   HELD: { label: '在押托管', color: 'blue' },
   PAID: { label: '在押已实收', color: 'blue' },
+  TOP_UP_REQUIRED: { label: '待补交押金差额', color: 'volcano' },
+  CARRIED_OVER: { label: '已结转至续租合同', color: 'purple' },
   PARTIALLY_DEDUCTED: { label: '部分抵扣', color: 'orange' },
   REFUNDING: { label: '退款出款中', color: 'cyan' },
   REFUNDED: { label: '已结算待出款确认', color: 'geekblue' },
@@ -57,6 +61,9 @@ const DEPOSIT_STATUS_META: Record<string, { label: string; color: string }> = {
 const TX_TYPE_LABEL: Record<string, string> = {
   RECEIPT: '押金收取',
   DEDUCTION: '违约/损耗抵扣',
+  CARRYOVER_OUT: '续租押金转出',
+  CARRYOVER_IN: '续租押金转入',
+  TOP_UP_RECEIPT: '押金补差实收',
   REFUND_SUCCESS: '押金结算释放',
   REFUND_CONFIRMED: '出款成功回写',
   REFUND_FAILED: '出款失败回写',
@@ -131,6 +138,19 @@ export const DepositSettlementDrawer: React.FC<DepositSettlementDrawerProps> = (
   const [wdCreating, setWdCreating] = useState(false);
   const [lastWithdraw, setLastWithdraw] = useState<DepositWithdrawOrderResult | null>(null);
 
+  // Renewal deposit carryover & top-up
+  const [sourceAgIdInput, setSourceAgIdInput] = useState('');
+  const [sourceDeposit, setSourceDeposit] = useState<SecurityDepositAccount | null>(null);
+  const [sourceLookupBusy, setSourceLookupBusy] = useState(false);
+  const [newRequiredDeposit, setNewRequiredDeposit] = useState<number>(0);
+  const [createTopUpRecv, setCreateTopUpRecv] = useState(true);
+  const [topUpDueDate, setTopUpDueDate] = useState('');
+  const [carryoverBusy, setCarryoverBusy] = useState(false);
+  const [carryoverResult, setCarryoverResult] = useState<RenewalDepositCarryoverResult | null>(null);
+  const [topUpAmount, setTopUpAmount] = useState<number | null>(null);
+  const [topUpRef, setTopUpRef] = useState('');
+  const [topUpBusy, setTopUpBusy] = useState(false);
+
   const loadAll = useCallback(async (agId: number) => {
     setDepositLoading(true);
     setDepositError('');
@@ -172,7 +192,19 @@ export const DepositSettlementDrawer: React.FC<DepositSettlementDrawerProps> = (
       setDeductions([]);
       setRefundRemaining(true);
       setSettleReason('退租验收结算及剩余押金原路退回');
+      setSourceDeposit(null);
+      setCarryoverResult(null);
+      setNewRequiredDeposit(Number(agreement.depositAmount ?? 0));
+      setSourceAgIdInput(agreement.previousAgreementId ? String(agreement.previousAgreementId) : '');
+      setTopUpDueDate(agreement.startTime ? agreement.startTime.slice(0, 10) : '');
+      setTopUpRef('');
       void loadAll(agreement.id);
+      if (agreement.previousAgreementId) {
+        depositApi
+          .getByAgreement(agreement.previousAgreementId)
+          .then((src) => setSourceDeposit(src))
+          .catch(() => setSourceDeposit(null));
+      }
       billingRuleApi
         .listUtilityTariffs({ status: 'ACTIVE' })
         .then((res) => setActiveTariffs(Array.isArray(res?.items) ? res.items : []))
@@ -219,6 +251,103 @@ export const DepositSettlementDrawer: React.FC<DepositSettlementDrawerProps> = (
     const refunded = Number(depositAccount.refundedAmount ?? 0);
     return avail > 0 ? avail : refunded;
   }, [depositAccount]);
+
+  const depositShortfall = useMemo(() => {
+    if (!depositAccount) return 0;
+    return Math.max(0, Number(depositAccount.requiredAmount ?? 0) - Number(depositAccount.availableBalance ?? 0));
+  }, [depositAccount]);
+
+  const carryoverPreview = useMemo(() => {
+    const srcAvail = Number(sourceDeposit?.availableBalance ?? 0);
+    const reqAmt = Number(newRequiredDeposit ?? 0);
+    const carried = Math.min(srcAvail, Math.max(0, reqAmt));
+    const shortfall = Math.max(0, reqAmt - carried);
+    const excess = Math.max(0, srcAvail - carried);
+    return { srcAvail, reqAmt, carried, shortfall, excess };
+  }, [newRequiredDeposit, sourceDeposit]);
+
+  const handleLookupSourceDeposit = async () => {
+    const id = Number(sourceAgIdInput.trim());
+    if (!Number.isFinite(id) || id <= 0) {
+      message.warning('请输入有效的原合同 ID');
+      return;
+    }
+    setSourceLookupBusy(true);
+    try {
+      const acct = await depositApi.getByAgreement(id);
+      setSourceDeposit(acct);
+      message.success(`已读取原合同 #${id} 可用押金 ${fmtMoney(acct.availableBalance)}`);
+    } catch (err) {
+      setSourceDeposit(null);
+      message.error(err instanceof Error ? err.message : '未查到原合同押金账户');
+    } finally {
+      setSourceLookupBusy(false);
+    }
+  };
+
+  const handleExecuteCarryover = async () => {
+    if (!agreement) return;
+    const srcId = Number(sourceAgIdInput.trim());
+    if (!Number.isFinite(srcId) || srcId <= 0) {
+      message.warning('请输入有效的原合同 ID');
+      return;
+    }
+    setCarryoverBusy(true);
+    try {
+      const res = await depositApi.renewalCarryover({
+        sourceAgreementId: srcId,
+        targetAgreementId: agreement.id,
+        newRequiredAmount: Number(newRequiredDeposit ?? 0),
+        createTopUpReceivable: createTopUpRecv,
+        topUpDueDate: topUpDueDate.trim() || undefined,
+        reason: `续租合同 ${agreement.agreementNo} 承接原合同 #${srcId} 押金`,
+      });
+      setCarryoverResult(res);
+      setTopUpAmount(res.shortfallAmount > 0 ? res.shortfallAmount : null);
+      message.success(
+        res.shortfallAmount > 0
+          ? `已结转 ${fmtMoney(res.carryoverAmount)}，待补交差额 ${fmtMoney(res.shortfallAmount)}`
+          : `已结转 ${fmtMoney(res.carryoverAmount)}，押金已足额`,
+      );
+      await loadAll(agreement.id);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '续租押金结转失败');
+    } finally {
+      setCarryoverBusy(false);
+    }
+  };
+
+  const handleRecordTopUpReceipt = async () => {
+    if (!agreement || !depositAccount) return;
+    const amt = Number(topUpAmount ?? depositShortfall);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      message.warning('请填写有效的补差实收金额');
+      return;
+    }
+    setTopUpBusy(true);
+    try {
+      const res = await depositApi.recordTopUpReceipt(agreement.id, {
+        version: depositAccount.version,
+        amount: amt,
+        paymentRef: topUpRef.trim() || undefined,
+        reason: `续租合同 ${agreement.agreementNo} 押金补差实收`,
+      });
+      setDepositAccount(res.account);
+      setTopUpRef('');
+      setTopUpAmount(res.remainingShortfall > 0 ? res.remainingShortfall : null);
+      const txRes = await depositApi.listTransactions(agreement.id).catch(() => ({ items: [] }));
+      setDepositTxs(Array.isArray(txRes?.items) ? txRes.items : []);
+      message.success(
+        res.remainingShortfall === 0
+          ? `补差实收 ${fmtMoney(res.receivedNow)}，押金已足额转入「在押托管」`
+          : `已登记补差 ${fmtMoney(res.receivedNow)}，仍待补差 ${fmtMoney(res.remainingShortfall)}`,
+      );
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '登记补差实收失败');
+    } finally {
+      setTopUpBusy(false);
+    }
+  };
 
   const handleEnsureMoveOut = async () => {
     if (!agreement) return;
@@ -432,9 +561,130 @@ export const DepositSettlementDrawer: React.FC<DepositSettlementDrawerProps> = (
       {depositLoading ? (
         <div style={{ padding: 32, textAlign: 'center', color: 'var(--alop-ink-muted)' }}>加载押金与验收单中…</div>
       ) : depositError ? (
-        <div className="alop-callout alop-callout-info" style={{ gap: 8 }}>
-          <WarningCircle size={18} />
-          <span>{depositError}</span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="alop-callout alop-callout-info" style={{ gap: 8 }}>
+            <WarningCircle size={18} />
+            <span>{depositError}</span>
+          </div>
+
+          <PermissionGuard code="finance:deposit:settle">
+            <div className="alop-panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <Space size={6}>
+                <ArrowsLeftRight size={16} />
+                <strong>续租押金结转与补差工作台</strong>
+                {agreement?.agreementType === 'RENEWAL' && (
+                  <Tag color="purple" style={{ marginInlineEnd: 0 }}>续租合同</Tag>
+                )}
+              </Space>
+              <div style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+                续租时原合同在押押金可直接结转至新合同，避免「全额重收+全额退款」。若新合同押金提高，自动记为 <strong>待补交押金差额</strong> 并可选生成 <code>DEPOSIT_TOP_UP</code> 补差应收单。
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 8, alignItems: 'end' }}>
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--alop-ink-muted)', marginBottom: 4 }}>原合同 ID</div>
+                  <Input
+                    value={sourceAgIdInput}
+                    onChange={(e) => setSourceAgIdInput(e.target.value)}
+                    placeholder="如 988001"
+                  />
+                </div>
+                <Button loading={sourceLookupBusy} onClick={() => void handleLookupSourceDeposit()}>
+                  读取原押金
+                </Button>
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--alop-ink-muted)', marginBottom: 4 }}>新合同应押金额 (¥)</div>
+                  <InputNumber
+                    style={{ width: '100%' }}
+                    min={0}
+                    precision={2}
+                    value={newRequiredDeposit}
+                    onChange={(v) => setNewRequiredDeposit(Number(v ?? 0))}
+                  />
+                </div>
+              </div>
+
+              {sourceDeposit && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    background: carryoverPreview.shortfall > 0
+                      ? '#fff7ed'
+                      : (carryoverPreview.excess > 0 ? '#f0f9ff' : '#f0fdf4'),
+                    border: `1px solid ${carryoverPreview.shortfall > 0
+                      ? '#fed7aa'
+                      : (carryoverPreview.excess > 0 ? '#bae6fd' : '#bbf7d0')}`,
+                    fontSize: 12.5,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <div>
+                    原合同 #{sourceDeposit.agreementId} 可用押金：<strong className="alop-mono">{fmtMoney(carryoverPreview.srcAvail)}</strong>
+                    （状态：{DEPOSIT_STATUS_META[sourceDeposit.status]?.label ?? sourceDeposit.status}）
+                  </div>
+                  <div>
+                    拟结转金额：<strong className="alop-mono">{fmtMoney(carryoverPreview.carried)}</strong>
+                    {' · '}
+                    {carryoverPreview.shortfall > 0 ? (
+                      <span style={{ color: '#c2410c' }}>
+                        <strong>押金提高，需补交差额 {fmtMoney(carryoverPreview.shortfall)}</strong>
+                      </span>
+                    ) : carryoverPreview.excess > 0 ? (
+                      <span style={{ color: '#0369a1' }}>
+                        <strong>押金降低，原账户留存可退差额 {fmtMoney(carryoverPreview.excess)}</strong>
+                      </span>
+                    ) : (
+                      <span style={{ color: '#15803d' }}><strong>押金持平，无需补缴或退差</strong></span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, flexWrap: 'wrap', gap: 8 }}>
+                <Space size={8}>
+                  <Switch size="small" checked={createTopUpRecv} onChange={setCreateTopUpRecv} />
+                  <span>差额 &gt; 0 时自动生成 <code>DEPOSIT_TOP_UP</code> 补差应收单</span>
+                </Space>
+                {createTopUpRecv && (
+                  <Input
+                    size="small"
+                    type="date"
+                    value={topUpDueDate}
+                    onChange={(e) => setTopUpDueDate(e.target.value)}
+                    style={{ width: 140 }}
+                  />
+                )}
+              </div>
+
+              <Popconfirm
+                title="确认执行续租押金结转？"
+                description={`将从原合同 #${sourceAgIdInput} 结转 ${fmtMoney(carryoverPreview.carried)} 至当前合同，写入不可变审计日志。`}
+                okText="确认结转"
+                cancelText="取消"
+                disabled={!sourceDeposit || carryoverPreview.carried <= 0}
+                onConfirm={() => void handleExecuteCarryover()}
+              >
+                <Button
+                  type="primary"
+                  icon={<ArrowsLeftRight size={14} />}
+                  loading={carryoverBusy}
+                  disabled={!sourceDeposit || carryoverPreview.carried <= 0}
+                >
+                  执行续租押金结转
+                </Button>
+              </Popconfirm>
+
+              {carryoverResult && (
+                <div style={{ fontSize: 12, color: '#0f766e' }}>
+                  已结转 {fmtMoney(carryoverResult.carryoverAmount)}
+                  {carryoverResult.topUpReceivableNo ? `，生成补差应收单 ${carryoverResult.topUpReceivableNo}` : ''}
+                </div>
+              )}
+            </div>
+          </PermissionGuard>
         </div>
       ) : depositAccount ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -462,6 +712,65 @@ export const DepositSettlementDrawer: React.FC<DepositSettlementDrawerProps> = (
               <span className="alop-mono">{fmtMoney(depositAccount.refundedAmount)}</span>
             </Descriptions.Item>
           </Descriptions>
+
+          {/* 0. Renewal Deposit Top-Up Receipt Card (when requiredAmount > availableBalance) */}
+          {depositAccount.status === 'TOP_UP_REQUIRED' && depositShortfall > 0 && (
+            <PermissionGuard code="finance:deposit:settle">
+              <div
+                style={{
+                  padding: 14,
+                  borderRadius: 10,
+                  background: '#fff7ed',
+                  border: '1px solid #fdba74',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                  <strong style={{ color: '#9a3412' }}>续租押金待补交差额</strong>
+                  <Tag color="volcano" style={{ marginInlineEnd: 0 }}>
+                    尚差 {fmtMoney(depositShortfall)}
+                  </Tag>
+                </div>
+                <div style={{ fontSize: 12.5, color: '#7c2d12' }}>
+                  新合同应押 <strong className="alop-mono">{fmtMoney(depositAccount.requiredAmount)}</strong>
+                  {' − '}已结转/实收 <strong className="alop-mono">{fmtMoney(depositAccount.availableBalance)}</strong>
+                  {' = '}待补交 <strong className="alop-mono">{fmtMoney(depositShortfall)}</strong>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <InputNumber
+                    size="small"
+                    min={0.01}
+                    max={depositShortfall}
+                    precision={2}
+                    value={topUpAmount ?? depositShortfall}
+                    onChange={(v) => setTopUpAmount(v ?? null)}
+                    addonBefore="实收¥"
+                    style={{ width: 150 }}
+                  />
+                  <Input
+                    size="small"
+                    value={topUpRef}
+                    onChange={(e) => setTopUpRef(e.target.value)}
+                    placeholder="银行回单/支付凭证号（幂等）"
+                    style={{ width: 210 }}
+                  />
+                  <Popconfirm
+                    title="确认登记续租押金补差实收？"
+                    description={`金额 ${fmtMoney(topUpAmount ?? depositShortfall)}，足额后状态自动转为「在押托管」。`}
+                    okText="确认入账"
+                    cancelText="取消"
+                    onConfirm={() => void handleRecordTopUpReceipt()}
+                  >
+                    <Button size="small" type="primary" loading={topUpBusy}>
+                      登记补差实收
+                    </Button>
+                  </Popconfirm>
+                </div>
+              </div>
+            </PermissionGuard>
+          )}
 
           {/* 1. Move-out Handover Meter Reading Linkage */}
           <div className="alop-panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>

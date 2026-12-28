@@ -559,6 +559,48 @@
       AND version = #{expectedVersion}
   </update>
 
+  <insert id="insertSecurityDepositAccount">
+    INSERT INTO security_deposit_account (
+      id, tenant_id, agreement_id, customer_id, currency,
+      required_amount, received_amount, deducted_amount, refunded_amount,
+      reserved_refund_amount, available_balance, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{agreementId}, #{customerId}, #{currency},
+      #{requiredAmount}, #{receivedAmount}, 0, 0,
+      0, #{availableBalance}, #{status}, 0, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="transferOutSecurityDeposit">
+    UPDATE security_deposit_account
+    SET available_balance = available_balance - #{amount},
+        status = #{nextStatus},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND version = #{expectedVersion} AND available_balance &gt;= #{amount}
+  </update>
+
+  <update id="creditSecurityDeposit">
+    UPDATE security_deposit_account
+    SET required_amount = #{requiredAmount},
+        received_amount = received_amount + #{amount},
+        available_balance = available_balance + #{amount},
+        status = #{nextStatus},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="findReceivableByNo" resultMap="ReceivableRowMap">
+    SELECT id, tenant_id, receivable_no, customer_id, agreement_id, bill_id, charge_type, due_date,
+           original_amount, adjustment_amount, receivable_amount, allocated_amount, outstanding_amount,
+           status, version, created_at, updated_at
+    FROM receivable
+    WHERE tenant_id = #{tenantId} AND receivable_no = #{receivableNo}
+  </select>
+
   <insert id="insertSecurityDepositTransaction">
     INSERT INTO security_deposit_transaction (
       id, tenant_id, deposit_account_id, transaction_type,

@@ -151,7 +151,8 @@ public class AgreementLifecycleService {
   public record CustomerAgreementSummary(
       long id, String agreementNo, String agreementType, long customerId,
       LocalDateTime startTime, LocalDateTime endTime, String currency,
-      BigDecimal totalAmount, BigDecimal depositAmount, String status, int version) {}
+      BigDecimal totalAmount, BigDecimal depositAmount, String status, int version,
+      Long previousAgreementId) {}
 
   public record CustomerHandoverSummary(
       long id, String handoverNo, long agreementId, String handoverType,
@@ -166,7 +167,8 @@ public class AgreementLifecycleService {
               r.getId(), r.getAgreementNo(), r.getAgreementType(), r.getCustomerId(),
               r.getStartTime(), r.getEndTime(), r.getCurrency(),
               r.getTotalAmount(), r.getDepositAmount(), r.getStatus(),
-              r.getVersion() == null ? 0 : r.getVersion()))
+              r.getVersion() == null ? 0 : r.getVersion(),
+              r.getPreviousAgreementId()))
           .toList();
     }
   }
@@ -178,7 +180,8 @@ public class AgreementLifecycleService {
               r.getId(), r.getAgreementNo(), r.getAgreementType(), r.getCustomerId(),
               r.getStartTime(), r.getEndTime(), r.getCurrency(),
               r.getTotalAmount(), r.getDepositAmount(), r.getStatus(),
-              r.getVersion() == null ? 0 : r.getVersion()))
+              r.getVersion() == null ? 0 : r.getVersion(),
+              r.getPreviousAgreementId()))
           .toList();
     }
   }

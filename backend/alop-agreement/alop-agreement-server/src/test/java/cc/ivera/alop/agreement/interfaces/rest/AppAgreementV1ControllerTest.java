@@ -25,7 +25,7 @@ class AppAgreementV1ControllerTest {
     JdbcDataSource ds = new JdbcDataSource();
     ds.setURL("jdbc:h2:mem:app_ag_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
     try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
-      st.execute("CREATE TABLE agreement (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, agreement_no VARCHAR(64) NOT NULL, agreement_type VARCHAR(32) NOT NULL, customer_id BIGINT NOT NULL, source_quotation_version_id BIGINT NOT NULL, source_reservation_id BIGINT NOT NULL, sign_time TIMESTAMP NULL, start_time TIMESTAMP NOT NULL, end_time TIMESTAMP NOT NULL, currency CHAR(3) NOT NULL, total_amount DECIMAL(18,2) NOT NULL, deposit_amount DECIMAL(18,2) NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL, expiry_stage VARCHAR(16) NOT NULL DEFAULT 'NONE', version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
+      st.execute("CREATE TABLE agreement (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, agreement_no VARCHAR(64) NOT NULL, agreement_type VARCHAR(32) NOT NULL, customer_id BIGINT NOT NULL, source_quotation_version_id BIGINT NOT NULL, source_reservation_id BIGINT NOT NULL, previous_agreement_id BIGINT NULL, sign_time TIMESTAMP NULL, start_time TIMESTAMP NOT NULL, end_time TIMESTAMP NOT NULL, currency CHAR(3) NOT NULL, total_amount DECIMAL(18,2) NOT NULL, deposit_amount DECIMAL(18,2) NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL, expiry_stage VARCHAR(16) NOT NULL DEFAULT 'NONE', version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
       st.execute("CREATE TABLE agreement_sign_process (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, agreement_id BIGINT NOT NULL, reservation_id BIGINT NOT NULL, process_status VARCHAR(32) NOT NULL, asset_commit_status VARCHAR(32) NOT NULL, agreement_commit_status VARCHAR(32) NOT NULL, retry_count INT NOT NULL DEFAULT 0, request_id VARCHAR(128) NOT NULL, updated_at TIMESTAMP NOT NULL)");
       st.execute("CREATE TABLE handover_order (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, handover_no VARCHAR(64) NOT NULL, agreement_id BIGINT NOT NULL, handover_type VARCHAR(32) NOT NULL, planned_at TIMESTAMP NULL, completed_at TIMESTAMP NULL, status VARCHAR(32) NOT NULL, signed_file_id BIGINT NULL)");
     }
@@ -59,7 +59,7 @@ class AppAgreementV1ControllerTest {
         otherSameTenant, ag.id(), new AppAgreementV1Controller.AppSignReq(1, "idor-sign"), "t3b").getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.getHandover(otherSameTenant, 901L, "t4b").getStatusCode());
 
-    ResponseEntity<ApiEnvelope<AgreementLifecycleService.AgreementRecord>> detail = controller.getMyAgreement(t10, ag.id(), "t2");
+    ResponseEntity<ApiEnvelope<AppAgreementV1Controller.AppAgreementItem>> detail = controller.getMyAgreement(t10, ag.id(), "t2");
     assertEquals(HttpStatus.OK, detail.getStatusCode());
 
     ResponseEntity<ApiEnvelope<AppAgreementV1Controller.AppSignResponse>> signed = controller.signMyAgreement(

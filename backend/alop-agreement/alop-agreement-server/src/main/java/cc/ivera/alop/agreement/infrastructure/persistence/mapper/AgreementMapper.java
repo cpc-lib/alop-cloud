@@ -42,6 +42,11 @@ public interface AgreementMapper {
       @Param("tenantId") long tenantId,
       @Param("agreementNo") String agreementNo);
 
+  int linkPreviousAgreement(
+      @Param("tenantId") long tenantId,
+      @Param("agreementId") long agreementId,
+      @Param("previousAgreementId") long previousAgreementId);
+
   int insertRenewalAgreementItem(
       @Param("id") long id,
       @Param("tenantId") long tenantId,

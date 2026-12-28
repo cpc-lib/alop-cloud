@@ -334,6 +334,39 @@ public interface FinanceMapper {
       @Param("nextStatus") String nextStatus,
       @Param("now") LocalDateTime now);
 
+  int insertSecurityDepositAccount(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("agreementId") long agreementId,
+      @Param("customerId") long customerId,
+      @Param("currency") String currency,
+      @Param("requiredAmount") BigDecimal requiredAmount,
+      @Param("receivedAmount") BigDecimal receivedAmount,
+      @Param("availableBalance") BigDecimal availableBalance,
+      @Param("status") String status,
+      @Param("now") LocalDateTime now);
+
+  int transferOutSecurityDeposit(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("amount") BigDecimal amount,
+      @Param("nextStatus") String nextStatus,
+      @Param("now") LocalDateTime now);
+
+  int creditSecurityDeposit(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("requiredAmount") BigDecimal requiredAmount,
+      @Param("amount") BigDecimal amount,
+      @Param("nextStatus") String nextStatus,
+      @Param("now") LocalDateTime now);
+
+  ReceivableRowEntity findReceivableByNo(
+      @Param("tenantId") long tenantId,
+      @Param("receivableNo") String receivableNo);
+
   int insertSecurityDepositTransaction(
       @Param("id") long id,
       @Param("tenantId") long tenantId,

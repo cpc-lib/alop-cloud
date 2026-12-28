@@ -11,6 +11,7 @@
     <result column="agreement_type" property="agreementType"/>
     <result column="customer_id" property="customerId"/>
     <result column="source_reservation_id" property="sourceReservationId"/>
+    <result column="previous_agreement_id" property="previousAgreementId"/>
     <result column="start_time" property="startTime"/>
     <result column="end_time" property="endTime"/>
     <result column="currency" property="currency"/>
@@ -157,17 +158,23 @@
 
   <select id="findAgreement" resultMap="AgreementRowResultMap">
     SELECT id, tenant_id, agreement_no, agreement_type, customer_id, source_reservation_id,
-           start_time, end_time, currency, total_amount, deposit_amount, status, version
+           previous_agreement_id, start_time, end_time, currency, total_amount, deposit_amount, status, version
     FROM agreement
     WHERE tenant_id = #{tenantId} AND id = #{agreementId}
   </select>
 
   <select id="findAgreementByNo" resultMap="AgreementRowResultMap">
     SELECT id, tenant_id, agreement_no, agreement_type, customer_id, source_reservation_id,
-           start_time, end_time, currency, total_amount, deposit_amount, status, version
+           previous_agreement_id, start_time, end_time, currency, total_amount, deposit_amount, status, version
     FROM agreement
     WHERE tenant_id = #{tenantId} AND agreement_no = #{agreementNo}
   </select>
+
+  <update id="linkPreviousAgreement">
+    UPDATE agreement
+    SET previous_agreement_id = #{previousAgreementId}
+    WHERE tenant_id = #{tenantId} AND id = #{agreementId} AND previous_agreement_id IS NULL
+  </update>
 
   <insert id="insertRenewalAgreementItem">
     INSERT INTO agreement_item (
@@ -239,7 +246,7 @@
 
   <select id="listAgreements" resultMap="AgreementRowResultMap">
     SELECT id, tenant_id, agreement_no, agreement_type, customer_id, source_reservation_id,
-           start_time, end_time, currency, total_amount, deposit_amount, status, version
+           previous_agreement_id, start_time, end_time, currency, total_amount, deposit_amount, status, version
     FROM agreement
     WHERE tenant_id = #{tenantId}
     <if test="status != null and status != ''">
@@ -250,7 +257,7 @@
   </select>
 
   <select id="listMyAgreements" resultMap="AgreementRowResultMap">
-    SELECT id, agreement_no, agreement_type, customer_id, start_time, end_time, currency,
+    SELECT id, agreement_no, agreement_type, customer_id, previous_agreement_id, start_time, end_time, currency,
            total_amount, deposit_amount, status, version
     FROM agreement
     WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}

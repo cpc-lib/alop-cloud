@@ -116,6 +116,7 @@ export interface AgreementListItem {
   depositAmount: number;
   status: string;
   version: number;
+  previousAgreementId?: number | null;
 }
 
 export interface SecurityDepositAccount {
@@ -271,6 +272,27 @@ export interface RenewalOverview {
   bids: BiddingEntrySummary[];
 }
 
+export interface RenewalDepositCarryoverResult {
+  scenario: 'INCREASED_TOP_UP' | 'UNCHANGED' | 'DECREASED_REFUNDABLE' | string;
+  sourceAgreementId: number;
+  targetAgreementId: number;
+  sourceAccount: SecurityDepositAccount;
+  targetAccount: SecurityDepositAccount;
+  carryoverAmount: number;
+  shortfallAmount: number;
+  excessRefundableAmount: number;
+  topUpReceivableNo: string | null;
+  topUpReceivableId: number | null;
+  idempotentReplay: boolean;
+}
+
+export interface DepositTopUpReceiptResult {
+  account: SecurityDepositAccount;
+  receivedNow: number;
+  remainingShortfall: number;
+  idempotentReplay: boolean;
+}
+
 export const depositApi = {
   getByAgreement: (agreementId: number | string) =>
     apiRequest<SecurityDepositAccount>(`/api/admin/v1/security-deposits/${agreementId}`, { method: 'GET' }),
@@ -304,6 +326,32 @@ export const depositApi = {
     },
   ) =>
     apiRequest<DepositWithdrawOrderResult>(`/api/admin/v1/security-deposits/${agreementId}/create-withdraw`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  renewalCarryover: (payload: {
+    sourceAgreementId: number;
+    targetAgreementId: number;
+    newRequiredAmount: number;
+    carryoverAmountOverride?: number;
+    createTopUpReceivable?: boolean;
+    topUpDueDate?: string;
+    reason?: string;
+  }) =>
+    apiRequest<RenewalDepositCarryoverResult>('/api/admin/v1/security-deposits/renewal-carryover', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  recordTopUpReceipt: (
+    agreementId: number | string,
+    payload: {
+      version: number;
+      amount: number;
+      paymentRef?: string;
+      reason?: string;
+    },
+  ) =>
+    apiRequest<DepositTopUpReceiptResult>(`/api/admin/v1/security-deposits/${agreementId}/top-up-receipt`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
