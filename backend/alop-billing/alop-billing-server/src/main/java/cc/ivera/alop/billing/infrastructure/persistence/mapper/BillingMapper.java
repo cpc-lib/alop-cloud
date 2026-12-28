@@ -4,6 +4,8 @@ import cc.ivera.alop.billing.infrastructure.persistence.entity.BillRowEntity;
 import cc.ivera.alop.billing.infrastructure.persistence.entity.BillingPlanItemRowEntity;
 import cc.ivera.alop.billing.infrastructure.persistence.entity.BillingPlanRowEntity;
 import cc.ivera.alop.billing.infrastructure.persistence.entity.BillingRuleRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.RentPricingRuleRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityTariffPlanRowEntity;
 import cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityTariffTierRowEntity;
 import cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityUsagePeriodRowEntity;
 import java.math.BigDecimal;
@@ -152,6 +154,7 @@ public interface BillingMapper {
       @Param("id") long id,
       @Param("tenantId") long tenantId,
       @Param("tariffCode") String tariffCode,
+      @Param("tariffName") String tariffName,
       @Param("utilityType") String utilityType,
       @Param("pricingMode") String pricingMode,
       @Param("currency") String currency,
@@ -160,6 +163,72 @@ public interface BillingMapper {
       @Param("effectiveFrom") LocalDateTime effectiveFrom,
       @Param("effectiveTo") LocalDateTime effectiveTo,
       @Param("now") LocalDateTime now);
+
+  UtilityTariffPlanRowEntity findUtilityTariffPlanById(
+      @Param("tenantId") long tenantId,
+      @Param("tariffPlanId") long tariffPlanId);
+
+  List<UtilityTariffPlanRowEntity> listUtilityTariffPlans(
+      @Param("tenantId") long tenantId,
+      @Param("utilityType") String utilityType,
+      @Param("status") String status);
+
+  List<UtilityTariffTierRowEntity> listUtilityTariffTiersByPlanIds(
+      @Param("tenantId") long tenantId,
+      @Param("planIds") List<Long> planIds);
+
+  int updateUtilityTariffPlanStatus(
+      @Param("tenantId") long tenantId,
+      @Param("tariffPlanId") long tariffPlanId,
+      @Param("targetStatus") String targetStatus,
+      @Param("expectedStatus") String expectedStatus,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
+  int insertUtilityTariffPolicyExt(
+      @Param("tariffPlanId") long tariffPlanId,
+      @Param("tenantId") long tenantId,
+      @Param("meterMultiplierDefault") BigDecimal meterMultiplierDefault,
+      @Param("lossFactorPct") BigDecimal lossFactorPct,
+      @Param("allocationMethod") String allocationMethod,
+      @Param("minChargeAmount") BigDecimal minChargeAmount,
+      @Param("peakHoursDesc") String peakHoursDesc,
+      @Param("remark") String remark,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
+  List<RentPricingRuleRowEntity> listRentPricingRules(
+      @Param("tenantId") long tenantId,
+      @Param("status") String status);
+
+  RentPricingRuleRowEntity findRentPricingRuleById(
+      @Param("tenantId") long tenantId,
+      @Param("ruleId") long ruleId);
+
+  int insertRentPricingRule(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("ruleCode") String ruleCode,
+      @Param("ruleName") String ruleName,
+      @Param("chargeMode") String chargeMode,
+      @Param("unitPrice") BigDecimal unitPrice,
+      @Param("currency") String currency,
+      @Param("paymentCycle") String paymentCycle,
+      @Param("freeRentDays") int freeRentDays,
+      @Param("escalationRatePct") BigDecimal escalationRatePct,
+      @Param("escalationIntervalMonths") int escalationIntervalMonths,
+      @Param("lateFeeDailyRatePct") BigDecimal lateFeeDailyRatePct,
+      @Param("graceDays") int graceDays,
+      @Param("roundingMode") String roundingMode,
+      @Param("effectiveFrom") LocalDate effectiveFrom,
+      @Param("effectiveTo") LocalDate effectiveTo,
+      @Param("remark") String remark,
+      @Param("now") LocalDateTime now);
+
+  int updateRentPricingRuleStatus(
+      @Param("tenantId") long tenantId,
+      @Param("ruleId") long ruleId,
+      @Param("targetStatus") String targetStatus,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("updatedAt") LocalDateTime updatedAt);
 
   int insertUtilityTariffTier(
       @Param("id") long id,

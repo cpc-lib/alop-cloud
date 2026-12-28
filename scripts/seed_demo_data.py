@@ -80,16 +80,17 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4057, 'tax:rule:publish', 'Publish Tax Rules', 'tax'),
   (4058, 'finance:deposit:view', 'View Security Deposits', 'finance'),
   (4059, 'finance:deposit:settle', 'Settle Security Deposits', 'finance'),
-  (4060, 'finance:deposit:refund', 'Refund Security Deposits', 'finance');
+  (4060, 'finance:deposit:refund', 'Refund Security Deposits', 'finance'),
+  (4061, 'billing:utility-tariff:manage', 'Manage Utility Tariffs', 'billing');
 
 INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4041), (3001, 4042), (3001, 4043), (3001, 4044), (3001, 4045),
   (3001, 4046), (3001, 4047), (3001, 4048), (3001, 4049),
   (3001, 4050), (3001, 4051), (3001, 4052), (3001, 4053),
   (3001, 4054), (3001, 4055), (3001, 4056), (3001, 4057),
-  (3001, 4058), (3001, 4059), (3001, 4060),
-  (3011, 4058), (3011, 4059), (3011, 4060),
-  (3012, 4008), (3012, 4055), (3012, 4058), (3012, 4059), (3012, 4060),
+  (3001, 4058), (3001, 4059), (3001, 4060), (3001, 4061),
+  (3011, 4058), (3011, 4059), (3011, 4060), (3011, 4061),
+  (3012, 4008), (3012, 4055), (3012, 4058), (3012, 4059), (3012, 4060), (3012, 4061),
   (3013, 4058);
 
 INSERT IGNORE INTO tenant_user_membership (id, tenant_id, user_id, employee_no, display_name, status, version) VALUES
@@ -213,6 +214,58 @@ VALUES
   (982103, 100, 982002, 'REPAIR', '卫生间龙头更换维修费（材料+人工）', 1.00, 300.00, 300.00, 0.00, 300.00, 0, 0, 0, 1.00, 'ORDER', JSON_OBJECT('workOrderNo', 'WO-DEMO-QUOTED-01')),
   (982104, 100, 982003, 'RENT', '云杉公寓 A802 11月租金', 1.00, 5200.00, 5200.00, 0.00, 5200.00, 0, 0, 0, 1.00, 'MONTH', JSON_OBJECT('rule', 'MONTHLY_RENT')),
   (982105, 100, 982003, 'PROPERTY_FEE', '11月物业管理费', 1.00, 320.00, 320.00, 0.00, 320.00, 0, 0, 0, 1.00, 'MONTH', JSON_OBJECT('rule', 'PROPERTY_FLAT'));
+
+-- Rent pricing rule templates (V102)
+INSERT IGNORE INTO rent_pricing_rule
+  (id, tenant_id, rule_code, rule_name, charge_mode, unit_price, currency,
+   payment_cycle, free_rent_days, escalation_rate_pct, escalation_interval_months,
+   late_fee_daily_rate_pct, grace_days, rounding_mode, status,
+   effective_from, effective_to, remark, version, created_at, updated_at)
+VALUES
+  (982501, 100, 'RENT-APT-STD', '长租公寓标准月付（年递增3%）', 'FIXED_MONTHLY', 5200.000000, 'CNY',
+   'MONTHLY', 0, 3.0000, 12, 0.0500, 3, 'HALF_UP', 'ACTIVE',
+   '2026-01-01', NULL, '住宅标准合同模板：到期前3天提醒，逾期第4天起按万五计收违约金', 0, NOW(), NOW()),
+  (982502, 100, 'RENT-OFFICE-Q', '商办写字楼按面积季付（免租30天+年递增5%）', 'UNIT_AREA_MONTHLY', 120.000000, 'CNY',
+   'QUARTERLY', 30, 5.0000, 12, 0.0500, 5, 'HALF_UP', 'ACTIVE',
+   '2026-01-01', NULL, '适用于科技园及甲级商办，首期默认免租30天装修期', 0, NOW(), NOW()),
+  (982503, 100, 'RENT-RETAIL-D', '底商按日坪效年付（免租45天+年递增6%）', 'UNIT_AREA_DAILY', 6.800000, 'CNY',
+   'ANNUAL', 45, 6.0000, 12, 0.0800, 5, 'CEIL', 'ACTIVE',
+   '2026-01-01', NULL, '沿街商业铺位按元/㎡/天折算月租（×30）', 0, NOW(), NOW());
+
+-- Utility tariff plans + tiers + policy extensions (V102)
+INSERT IGNORE INTO utility_tariff_plan
+  (id, tenant_id, tariff_code, tariff_name, utility_type, pricing_mode, currency,
+   unit_code, version_no, effective_from, effective_to, status, created_at, updated_at)
+VALUES
+  (982601, 100, 'WATER-RES-TIER', '上海居民阶梯水价（含公摊损耗3%）', 'WATER', 'TIERED', 'CNY',
+   'M3', 1, '2026-01-01 00:00:00', NULL, 'ACTIVE', NOW(), NOW()),
+  (982602, 100, 'ELEC-COM-TOU', '商办峰平谷分时电价（示例倍率1）', 'ELECTRICITY', 'TIME_OF_USE', 'CNY',
+   'KWH', 1, '2026-01-01 00:00:00', NULL, 'ACTIVE', NOW(), NOW()),
+  (982603, 100, 'ELEC-APT-FLAT', '长租公寓民电一口价', 'ELECTRICITY', 'FLAT', 'CNY',
+   'KWH', 1, '2026-01-01 00:00:00', NULL, 'ACTIVE', NOW(), NOW()),
+  (982604, 100, 'GAS-RES-FLAT', '居民天然气平价标准', 'GAS', 'FLAT', 'CNY',
+   'M3', 1, '2026-01-01 00:00:00', NULL, 'ACTIVE', NOW(), NOW());
+
+INSERT IGNORE INTO utility_tariff_tier
+  (id, tenant_id, tariff_plan_id, tier_no, threshold_from, threshold_to, time_bucket, unit_price)
+VALUES
+  (982701, 100, 982601, 1, 0.00000000, 15.00000000, NULL, 3.45000000),
+  (982702, 100, 982601, 2, 15.00000000, 25.00000000, NULL, 4.83000000),
+  (982703, 100, 982601, 3, 25.00000000, NULL, NULL, 5.83000000),
+  (982704, 100, 982602, 1, 0.00000000, NULL, 'PEAK', 1.28000000),
+  (982705, 100, 982602, 2, 0.00000000, NULL, 'FLAT', 0.85000000),
+  (982706, 100, 982602, 3, 0.00000000, NULL, 'VALLEY', 0.42000000),
+  (982707, 100, 982603, 1, 0.00000000, NULL, 'FLAT', 0.68000000),
+  (982708, 100, 982604, 1, 0.00000000, NULL, 'FLAT', 3.20000000);
+
+INSERT IGNORE INTO utility_tariff_policy_ext
+  (tariff_plan_id, tenant_id, meter_multiplier_default, loss_factor_pct, allocation_method,
+   min_charge_amount, peak_hours_desc, remark, version, updated_at)
+VALUES
+  (982601, 100, 1.0000, 3.0000, 'DIRECT', 10.00, NULL, '含二次供水与管网3%合理损耗，最低收费10元/月', 0, NOW()),
+  (982602, 100, 1.0000, 5.0000, 'DIRECT', 0.00, '峰 08:00-11:00,18:00-21:00；平 06:00-08:00,11:00-18:00,21:00-22:00；谷 22:00-06:00', '大表互感器现场可覆盖倍率；含5%变压器线损', 0, NOW()),
+  (982603, 100, 1.0000, 0.0000, 'DIRECT', 0.00, NULL, '独表直计公寓标准电价', 0, NOW()),
+  (982604, 100, 1.0000, 0.0000, 'DIRECT', 0.00, NULL, '退租抄表与月度账单共用默认单价', 0, NOW());
 
 -- =====================================================================
 -- 4. alop_finance: receivables linked to Alice's bills

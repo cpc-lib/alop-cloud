@@ -34,6 +34,7 @@ import {
   type SecurityDepositAccount,
   type SecurityDepositTx,
 } from '@/api/business';
+import { billingRuleApi, type UtilityTariffPlanItem } from '@/api/finance';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 interface DeductionDraft {
@@ -113,6 +114,7 @@ export const DepositSettlementDrawer: React.FC<DepositSettlementDrawerProps> = (
   const [afterVal, setAfterVal] = useState('');
   const [unitPrice, setUnitPrice] = useState<number | null>(4.5);
   const [directAmt, setDirectAmt] = useState<number | null>(null);
+  const [activeTariffs, setActiveTariffs] = useState<UtilityTariffPlanItem[]>([]);
 
   // Settlement draft
   const [deductions, setDeductions] = useState<DeductionDraft[]>([]);
@@ -171,6 +173,10 @@ export const DepositSettlementDrawer: React.FC<DepositSettlementDrawerProps> = (
       setRefundRemaining(true);
       setSettleReason('退租验收结算及剩余押金原路退回');
       void loadAll(agreement.id);
+      billingRuleApi
+        .listUtilityTariffs({ status: 'ACTIVE' })
+        .then((res) => setActiveTariffs(Array.isArray(res?.items) ? res.items : []))
+        .catch(() => setActiveTariffs([]));
     }
   }, [agreement, loadAll, open]);
 
@@ -563,6 +569,31 @@ export const DepositSettlementDrawer: React.FC<DepositSettlementDrawerProps> = (
                       录入{meterPreviewAmount != null ? `(${fmtMoney(meterPreviewAmount)})` : ''}
                     </Button>
                   </div>
+                  {activeTariffs.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', fontSize: 12 }}>
+                      <span style={{ color: 'var(--alop-ink-muted)' }}>费率引用：</span>
+                      {activeTariffs.slice(0, 4).map((t) => {
+                        const firstRate = t.tiers[0]?.unitPrice;
+                        if (firstRate == null) return null;
+                        return (
+                          <Tag
+                            key={t.id}
+                            color="blue"
+                            style={{ cursor: 'pointer', marginInlineEnd: 0 }}
+                            onClick={() => {
+                              setUnitPrice(Number(firstRate));
+                              if (t.utilityType === 'WATER') { setMeterType('WATER_METER'); setMeterName(`${t.tariffName}抄表`); }
+                              else if (t.utilityType === 'ELECTRICITY') { setMeterType('ELECTRIC_METER'); setMeterName(`${t.tariffName}抄表`); }
+                              else if (t.utilityType === 'GAS') { setMeterType('GAS_METER'); setMeterName(`${t.tariffName}抄表`); }
+                              message.success(`已填入「${t.tariffName}」基准单价 ¥${Number(firstRate)}/${t.unitCode}`);
+                            }}
+                          >
+                            {t.tariffName.slice(0, 10)} ¥{Number(firstRate)}
+                          </Tag>
+                        );
+                      })}
+                    </div>
+                  )}
                 </PermissionGuard>
               </>
             )}

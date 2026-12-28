@@ -4,11 +4,13 @@ import cc.ivera.alop.billing.infrastructure.persistence.entity.BillRowEntity;
 import cc.ivera.alop.billing.infrastructure.persistence.entity.BillingPlanItemRowEntity;
 import cc.ivera.alop.billing.infrastructure.persistence.entity.BillingPlanRowEntity;
 import cc.ivera.alop.billing.infrastructure.persistence.entity.BillingRuleRowEntity;
+import cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityTariffPlanRowEntity;
 import cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityTariffTierRowEntity;
 import cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityUsagePeriodRowEntity;
 import cc.ivera.alop.billing.infrastructure.persistence.mapper.BillingMapper;
 import cc.ivera.alop.billing.domain.billitem.BillItem;
 import cc.ivera.alop.billing.api.enums.TariffPricingMode;
+import cc.ivera.alop.billing.domain.model.BillingDomainException;
 import cc.ivera.alop.billing.domain.tariff.TariffTier;
 import cc.ivera.alop.billing.domain.tariff.UtilityTariffPlan;
 import cc.ivera.alop.framework.common.error.BusinessException;
@@ -29,9 +31,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -386,9 +386,31 @@ public class BillingService {
       BigDecimal usage = r.getBillableUsage();
       long tariffPlanId = r.getTariffPlanId();
       String status = r.getStatus();
+      UtilityTariffPlanRowEntity planRow = mapper.findUtilityTariffPlanById(tenantId, tariffPlanId);
+      TariffPricingMode pricingMode = (planRow != null && planRow.getPricingMode() != null)
+          ? TariffPricingMode.valueOf(planRow.getPricingMode().trim().toUpperCase())
+          : null;
       List<UtilityTariffTierRowEntity> tariffRows = mapper.listUtilityTariffTiers(tenantId, tariffPlanId);
+      if (pricingMode == TariffPricingMode.TIME_OF_USE) {
+        throw new BillingDomainException(
+            "UTILITY_TOU_USAGE_REQUIRED",
+            "Time-of-use tariff requires peak/flat/valley usage buckets; use /api/admin/v1/billing/utility/simulate");
+      }
+      BigDecimal effectiveUsage = usage;
+      BigDecimal minCharge = BigDecimal.ZERO;
+      if (planRow != null) {
+        BigDecimal lossPct = planRow.getLossFactorPct() != null ? planRow.getLossFactorPct() : BigDecimal.ZERO;
+        if (lossPct.signum() > 0) {
+          effectiveUsage = usage.multiply(
+              BigDecimal.ONE.add(lossPct.divide(BigDecimal.valueOf(100), 8, RoundingMode.HALF_UP)))
+              .setScale(6, RoundingMode.HALF_UP);
+        }
+        if (planRow.getMinChargeAmount() != null && planRow.getMinChargeAmount().signum() > 0) {
+          minCharge = planRow.getMinChargeAmount();
+        }
+      }
       BigDecimal estimated;
-      if (tariffRows.size() > 1) {
+      if (pricingMode == TariffPricingMode.TIERED || (pricingMode == null && tariffRows.size() > 1)) {
         List<TariffTier> tiers = new ArrayList<>(tariffRows.size());
         for (UtilityTariffTierRowEntity tier : tariffRows) {
           String code = tier.getTimeBucket();
@@ -398,17 +420,23 @@ public class BillingService {
           tiers.add(new TariffTier(code, tier.getThresholdTo(), tier.getUnitPrice()));
         }
         UtilityTariffPlan plan = new UtilityTariffPlan(
-            tariffPlanId, tenantId, "preview", TariffPricingMode.TIERED,
-            "CNY", null, 1, Instant.MIN, null, tiers);
-        estimated = plan.calculate(usage);
+            tariffPlanId, tenantId, planRow != null ? planRow.getTariffCode() : "preview", TariffPricingMode.TIERED,
+            planRow != null && planRow.getCurrency() != null ? planRow.getCurrency() : "CNY",
+            planRow != null ? planRow.getUnitCode() : null,
+            planRow != null && planRow.getVersionNo() != null ? planRow.getVersionNo() : 1,
+            Instant.MIN, null, tiers);
+        estimated = plan.calculate(effectiveUsage);
       } else {
         BigDecimal unitPrice = mapper.findFirstUtilityTariffTierPrice(tenantId, tariffPlanId);
         if (unitPrice == null) {
           unitPrice = BigDecimal.ONE;
         }
-        estimated = usage.multiply(unitPrice).setScale(2, RoundingMode.HALF_UP);
+        estimated = effectiveUsage.multiply(unitPrice).setScale(2, RoundingMode.HALF_UP);
       }
-      return new UtilityPreviewResult(usagePeriodId, meterId, utilityType, usage, tariffPlanId, estimated, status);
+      if (estimated.compareTo(minCharge) < 0) {
+        estimated = minCharge.setScale(2, RoundingMode.HALF_UP);
+      }
+      return new UtilityPreviewResult(usagePeriodId, meterId, utilityType, effectiveUsage, tariffPlanId, estimated, status);
     }
   }
 
@@ -454,7 +482,7 @@ public class BillingService {
         BillingMapper mapper = session.getMapper(BillingMapper.class);
         int nextVer = mapper.nextUtilityTariffPlanVersion(tenantId, code);
         mapper.insertUtilityTariffPlan(
-            planId, tenantId, code, utilityType, pricingMode, normCurrency, unitCode, nextVer,
+            planId, tenantId, code, code, utilityType, pricingMode, normCurrency, unitCode, nextVer,
             toUtc(effFrom), effectiveTo == null ? null : toUtc(effectiveTo), toUtc(now));
         if ("TIERED".equals(pricingMode) && tiers != null) {
           BigDecimal prevBound = BigDecimal.ZERO;

@@ -297,3 +297,239 @@ export const withdrawAdminApi = {
       body: JSON.stringify({ version }),
     }),
 };
+
+// ---- Rent Pricing Rules & Utility Tariff Policies ----
+
+export type RentChargeMode = 'FIXED_MONTHLY' | 'UNIT_AREA_MONTHLY' | 'UNIT_AREA_DAILY';
+export type RentPaymentCycle = 'MONTHLY' | 'QUARTERLY' | 'SEMI_ANNUAL' | 'ANNUAL';
+export type RentRoundingMode = 'HALF_UP' | 'DOWN' | 'CEIL';
+
+export interface RentPricingRuleItem {
+  id: number;
+  tenantId: number;
+  ruleCode: string;
+  ruleName: string;
+  chargeMode: RentChargeMode;
+  unitPrice: number;
+  currency: string;
+  paymentCycle: RentPaymentCycle;
+  cycleMonths: number;
+  freeRentDays: number;
+  escalationRatePct: number;
+  escalationIntervalMonths: number;
+  lateFeeDailyRatePct: number;
+  graceDays: number;
+  roundingMode: RentRoundingMode;
+  status: 'ACTIVE' | 'INACTIVE';
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  remark: string | null;
+  version: number;
+  updatedAt: string;
+}
+
+export interface CreateRentRulePayload {
+  ruleCode: string;
+  ruleName: string;
+  chargeMode: RentChargeMode;
+  unitPrice: number;
+  currency?: string;
+  paymentCycle: RentPaymentCycle;
+  freeRentDays: number;
+  escalationRatePct: number;
+  escalationIntervalMonths: number;
+  lateFeeDailyRatePct: number;
+  graceDays: number;
+  roundingMode: RentRoundingMode;
+  effectiveFrom: string;
+  effectiveTo?: string | null;
+  remark?: string;
+}
+
+export interface RentPeriodPreview {
+  periodNo: number;
+  periodStart: string;
+  periodEnd: string;
+  days: number;
+  freeDaysApplied: number;
+  escalationStep: number;
+  monthlyRate: number;
+  grossAmount: number;
+  freeDiscount: number;
+  payableAmount: number;
+  formulaDesc: string;
+}
+
+export interface RentScheduleSimulationResult {
+  chargeMode: RentChargeMode;
+  paymentCycle: RentPaymentCycle;
+  roundingMode: RentRoundingMode;
+  areaSqm: number;
+  baseMonthlyRent: number;
+  periodCount: number;
+  totalDays: number;
+  totalFreeDaysApplied: number;
+  totalGrossAmount: number;
+  totalFreeRentDiscount: number;
+  totalPayableAmount: number;
+  averageMonthlyRent: number;
+  overdueDays: number;
+  chargeableOverdueDays: number;
+  estimatedLateFee: number;
+  periods: RentPeriodPreview[];
+}
+
+export type UtilityPricingMode = 'FLAT' | 'TIERED' | 'TIME_OF_USE';
+export type UtilityAllocationMethod = 'DIRECT' | 'AREA_RATIO' | 'HEADCOUNT';
+
+export interface UtilityTariffTierItem {
+  tierNo: number;
+  thresholdFrom: number;
+  thresholdTo: number | null;
+  timeBucket: string | null;
+  unitPrice: number;
+}
+
+export interface UtilityTariffPlanItem {
+  id: number;
+  tenantId: number;
+  tariffCode: string;
+  tariffName: string;
+  utilityType: string;
+  pricingMode: UtilityPricingMode;
+  currency: string;
+  unitCode: string;
+  versionNo: number;
+  status: 'ACTIVE' | 'INACTIVE';
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  meterMultiplierDefault: number;
+  lossFactorPct: number;
+  allocationMethod: UtilityAllocationMethod;
+  minChargeAmount: number;
+  peakHoursDesc: string | null;
+  remark: string | null;
+  updatedAt: string;
+  tiers: UtilityTariffTierItem[];
+}
+
+export interface CreateUtilityTariffPayload {
+  tariffPlanCode: string;
+  tariffName: string;
+  chargeType: 'WATER' | 'ELECTRICITY' | 'GAS';
+  tariffMode: UtilityPricingMode;
+  currency?: string;
+  flatUnitPrice?: number;
+  tiers?: Array<{ tierCode: string; upperBound: number | null; unitPrice: number }>;
+  timeOfUseRates?: Array<{ periodCode: string; unitPrice: number }>;
+  meterMultiplierDefault?: number;
+  lossFactorPct?: number;
+  allocationMethod?: UtilityAllocationMethod;
+  minChargeAmount?: number;
+  peakHoursDesc?: string;
+  remark?: string;
+}
+
+export interface UtilityTraceItem {
+  label: string;
+  rangeDesc: string;
+  usage: number;
+  unitPrice: number;
+  amount: number;
+}
+
+export interface UtilitySimulationResult {
+  tariffPlanId: number | null;
+  tariffCode: string;
+  utilityType: string;
+  pricingMode: UtilityPricingMode;
+  unitCode: string;
+  readingDelta: number | null;
+  meterMultiplier: number;
+  rawUsage: number;
+  lossFactorPct: number;
+  lossUsage: number;
+  billableUsage: number;
+  subtotalAmount: number;
+  minChargeAmount: number;
+  minChargeApplied: boolean;
+  totalAmount: number;
+  traceItems: UtilityTraceItem[];
+  calculationTraceJson: string;
+}
+
+export const billingRuleApi = {
+  listRentRules: (status?: string) => {
+    const suffix = status ? `?status=${encodeURIComponent(status)}` : '';
+    return apiRequest<{ items: RentPricingRuleItem[] }>(`/api/admin/v1/billing/rent-rules${suffix}`, { method: 'GET' });
+  },
+  createRentRule: (payload: CreateRentRulePayload) =>
+    apiRequest<RentPricingRuleItem>('/api/admin/v1/billing/rent-rules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateRentRuleStatus: (ruleId: number, status: 'ACTIVE' | 'INACTIVE', version: number) =>
+    apiRequest<RentPricingRuleItem>(`/api/admin/v1/billing/rent-rules/${ruleId}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status, version }),
+    }),
+  simulateRentSchedule: (payload: {
+    ruleId?: number;
+    chargeMode?: RentChargeMode;
+    unitPrice?: number;
+    areaSqm?: number;
+    paymentCycle?: RentPaymentCycle;
+    freeRentDays?: number;
+    escalationRatePct?: number;
+    escalationIntervalMonths?: number;
+    lateFeeDailyRatePct?: number;
+    graceDays?: number;
+    roundingMode?: RentRoundingMode;
+    startDate: string;
+    endDate: string;
+    overdueDays?: number;
+  }) =>
+    apiRequest<RentScheduleSimulationResult>('/api/admin/v1/billing/rent-rules/simulate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listUtilityTariffs: (params?: { utilityType?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.utilityType) qs.set('utilityType', params.utilityType);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ items: UtilityTariffPlanItem[] }>(`/api/admin/v1/utility-tariffs${suffix}`, { method: 'GET' });
+  },
+  createUtilityTariff: (payload: CreateUtilityTariffPayload) =>
+    apiRequest<UtilityTariffPlanItem>('/api/admin/v1/utility-tariffs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateUtilityTariffStatus: (
+    tariffPlanId: number,
+    status: 'ACTIVE' | 'INACTIVE',
+    expectedStatus: 'ACTIVE' | 'INACTIVE',
+  ) =>
+    apiRequest<UtilityTariffPlanItem>(`/api/admin/v1/utility-tariffs/${tariffPlanId}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status, expectedStatus }),
+    }),
+  simulateUtilityCharge: (payload: {
+    tariffPlanId?: number;
+    utilityType?: string;
+    pricingMode?: UtilityPricingMode;
+    startReading?: number | null;
+    endReading?: number | null;
+    meterMultiplier?: number | null;
+    usageQuantity?: number | null;
+    lossFactorPct?: number | null;
+    minChargeAmount?: number | null;
+    peakUsage?: number | null;
+    flatUsage?: number | null;
+    valleyUsage?: number | null;
+  }) =>
+    apiRequest<UtilitySimulationResult>('/api/admin/v1/billing/utility/simulate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+};

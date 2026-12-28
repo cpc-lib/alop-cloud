@@ -1,11 +1,28 @@
 # ALOP Cloud 真实进度台账（PROGRESS）
 
-> 更新时间：2026-12-27  
+> 更新时间：2026-12-28  
 > 当前主干：`main`（冻结基线 `spec/alop-v7.0/` 零改动，`git diff --exit-code -- spec/alop-v7.0/` 退出码 `0`）
 
 ---
 
-## 0.0 2026-12-27 最新交付（定标一键生成新合同草稿 + 撤回/定标清除「即将可租」角标）
+## 0.0 2026-12-28 最新交付（租金规则与水电费收费规则落地优化）
+
+- **冻结基线外新增扩展迁移 `V102__rent_and_utility_pricing_rules.sql`（同步至 `scripts/start_local_stack.py` 与 `scripts/seed_demo_data.py`）**：
+  - 新增 `rent_pricing_rule` 租户级租金规则模板表（支持 `FIXED_MONTHLY` / `UNIT_AREA_MONTHLY` / `UNIT_AREA_DAILY`、`MONTHLY`/`QUARTERLY`/`SEMI_ANNUAL`/`ANNUAL` 付款周期、首期免租天数、复合递增率与间隔月数、逾期日违约金与宽限天数、`HALF_UP`/`DOWN`/`CEIL` 取整策略及乐观锁 `version` CAS）。
+  - 新增 `utility_tariff_policy_ext` 伴生策略表（不修改冻结 `utility_tariff_plan` DDL），补齐默认表计倍率、线损/公摊损耗率（%）、分摊方式（`DIRECT`/`AREA_RATIO`/`HEADCOUNT`）、保底费用及峰平谷时段说明。
+- **核心缺陷修复与强类型后端闭环（`alop-billing`）**：
+  - 修复 `BillingMapper.insertUtilityTariffPlan` 忽略 `tariff_name`（原写入 `tariff_code`）的问题。
+  - 修复 `BillingService.previewUtilityCharge` 对多行 `TIME_OF_USE` 方案误按 `TIERED` 阶梯计费的缺陷：显式查询 `utility_tariff_plan.pricing_mode`，`TIME_OF_USE` 明确抛出 `UTILITY_TOU_USAGE_REQUIRED`（`400`），并同时应用损耗率与保底费用。
+  - 新增 `RentAndUtilityRuleService` 及强类型零 `Map` 端点（全部复用既有网关路径 `/api/admin/v1/billing/**` 与 `/api/admin/v1/utility-tariffs/**`）：租金规则 CRUD/CAS 启停/实时账期与违约金试算器，水电费率方案列表/升版发布/CAS 启停/`FLAT`・`TIERED`・`TIME_OF_USE` 分项试算器（含 `INVALID_METER_READING` 防倒走校验与可追溯 `calculation_trace` JSON）。
+  - 补齐 `start_local_stack.py` 与 `seed_demo_data.py` 此前缺失的 `billing:utility-tariff:manage` 权限种子（ID `4061`），并预置 3 套租金模板与 4 套水/电/燃气方案（阶梯水价、峰平谷电价、民电平价、居民燃气）。
+- **管理端工作台与跨模块联动（`alop-admin-web`）**：
+  - 新增 `RentUtilityRuleConsole.tsx`，以标签页挂载于 `FinanceConsole.tsx`（「账单出账与核销」/「租金与水电规则中心」），提供租金模板库 + 实时账期试算器、水电方案库 + 阶梯/峰平谷动态配置弹窗与抄表试算器。
+  - `DepositSettlementDrawer.tsx` 退租验收抄表联动读取生效水电费率方案，提供一键填入单价标签。
+- **验证**：`13/13` Maven Reactor `BUILD SUCCESS`（`alop-billing-server` **33/33 PASS**，含 `RentAndUtilityRuleServiceTest` 与 `BillingTariffPreviewInvariantTest`，已生成 `-exec.jar`）；`alop-admin-web` 构建通过（`6.90s`）；`SPEC_EXIT=0`、`PY_EXIT=0`、零相对导入、Mapper/Controller 零无类型 `Map`。待 Docker Desktop 启动后可重建 `alop-billing` 与 `alop-admin-web` 执行实时接口及浏览器 E2E 回归（含 `e026fae5` 的预挂网撤回/定标建草稿链路）。
+
+---
+
+## 0.0a 2026-12-27 交付（定标一键生成新合同草稿 + 撤回/定标清除「即将可租」角标）
 
 - **定标后一键生成新租户合同草稿（`alop-agreement`）**：
   - `AgreementRenewalAndHandoverService.createDraftFromAwardedPrelisting` 与 `POST /api/admin/v1/agreements/{agreementId}/prelisting/create-draft`（`@RequirePermission("agreement:create")`，强类型零 `Map`）校验 `AWARDED` 状态后按 `AGR-REN-{listingNo}` 幂等创建 `DRAFT` 合同（原租户中标为 `RENEWAL`、新租户中标为 `LEASE`），起租日衔接 `available_from_date`（到期日次日）、总额 = `月租 × 租期`、默认 2 个月押金，并同步写入 `agreement_item` 关联房源 `resource_unit_id` 及 `audit_log`（`PRELISTING_DRAFT_CREATED`）。

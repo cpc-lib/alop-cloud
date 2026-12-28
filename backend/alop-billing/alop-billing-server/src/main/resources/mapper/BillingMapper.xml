@@ -51,11 +51,58 @@
   </resultMap>
 
   <resultMap id="UtilityTariffTierRowMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityTariffTierRowEntity">
+    <result column="tariff_plan_id" property="tariffPlanId"/>
     <result column="tier_no" property="tierNo"/>
     <result column="threshold_from" property="thresholdFrom"/>
     <result column="threshold_to" property="thresholdTo"/>
     <result column="time_bucket" property="timeBucket"/>
     <result column="unit_price" property="unitPrice"/>
+  </resultMap>
+
+  <resultMap id="UtilityTariffPlanRowMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.UtilityTariffPlanRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="tariff_code" property="tariffCode"/>
+    <result column="tariff_name" property="tariffName"/>
+    <result column="utility_type" property="utilityType"/>
+    <result column="pricing_mode" property="pricingMode"/>
+    <result column="currency" property="currency"/>
+    <result column="unit_code" property="unitCode"/>
+    <result column="version_no" property="versionNo"/>
+    <result column="effective_from" property="effectiveFrom"/>
+    <result column="effective_to" property="effectiveTo"/>
+    <result column="status" property="status"/>
+    <result column="meter_multiplier_default" property="meterMultiplierDefault"/>
+    <result column="loss_factor_pct" property="lossFactorPct"/>
+    <result column="allocation_method" property="allocationMethod"/>
+    <result column="min_charge_amount" property="minChargeAmount"/>
+    <result column="peak_hours_desc" property="peakHoursDesc"/>
+    <result column="remark" property="remark"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="RentPricingRuleRowMap" type="cc.ivera.alop.billing.infrastructure.persistence.entity.RentPricingRuleRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="rule_code" property="ruleCode"/>
+    <result column="rule_name" property="ruleName"/>
+    <result column="charge_mode" property="chargeMode"/>
+    <result column="unit_price" property="unitPrice"/>
+    <result column="currency" property="currency"/>
+    <result column="payment_cycle" property="paymentCycle"/>
+    <result column="free_rent_days" property="freeRentDays"/>
+    <result column="escalation_rate_pct" property="escalationRatePct"/>
+    <result column="escalation_interval_months" property="escalationIntervalMonths"/>
+    <result column="late_fee_daily_rate_pct" property="lateFeeDailyRatePct"/>
+    <result column="grace_days" property="graceDays"/>
+    <result column="rounding_mode" property="roundingMode"/>
+    <result column="status" property="status"/>
+    <result column="effective_from" property="effectiveFrom"/>
+    <result column="effective_to" property="effectiveTo"/>
+    <result column="remark" property="remark"/>
+    <result column="version" property="version"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
   </resultMap>
 
   <insert id="insertBill">
@@ -204,10 +251,21 @@
   </select>
 
   <select id="listUtilityTariffTiers" resultMap="UtilityTariffTierRowMap">
-    SELECT tier_no, threshold_from, threshold_to, time_bucket, unit_price
+    SELECT tariff_plan_id, tier_no, threshold_from, threshold_to, time_bucket, unit_price
     FROM utility_tariff_tier
     WHERE tenant_id = #{tenantId} AND tariff_plan_id = #{tariffPlanId}
     ORDER BY tier_no ASC
+  </select>
+
+  <select id="listUtilityTariffTiersByPlanIds" resultMap="UtilityTariffTierRowMap">
+    SELECT tariff_plan_id, tier_no, threshold_from, threshold_to, time_bucket, unit_price
+    FROM utility_tariff_tier
+    WHERE tenant_id = #{tenantId}
+      AND tariff_plan_id IN
+      <foreach collection="planIds" item="pid" open="(" separator="," close=")">
+        #{pid}
+      </foreach>
+    ORDER BY tariff_plan_id ASC, tier_no ASC
   </select>
 
   <select id="findBillingRule" resultMap="BillingRuleRowMap">
@@ -228,11 +286,102 @@
       pricing_mode, currency, unit_code, version_no, effective_from, effective_to,
       status, created_at, updated_at
     ) VALUES (
-      #{id}, #{tenantId}, #{tariffCode}, #{tariffCode}, #{utilityType},
+      #{id}, #{tenantId}, #{tariffCode}, #{tariffName}, #{utilityType},
       #{pricingMode}, #{currency}, #{unitCode}, #{versionNo}, #{effectiveFrom}, #{effectiveTo},
       'ACTIVE', #{now}, #{now}
     )
   </insert>
+
+  <select id="findUtilityTariffPlanById" resultMap="UtilityTariffPlanRowMap">
+    SELECT p.id, p.tenant_id, p.tariff_code, p.tariff_name, p.utility_type, p.pricing_mode,
+           p.currency, p.unit_code, p.version_no, p.effective_from, p.effective_to, p.status,
+           p.updated_at,
+           e.meter_multiplier_default, e.loss_factor_pct, e.allocation_method,
+           e.min_charge_amount, e.peak_hours_desc, e.remark
+    FROM utility_tariff_plan p
+    LEFT JOIN utility_tariff_policy_ext e
+      ON e.tenant_id = p.tenant_id AND e.tariff_plan_id = p.id
+    WHERE p.tenant_id = #{tenantId} AND p.id = #{tariffPlanId}
+  </select>
+
+  <select id="listUtilityTariffPlans" resultMap="UtilityTariffPlanRowMap">
+    SELECT p.id, p.tenant_id, p.tariff_code, p.tariff_name, p.utility_type, p.pricing_mode,
+           p.currency, p.unit_code, p.version_no, p.effective_from, p.effective_to, p.status,
+           p.updated_at,
+           e.meter_multiplier_default, e.loss_factor_pct, e.allocation_method,
+           e.min_charge_amount, e.peak_hours_desc, e.remark
+    FROM utility_tariff_plan p
+    LEFT JOIN utility_tariff_policy_ext e
+      ON e.tenant_id = p.tenant_id AND e.tariff_plan_id = p.id
+    WHERE p.tenant_id = #{tenantId}
+    <if test="utilityType != null and utilityType != ''">
+      AND p.utility_type = #{utilityType}
+    </if>
+    <if test="status != null and status != ''">
+      AND p.status = #{status}
+    </if>
+    ORDER BY p.utility_type ASC, p.tariff_code ASC, p.version_no DESC
+    LIMIT 100
+  </select>
+
+  <update id="updateUtilityTariffPlanStatus">
+    UPDATE utility_tariff_plan
+    SET status = #{targetStatus}, updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{tariffPlanId} AND status = #{expectedStatus}
+  </update>
+
+  <insert id="insertUtilityTariffPolicyExt">
+    INSERT INTO utility_tariff_policy_ext (
+      tariff_plan_id, tenant_id, meter_multiplier_default, loss_factor_pct,
+      allocation_method, min_charge_amount, peak_hours_desc, remark, version, updated_at
+    ) VALUES (
+      #{tariffPlanId}, #{tenantId}, #{meterMultiplierDefault}, #{lossFactorPct},
+      #{allocationMethod}, #{minChargeAmount}, #{peakHoursDesc}, #{remark}, 0, #{updatedAt}
+    )
+  </insert>
+
+  <select id="listRentPricingRules" resultMap="RentPricingRuleRowMap">
+    SELECT id, tenant_id, rule_code, rule_name, charge_mode, unit_price, currency,
+           payment_cycle, free_rent_days, escalation_rate_pct, escalation_interval_months,
+           late_fee_daily_rate_pct, grace_days, rounding_mode, status,
+           effective_from, effective_to, remark, version, created_at, updated_at
+    FROM rent_pricing_rule
+    WHERE tenant_id = #{tenantId}
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY status ASC, id DESC
+    LIMIT 100
+  </select>
+
+  <select id="findRentPricingRuleById" resultMap="RentPricingRuleRowMap">
+    SELECT id, tenant_id, rule_code, rule_name, charge_mode, unit_price, currency,
+           payment_cycle, free_rent_days, escalation_rate_pct, escalation_interval_months,
+           late_fee_daily_rate_pct, grace_days, rounding_mode, status,
+           effective_from, effective_to, remark, version, created_at, updated_at
+    FROM rent_pricing_rule
+    WHERE tenant_id = #{tenantId} AND id = #{ruleId}
+  </select>
+
+  <insert id="insertRentPricingRule">
+    INSERT INTO rent_pricing_rule (
+      id, tenant_id, rule_code, rule_name, charge_mode, unit_price, currency,
+      payment_cycle, free_rent_days, escalation_rate_pct, escalation_interval_months,
+      late_fee_daily_rate_pct, grace_days, rounding_mode, status,
+      effective_from, effective_to, remark, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{ruleCode}, #{ruleName}, #{chargeMode}, #{unitPrice}, #{currency},
+      #{paymentCycle}, #{freeRentDays}, #{escalationRatePct}, #{escalationIntervalMonths},
+      #{lateFeeDailyRatePct}, #{graceDays}, #{roundingMode}, 'ACTIVE',
+      #{effectiveFrom}, #{effectiveTo}, #{remark}, 0, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="updateRentPricingRuleStatus">
+    UPDATE rent_pricing_rule
+    SET status = #{targetStatus}, version = version + 1, updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{ruleId} AND version = #{expectedVersion}
+  </update>
 
   <insert id="insertUtilityTariffTier">
     INSERT INTO utility_tariff_tier (

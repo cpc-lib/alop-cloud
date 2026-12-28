@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { App as AntApp, Steps, Tag } from 'antd';
+import { App as AntApp, Space, Steps, Tabs, Tag } from 'antd';
 import {
   ArrowsLeftRight,
   Calculator,
   Info,
   Receipt,
+  SlidersHorizontal,
   Stamp,
 } from '@phosphor-icons/react';
 import { crmApi, type ScopedBillItem, type ScopedListResult } from '@/api/business';
@@ -13,6 +14,7 @@ import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { DataScopeStrip } from '@/components/DataScopeStrip';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
 import { ReconciliationCenter } from '@/features/finance/ReconciliationCenter';
+import { RentUtilityRuleConsole } from '@/features/finance/RentUtilityRuleConsole';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 const TAX_CATEGORIES = [
@@ -85,7 +87,20 @@ export const FinanceConsole: React.FC = () => {
 
       <DataScopeStrip label="当前账单数据权限域" data={scopedBillInfo} unit="张" />
 
-      <div className="alop-callout alop-callout-info">
+      <Tabs
+        defaultActiveKey="billing"
+        items={[
+          {
+            key: 'billing',
+            label: (
+              <Space size={6}>
+                <Receipt size={15} />
+                <span>账单出账与核销</span>
+              </Space>
+            ),
+            children: (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div className="alop-callout alop-callout-info">
         <Info size={16} aria-hidden="true" />
         <span>
           <strong>V7.0 资金红线：</strong>Bill 为客户对账单，Receivable 为财务应收债权，二者不可合并；支付成功仅生成 Collection，须经 Allocation 核销后方可冲减应收与释放开票额度。
@@ -295,6 +310,21 @@ export const FinanceConsole: React.FC = () => {
       <ReconciliationCenter />
 
       <PayloadInspector result={result} />
+              </div>
+            ),
+          },
+          {
+            key: 'rules',
+            label: (
+              <Space size={6}>
+                <SlidersHorizontal size={15} />
+                <span>租金与水电规则中心</span>
+              </Space>
+            ),
+            children: <RentUtilityRuleConsole />,
+          },
+        ]}
+      />
     </section>
   );
 };

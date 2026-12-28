@@ -1,6 +1,7 @@
 package cc.ivera.alop.billing.infrastructure.config;
 
 import cc.ivera.alop.billing.application.service.BillingService;
+import cc.ivera.alop.billing.application.service.RentAndUtilityRuleService;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
@@ -34,5 +35,12 @@ public class BillingServiceConfiguration {
       ObjectProvider<InternalEventContext.Provider> internalContextProvider) {
     return new BillingService(
         sqlSessionFactory, ids::nextId, Clock.systemUTC(), outboxStore, internalContextProvider.getIfAvailable());
+  }
+
+  @Bean
+  RentAndUtilityRuleService rentAndUtilityRuleService(
+      SqlSessionFactory sqlSessionFactory,
+      SnowflakeIdGenerator ids) {
+    return new RentAndUtilityRuleService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
   }
 }

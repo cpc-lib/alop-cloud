@@ -1,6 +1,8 @@
 package cc.ivera.alop.billing.interfaces.rest;
 
 import cc.ivera.alop.billing.application.service.BillingService;
+import cc.ivera.alop.billing.application.service.RentAndUtilityRuleService;
+import cc.ivera.alop.billing.domain.model.BillingDomainException;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.common.web.ApiEnvelope;
@@ -33,9 +35,11 @@ public class BillingV1Controller {
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
   private final BillingService service;
+  private final RentAndUtilityRuleService ruleService;
 
-  public BillingV1Controller(BillingService service) {
+  public BillingV1Controller(BillingService service, RentAndUtilityRuleService ruleService) {
     this.service = Objects.requireNonNull(service, "service must not be null");
+    this.ruleService = Objects.requireNonNull(ruleService, "ruleService must not be null");
   }
 
   public record CreateBillReq(
@@ -48,11 +52,21 @@ public class BillingV1Controller {
   public record PropertyFeePreviewReq(long agreementId, long ruleId, LocalDate periodStart, LocalDate periodEnd) {}
 
   public record CreateUtilityTariffReq(
-      String tariffPlanCode, String chargeType, String tariffMode, String currency,
+      String tariffPlanCode, String tariffName, String chargeType, String tariffMode, String currency,
       BigDecimal flatUnitPrice, List<BillingService.TariffTierCmd> tiers,
-      List<BillingService.TouRateCmd> timeOfUseRates, Instant effectiveFrom, Instant effectiveTo) {}
+      List<BillingService.TouRateCmd> timeOfUseRates, Instant effectiveFrom, Instant effectiveTo,
+      BigDecimal meterMultiplierDefault, BigDecimal lossFactorPct, String allocationMethod,
+      BigDecimal minChargeAmount, String peakHoursDesc, String remark) {}
+
+  public record UpdateTariffStatusReq(String status, String expectedStatus) {}
+
+  public record UpdateRentRuleStatusReq(String status, int version) {}
 
   public record IssueBillResponse(long billId, String status) {}
+
+  public record RentRuleListResponse(List<RentAndUtilityRuleService.RentPricingRuleView> items) {}
+
+  public record UtilityTariffListResponse(List<RentAndUtilityRuleService.UtilityTariffDetailView> items) {}
 
   @RequirePermission("billing:property-fee:manage")
   @PostMapping("/bills")
@@ -88,6 +102,48 @@ public class BillingV1Controller {
     });
   }
 
+  // ---- Rent Pricing Rules ----
+
+  @RequirePermission("billing:property-fee:manage")
+  @GetMapping("/billing/rent-rules")
+  public ResponseEntity<ApiEnvelope<RentRuleListResponse>> listRentRules(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "status", required = false) String status,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> new RentRuleListResponse(ruleService.listRentRules(actor.tenantId(), status)));
+  }
+
+  @RequirePermission("billing:property-fee:manage")
+  @PostMapping("/billing/rent-rules")
+  public ResponseEntity<ApiEnvelope<RentAndUtilityRuleService.RentPricingRuleView>> createRentRule(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody RentAndUtilityRuleService.CreateRentRuleCmd req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> ruleService.createRentRule(actor.tenantId(), req));
+  }
+
+  @RequirePermission("billing:property-fee:manage")
+  @PostMapping("/billing/rent-rules/{ruleId}/status")
+  public ResponseEntity<ApiEnvelope<RentAndUtilityRuleService.RentPricingRuleView>> updateRentRuleStatus(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("ruleId") long ruleId,
+      @RequestBody UpdateRentRuleStatusReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> ruleService.updateRentRuleStatus(
+        actor.tenantId(), ruleId, req.status(), req.version()));
+  }
+
+  @RequirePermission("billing:property-fee:manage")
+  @PostMapping("/billing/rent-rules/simulate")
+  public ResponseEntity<ApiEnvelope<RentAndUtilityRuleService.RentScheduleSimulationResult>> simulateRentSchedule(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody RentAndUtilityRuleService.SimulateRentScheduleCmd req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> ruleService.simulateRentSchedule(actor.tenantId(), req));
+  }
+
+  // ---- Property Fee & Utility Tariffs ----
+
   @RequirePermission("billing:utility-tariff:manage")
   @PostMapping("/billing/utility/preview")
   public ResponseEntity<ApiEnvelope<BillingService.UtilityPreviewResult>> previewUtility(
@@ -95,6 +151,15 @@ public class BillingV1Controller {
       @RequestBody UtilityPreviewReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.previewUtilityCharge(actor.tenantId(), req.usagePeriodId()));
+  }
+
+  @RequirePermission("billing:utility-tariff:manage")
+  @PostMapping("/billing/utility/simulate")
+  public ResponseEntity<ApiEnvelope<RentAndUtilityRuleService.UtilitySimulationResult>> simulateUtility(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody RentAndUtilityRuleService.SimulateUtilityCmd req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> ruleService.simulateUtilityCharge(actor.tenantId(), req));
   }
 
   @RequirePermission("billing:property-fee:manage")
@@ -108,15 +173,41 @@ public class BillingV1Controller {
   }
 
   @RequirePermission("billing:utility-tariff:manage")
+  @GetMapping("/utility-tariffs")
+  public ResponseEntity<ApiEnvelope<UtilityTariffListResponse>> listUtilityTariffs(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "utilityType", required = false) String utilityType,
+      @RequestParam(value = "status", required = false) String status,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> new UtilityTariffListResponse(
+        ruleService.listTariffPlans(actor.tenantId(), utilityType, status)));
+  }
+
+  @RequirePermission("billing:utility-tariff:manage")
   @PostMapping("/utility-tariffs")
-  public ResponseEntity<ApiEnvelope<BillingService.UtilityTariffPlanView>> createUtilityTariff(
+  public ResponseEntity<ApiEnvelope<RentAndUtilityRuleService.UtilityTariffDetailView>> createUtilityTariff(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody CreateUtilityTariffReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> service.createUtilityTariffPlan(
-        actor.tenantId(), req.tariffPlanCode(), req.chargeType(), req.tariffMode(),
-        req.currency(), req.flatUnitPrice(), req.tiers(), req.timeOfUseRates(),
-        req.effectiveFrom(), req.effectiveTo()));
+    return execute(traceId, () -> ruleService.createTariffPlanWithPolicy(
+        actor.tenantId(),
+        new RentAndUtilityRuleService.CreateTariffPolicyCmd(
+            req.tariffPlanCode(), req.tariffName(), req.chargeType(), req.tariffMode(),
+            req.currency(), req.flatUnitPrice(), req.tiers(), req.timeOfUseRates(),
+            req.effectiveFrom(), req.effectiveTo(), req.meterMultiplierDefault(),
+            req.lossFactorPct(), req.allocationMethod(), req.minChargeAmount(),
+            req.peakHoursDesc(), req.remark())));
+  }
+
+  @RequirePermission("billing:utility-tariff:manage")
+  @PostMapping("/utility-tariffs/{tariffPlanId}/status")
+  public ResponseEntity<ApiEnvelope<RentAndUtilityRuleService.UtilityTariffDetailView>> updateUtilityTariffStatus(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("tariffPlanId") long tariffPlanId,
+      @RequestBody UpdateTariffStatusReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> ruleService.updateTariffPlanStatus(
+        actor.tenantId(), tariffPlanId, req.status(), req.expectedStatus()));
   }
 
   @FunctionalInterface
@@ -130,6 +221,9 @@ public class BillingV1Controller {
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
+    } catch (BillingDomainException ex) {
+      return ResponseEntity.badRequest()
+          .body(ApiEnvelope.error(ex.code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.badRequest()
           .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));

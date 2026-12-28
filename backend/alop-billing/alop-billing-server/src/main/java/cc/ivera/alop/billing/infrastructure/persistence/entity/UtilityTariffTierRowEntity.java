@@ -4,12 +4,15 @@ import java.math.BigDecimal;
 
 /** Strongly-typed MyBatis projection for {@code utility_tariff_tier} rows. */
 public class UtilityTariffTierRowEntity {
+  private Long tariffPlanId;
   private Integer tierNo;
   private BigDecimal thresholdFrom;
   private BigDecimal thresholdTo;
   private String timeBucket;
   private BigDecimal unitPrice;
 
+  public Long getTariffPlanId() { return tariffPlanId; }
+  public void setTariffPlanId(Long tariffPlanId) { this.tariffPlanId = tariffPlanId; }
   public Integer getTierNo() { return tierNo; }
   public void setTierNo(Integer tierNo) { this.tierNo = tierNo; }
   public BigDecimal getThresholdFrom() { return thresholdFrom; }

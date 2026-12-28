@@ -156,6 +156,7 @@ def generate_init_sql() -> None:
         flyway / "billing" / "V3__utility_usage_period.sql",
         ROOT / "backend" / "alop-billing" / "alop-billing-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_billing_extension.sql",
         ROOT / "backend" / "alop-billing" / "alop-billing-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__billing_org_scope.sql",
+        ROOT / "backend" / "alop-billing" / "alop-billing-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__rent_and_utility_pricing_rules.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     payment_sql = read_sqls([
@@ -235,6 +236,7 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4005, 'reservation:confirm', 'Confirm Reservation', 'asset'),
   (4006, 'agreement:create', 'Create Agreement', 'agreement'),
   (4007, 'billing:property-fee:manage', 'Manage Billing', 'billing'),
+  (4061, 'billing:utility-tariff:manage', 'Manage Utility Tariffs', 'billing'),
   (4008, 'tax:rule:view', 'View Tax Rules', 'tax'),
   (4009, 'organization:team:manage', 'Manage Org & Teams', 'organization'),
   (4010, 'tenant:user:manage', 'Manage Tenant Users', 'iam'),
@@ -272,6 +274,7 @@ INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4041), (3001, 4042), (3001, 4043), (3001, 4044), (3001, 4045),
   (3001, 4046), (3001, 4047), (3001, 4048), (3001, 4049),
   (3001, 4050), (3001, 4051), (3001, 4052), (3001, 4053),
+  (3001, 4061),
   (3002, 4001);
 INSERT IGNORE INTO user_role (tenant_id, membership_id, role_id) VALUES
   (100, 5001, 3001),
