@@ -18,7 +18,12 @@
 - **管理端工作台与跨模块联动（`alop-admin-web`）**：
   - 新增 `RentUtilityRuleConsole.tsx`，以标签页挂载于 `FinanceConsole.tsx`（「账单出账与核销」/「租金与水电规则中心」），提供租金模板库 + 实时账期试算器、水电方案库 + 阶梯/峰平谷动态配置弹窗与抄表试算器。
   - `DepositSettlementDrawer.tsx` 退租验收抄表联动读取生效水电费率方案，提供一键填入单价标签。
-- **验证**：`13/13` Maven Reactor `BUILD SUCCESS`（`alop-billing-server` **33/33 PASS**，含 `RentAndUtilityRuleServiceTest` 与 `BillingTariffPreviewInvariantTest`，已生成 `-exec.jar`）；`alop-admin-web` 构建通过（`6.90s`）；`SPEC_EXIT=0`、`PY_EXIT=0`、零相对导入、Mapper/Controller 零无类型 `Map`。待 Docker Desktop 启动后可重建 `alop-billing` 与 `alop-admin-web` 执行实时接口及浏览器 E2E 回归（含 `e026fae5` 的预挂网撤回/定标建草稿链路）。
+- **验证**：`13/13` Maven Reactor `BUILD SUCCESS`（`alop-billing-server` **33/33 PASS**，含 `RentAndUtilityRuleServiceTest` 与 `BillingTariffPreviewInvariantTest`，已生成 `-exec.jar`）；`alop-admin-web` 构建通过（`6.90s`）；`SPEC_EXIT=0`、`PY_EXIT=0`、零相对导入、Mapper/Controller 零无类型 `Map`。
+- **实时 E2E 验证（`alop-local-e2e` 30 容器全健康）**：
+  - `V102` DDL 与 `seed_demo_data.py` 写入成功（10 库 + ES 16 条房源）；`alice`（53 权限）与 `cashier` 均通过 `billing:utility-tariff:manage`（`4061`）鉴权。
+  - **租金与水电规则 API**：`GET /billing/rent-rules` 返回 3 条、`RENT-OFFICE-Q` 试算（8 期 / 总应收 `283200.00` / 免租抵扣 `12000.00` / 滞纳金 `60.00`）、新增/重码 `409`/CAS `v0→v1`/陈旧 `409`；`GET /utility-tariffs` 返回 4 条（含正确中文 `tariffName`）、阶梯水价（`100→120` + 3% 损耗 = `20.6 m³` → `78.80`）、峰平谷电价（`100/200/50` + 5% 损耗 = `367.5 kWh` → `334.95`）、表底倒走 `400 INVALID_METER_READING`。
+  - **预挂网定标与角标清除（`e026fae5` 补跑实测）**：`PRE-988003-5424` 定标 `INCUMBENT` 后 `agreement.prelisting.closed.v1` 经 Outbox（`PUBLISHED`, `retry_count=0`）→ RabbitMQ → `alop-search.prelisting-closed` 与 `alop-asset.prelisting-closed` 双 `PROCESSED`；ES `100:9001` 与 `resource_listing_profile` `9001` 均清除 `prelisted` 且完整保留 `coverUrl`；`create-draft` 幂等生成 `AGR-REN-PRE-988003-5424`（`RENEWAL` / `DRAFT` / `268800.00` / 押金 `22400.00`）；`AWARDED` 后撤回拦截 `409 PRELIST_NOT_OPEN`。
+  - **浏览器 E2E（`5173` / `5174`）**：管理端「租金与水电规则中心」渲染 3 套租金模板、试算 `¥283,200.00`、4 套水电方案与试算明细 `¥20.40`，合同台账可见 `AGR-REN-PRE-988003-5424`，`988003` 押金抽屉显示「已出款结清 v2」并隐藏出款表单；用户端 `9001`（`APT-A802`）实景封面图正常且已清除琥珀金「即将可租」角标，双端均 `0` JS 报错。
 
 ---
 
