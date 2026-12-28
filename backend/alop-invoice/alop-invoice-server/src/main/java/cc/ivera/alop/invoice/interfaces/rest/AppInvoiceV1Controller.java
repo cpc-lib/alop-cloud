@@ -88,6 +88,9 @@ public class AppInvoiceV1Controller {
           tenantId, appNo, customerId, req.invoiceType(), req.title(), resolvedAmount, customerId, itemCmds);
       return ResponseEntity.ok(ApiEnvelope.ok(
           new ApplicationCreatedResponse(appId, appNo, "SUBMITTED"), tid));
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
       return ResponseEntity.status(HttpStatus.BAD_REQUEST)
           .body(ApiEnvelope.error("INVOICE_BAD_REQUEST", ex.getMessage(), tid));

@@ -34,6 +34,10 @@ alop:
   messaging:
     internal:
       service-name: alop-invoice
+  finance:
+    internal-base-url: ${ALOP_FINANCE_INTERNAL_BASE_URL:}
+  internal:
+    auth-token: ${ALOP_INTERNAL_AUTH_TOKEN:}
   invoice:
     nuonuo:
       endpoint: ${ALOP_INVOICE_NUONUO_ENDPOINT:https://sdk.nuonuo.com/open/v1/services}

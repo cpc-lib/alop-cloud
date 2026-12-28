@@ -73,6 +73,7 @@ public class InvoiceService {
   private volatile NuonuoPdfFetcher nuonuoPdfFetcher =
       new NuonuoPdfFetcher(new NuonuoPdfUrlValidator(), Duration.ofSeconds(6));
   private volatile boolean fallbackLocalPdf = true;
+  private volatile InvoiceQuotaReservationPort quotaReservationPort = InvoiceQuotaReservationPort.noop();
 
   public static final ErrorDefinition INVOICE_NOT_FOUND =
       new ErrorDefinition("INVOICE_RESOURCE_NOT_FOUND", 404, false, "Invoice resource not found");
@@ -82,6 +83,15 @@ public class InvoiceService {
 
   public static final ErrorDefinition NUONUO_PDF_UNAVAILABLE =
       new ErrorDefinition("NUONUO_PDF_UNAVAILABLE", 502, true, "Official Nuonuo PDF URL is unavailable or expired");
+
+  public static final ErrorDefinition INVOICE_QUOTA_EXCEEDED =
+      new ErrorDefinition("INVOICE_QUOTA_EXCEEDED", 409, false, "该收款核销单剩余可开票额度不足，请勿重复开票");
+
+  public static final ErrorDefinition INVOICE_ALLOCATION_NOT_FOUND =
+      new ErrorDefinition("INVOICE_ALLOCATION_NOT_FOUND", 404, false, "未找到对应的已核销收款记录");
+
+  public static final ErrorDefinition INVOICE_QUOTA_UNAVAILABLE =
+      new ErrorDefinition("INVOICE_QUOTA_UNAVAILABLE", 503, true, "财务开票额度服务暂不可用，请稍后重试");
 
   public record EmailRecipientCmd(String type, String email, String displayName) {}
 
@@ -190,6 +200,12 @@ public class InvoiceService {
       this.nuonuoPdfFetcher = nuonuoPdfFetcher;
     }
     this.fallbackLocalPdf = fallbackLocalPdf;
+  }
+
+  public void setQuotaReservationPort(InvoiceQuotaReservationPort quotaReservationPort) {
+    this.quotaReservationPort = quotaReservationPort == null
+        ? InvoiceQuotaReservationPort.noop()
+        : quotaReservationPort;
   }
 
   public Optional<TenantInvoiceProviderConfig> findActiveNuonuoConfig(long tenantId) {
@@ -412,36 +428,56 @@ public class InvoiceService {
         ? "VAT_NORMAL" : invoiceType.trim().toUpperCase(Locale.ROOT);
     long id = idGenerator.getAsLong();
     LocalDateTime nowUtc = toUtc(clock.instant());
-    return inLocalTransaction((mapper, conn) -> {
-      mapper.insertApplication(
-          id, tenantId, applicationNo.trim(), customerId, cleanType,
-          title.trim(), resolvedAmount, submittedBy, nowUtc);
-      Long primaryAllocationId = null;
-      if (items != null) {
-        for (ApplicationItemCmd item : items) {
-          if (item != null && item.allocationId() > 0 && item.amount() != null
-              && item.amount().compareTo(BigDecimal.ZERO) > 0) {
-            if (primaryAllocationId == null) {
-              primaryAllocationId = item.allocationId();
-            }
-            mapper.insertApplicationItem(
-                idGenerator.getAsLong(), tenantId, id, item.allocationId(),
-                item.amount().setScale(2, RoundingMode.HALF_UP));
-          }
+    Long preReserveAllocationId = null;
+    if (items != null) {
+      for (ApplicationItemCmd item : items) {
+        if (item != null && item.allocationId() > 0 && item.amount() != null
+            && item.amount().compareTo(BigDecimal.ZERO) > 0) {
+          preReserveAllocationId = item.allocationId();
+          break;
         }
       }
-      if (primaryAllocationId != null) {
-        enqueueEventIfConfigured(
-            conn, tenantId, "InvoiceApplication", Long.toString(id), 0L,
-            EVENT_APPLICATION_SUBMITTED,
-            "{\"applicationId\":" + id
-                + ",\"applicationNo\":\"" + safeJson(applicationNo.trim()) + "\""
-                + ",\"customerId\":" + customerId
-                + ",\"allocationId\":" + primaryAllocationId
-                + ",\"requestedAmount\":\"" + resolvedAmount.toPlainString() + "\"}");
+    }
+    if (preReserveAllocationId != null) {
+      quotaReservationPort.reserveQuota(tenantId, id, preReserveAllocationId, resolvedAmount);
+    }
+    try {
+      return inLocalTransaction((mapper, conn) -> {
+        mapper.insertApplication(
+            id, tenantId, applicationNo.trim(), customerId, cleanType,
+            title.trim(), resolvedAmount, submittedBy, nowUtc);
+        Long primaryAllocationId = null;
+        if (items != null) {
+          for (ApplicationItemCmd item : items) {
+            if (item != null && item.allocationId() > 0 && item.amount() != null
+                && item.amount().compareTo(BigDecimal.ZERO) > 0) {
+              if (primaryAllocationId == null) {
+                primaryAllocationId = item.allocationId();
+              }
+              mapper.insertApplicationItem(
+                  idGenerator.getAsLong(), tenantId, id, item.allocationId(),
+                  item.amount().setScale(2, RoundingMode.HALF_UP));
+            }
+          }
+        }
+        if (primaryAllocationId != null) {
+          enqueueEventIfConfigured(
+              conn, tenantId, "InvoiceApplication", Long.toString(id), 0L,
+              EVENT_APPLICATION_SUBMITTED,
+              "{\"applicationId\":" + id
+                  + ",\"applicationNo\":\"" + safeJson(applicationNo.trim()) + "\""
+                  + ",\"customerId\":" + customerId
+                  + ",\"allocationId\":" + primaryAllocationId
+                  + ",\"requestedAmount\":\"" + resolvedAmount.toPlainString() + "\"}");
+        }
+        return id;
+      });
+    } catch (SQLException | RuntimeException ex) {
+      if (preReserveAllocationId != null) {
+        quotaReservationPort.releaseQuotaBestEffort(tenantId, id);
       }
-      return id;
-    });
+      throw ex;
+    }
   }
 
   public List<InvoiceApplicationSummary> listApplications(long tenantId, String status, int limit) {
@@ -963,10 +999,27 @@ public class InvoiceService {
                 "{\"invoiceNo\":\"" + safeJson(outcome.invoiceNo().trim()) + "\",\"applicationId\":" + appId + "}",
                 null, null, now));
           }
-        } else if (auditLogWriter != null) {
-          auditLogWriter.append(conn, AuditLogEntry.simple(
-              tenantId, 0L, "INVOICE_APP", appId, "INVOICE_APP_" + norm,
-              "{\"status\":\"UNKNOWN\"}", "{\"status\":\"" + norm + "\"}", null, null, now));
+          Long primaryAllocationId = resolvePrimaryAllocationIdBestEffort(mapper, tenantId, appId);
+          long custId = r.getCustomerId() == null ? 0L : r.getCustomerId();
+          enqueueEventIfConfigured(
+              conn, tenantId, "Invoice", Long.toString(invoiceId), 0L,
+              EVENT_INVOICE_ISSUED,
+              "{\"invoiceId\":" + invoiceId
+                  + ",\"invoiceNo\":\"" + safeJson(outcome.invoiceNo().trim()) + "\""
+                  + ",\"applicationId\":" + appId
+                  + ",\"customerId\":" + custId
+                  + ",\"invoiceType\":\"" + safeJson(invoiceType) + "\""
+                  + ",\"amount\":\"" + amt.toPlainString() + "\""
+                  + ",\"taxAmount\":\"" + taxAmt.toPlainString() + "\""
+                  + ",\"provider\":\"" + safeJson(provider) + "\""
+                  + ",\"allocationId\":" + (primaryAllocationId == null ? "null" : primaryAllocationId) + "}");
+        } else {
+          if (auditLogWriter != null) {
+            auditLogWriter.append(conn, AuditLogEntry.simple(
+                tenantId, 0L, "INVOICE_APP", appId, "INVOICE_APP_" + norm,
+                "{\"status\":\"UNKNOWN\"}", "{\"status\":\"" + norm + "\"}", null, null, now));
+          }
+          quotaReservationPort.releaseQuotaBestEffort(tenantId, appId);
         }
         return true;
       });
@@ -1010,6 +1063,7 @@ public class InvoiceService {
         }
         if (succeeded) {
           long redId = idGenerator.getAsLong();
+          InvoiceRowEntity orig = mapper.findInvoiceById(tenantId, originalInvoiceId);
           mapper.redFlushInvoiceWithoutVersion(tenantId, originalInvoiceId, nowUtc);
           mapper.insertInvoiceRelation(idGenerator.getAsLong(), tenantId, originalInvoiceId, redId);
           if (auditLogWriter != null) {
@@ -1019,6 +1073,22 @@ public class InvoiceService {
                 "{\"redAppId\":" + redAppId + ",\"redInvoiceId\":" + redId + ",\"status\":\"RED_FLUSHED\"}",
                 null, null, now));
           }
+          long origAppId = (orig != null && orig.getApplicationId() != null) ? orig.getApplicationId() : 0L;
+          long origCustId = (orig != null && orig.getCustomerId() != null) ? orig.getCustomerId() : 0L;
+          String origInvNo = orig != null ? orig.getInvoiceNo() : "";
+          BigDecimal origAmt = (orig != null && orig.getAmount() != null) ? orig.getAmount() : BigDecimal.ZERO;
+          Long primaryAllocationId = origAppId > 0 ? resolvePrimaryAllocationIdBestEffort(mapper, tenantId, origAppId) : null;
+          enqueueEventIfConfigured(
+              conn, tenantId, "Invoice", Long.toString(originalInvoiceId), 1L,
+              EVENT_INVOICE_RED_FLUSHED,
+              "{\"invoiceId\":" + originalInvoiceId
+                  + ",\"redInvoiceId\":" + redId
+                  + ",\"redInvoiceNo\":\"RED-RECON-" + redId + "\""
+                  + ",\"invoiceNo\":\"" + safeJson(origInvNo) + "\""
+                  + ",\"applicationId\":" + origAppId
+                  + ",\"customerId\":" + origCustId
+                  + ",\"amount\":\"" + origAmt.toPlainString() + "\""
+                  + ",\"allocationId\":" + (primaryAllocationId == null ? "null" : primaryAllocationId) + "}");
         } else if (auditLogWriter != null) {
           auditLogWriter.append(conn, AuditLogEntry.simple(
               tenantId, 0L, "INVOICE_RED_APP", redAppId, "INVOICE_RED_APP_" + norm,

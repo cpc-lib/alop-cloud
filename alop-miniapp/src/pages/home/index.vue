@@ -11,6 +11,7 @@ import { listViewings } from '@/api/viewing'
 import AlopProgressBar, { type ProgressStep } from '@/components/AlopProgressBar.vue'
 import PropertyCard from '@/components/PropertyCard.vue'
 import { isLoggedIn, requireLogin } from '@/utils/authGuard'
+import { syncMessageTabBadge } from '@/utils/tabBadge'
 import {
   getSavedCity,
   getSavedUserLocation,
@@ -161,6 +162,7 @@ async function loadDashboard() {
       reservations.value = []
       agreements.value = []
       unreadCount.value = 0
+      syncMessageTabBadge(0)
       return
     }
 
@@ -179,6 +181,7 @@ async function loadDashboard() {
     agreements.value = Array.isArray(agreeList) ? agreeList : []
     const notices = Array.isArray(notifyList) ? notifyList : []
     unreadCount.value = notices.filter((n: any) => n.status !== 'READ').length
+    syncMessageTabBadge(unreadCount.value)
   } catch (err: any) {
     errorMessage.value = err?.message || '首页加载失败'
   }

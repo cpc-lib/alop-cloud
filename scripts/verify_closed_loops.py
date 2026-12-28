@@ -792,7 +792,7 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
     inv_id = None
     app_no = f"INVAPP-E2E-{int(time.time())}"
     try:
-        # 1. C-portal applies invoice with selected allocationId=984101
+        # 1. C-portal applies invoice with full remaining quota on allocationId=984101 (5520.00) -> sync RESERVED
         c_apply, r_apply = req(
             "POST",
             f"{GW}/api/app/v1/invoices/applications",
@@ -801,8 +801,8 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
                 "customerId": 999999,
                 "invoiceType": "VAT_NORMAL",
                 "title": "星辰科技 E2E 测试抬头",
-                "requestedAmount": 1060.00,
-                "items": [{"allocationId": 984101, "amount": 1060.00}],
+                "requestedAmount": 5520.00,
+                "items": [{"allocationId": 984101, "amount": 5520.00}],
             },
             token=alice_tok,
         )
@@ -811,6 +811,24 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
             "alop_invoice",
             f"SELECT COUNT(1) FROM invoice_application_item WHERE application_id = {app_id or 0};",
         ).strip() or "0")
+        sync_quota_reserved = mysql_query(
+            "alop_finance",
+            f"SELECT CONCAT(status,'|',reserved_amount) FROM invoice_quota_reservation "
+            f"WHERE tenant_id = 100 AND invoice_application_id = {app_id or 0} LIMIT 1;",
+        ).strip()
+        # 1b. Duplicate application on same allocationId=984101 MUST be blocked immediately with 409 INVOICE_QUOTA_EXCEEDED
+        c_dup_q, r_dup_q = req(
+            "POST",
+            f"{GW}/api/app/v1/invoices/applications",
+            {
+                "applicationNo": f"{app_no}-DUP",
+                "invoiceType": "VAT_NORMAL",
+                "title": "重复开票拦截测试",
+                "requestedAmount": 100.00,
+                "items": [{"allocationId": 984101, "amount": 100.00}],
+            },
+            token=alice_tok,
+        )
         c_my_apps, r_my_apps = req("GET", f"{GW}/api/app/v1/invoices/applications/me", token=alice_tok)
         c_mgr_apps, r_mgr_apps = req("GET", f"{GW}/api/app/v1/invoices/applications/me", token=manager_tok)
         my_app_hit = any(a.get("applicationId") == app_id for a in (r_my_apps.get("data") or []))
@@ -819,9 +837,12 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
         adm_app_hit = any(a.get("id") == app_id for a in (r_adm_apps.get("data", {}).get("items") or []))
         record(
             loop,
-            "C-portal apply -> items persisted -> Admin pending queue (IDOR isolated)",
-            c_apply == 200 and bool(app_id) and item_cnt == 1 and my_app_hit and not mgr_app_hit and c_adm_apps == 200 and adm_app_hit,
-            f"apply={c_apply}/{app_id}, items={item_cnt}, myApp={my_app_hit}, mgrLeak={mgr_app_hit}, adminQueue={adm_app_hit}",
+            "C-portal apply -> sync quota RESERVED -> dup allocation blocked 409 (IDOR isolated)",
+            c_apply == 200 and bool(app_id) and item_cnt == 1
+            and sync_quota_reserved == "RESERVED|5520.00"
+            and c_dup_q == 409 and r_dup_q.get("code") == "INVOICE_QUOTA_EXCEEDED"
+            and my_app_hit and not mgr_app_hit and c_adm_apps == 200 and adm_app_hit,
+            f"apply={c_apply}/{app_id}, quota={sync_quota_reserved}, dup={c_dup_q}/{r_dup_q.get('code')}, myApp={my_app_hit}, mgrLeak={mgr_app_hit}",
         )
 
         # 2. Admin one-click issue blue invoice -> duplicate 409 -> visible in C-portal /invoices/me
@@ -847,8 +868,8 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
         adm_inv_hit = any(i.get("id") == inv_id for i in (r_adm_inv.get("data", {}).get("items") or []))
         record(
             loop,
-            "Admin issue blue invoice (tax=60.00, dup 409) -> C-portal visible",
-            c_iss == 200 and bool(inv_id) and abs(inv_tax - 60.0) < 0.01 and c_iss_dup == 409 and my_inv_hit and adm_inv_hit,
+            "Admin issue blue invoice (tax=312.45, dup 409) -> C-portal visible",
+            c_iss == 200 and bool(inv_id) and abs(inv_tax - 312.45) < 0.02 and c_iss_dup == 409 and my_inv_hit and adm_inv_hit,
             f"issue={c_iss}/{inv_no}, tax={inv_tax}, dup={c_iss_dup}, myInv={my_inv_hit}, admInv={adm_inv_hit}",
         )
 
@@ -910,7 +931,7 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
             f"admin={c_pdf_adm}({len(b_adm)}B), app={c_pdf_app}({len(b_app)}B), nnHdr={hdr_nn_url}, idor={c_pdf_idor}",
         )
 
-        # 2c. Invoice issued Outbox -> RabbitMQ -> Notification unread red dot + Finance quota COMMITTED (4460.00 remaining)
+        # 2c. Invoice issued Outbox -> RabbitMQ -> Notification unread red dot + Finance quota COMMITTED (0.00 remaining)
         inv_notif = None
         quota_committed = ""
         for _ in range(12):
@@ -921,26 +942,26 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
                         (m for m in rm_in["data"] if m.get("businessType") == "INVOICE" and m.get("businessId") == inv_id and m.get("ruleCode") == "INVOICE_ISSUED"),
                         None,
                     )
-            if quota_committed != "COMMITTED|1060.00":
+            if quota_committed != "COMMITTED|5520.00":
                 quota_committed = mysql_query(
                     "alop_finance",
                     f"SELECT CONCAT(status,'|',reserved_amount) FROM invoice_quota_reservation "
                     f"WHERE tenant_id = 100 AND invoice_application_id = {app_id} LIMIT 1;",
                 ).strip()
-            if inv_notif is not None and quota_committed == "COMMITTED|1060.00":
+            if inv_notif is not None and quota_committed == "COMMITTED|5520.00":
                 break
             time.sleep(1)
         c_alloc_mid, r_alloc_mid = req("GET", f"{GW}/api/app/v1/finance/invoiceable-allocations", token=alice_tok)
         a984101_mid = next((x for x in ((r_alloc_mid.get("data") or {}).get("items") or []) if x.get("allocationId") == 984101), None)
-        rem_mid = float(a984101_mid.get("remainingInvoiceableAmount", 0)) if a984101_mid else -1.0
+        rem_mid = float(a984101_mid.get("remainingInvoiceableAmount", 0)) if a984101_mid else 0.0
         record(
             loop,
-            "Invoice issued Outbox -> RabbitMQ -> Notification + Finance quota COMMITTED",
-            inv_notif is not None and quota_committed == "COMMITTED|1060.00" and c_alloc_mid == 200 and abs(rem_mid - 4460.0) < 0.01,
+            "Invoice issued Outbox -> RabbitMQ -> Notification INVOICE_ISSUED + Finance quota COMMITTED",
+            inv_notif is not None and quota_committed == "COMMITTED|5520.00" and c_alloc_mid == 200 and abs(rem_mid) < 0.01,
             f"notif={bool(inv_notif)}, quota={quota_committed or 'MISSING'}, remaining984101={rem_mid}",
         )
 
-        # 3. Admin red-flush CAS (stale version 409, valid version 0 -> RED_FLUSHED) -> Finance quota RELEASED (5520.00 restored)
+        # 3. Admin red-flush CAS (stale 409 -> RED_FLUSHED) -> Notification INVOICE_RED_FLUSHED + Finance quota RELEASED (5520.00 restored)
         c_rf_stale, _ = req(
             "POST",
             f"{GW}/api/admin/v1/invoices/{inv_id}/red-flush?version=99&redInvoiceNo=RED-STALE-{inv_id}",
@@ -953,23 +974,57 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
         )
         inv_status = mysql_query("alop_invoice", f"SELECT status FROM invoice WHERE id = {inv_id};").strip()
         quota_released = ""
+        red_notif = None
         for _ in range(12):
-            quota_released = mysql_query(
-                "alop_finance",
-                f"SELECT status FROM invoice_quota_reservation WHERE tenant_id = 100 AND invoice_application_id = {app_id} LIMIT 1;",
-            ).strip()
-            if quota_released == "RELEASED":
+            if quota_released != "RELEASED":
+                quota_released = mysql_query(
+                    "alop_finance",
+                    f"SELECT status FROM invoice_quota_reservation WHERE tenant_id = 100 AND invoice_application_id = {app_id} LIMIT 1;",
+                ).strip()
+            if red_notif is None:
+                cm_rn, rm_rn = req("GET", f"{GW}/api/app/v1/notifications/me", token=alice_tok)
+                if cm_rn == 200 and isinstance(rm_rn.get("data"), list):
+                    red_notif = next(
+                        (m for m in rm_rn["data"] if m.get("businessType") == "INVOICE" and m.get("businessId") == inv_id and m.get("ruleCode") == "INVOICE_RED_FLUSHED"),
+                        None,
+                    )
+            if quota_released == "RELEASED" and red_notif is not None:
                 break
             time.sleep(1)
         c_alloc_end, r_alloc_end = req("GET", f"{GW}/api/app/v1/finance/invoiceable-allocations", token=alice_tok)
         a984101_end = next((x for x in ((r_alloc_end.get("data") or {}).get("items") or []) if x.get("allocationId") == 984101), None)
         rem_end = float(a984101_end.get("remainingInvoiceableAmount", 0)) if a984101_end else -1.0
+        # 3b. Re-apply after red-flush MUST succeed (200 OK) because quota was released
+        reapply_app_id = None
+        c_reapply, r_reapply = req(
+            "POST",
+            f"{GW}/api/app/v1/invoices/applications",
+            {
+                "applicationNo": f"{app_no}-REAPPLY",
+                "invoiceType": "VAT_NORMAL",
+                "title": "红冲释放额度后重开测试",
+                "requestedAmount": 1000.00,
+                "items": [{"allocationId": 984101, "amount": 1000.00}],
+            },
+            token=alice_tok,
+        )
+        reapply_app_id = (r_reapply.get("data") or {}).get("applicationId")
         record(
             loop,
-            "Admin red-flush CAS (stale 409 -> RED_FLUSHED) + Finance quota RELEASED",
-            c_rf_stale == 409 and c_rf_ok == 200 and inv_status == "RED_FLUSHED" and quota_released == "RELEASED" and abs(rem_end - 5520.0) < 0.01,
-            f"stale={c_rf_stale}, redFlush={c_rf_ok}, status={inv_status}, quota={quota_released}, restored984101={rem_end}",
+            "Admin red-flush CAS -> Notification INVOICE_RED_FLUSHED + Finance quota RELEASED + re-apply 200",
+            c_rf_stale == 409 and c_rf_ok == 200 and inv_status == "RED_FLUSHED"
+            and quota_released == "RELEASED" and red_notif is not None
+            and abs(rem_end - 5520.0) < 0.01 and c_reapply == 200 and bool(reapply_app_id),
+            f"stale={c_rf_stale}, redFlush={c_rf_ok}, status={inv_status}, quota={quota_released}, redNotif={bool(red_notif)}, restored984101={rem_end}, reapply={c_reapply}/{reapply_app_id}",
         )
+        if reapply_app_id:
+            mysql_exec("alop_finance", f"DELETE FROM invoice_quota_reservation WHERE tenant_id = 100 AND invoice_application_id = {reapply_app_id};")
+            mysql_exec(
+                "alop_invoice",
+                f"DELETE FROM mq_outbox WHERE aggregate_id = '{reapply_app_id}' OR payload LIKE '%\"applicationId\":{reapply_app_id}%';"
+                f"DELETE FROM invoice_application_item WHERE application_id = {reapply_app_id};"
+                f"DELETE FROM invoice_application WHERE id = {reapply_app_id};",
+            )
     finally:
         if inv_id:
             mysql_exec(

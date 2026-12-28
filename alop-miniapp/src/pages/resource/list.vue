@@ -4,6 +4,7 @@ import { onShow } from '@dcloudio/uni-app'
 import { listCities, listResources } from '@/api/resource'
 import PropertyCard from '@/components/PropertyCard.vue'
 import type { CityStatOption } from '@/data/publicShowcase'
+import { refreshMessageTabBadge } from '@/utils/tabBadge'
 import {
   CITY_OPTIONS,
   clearCity,
@@ -388,6 +389,7 @@ onShow(() => {
     }
   }
   fetchList()
+  void refreshMessageTabBadge()
 })
 </script>
 

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { listNotifications, markNotificationRead } from '@/api/notification'
 import { isLoggedIn } from '@/utils/authGuard'
+import { syncMessageTabBadge } from '@/utils/tabBadge'
 
 const RULE_TITLE: Record<string, string> = {
   BILL_DUE_SOON: '账单即将到期提醒',
@@ -67,11 +68,13 @@ async function fetchList() {
   errorMessage.value = ''
   if (!loggedIn.value) {
     items.value = []
+    syncMessageTabBadge(0)
     return
   }
   try {
     const res = await listNotifications()
     items.value = Array.isArray(res) ? res : []
+    syncMessageTabBadge(unreadItems.value.length)
   } catch (err: any) {
     errorMessage.value = err?.message || '获取消息失败'
   }
@@ -91,6 +94,7 @@ async function openMessageTarget(n: any) {
   if (n.status !== 'READ') {
     await markNotificationRead(Number(n.notificationId)).catch(() => null)
     n.status = 'READ'
+    syncMessageTabBadge(unreadItems.value.length)
   }
   if (targetUrl) {
     uni.navigateTo({ url: targetUrl })
@@ -159,7 +163,10 @@ onShow(() => {
           @click="openMessageTarget(n)"
         >
           <view class="m-card-top">
-            <text class="m-card-title msg-card-title">{{ RULE_TITLE[n.ruleCode] || RULE_TITLE[n.category] || n.ruleCode || n.category || '租住消息' }}</text>
+            <view class="msg-title-wrap">
+              <text v-if="n.status !== 'READ'" class="msg-unread-dot" />
+              <text class="m-card-title msg-card-title">{{ RULE_TITLE[n.ruleCode] || RULE_TITLE[n.category] || n.ruleCode || n.category || '租住消息' }}</text>
+            </view>
             <text class="m-badge msg-badge" :class="{ 'm-badge-info': n.status !== 'READ' }">
               {{ n.status === 'READ' ? '已读' : '未读' }}
             </text>
@@ -207,6 +214,20 @@ onShow(() => {
 }
 .msg-head-btn {
   white-space: nowrap;
+  flex-shrink: 0;
+}
+.msg-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex: 1;
+  min-width: 0;
+}
+.msg-unread-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 999rpx;
+  background: #ef4444;
   flex-shrink: 0;
 }
 .msg-card-title {

@@ -427,7 +427,7 @@
   </select>
 
   <select id="listUnknownApplications" resultMap="InvoiceApplicationRowMap">
-    SELECT tenant_id, id, invoice_type, requested_amount, provider_request_no, version
+    SELECT tenant_id, id, customer_id, invoice_type, requested_amount, provider_request_no, version
     FROM invoice_application
     WHERE status = 'UNKNOWN'
     ORDER BY id ASC

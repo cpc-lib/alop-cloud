@@ -560,6 +560,31 @@ public class FinanceAllocationService {
     }
   }
 
+  /**
+   * Compensating release for a {@code RESERVED} invoice quota row (e.g. if {@code alop-invoice}
+   * rolls back local DB write after pre-reserving). Never modifies {@code COMMITTED} rows.
+   */
+  public InvoiceQuotaReservationView releaseInvoiceQuota(long tenantId, long invoiceApplicationId)
+      throws SQLException {
+    LocalDateTime nowDt = toUtc(clock.instant());
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      FinanceMapper mapper = session.getMapper(FinanceMapper.class);
+      InvoiceQuotaReservationRowEntity existing = mapper.findInvoiceQuotaReservationByAppId(tenantId, invoiceApplicationId);
+      if (existing == null) {
+        return new InvoiceQuotaReservationView(0L, 0L, invoiceApplicationId, BigDecimal.ZERO, "RELEASED");
+      }
+      if ("RESERVED".equals(existing.getStatus())) {
+        mapper.updateInvoiceQuotaReservationStatus(tenantId, invoiceApplicationId, "RELEASED", nowDt);
+        return new InvoiceQuotaReservationView(
+            existing.getId(), existing.getAllocationId(),
+            existing.getInvoiceApplicationId(), existing.getReservedAmount(), "RELEASED");
+      }
+      return new InvoiceQuotaReservationView(
+          existing.getId(), existing.getAllocationId(),
+          existing.getInvoiceApplicationId(), existing.getReservedAmount(), existing.getStatus());
+    }
+  }
+
   public ReconciliationBatchView runReconciliationBatch(long tenantId, String channel, LocalDate statementDate)
       throws SQLException {
     if (channel == null || channel.isBlank() || statementDate == null) {

@@ -5,6 +5,7 @@ import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.invoice.application.service.InvoiceService;
+import cc.ivera.alop.invoice.infrastructure.integration.HttpFinanceInvoiceQuotaAdapter;
 import cc.ivera.alop.invoice.infrastructure.integration.nuonuo.NuonuoCallbackKeyResolver;
 import cc.ivera.alop.invoice.infrastructure.integration.nuonuo.NuonuoInvoiceProviderAdapter;
 import cc.ivera.alop.invoice.infrastructure.integration.nuonuo.NuonuoPdfFetcher;
@@ -94,7 +95,9 @@ public class InvoiceServiceConfiguration {
       NuonuoCallbackKeyResolver nuonuoSecretResolver,
       @Value("${alop.invoice.nuonuo.endpoint:https://sdk.nuonuo.com/open/v1/services}") String nuonuoEndpoint,
       @Value("${alop.invoice.nuonuo.app-key:}") String platformAppKey,
-      @Value("${alop.invoice.nuonuo.fallback-local-pdf:true}") boolean fallbackLocalPdf) {
+      @Value("${alop.invoice.nuonuo.fallback-local-pdf:true}") boolean fallbackLocalPdf,
+      @Value("${alop.finance.internal-base-url:}") String financeInternalBaseUrl,
+      @Value("${alop.internal.auth-token:}") String internalAuthToken) {
     InvoiceService svc = new InvoiceService(
         sqlSessionFactory,
         ids::nextId,
@@ -110,6 +113,7 @@ public class InvoiceServiceConfiguration {
         nuonuoSecretResolver,
         Clock.systemUTC());
     svc.configureNuonuoIntegration(nuonuoAdapter, nuonuoPdfFetcher, fallbackLocalPdf);
+    svc.setQuotaReservationPort(new HttpFinanceInvoiceQuotaAdapter(financeInternalBaseUrl, internalAuthToken));
     return svc;
   }
 

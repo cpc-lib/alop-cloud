@@ -8,6 +8,7 @@ import { listInvoices } from '@/api/invoice'
 import { getProfile } from '@/api/profile'
 import { useAuthStore } from '@/store/auth'
 import { isLoggedIn, requireLogin } from '@/utils/authGuard'
+import { refreshMessageTabBadge, syncMessageTabBadge } from '@/utils/tabBadge'
 
 const loggedIn = ref(false)
 const profile = ref<any>(null)
@@ -64,8 +65,10 @@ onShow(async () => {
     bills.value = []
     agreements.value = []
     invoices.value = []
+    syncMessageTabBadge(0)
     return
   }
+  void refreshMessageTabBadge()
   const [prof, billList, agreeList, invList] = await Promise.all([
     getProfile().catch(() => null),
     listBills().catch(() => []),
@@ -89,6 +92,7 @@ async function handleLogout() {
     bills.value = []
     agreements.value = []
     invoices.value = []
+    syncMessageTabBadge(0)
     uni.showToast({ title: '已退出登录', icon: 'none' })
   }
 }

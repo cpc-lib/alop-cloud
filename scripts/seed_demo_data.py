@@ -465,7 +465,11 @@ VALUES
   (988703, 100, 'MSG-DEMO-202612-03', 'AGREEMENT', 'AGREEMENT', 988003, 'evt-demo-ag-03',
    'AGREEMENT_EXPIRING', 'AGREEMENT:988003:EXPIRING', 'CUSTOMER', 1001, 'READ', 100,
    DATE_SUB(NOW(3), INTERVAL 1 DAY), DATE_SUB(NOW(3), INTERVAL 12 HOUR), 'demo:ag:988003:exp', 'seed-msg-3',
-   DATE_SUB(NOW(3), INTERVAL 1 DAY), NOW(3));
+   DATE_SUB(NOW(3), INTERVAL 1 DAY), NOW(3)),
+  (988704, 100, 'MSG-DEMO-202612-04', 'INVOICE', 'INVOICE', 992001, 'evt-demo-inv-01',
+   'INVOICE_ISSUED', 'invoice.invoice.issued.v1', 'CUSTOMER', 1001, 'CREATED', 100,
+   NOW(3), NULL, 'demo:inv:992001:issued', 'seed-msg-4',
+   DATE_SUB(NOW(3), INTERVAL 10 MINUTE), NOW(3));
 
 INSERT IGNORE INTO notification_delivery
   (id, tenant_id, notification_message_id, channel, template_code, template_version,

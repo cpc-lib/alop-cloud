@@ -2,14 +2,18 @@ package cc.ivera.alop.finance.interfaces.mq;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import cc.ivera.alop.finance.application.service.FinanceAllocationService;
+import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.inbox.JdbcInboxDeduplicator;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -69,6 +73,21 @@ class InvoiceQuotaEventConsumerTest {
     assertTrue(consumer.processPayload(redFlushed, InvoiceQuotaEventConsumer.EVENT_INVOICE_RED_FLUSHED));
     assertFalse(consumer.processPayload(redFlushed, InvoiceQuotaEventConsumer.EVENT_INVOICE_RED_FLUSHED));
     assertQuotaState(ds, 9991L, "RELEASED", "2000.00");
+
+    // Verify synchronous anti-double-invoicing guard & red-flush re-apply unlock
+    FinanceAllocationService allocService = new FinanceAllocationService(
+        ds, new AtomicLong(900L)::incrementAndGet,
+        Clock.fixed(Instant.parse("2026-12-28T07:05:00Z"), ZoneOffset.UTC));
+    assertEquals("RESERVED",
+        allocService.reserveInvoiceQuota(100L, 9992L, 984101L, new BigDecimal("5520.00")).status());
+    BusinessException dupEx = assertThrows(BusinessException.class,
+        () -> allocService.reserveInvoiceQuota(100L, 9993L, 984101L, new BigDecimal("1.00")));
+    assertEquals("INVOICE_QUOTA_EXCEEDED", dupEx.error().code());
+    assertEquals(409, dupEx.error().httpStatus());
+    // Compensating release frees quota back to 5520.00
+    assertEquals("RELEASED", allocService.releaseInvoiceQuota(100L, 9992L).status());
+    assertEquals("RESERVED",
+        allocService.reserveInvoiceQuota(100L, 9993L, 984101L, new BigDecimal("100.00")).status());
   }
 
   private static void assertQuotaState(DataSource ds, long appId, String expectedStatus, String expectedAmount) throws Exception {

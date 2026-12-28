@@ -30,9 +30,10 @@ public class FinanceInternalController {
   private final FinanceAllocationService service;
   private final FinanceEnterpriseService enterpriseService;
   private final InternalTokenVerifier tokenVerifier;
+  private final boolean enforceInternalToken;
 
   public FinanceInternalController(FinanceAllocationService service) {
-    this(service, null, "");
+    this(service, null, "", false);
   }
 
   @Autowired
@@ -40,9 +41,18 @@ public class FinanceInternalController {
       FinanceAllocationService service,
       FinanceEnterpriseService enterpriseService,
       @Value("${alop.internal.auth-token:}") String internalAuthToken) {
+    this(service, enterpriseService, internalAuthToken, true);
+  }
+
+  private FinanceInternalController(
+      FinanceAllocationService service,
+      FinanceEnterpriseService enterpriseService,
+      String internalAuthToken,
+      boolean enforceInternalToken) {
     this.service = Objects.requireNonNull(service, "service must not be null");
     this.enterpriseService = enterpriseService;
     this.tokenVerifier = new InternalTokenVerifier(internalAuthToken);
+    this.enforceInternalToken = enforceInternalToken;
   }
 
   public record QuoteReq(long customerId, List<FinanceAllocationService.PaymentTargetItemCmd> targets) {}
@@ -57,6 +67,8 @@ public class FinanceInternalController {
   public record ReasonReq(String reasonCode, String reason) {}
 
   public record ReserveQuotaReq(long invoiceApplicationId, long allocationId, BigDecimal amount) {}
+
+  public record ReleaseQuotaReq(long invoiceApplicationId) {}
 
   public record DepositWithdrawStatusReq(
       long tenantId, long withdrawId, String withdrawNo, long depositAccountId,
@@ -110,10 +122,46 @@ public class FinanceInternalController {
   @PostMapping("/invoice-quota/reserve")
   public ResponseEntity<ApiEnvelope<Object>> reserveQuota(
       @RequestHeader("X-Tenant-Id") long tenantId,
+      @RequestHeader(value = InternalTokenVerifier.HEADER_NAME, required = false) String token,
       @RequestBody ReserveQuotaReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
-    return execute(traceId, () -> service.reserveInvoiceQuota(
+    String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    ResponseEntity<ApiEnvelope<Object>> authErr = checkInternalTokenIfConfigured(token, tid);
+    if (authErr != null) {
+      return authErr;
+    }
+    return execute(tid, () -> service.reserveInvoiceQuota(
         tenantId, req.invoiceApplicationId(), req.allocationId(), req.amount()));
+  }
+
+  @PostMapping("/invoice-quota/release")
+  public ResponseEntity<ApiEnvelope<Object>> releaseQuota(
+      @RequestHeader("X-Tenant-Id") long tenantId,
+      @RequestHeader(value = InternalTokenVerifier.HEADER_NAME, required = false) String token,
+      @RequestBody ReleaseQuotaReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    ResponseEntity<ApiEnvelope<Object>> authErr = checkInternalTokenIfConfigured(token, tid);
+    if (authErr != null) {
+      return authErr;
+    }
+    return execute(tid, () -> service.releaseInvoiceQuota(tenantId, req.invoiceApplicationId()));
+  }
+
+  private ResponseEntity<ApiEnvelope<Object>> checkInternalTokenIfConfigured(String token, String tid) {
+    if (!enforceInternalToken) {
+      return null;
+    }
+    InternalTokenVerifier.Result auth = tokenVerifier.verify(token);
+    if (auth == InternalTokenVerifier.Result.NOT_CONFIGURED) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("INTERNAL_AUTH_NOT_CONFIGURED", "Internal auth token is not configured", tid));
+    }
+    if (auth == InternalTokenVerifier.Result.DENIED) {
+      return ResponseEntity.status(HttpStatus.FORBIDDEN)
+          .body(ApiEnvelope.error("INTERNAL_ACCESS_DENIED", "Invalid internal auth token", tid));
+    }
+    return null;
   }
 
   @PostMapping("/security-deposits/withdraw-status")
