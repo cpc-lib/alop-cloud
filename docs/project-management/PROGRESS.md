@@ -5,7 +5,23 @@
 
 ---
 
-## 0.0 2026-12-27 最新交付（预挂网事件异步投影「即将可租」与出款状态回写财务闭环）
+## 0.0 2026-12-27 最新交付（定标一键生成新合同草稿 + 撤回/定标清除「即将可租」角标）
+
+- **定标后一键生成新租户合同草稿（`alop-agreement`）**：
+  - `AgreementRenewalAndHandoverService.createDraftFromAwardedPrelisting` 与 `POST /api/admin/v1/agreements/{agreementId}/prelisting/create-draft`（`@RequirePermission("agreement:create")`，强类型零 `Map`）校验 `AWARDED` 状态后按 `AGR-REN-{listingNo}` 幂等创建 `DRAFT` 合同（原租户中标为 `RENEWAL`、新租户中标为 `LEASE`），起租日衔接 `available_from_date`（到期日次日）、总额 = `月租 × 租期`、默认 2 个月押金，并同步写入 `agreement_item` 关联房源 `resource_unit_id` 及 `audit_log`（`PRELISTING_DRAFT_CREATED`）。
+- **`PRE_LISTED` 撤回 / 定标 → `agreement.prelisting.closed.v1` → 清除 ES 与用户端「即将可租」角标**：
+  - `alop-agreement` 新增 `cancelPrelisting` 与 `POST /api/admin/v1/agreements/{agreementId}/prelisting/cancel`（CAS `version` 更新为 `CANCELLED` 并撤回未定标出价），且 `awardBid` 与 `cancelPrelisting` 均同事务写入 `agreement.prelisting.closed.v1` 至 `mq_outbox`。
+  - `alop-search` 订阅 `alop-search.prelisting-closed` 队列（Inbox 幂等），调用 `ElasticsearchListingIndexGateway.clearPrelisted` 局部置空 `prelisted=false` / `prelistingNo=null` / `availableFromDate=null` / `incumbentCanBid=false`（完整保留 `coverUrl` 与经纬度）；`alop-asset` 新增 `PrelistingClosedConsumer` 订阅 `alop-asset.prelisting-closed`（带 `@Qualifier`），重置 `resource_listing_profile.prelisted=0` 并递增 `data_version`。
+- **管理端交互打磨（`alop-admin-web`）**：
+  - `RenewalPrelistDrawer.tsx` 新增「撤回预挂网」按钮与 `AWARDED` 状态下的「一键生成新合同草稿」操作卡（回显合同编号、类型、租期、总额与押金并自动刷新台账）。
+  - `DepositSettlementDrawer.tsx` 在押金账户状态为 `CLOSED` 时隐藏「生成出款单」表单并展示已结清提示。
+- **验证与说明**：
+  - Maven `20/20` 模块 `BUILD SUCCESS`：`alop-agreement-server` **70/70 PASS**、`alop-asset-server` **32/32 PASS**、`alop-search-server` **18/18 PASS**；`alop-admin-web` 构建通过（`9.07s`）；`SPEC_EXIT=0`、零相对导入、零无类型 `Map`。
+  - 因宿主重启后 Docker Desktop 暂未启动，待启动 Docker Desktop 后可一键重建 `alop-agreement`/`alop-search`/`alop-asset` 并补跑实时 MQ/ES 与浏览器 E2E。
+
+---
+
+## 0.0a 2026-12-27 交付（预挂网事件异步投影「即将可租」与出款状态回写财务闭环）
 
 - **Loop A — `agreement.prelisting.published.v1` → RabbitMQ → `alop-search` (ES) + `alop-asset` → 用户端「即将可租」角标**：
   - `alop-search` 扩展 `ListingSearchDocument`（`prelisted`、`prelistingNo`、`availableFromDate`、`prelistAskingRent`、`incumbentCanBid`，保留向后兼容构造器），在 `SearchMessagingConfiguration` / `SearchProjectionConsumer` 订阅 `agreement.prelisting.published.v1`（`alop-search.prelisting-published` 队列 + `JdbcInboxDeduplicator` 幂等），经 `ElasticsearchListingIndexGateway.markPrelisted` 执行 ES **局部 `_update` 更新**（实测 `100:9001` 更新成功且完整保留 `coverUrl`）。

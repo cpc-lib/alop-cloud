@@ -36,6 +36,7 @@ public class SearchProjectionConsumer {
   public static final String LISTING_PUBLISHED_EVENT = "asset.listing.published.v1";
   public static final String LISTING_OFFLINE_EVENT = "asset.listing.offline.v1";
   public static final String PRELISTING_PUBLISHED_EVENT = "agreement.prelisting.published.v1";
+  public static final String PRELISTING_CLOSED_EVENT = "agreement.prelisting.closed.v1";
 
   public static final String AGREEMENT_CLOSED_GROUP = "alop-search.agreement-closed";
   public static final String COLLECTION_CREATED_GROUP = "alop-search.collection-created";
@@ -43,6 +44,7 @@ public class SearchProjectionConsumer {
   public static final String LISTING_PUBLISHED_GROUP = "alop-search.listing-published";
   public static final String LISTING_OFFLINE_GROUP = "alop-search.listing-offline";
   public static final String PRELISTING_PUBLISHED_GROUP = "alop-search.prelisting-published";
+  public static final String PRELISTING_CLOSED_GROUP = "alop-search.prelisting-closed";
 
   private static final Logger log = LoggerFactory.getLogger(SearchProjectionConsumer.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -189,6 +191,97 @@ public class SearchProjectionConsumer {
                 listingGateway.markPrelisted(new SearchListingGateway.PrelistingUpdate(
                     tenantId, resourceUnitId, listingNo, availableFromDate,
                     askingRent, incumbentCanBid, safeEventId, aggregateVersion));
+              }
+            });
+        conn.commit();
+        committed = true;
+        return applied;
+      } catch (SQLException | RuntimeException | Error ex) {
+        if (!rolledBack) {
+          try { conn.rollback(); rolledBack = true; } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+        }
+        throw ex;
+      } finally {
+        if (committed || rolledBack) {
+          try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+        }
+      }
+    }
+  }
+
+  @RabbitListener(
+      queues = "${alop.search.consumer.prelisting-closed-queue:alop-search.prelisting-closed}",
+      ackMode = "MANUAL")
+  public void onPrelistingClosed(Message message, Channel channel) throws IOException {
+    long tag = message.getMessageProperties().getDeliveryTag();
+    try {
+      String payload = new String(message.getBody(), StandardCharsets.UTF_8);
+      processPrelistingClosedPayload(payload);
+      channel.basicAck(tag, false);
+    } catch (IllegalArgumentException ex) {
+      log.warn("Rejecting malformed prelisting closed event: {}", ex.getMessage());
+      channel.basicNack(tag, false, false);
+    } catch (SQLException | RuntimeException ex) {
+      log.warn("Requeueing prelisting closed event after transient failure: {}", ex.getMessage());
+      channel.basicNack(tag, false, true);
+    }
+  }
+
+  /**
+   * Consumes {@code agreement.prelisting.closed.v1} ({@code AWARDED} / {@code CANCELLED})
+   * idempotently via Inbox, updates the {@code PRELISTING} document status, and clears the
+   * ES {@code prelisted} flags without deleting the listing or clearing {@code coverUrl}.
+   */
+  public boolean processPrelistingClosedPayload(String payloadJson) throws SQLException {
+    JsonNode root;
+    try {
+      root = MAPPER.readTree(payloadJson);
+    } catch (Exception ex) {
+      throw new IllegalArgumentException("Invalid JSON event payload", ex);
+    }
+    if (root == null) {
+      throw new IllegalArgumentException("Empty JSON event payload");
+    }
+    String eventType = root.path("eventType").asText("");
+    if (!PRELISTING_CLOSED_EVENT.equals(eventType)) {
+      throw new IllegalArgumentException("Unexpected eventType: " + eventType);
+    }
+    String eventId = root.path("eventId").asText("").trim();
+    long tenantId = parsePositiveLong(root.path("tenantId").asText(""), "tenantId");
+    long aggregateVersion = root.path("aggregateVersion").asLong(0L);
+    JsonNode data = root.path("data");
+    if (eventId.isBlank() || data == null || data.isMissingNode()) {
+      throw new IllegalArgumentException("Missing eventId or data object");
+    }
+    long prelistingId = requirePositiveLong(data, "prelistingId");
+    long resourceUnitId = data.path("resourceUnitId").asLong(0L);
+    String listingNo = requireText(data, "listingNo");
+    String closeReason = data.path("closeReason").asText("CANCELLED").trim().toUpperCase();
+    String targetStatus = "AWARDED".equals(closeReason) ? "AWARDED" : "CANCELLED";
+
+    String safeEventId = truncate(eventId, 64);
+    String keywords = listingNo + " " + targetStatus;
+    SearchIndexDocument mysqlDoc = new SearchIndexDocument(
+        tenantId, "PRELISTING", prelistingId, listingNo, keywords, targetStatus, safeEventId, aggregateVersion);
+
+    try (Connection conn = dataSource.getConnection()) {
+      boolean prev = conn.getAutoCommit();
+      conn.setAutoCommit(false);
+      boolean committed = false;
+      boolean rolledBack = false;
+      try {
+        boolean applied = inbox.consume(
+            conn,
+            internalContextProvider.context(),
+            "alop-search",
+            tenantId,
+            PRELISTING_CLOSED_GROUP,
+            safeEventId,
+            aggregateVersion,
+            txConn -> {
+              repository.upsert(txConn, mysqlDoc, true);
+              if (listingGateway != null && resourceUnitId > 0) {
+                listingGateway.clearPrelisted(tenantId, resourceUnitId);
               }
             });
         conn.commit();

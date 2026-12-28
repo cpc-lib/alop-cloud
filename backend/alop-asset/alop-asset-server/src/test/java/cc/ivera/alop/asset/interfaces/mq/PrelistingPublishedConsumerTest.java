@@ -68,5 +68,26 @@ public class PrelistingPublishedConsumerTest {
       assertEquals(1, rs.getInt(4));
       assertEquals(4L, rs.getLong(5));
     }
+
+    // Consume prelisting closed event -> resets flags & increments data_version
+    PrelistingClosedConsumer closedConsumer = new PrelistingClosedConsumer(
+        ds, new JdbcInboxDeduplicator(new SnowflakeIdGenerator(22)), provider());
+    String closeJson = "{\"eventId\":\"evt-apre-close-1\",\"eventType\":\"agreement.prelisting.closed.v1\","
+        + "\"tenantId\":\"100\",\"aggregateVersion\":1,\"data\":{"
+        + "\"prelistingId\":888,\"listingNo\":\"PRE-988003-888\",\"resourceUnitId\":9001,\"closeReason\":\"CANCELLED\"}}";
+    assertTrue(closedConsumer.processPayload(closeJson));
+    assertFalse(closedConsumer.processPayload(closeJson));
+
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         ResultSet rs = st.executeQuery(
+             "SELECT prelisted, prelisting_no, prelist_available_from, prelist_incumbent_can_bid, data_version FROM resource_listing_profile WHERE resource_unit_id = 9001")) {
+      assertTrue(rs.next());
+      assertEquals(0, rs.getInt(1));
+      assertEquals(null, rs.getString(2));
+      assertEquals(null, rs.getDate(3));
+      assertEquals(0, rs.getInt(4));
+      assertEquals(5L, rs.getLong(5));
+    }
   }
 }

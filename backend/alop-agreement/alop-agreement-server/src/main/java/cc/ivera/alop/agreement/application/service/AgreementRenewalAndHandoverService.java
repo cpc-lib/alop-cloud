@@ -80,6 +80,11 @@ public class AgreementRenewalAndHandoverService {
   public static final ErrorDefinition INCUMBENT_BID_FORBIDDEN =
       new ErrorDefinition("INCUMBENT_BID_FORBIDDEN", 403, false,
           "Incumbent bidding is disabled for this pre-listing");
+  public static final ErrorDefinition PRELIST_NOT_AWARDED =
+      new ErrorDefinition("PRELIST_NOT_AWARDED", 409, false,
+          "Pre-listing must be AWARDED before generating a new agreement draft");
+
+  public static final String PRELISTING_CLOSED_EVENT = "agreement.prelisting.closed.v1";
 
   private static final Set<String> VALID_DECISIONS = Set.of("RENEW_REQUESTED", "DECLINED");
   private static final Set<String> VALID_BIDDER_TYPES = Set.of("INCUMBENT", "PROSPECT");
@@ -155,6 +160,12 @@ public class AgreementRenewalAndHandoverService {
       long bidderCustomerId, String bidderName, BigDecimal bidMonthlyRent,
       int proposedTermMonths, String currency, String remark, String status,
       int version, Instant createdAt) {}
+
+  public record AwardedDraftResult(
+      long agreementId, String agreementNo, String agreementType, long customerId,
+      long resourceUnitId, Instant startTime, Instant endTime, String currency,
+      BigDecimal totalAmount, BigDecimal depositAmount, String status,
+      boolean idempotentReplay) {}
 
   public record RenewalOverviewView(
       long agreementId, String agreementNo, long customerId, String agreementStatus,
@@ -552,6 +563,7 @@ public class AgreementRenewalAndHandoverService {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
       mapper.markCompetingBidsOutbid(tenantId, pl.getId(), bidId, nowDt);
+      enqueuePrelistingClosed(conn, tenantId, pl, expectedPrelistVersion + 1L, "AWARDED", bidId, now);
       if (auditLogWriter != null) {
         auditLogWriter.append(conn, AuditLogEntry.simple(
             tenantId, actorUserId, "PRELISTING", pl.getId(), "PRELISTING_BID_AWARDED",
@@ -563,6 +575,131 @@ public class AgreementRenewalAndHandoverService {
       }
       return mapPrelisting(mapper.findPrelistingByAgreement(tenantId, agreementId));
     });
+  }
+
+  public PrelistingView cancelPrelisting(
+      long tenantId, long agreementId, int expectedPrelistVersion, String reason, long actorUserId)
+      throws SQLException {
+    Instant now = clock.instant();
+    LocalDateTime nowDt = toUtc(now);
+    String normReason = trimOrNull(reason);
+    return inLocalTransaction((mapper, conn) -> {
+      PrelistingRecordRowEntity pl = mapper.findPrelistingByAgreement(tenantId, agreementId);
+      if (pl == null) {
+        throw new BusinessException(PRELIST_NOT_FOUND);
+      }
+      if (!"PRE_LISTED".equals(pl.getStatus())) {
+        throw new BusinessException(PRELIST_NOT_OPEN);
+      }
+      if (mapper.cancelPrelistingRecord(tenantId, pl.getId(), expectedPrelistVersion, normReason, nowDt) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      mapper.markAllOpenBidsWithdrawn(tenantId, pl.getId(), nowDt);
+      enqueuePrelistingClosed(conn, tenantId, pl, expectedPrelistVersion + 1L, "CANCELLED", null, now);
+      if (auditLogWriter != null) {
+        auditLogWriter.append(conn, AuditLogEntry.simple(
+            tenantId, actorUserId, "PRELISTING", pl.getId(), "PRELISTING_CANCELLED",
+            "{\"status\":\"PRE_LISTED\",\"version\":" + expectedPrelistVersion + "}",
+            "{\"status\":\"CANCELLED\",\"version\":" + (expectedPrelistVersion + 1) + "}",
+            normReason != null ? normReason : "撤回预挂网并通知清除「即将可租」角标", null, now));
+      }
+      return mapPrelisting(mapper.findPrelistingByAgreement(tenantId, agreementId));
+    });
+  }
+
+  public AwardedDraftResult createDraftFromAwardedPrelisting(
+      long tenantId, long agreementId, long actorUserId) throws SQLException {
+    Instant now = clock.instant();
+    LocalDateTime nowDt = toUtc(now);
+    return inLocalTransaction((mapper, conn) -> {
+      PrelistingRecordRowEntity pl = mapper.findPrelistingByAgreement(tenantId, agreementId);
+      if (pl == null) {
+        throw new BusinessException(PRELIST_NOT_FOUND);
+      }
+      if (!"AWARDED".equals(pl.getStatus()) || pl.getWinningBidId() == null) {
+        throw new BusinessException(PRELIST_NOT_AWARDED);
+      }
+      String draftNo = "AGR-REN-" + pl.getListingNo();
+      if (draftNo.length() > 64) {
+        draftNo = draftNo.substring(0, 64);
+      }
+      AgreementRowEntity existing = mapper.findAgreementByNo(tenantId, draftNo);
+      if (existing != null) {
+        return new AwardedDraftResult(
+            existing.getId(), existing.getAgreementNo(), existing.getAgreementType(),
+            existing.getCustomerId(), pl.getResourceUnitId() == null ? 0L : pl.getResourceUnitId(),
+            toInstant(existing.getStartTime()), toInstant(existing.getEndTime()),
+            existing.getCurrency(), existing.getTotalAmount(), existing.getDepositAmount(),
+            existing.getStatus(), true);
+      }
+      RenewalBiddingEntryRowEntity winBid = mapper.findBidById(tenantId, pl.getWinningBidId());
+      if (winBid == null) {
+        throw new BusinessException(BID_NOT_FOUND);
+      }
+      int termMonths = (winBid.getProposedTermMonths() == null || winBid.getProposedTermMonths() <= 0)
+          ? 12 : winBid.getProposedTermMonths();
+      LocalDate startDate = pl.getAvailableFromDate() != null
+          ? pl.getAvailableFromDate() : LocalDate.ofInstant(now, ZoneOffset.UTC).plusDays(1);
+      LocalDateTime startDt = startDate.atStartOfDay();
+      LocalDateTime endDt = startDt.plusMonths(termMonths).minusSeconds(1);
+      BigDecimal monthlyRent = winBid.getBidMonthlyRent().setScale(2, RoundingMode.HALF_UP);
+      BigDecimal totalAmount = monthlyRent.multiply(BigDecimal.valueOf(termMonths)).setScale(2, RoundingMode.HALF_UP);
+      BigDecimal depositAmount = monthlyRent.multiply(BigDecimal.valueOf(2)).setScale(2, RoundingMode.HALF_UP);
+      String agreementType = "INCUMBENT".equals(winBid.getBidderType()) ? "RENEWAL" : "LEASE";
+      String currency = pl.getCurrency() == null ? "CNY" : pl.getCurrency();
+      long newAgreementId = idGenerator.getAsLong();
+
+      mapper.insertAgreement(
+          newAgreementId, tenantId, draftNo, agreementType, winBid.getBidderCustomerId(),
+          pl.getId(), winBid.getId(), startDt, endDt, currency, totalAmount, depositAmount, nowDt);
+      long resourceUnitId = pl.getResourceUnitId() == null ? 0L : pl.getResourceUnitId();
+      if (resourceUnitId > 0) {
+        mapper.insertRenewalAgreementItem(
+            idGenerator.getAsLong(), tenantId, newAgreementId, resourceUnitId, 1L,
+            startDt, endDt, monthlyRent, BigDecimal.valueOf(termMonths), totalAmount);
+      }
+      if (auditLogWriter != null) {
+        auditLogWriter.append(conn, AuditLogEntry.simple(
+            tenantId, actorUserId, "PRELISTING", pl.getId(), "PRELISTING_DRAFT_CREATED",
+            "{\"winningBidId\":" + winBid.getId() + "}",
+            "{\"agreementId\":" + newAgreementId + ",\"agreementNo\":\"" + draftNo
+                + "\",\"agreementType\":\"" + agreementType
+                + "\",\"customerId\":" + winBid.getBidderCustomerId()
+                + ",\"totalAmount\":\"" + totalAmount.toPlainString() + "\"}",
+            "定标后一键生成新合同草稿：" + winBid.getBidderName(), null, now));
+      }
+      return new AwardedDraftResult(
+          newAgreementId, draftNo, agreementType, winBid.getBidderCustomerId(),
+          resourceUnitId, toInstant(startDt), toInstant(endDt),
+          currency, totalAmount, depositAmount, "DRAFT", false);
+    });
+  }
+
+  private void enqueuePrelistingClosed(
+      Connection conn, long tenantId, PrelistingRecordRowEntity pl, long aggregateVersion,
+      String closeReason, Long winningBidId, Instant now) throws SQLException {
+    if (outboxStore == null || internalContextProvider == null) {
+      return;
+    }
+    String eventId = "evt-" + UUID.randomUUID();
+    long resourceUnitId = pl.getResourceUnitId() == null ? 0L : pl.getResourceUnitId();
+    String payload = "{\"eventId\":\"" + eventId
+        + "\",\"eventType\":\"" + PRELISTING_CLOSED_EVENT + "\",\"eventVersion\":\"1.0\""
+        + ",\"aggregateType\":\"Prelisting\",\"aggregateId\":\"" + pl.getId()
+        + "\",\"aggregateVersion\":" + aggregateVersion
+        + ",\"tenantId\":\"" + tenantId + "\",\"traceId\":\"" + eventId
+        + "\",\"occurredAt\":\"" + now
+        + "\",\"data\":{\"prelistingId\":" + pl.getId()
+        + ",\"listingNo\":\"" + escapeJson(pl.getListingNo())
+        + "\",\"agreementId\":" + pl.getAgreementId()
+        + ",\"resourceUnitId\":" + resourceUnitId
+        + ",\"closeReason\":\"" + escapeJson(closeReason)
+        + "\",\"winningBidId\":" + (winningBidId == null ? "null" : winningBidId)
+        + "}}";
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, "Prelisting",
+        Long.toString(pl.getId()), aggregateVersion, PRELISTING_CLOSED_EVENT, "1.0", payload);
+    outboxStore.enqueue(conn, internalContextProvider.context(), "alop-agreement", evt);
   }
 
   private long resolveResourceUnitId(AgreementMapper mapper, long tenantId, long agreementId) {

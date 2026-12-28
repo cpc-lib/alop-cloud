@@ -85,6 +85,7 @@ public class AgreementV1Controller {
       String bidderType, Long bidderCustomerId, String bidderName,
       BigDecimal bidMonthlyRent, Integer proposedTermMonths, String remark) {}
   public record AwardBidReq(int prelistingVersion) {}
+  public record CancelPrelistingReq(int prelistingVersion, String reason) {}
 
   @RequirePermission("agreement:create")
   @GetMapping("/agreements")
@@ -371,6 +372,29 @@ public class AgreementV1Controller {
           @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> requireRenewalSvc().awardBid(
         actor.tenantId(), agreementId, bidId, req.prelistingVersion(), actor.userId()));
+  }
+
+  @RequirePermission("agreement:approve")
+  @PostMapping("/agreements/{agreementId}/prelisting/cancel")
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.PrelistingView>>
+      cancelPrelisting(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestBody CancelPrelistingReq req,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> requireRenewalSvc().cancelPrelisting(
+        actor.tenantId(), agreementId, req.prelistingVersion(), req.reason(), actor.userId()));
+  }
+
+  @RequirePermission("agreement:create")
+  @PostMapping("/agreements/{agreementId}/prelisting/create-draft")
+  public ResponseEntity<ApiEnvelope<AgreementRenewalAndHandoverService.AwardedDraftResult>>
+      createDraftFromAwardedPrelisting(
+          @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+          @PathVariable("agreementId") long agreementId,
+          @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> requireRenewalSvc().createDraftFromAwardedPrelisting(
+        actor.tenantId(), agreementId, actor.userId()));
   }
 
   private AgreementRenewalAndHandoverService requireRenewalSvc() {

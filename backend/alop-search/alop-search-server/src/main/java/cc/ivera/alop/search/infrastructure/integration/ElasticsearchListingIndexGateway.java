@@ -111,6 +111,33 @@ public class ElasticsearchListingIndexGateway implements SearchListingGateway {
   }
 
   @Override
+  public boolean clearPrelisted(long tenantId, long resourceUnitId) {
+    String docId = tenantId + ":" + resourceUnitId;
+    String encodedId = URLEncoder.encode(docId, StandardCharsets.UTF_8);
+    String url = baseUrl + "/" + indexAlias + "/_update/" + encodedId + "?refresh=wait_for";
+    ObjectNode root = MAPPER.createObjectNode();
+    ObjectNode doc = root.putObject("doc");
+    doc.put("prelisted", false);
+    doc.putNull("prelistingNo");
+    doc.putNull("availableFromDate");
+    doc.putNull("prelistAskingRent");
+    doc.put("incumbentCanBid", false);
+    try {
+      HttpResponse<String> resp = send("POST", url, MAPPER.writeValueAsString(root));
+      if (resp.statusCode() == 404) {
+        return false;
+      }
+      if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+        throw new IllegalStateException("ES prelisting clear failed with HTTP " + resp.statusCode() + ": " + resp.body());
+      }
+      return true;
+    } catch (IOException | InterruptedException ex) {
+      if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+      throw new IllegalStateException("Failed to clear prelisting flags in Elasticsearch", ex);
+    }
+  }
+
+  @Override
   public List<ListingSearchHit> searchPublished(ListingSearchQuery query) {
     Objects.requireNonNull(query, "query must not be null");
     String url = baseUrl + "/" + indexAlias + "/_search";

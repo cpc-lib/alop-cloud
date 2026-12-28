@@ -93,6 +93,14 @@ public interface SearchListingGateway {
     return false;
   }
 
+  /**
+   * Clears pre-listing badge flags on an existing listing document when a pre-listing
+   * is {@code AWARDED} or {@code CANCELLED}, without overwriting cover image or geo fields.
+   */
+  default boolean clearPrelisted(long tenantId, long resourceUnitId) {
+    return false;
+  }
+
   List<ListingSearchHit> searchPublished(ListingSearchQuery query);
 
   List<CityCount> aggregateCities(long tenantId);

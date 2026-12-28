@@ -676,7 +676,20 @@ export const DepositSettlementDrawer: React.FC<DepositSettlementDrawerProps> = (
           )}
 
           {/* 3. One-click Bridge to alop-payment DEPOSIT_REFUND withdraw_order */}
-          {refundableForWithdraw > 0 && (
+          {depositAccount.status === 'CLOSED' ? (
+            <div
+              style={{
+                padding: '10px 14px',
+                borderRadius: 8,
+                background: '#f0fdf4',
+                border: '1px solid #bbf7d0',
+                fontSize: 12.5,
+                color: '#166534',
+              }}
+            >
+              该押金账户已出款结清（CLOSED），无需重复生成 DEPOSIT_REFUND 出款单。
+            </div>
+          ) : refundableForWithdraw > 0 && (
             <PermissionGuard code="finance:deposit:refund">
               <div className="alop-panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <Space size={6}>

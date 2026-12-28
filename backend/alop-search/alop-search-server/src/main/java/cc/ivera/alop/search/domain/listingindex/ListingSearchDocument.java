@@ -153,6 +153,14 @@ public record ListingSearchDocument(
         Boolean.TRUE, prelistingNo, availableFromDate, prelistAskingRent, incumbentCanBid);
   }
 
+  public ListingSearchDocument withoutPrelisting() {
+    return new ListingSearchDocument(
+        tenantId, listingId, listingNo, assetId, title, status, sourceEventId, sourceVersion,
+        resourceType, cityCode, cityName, districtName, monthlyRent, area, orientation,
+        distanceMeters, nearbyLandmark, longitude, latitude, highlights, coverUrl,
+        Boolean.FALSE, null, null, null, Boolean.FALSE);
+  }
+
   public boolean isOffline() {
     return STATUS_OFFLINE.equals(status) || "SOLD".equals(status);
   }

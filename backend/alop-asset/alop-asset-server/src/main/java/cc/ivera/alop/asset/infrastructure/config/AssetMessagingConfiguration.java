@@ -1,6 +1,7 @@
 package cc.ivera.alop.asset.infrastructure.config;
 
 import cc.ivera.alop.asset.application.service.AssetHierarchyService;
+import cc.ivera.alop.asset.interfaces.mq.PrelistingClosedConsumer;
 import cc.ivera.alop.asset.interfaces.mq.PrelistingPublishedConsumer;
 import cc.ivera.alop.asset.interfaces.mq.SaleTitleTransferredConsumer;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
@@ -77,5 +78,29 @@ public class AssetMessagingConfiguration {
       SnowflakeIdGenerator ids) {
     return new PrelistingPublishedConsumer(
         dataSource, sqlSessionFactory, new JdbcInboxDeduplicator(ids), internalContextProvider);
+  }
+
+  @Bean
+  Queue prelistingClosedAssetQueue(
+      @Value("${alop.asset.consumer.prelisting-closed-queue:alop-asset.prelisting-closed}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding prelistingClosedAssetBinding(
+      @Qualifier("prelistingClosedAssetQueue") Queue prelistingClosedAssetQueue,
+      @Qualifier("assetConsumerExchange") TopicExchange assetConsumerExchange) {
+    return BindingBuilder.bind(prelistingClosedAssetQueue)
+        .to(assetConsumerExchange)
+        .with(PrelistingClosedConsumer.EVENT_TYPE);
+  }
+
+  @Bean
+  PrelistingClosedConsumer prelistingClosedConsumer(
+      DataSource dataSource,
+      InternalEventContext.Provider internalContextProvider,
+      SnowflakeIdGenerator ids) {
+    return new PrelistingClosedConsumer(
+        dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider);
   }
 }

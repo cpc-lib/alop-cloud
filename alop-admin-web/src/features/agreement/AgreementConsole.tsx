@@ -484,6 +484,7 @@ export const AgreementConsole: React.FC = () => {
         open={renewalDrawerOpen}
         agreement={activeAgreement}
         onClose={() => setRenewalDrawerOpen(false)}
+        onDraftCreated={() => void loadAgreements()}
       />
     </section>
   );

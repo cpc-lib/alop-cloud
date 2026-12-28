@@ -123,6 +123,21 @@ public class SearchMessagingConfiguration {
   }
 
   @Bean
+  Queue prelistingClosedSearchQueue(
+      @Value("${alop.search.consumer.prelisting-closed-queue:alop-search.prelisting-closed}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding prelistingClosedSearchBinding(
+      @Qualifier("prelistingClosedSearchQueue") Queue prelistingClosedSearchQueue,
+      TopicExchange searchEventsExchange) {
+    return BindingBuilder.bind(prelistingClosedSearchQueue)
+        .to(searchEventsExchange)
+        .with(SearchProjectionConsumer.PRELISTING_CLOSED_EVENT);
+  }
+
+  @Bean
   SearchProjectionConsumer searchProjectionConsumer(
       DataSource dataSource,
       SnowflakeIdGenerator ids,

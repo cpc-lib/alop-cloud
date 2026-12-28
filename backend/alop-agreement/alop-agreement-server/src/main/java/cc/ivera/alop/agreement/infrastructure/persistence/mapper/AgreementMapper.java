@@ -38,6 +38,22 @@ public interface AgreementMapper {
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId);
 
+  AgreementRowEntity findAgreementByNo(
+      @Param("tenantId") long tenantId,
+      @Param("agreementNo") String agreementNo);
+
+  int insertRenewalAgreementItem(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("agreementId") long agreementId,
+      @Param("resourceUnitId") long resourceUnitId,
+      @Param("offeringId") long offeringId,
+      @Param("startTime") LocalDateTime startTime,
+      @Param("endTime") LocalDateTime endTime,
+      @Param("unitPrice") BigDecimal unitPrice,
+      @Param("quantity") BigDecimal quantity,
+      @Param("amount") BigDecimal amount);
+
   AgreementRowEntity findAgreementForSignedOutbox(
       @Param("tenantId") long tenantId,
       @Param("agreementId") long agreementId);
@@ -279,6 +295,18 @@ public interface AgreementMapper {
       @Param("prelistingId") long prelistingId,
       @Param("winningBidId") long winningBidId,
       @Param("expectedVersion") int expectedVersion,
+      @Param("now") LocalDateTime now);
+
+  int cancelPrelistingRecord(
+      @Param("tenantId") long tenantId,
+      @Param("prelistingId") long prelistingId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("remark") String remark,
+      @Param("now") LocalDateTime now);
+
+  int markAllOpenBidsWithdrawn(
+      @Param("tenantId") long tenantId,
+      @Param("prelistingId") long prelistingId,
       @Param("now") LocalDateTime now);
 
   List<RenewalBiddingEntryRowEntity> listBidsByPrelisting(

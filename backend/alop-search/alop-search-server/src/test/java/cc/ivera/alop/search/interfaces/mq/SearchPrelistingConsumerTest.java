@@ -78,5 +78,20 @@ public class SearchPrelistingConsumerTest {
     assertEquals(Boolean.TRUE, updated.incumbentCanBid());
     // Cover URL preserved!
     assertEquals("http://rustfs:9000/alop-listings-public/9001-cover.jpg", updated.coverUrl());
+
+    // Now consume prelisting closed event -> clears prelisted flags while preserving coverUrl
+    String closedJson = "{\"eventId\":\"evt-pre-close-9001\",\"eventType\":\"agreement.prelisting.closed.v1\","
+        + "\"tenantId\":\"100\",\"aggregateVersion\":1,\"data\":{"
+        + "\"prelistingId\":777,\"listingNo\":\"PRE-988003-777\",\"agreementId\":988003,"
+        + "\"resourceUnitId\":9001,\"closeReason\":\"AWARDED\",\"winningBidId\":999}}";
+    assertTrue(consumer.processPrelistingClosedPayload(closedJson));
+    assertFalse(consumer.processPrelistingClosedPayload(closedJson));
+
+    ListingSearchDocument cleared = gateway.findRaw(100L, 9001L).orElseThrow();
+    assertEquals(Boolean.FALSE, cleared.prelisted());
+    assertEquals(Boolean.FALSE, cleared.incumbentCanBid());
+    assertEquals(null, cleared.availableFromDate());
+    assertEquals(null, cleared.prelistingNo());
+    assertEquals("http://rustfs:9000/alop-listings-public/9001-cover.jpg", cleared.coverUrl());
   }
 }

@@ -34,7 +34,7 @@ public class AgreementRenewalAndHandoverServiceTest {
     ds.setURL("jdbc:h2:mem:agren_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
     try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
       st.execute("CREATE TABLE agreement (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, agreement_no VARCHAR(64) NOT NULL, agreement_type VARCHAR(32) NOT NULL, customer_id BIGINT NOT NULL, source_quotation_version_id BIGINT NOT NULL, source_reservation_id BIGINT NOT NULL, sign_time TIMESTAMP NULL, start_time TIMESTAMP NOT NULL, end_time TIMESTAMP NOT NULL, currency CHAR(3) NOT NULL, total_amount DECIMAL(18,2) NOT NULL, deposit_amount DECIMAL(18,2) NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL, expiry_stage VARCHAR(16) NOT NULL DEFAULT 'NONE', version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
-      st.execute("CREATE TABLE agreement_item (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, agreement_id BIGINT NOT NULL, resource_unit_id BIGINT NOT NULL, offering_id BIGINT NOT NULL, start_time TIMESTAMP NOT NULL, end_time TIMESTAMP NOT NULL)");
+      st.execute("CREATE TABLE agreement_item (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, agreement_id BIGINT NOT NULL, resource_unit_id BIGINT NOT NULL, offering_id BIGINT NOT NULL, start_time TIMESTAMP NOT NULL, end_time TIMESTAMP NOT NULL, unit_price DECIMAL(20,8) NOT NULL DEFAULT 0, quantity DECIMAL(20,6) NOT NULL DEFAULT 1, discount_amount DECIMAL(18,2) NOT NULL DEFAULT 0, amount DECIMAL(18,2) NOT NULL DEFAULT 0, effective_from TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, effective_to TIMESTAMP NULL, status VARCHAR(32) NOT NULL DEFAULT 'ACTIVE')");
       st.execute("CREATE TABLE handover_order (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, handover_no VARCHAR(64) NOT NULL, agreement_id BIGINT NOT NULL, handover_type VARCHAR(16) NOT NULL, planned_at TIMESTAMP NULL, completed_at TIMESTAMP NULL, status VARCHAR(32) NOT NULL, signed_file_id BIGINT NULL)");
       st.execute("CREATE TABLE handover_item (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, handover_order_id BIGINT NOT NULL, item_type VARCHAR(32) NOT NULL, item_name VARCHAR(128) NOT NULL, before_value VARCHAR(512) NULL, after_value VARCHAR(512) NULL, amount DECIMAL(18,2) NULL, evidence_file_id BIGINT NULL)");
       st.execute("CREATE TABLE renewal_priority (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, agreement_id BIGINT NOT NULL, customer_id BIGINT NOT NULL, resource_unit_id BIGINT NOT NULL, priority_start TIMESTAMP NOT NULL, priority_end TIMESTAMP NOT NULL, priority_mode VARCHAR(16) NOT NULL, status VARCHAR(32) NOT NULL, decision_at TIMESTAMP NULL, decision_by BIGINT NULL, decision_reason VARCHAR(512) NULL)");
@@ -45,7 +45,7 @@ public class AgreementRenewalAndHandoverServiceTest {
       st.execute("CREATE TABLE audit_log (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, operator_id BIGINT NULL, support_session_id BIGINT NULL, business_type VARCHAR(32) NOT NULL, business_id BIGINT NOT NULL, action VARCHAR(128) NOT NULL, before_snapshot JSON NULL, after_snapshot JSON NULL, reason VARCHAR(1024) NULL, ip VARCHAR(64) NULL, device VARCHAR(256) NULL, trace_id VARCHAR(128) NULL, created_at TIMESTAMP NOT NULL)");
       st.execute("INSERT INTO agreement VALUES (988002, 100, 'AGR-FAR', 'LEASE', 501, 1, 1, NULL, '2026-01-01 00:00:00', '2027-06-30 23:59:59', 'CNY', 120000.00, 15000.00, 'EFFECTIVE', 'NONE', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
       st.execute("INSERT INTO agreement VALUES (988003, 100, 'AGR-SOON', 'LEASE', 501, 1, 2, NULL, '2026-01-01 00:00:00', '2027-02-10 23:59:59', 'CNY', 120000.00, 15000.00, 'EFFECTIVE', 'NONE', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
-      st.execute("INSERT INTO agreement_item VALUES (1, 100, 988003, 9001, 10, '2026-01-01 00:00:00', '2027-02-10 23:59:59')");
+      st.execute("INSERT INTO agreement_item (id, tenant_id, agreement_id, resource_unit_id, offering_id, start_time, end_time) VALUES (1, 100, 988003, 9001, 10, '2026-01-01 00:00:00', '2027-02-10 23:59:59')");
     }
     return ds;
   }
@@ -139,13 +139,61 @@ public class AgreementRenewalAndHandoverServiceTest {
     assertEquals("OUTBID", bids.get(1).status());
     assertEquals(prospectBid.id(), bids.get(1).id());
 
-    // Verify Outbox event persisted
+    // Verify Outbox events persisted (published + closed on award)
     try (Connection conn = ds.getConnection();
          Statement st = conn.createStatement();
          ResultSet rs = st.executeQuery(
              "SELECT COUNT(1) FROM mq_outbox WHERE event_type = 'agreement.prelisting.published.v1'")) {
       assertTrue(rs.next());
       assertEquals(1, rs.getInt(1));
+    }
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         ResultSet rs = st.executeQuery(
+             "SELECT COUNT(1) FROM mq_outbox WHERE event_type = 'agreement.prelisting.closed.v1'")) {
+      assertTrue(rs.next());
+      assertEquals(1, rs.getInt(1));
+    }
+
+    // 6b. Generate new lease DRAFT from awarded prelisting (idempotent) + verify agreement_item linked
+    var draft1 = service.createDraftFromAwardedPrelisting(100L, 988003L, 1001L);
+    assertFalse(draft1.idempotentReplay());
+    assertEquals("DRAFT", draft1.status());
+    assertEquals("RENEWAL", draft1.agreementType());
+    assertEquals(501L, draft1.customerId());
+    assertEquals(9001L, draft1.resourceUnitId());
+    assertEquals(new BigDecimal("268800.00"), draft1.totalAmount());
+    assertEquals(new BigDecimal("22400.00"), draft1.depositAmount());
+
+    var draft2 = service.createDraftFromAwardedPrelisting(100L, 988003L, 1001L);
+    assertTrue(draft2.idempotentReplay());
+    assertEquals(draft1.agreementId(), draft2.agreementId());
+
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         ResultSet rs = st.executeQuery(
+             "SELECT resource_unit_id FROM agreement_item WHERE agreement_id = " + draft1.agreementId())) {
+      assertTrue(rs.next());
+      assertEquals(9001L, rs.getLong(1));
+    }
+
+    // 6c. Cancel pre-listing emits agreement.prelisting.closed.v1 (CANCELLED) and withdraws open bids
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("INSERT INTO agreement VALUES (988004, 100, 'AGR-CANCEL', 'LEASE', 501, 1, 3, NULL, '2026-01-01 00:00:00', '2027-02-01 23:59:59', 'CNY', 120000.00, 15000.00, 'EFFECTIVE', 'NONE', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+    }
+    service.recordRenewalDecision(100L, 988004L, "DECLINED", "test cancel", 501L);
+    var pl4 = service.publishPreListing(100L, 988004L, new BigDecimal("9800.00"), "to cancel", 1001L);
+    var b4 = service.submitBid(100L, 988004L, "PROSPECT", 909L, "备选租户", new BigDecimal("9900.00"), 12, "hi", 1001L);
+    var cancelled = service.cancelPrelisting(100L, 988004L, pl4.version(), "业主自用", 1001L);
+    assertEquals("CANCELLED", cancelled.status());
+    assertEquals("WITHDRAWN", service.getRenewalOverview(100L, 988004L).bids().get(0).status());
+    assertEquals(b4.id(), service.getRenewalOverview(100L, 988004L).bids().get(0).id());
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         ResultSet rs = st.executeQuery(
+             "SELECT COUNT(1) FROM mq_outbox WHERE event_type = 'agreement.prelisting.closed.v1'")) {
+      assertTrue(rs.next());
+      assertEquals(2, rs.getInt(1));
     }
 
     // 7. Customer controller same-tenant IDOR isolation

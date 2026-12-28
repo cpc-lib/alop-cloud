@@ -378,7 +378,31 @@ export const renewalAdminApi = {
       method: 'POST',
       body: JSON.stringify({ prelistingVersion }),
     }),
+  cancelPrelisting: (agreementId: number | string, prelistingVersion: number, reason?: string) =>
+    apiRequest<PrelistingSummary>(`/api/admin/v1/agreements/${agreementId}/prelisting/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ prelistingVersion, reason }),
+    }),
+  createDraftFromAwarded: (agreementId: number | string) =>
+    apiRequest<AwardedDraftResult>(`/api/admin/v1/agreements/${agreementId}/prelisting/create-draft`, {
+      method: 'POST',
+    }),
 };
+
+export interface AwardedDraftResult {
+  agreementId: number;
+  agreementNo: string;
+  agreementType: string;
+  customerId: number;
+  resourceUnitId: number;
+  startTime: string;
+  endTime: string;
+  currency: string;
+  totalAmount: number;
+  depositAmount: number;
+  status: string;
+  idempotentReplay: boolean;
+}
 
 export const crmApi = {
   listScopedCustomers: (limit = 50) =>

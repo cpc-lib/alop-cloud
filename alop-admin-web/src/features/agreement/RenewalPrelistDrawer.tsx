@@ -17,14 +17,17 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
+  FilePlus,
   Gavel,
   Megaphone,
+  Prohibit,
   Trophy,
   WarningCircle,
 } from '@phosphor-icons/react';
 import {
   renewalAdminApi,
   type AgreementListItem,
+  type AwardedDraftResult,
   type BiddingEntrySummary,
   type RenewalOverview,
 } from '@/api/business';
@@ -64,17 +67,20 @@ interface RenewalPrelistDrawerProps {
   open: boolean;
   agreement: AgreementListItem | null;
   onClose: () => void;
+  onDraftCreated?: () => void;
 }
 
 export const RenewalPrelistDrawer: React.FC<RenewalPrelistDrawerProps> = ({
   open,
   agreement,
   onClose,
+  onDraftCreated,
 }) => {
   const { message } = AntApp.useApp();
   const [overview, setOverview] = useState<RenewalOverview | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [createdDraft, setCreatedDraft] = useState<AwardedDraftResult | null>(null);
 
   const [decisionReason, setDecisionReason] = useState('原租户暂不按原价续租，允许提前预挂网并保留竞租资格');
   const [askingRent, setAskingRent] = useState<number | null>(10500);
@@ -103,6 +109,7 @@ export const RenewalPrelistDrawer: React.FC<RenewalPrelistDrawerProps> = ({
 
   useEffect(() => {
     if (open && agreement) {
+      setCreatedDraft(null);
       void loadOverview(agreement.id);
     }
   }, [agreement, loadOverview, open]);
@@ -186,10 +193,47 @@ export const RenewalPrelistDrawer: React.FC<RenewalPrelistDrawerProps> = ({
     setBusy(true);
     try {
       await renewalAdminApi.awardBid(agreement.id, bid.id, overview.prelisting.version);
-      message.success(`已定标给「${bid.bidderName}」（${fmtMoney(bid.bidMonthlyRent)}/月）`);
+      message.success(`已定标给「${bid.bidderName}」（${fmtMoney(bid.bidMonthlyRent)}/月），已触发清除「即将可租」角标`);
       await loadOverview(agreement.id);
     } catch (err) {
       message.error(err instanceof Error ? err.message : '定标失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelPrelisting = async () => {
+    if (!agreement || !overview?.prelisting) return;
+    setBusy(true);
+    try {
+      await renewalAdminApi.cancelPrelisting(
+        agreement.id,
+        overview.prelisting.version,
+        '运营撤回预挂网并通知清除「即将可租」角标',
+      );
+      message.success('预挂网已撤回，已发送 Outbox 事件清除 ES 与用户端「即将可租」角标');
+      await loadOverview(agreement.id);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '撤回预挂网失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateDraft = async () => {
+    if (!agreement) return;
+    setBusy(true);
+    try {
+      const draft = await renewalAdminApi.createDraftFromAwarded(agreement.id);
+      setCreatedDraft(draft);
+      message.success(
+        draft.idempotentReplay
+          ? `合同草稿 ${draft.agreementNo} 已存在（幂等返回）`
+          : `已生成新合同草稿 ${draft.agreementNo}（${draft.agreementType === 'RENEWAL' ? '续租' : '新签'}）`,
+      );
+      onDraftCreated?.();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '生成新合同草稿失败');
     } finally {
       setBusy(false);
     }
@@ -407,8 +451,65 @@ export const RenewalPrelistDrawer: React.FC<RenewalPrelistDrawerProps> = ({
                     <Tag color={PRELIST_STATUS_META[overview.prelisting.status]?.color ?? 'default'} style={{ marginInlineEnd: 0 }}>
                       {PRELIST_STATUS_META[overview.prelisting.status]?.label ?? overview.prelisting.status}
                     </Tag>
+                    {overview.prelisting.status === 'PRE_LISTED' && (
+                      <PermissionGuard code="agreement:approve">
+                        <Popconfirm
+                          title="确认撤回预挂网？"
+                          description="撤回后将自动撤回未定标出价，并发送 agreement.prelisting.closed.v1 清除 ES 与用户端「即将可租」角标。"
+                          okText="确认撤回"
+                          cancelText="取消"
+                          onConfirm={() => void handleCancelPrelisting()}
+                        >
+                          <Button size="small" danger icon={<Prohibit size={12} />} loading={busy}>
+                            撤回预挂网
+                          </Button>
+                        </Popconfirm>
+                      </PermissionGuard>
+                    )}
                   </Space>
                 </div>
+
+                {overview.prelisting.status === 'AWARDED' && (
+                  <PermissionGuard code="agreement:create">
+                    <div
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        background: '#f0fdfa',
+                        border: '1px solid #99f6e4',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                        <span style={{ fontSize: 12.5, color: '#0f766e' }}>
+                          已定标（中标出价 ID #{overview.prelisting.winningBidId}），已触发异步清除 ES 与用户端「即将可租」角标。
+                        </span>
+                        <Button
+                          size="small"
+                          type="primary"
+                          icon={<FilePlus size={13} />}
+                          loading={busy}
+                          onClick={() => void handleCreateDraft()}
+                        >
+                          一键生成新合同草稿
+                        </Button>
+                      </div>
+                      {createdDraft && (
+                        <div style={{ fontSize: 12, color: '#115e59' }}>
+                          合同草稿：<strong className="alop-mono">{createdDraft.agreementNo}</strong>
+                          {' · '}{createdDraft.agreementType === 'RENEWAL' ? '续租合同' : '新签租赁合同'}
+                          {' · '}客户 #{createdDraft.customerId}
+                          {' · '}{createdDraft.startTime.slice(0, 10)} 至 {createdDraft.endTime.slice(0, 10)}
+                          {' · '}总额 <strong className="alop-mono">{fmtMoney(createdDraft.totalAmount)}</strong>
+                          {' / '}押金 <strong className="alop-mono">{fmtMoney(createdDraft.depositAmount)}</strong>
+                          {createdDraft.idempotentReplay ? '（已存在·幂等）' : ''}
+                        </div>
+                      )}
+                    </div>
+                  </PermissionGuard>
+                )}
 
                 <Table<BiddingEntrySummary>
                   size="small"
