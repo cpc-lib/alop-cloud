@@ -27,9 +27,11 @@ class InvoiceServiceTest {
     ds.setURL("jdbc:h2:mem:inv_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
     try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
       st.execute("CREATE TABLE invoice_application (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, application_no VARCHAR(64) NOT NULL, customer_id BIGINT NOT NULL, invoice_type VARCHAR(32) NOT NULL, title VARCHAR(256) NOT NULL, requested_amount DECIMAL(18,2) NOT NULL, status VARCHAR(32) NOT NULL, submitted_by BIGINT NULL, submitted_at TIMESTAMP NULL, provider_request_no VARCHAR(128) NULL, version INT NOT NULL DEFAULT 0)");
+      st.execute("CREATE TABLE invoice_application_item (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, application_id BIGINT NOT NULL, allocation_id BIGINT NOT NULL, requested_amount DECIMAL(18,2) NOT NULL)");
       st.execute("CREATE TABLE invoice_red_flush_application (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, application_no VARCHAR(64) NOT NULL, original_invoice_id BIGINT NOT NULL, reason VARCHAR(512) NOT NULL, requested_amount DECIMAL(18,2) NOT NULL, status VARCHAR(32) NOT NULL, workflow_instance_id VARCHAR(128) NULL, provider_request_no VARCHAR(128) NULL, created_at TIMESTAMP NOT NULL)");
       st.execute("CREATE TABLE audit_log (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, operator_id BIGINT NULL, support_session_id BIGINT NULL, business_type VARCHAR(32) NOT NULL, business_id BIGINT NOT NULL, action VARCHAR(128) NOT NULL, before_snapshot JSON NULL, after_snapshot JSON NULL, reason VARCHAR(1024) NULL, ip VARCHAR(64) NULL, device VARCHAR(256) NULL, trace_id VARCHAR(128) NULL, created_at TIMESTAMP NOT NULL)");
       st.execute("CREATE TABLE invoice (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, invoice_no VARCHAR(128) NOT NULL, application_id BIGINT NOT NULL, provider VARCHAR(32) NOT NULL, invoice_type VARCHAR(32) NOT NULL, blue_or_red VARCHAR(8) NOT NULL, amount DECIMAL(18,2) NOT NULL, tax_amount DECIMAL(18,2) NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL, issued_at TIMESTAMP NULL, pdf_file_id BIGINT NULL, ofd_file_id BIGINT NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL, created_by BIGINT NULL, updated_by BIGINT NULL)");
+      st.execute("CREATE TABLE invoice_item (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, invoice_id BIGINT NOT NULL, item_name VARCHAR(256) NOT NULL, tax_rate DECIMAL(20,8) NULL, amount DECIMAL(18,2) NOT NULL, tax_amount DECIMAL(18,2) NOT NULL)");
       st.execute("CREATE TABLE invoice_relation (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, source_invoice_id BIGINT NOT NULL, target_invoice_id BIGINT NOT NULL, relation_type VARCHAR(32) NOT NULL)");
       st.execute("CREATE TABLE invoice_delivery_instruction (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, invoice_id BIGINT NOT NULL, application_id BIGINT NOT NULL, delivery_type VARCHAR(32) NOT NULL, source VARCHAR(32) NOT NULL, parent_instruction_id BIGINT NULL, template_code VARCHAR(64) NOT NULL, subject_snapshot VARCHAR(512) NULL, recipient_set_hash VARCHAR(128) NOT NULL, dedup_key VARCHAR(256) NULL, status VARCHAR(32) NOT NULL, notification_message_id BIGINT NULL, requested_by BIGINT NULL, requested_at TIMESTAMP NOT NULL, sent_at TIMESTAMP NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
       st.execute("CREATE TABLE invoice_delivery_recipient (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, instruction_id BIGINT NOT NULL, recipient_type VARCHAR(16) NOT NULL, email_ciphertext VARCHAR(1024) NOT NULL, email_hash VARCHAR(128) NOT NULL, display_name VARCHAR(256) NULL, created_at TIMESTAMP NOT NULL)");
@@ -39,8 +41,22 @@ class InvoiceServiceTest {
     InvoiceService service = new InvoiceService(
         ds, ids::incrementAndGet, Clock.systemUTC(), new JdbcAuditLogWriter(ids::incrementAndGet));
     long appId = service.createApplication(10L, "INVAPP-1", 300L, "VAT_SPECIAL", "Acme Corp", new BigDecimal("9500.00"));
-    assertEquals("SUBMITTED", service.submitApplication(10L, appId, 1L, 0).get("status"));
+    assertEquals("SUBMITTED", service.submitApplication(10L, appId, 1L, 0).status());
+    assertEquals(1, service.listApplications(10L, "SUBMITTED", 20).size());
     long invId = service.issueBlueInvoice(10L, appId, 0, "INV-001", "BAIWANG", "VAT_SPECIAL", new BigDecimal("9500.00"), new BigDecimal("570.00"));
+    assertEquals(1, service.listInvoices(10L, "ISSUED", 20).size());
+
+    // Admin one-click blue invoice issuance from C-portal application with items
+    long app2 = service.createApplicationWithItems(
+        10L, "INVAPP-2", 300L, "VAT_NORMAL", "星辰科技", new BigDecimal("1060.00"), 300L,
+        List.of(new InvoiceService.ApplicationItemCmd(984101L, new BigDecimal("1060.00"))));
+    InvoiceService.IssuedBlueInvoiceResult issued2 = service.issueBlueInvoiceFromApplication(
+        10L, app2, 0, "INV-AUTO-002", "MOCK_NUONUO", null, 1001L);
+    assertEquals("INV-AUTO-002", issued2.invoiceNo());
+    assertEquals(new BigDecimal("60.00"), issued2.taxAmount());
+    assertEquals("ISSUED", issued2.status());
+    assertThrows(BusinessException.class, () -> service.issueBlueInvoiceFromApplication(
+        10L, app2, 0, "INV-DUP", "MOCK_NUONUO", null, 1001L));
     InvoiceService.DeliveryInstructionView deliv = service.createEmailDelivery(
         10L, invId, List.of(new InvoiceService.EmailRecipientCmd("TO", "billing@acme.test", "Acme AP")),
         "INV_DEFAULT", null, 1L);
@@ -97,7 +113,7 @@ class InvoiceServiceTest {
          java.sql.ResultSet rs = st.executeQuery(
              "SELECT COUNT(1) FROM audit_log WHERE tenant_id = 10 AND action IN ('INVOICE_ISSUED', 'INVOICE_RED_FLUSHED', 'INVOICE_ISSUED_RECONCILED', 'INVOICE_RED_FLUSH_RECONCILED')")) {
       rs.next();
-      assertEquals(4, rs.getInt(1));
+      assertEquals(5, rs.getInt(1));
     }
     try (Connection conn = ds.getConnection();
          Statement st = conn.createStatement();

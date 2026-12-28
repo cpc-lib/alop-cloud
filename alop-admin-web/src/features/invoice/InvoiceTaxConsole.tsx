@@ -1,16 +1,22 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { App as AntApp, Empty, Select, Table, Tag } from 'antd';
+import { App as AntApp, Empty, Popconfirm, Select, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
   Calculator,
   CheckCircle,
+  FileText,
   Info,
   Invoice,
   Plus,
+  Prohibit,
   Stamp,
 } from '@phosphor-icons/react';
-import { invoiceTaxApi } from '@/api/finance';
+import {
+  invoiceTaxApi,
+  type InvoiceAdminItem,
+  type InvoiceApplicationAdminItem,
+} from '@/api/finance';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
@@ -27,35 +33,83 @@ interface TaxRuleRow {
 }
 
 const TAX_CATEGORY_OPTIONS = [
-  { value: 'LEASE_SERVICE', label: '租赁服务 (LEASE_SERVICE)' },
-  { value: 'PROPERTY_FEE', label: '物业管理 (PROPERTY_FEE)' },
-  { value: 'PARKING_FEE', label: '停车位租赁 (PARKING_FEE)' },
-  { value: 'UTILITY_WATER', label: '水费代收 (UTILITY_WATER)' },
-  { value: 'UTILITY_ELECTRIC', label: '电费代收 (UTILITY_ELECTRIC)' },
-  { value: 'REPAIR_SERVICE', label: '工程维修 (REPAIR_SERVICE)' },
+  { value: 'LEASE_SERVICE', label: '租赁服务' },
+  { value: 'PROPERTY_FEE', label: '物业管理' },
+  { value: 'PARKING_FEE', label: '停车位租赁' },
+  { value: 'UTILITY_WATER', label: '水费代收' },
+  { value: 'UTILITY_ELECTRIC', label: '电费代收' },
+  { value: 'REPAIR_SERVICE', label: '工程维修' },
 ];
 
 const TAX_CATEGORY_LABEL: Record<string, string> = {
   LEASE_SERVICE: '租赁服务',
+  RENT_VAT: '房屋租赁增值税',
   PROPERTY_FEE: '物业管理',
+  PROPERTY_MANAGEMENT_FEE: '物业管理服务',
   PARKING_FEE: '停车位租赁',
   UTILITY_WATER: '水费代收',
   UTILITY_ELECTRIC: '电费代收',
   REPAIR_SERVICE: '工程维修',
 };
 
+const INVOICE_TYPE_LABEL: Record<string, string> = {
+  VAT_SPECIAL: '增值税专票',
+  VAT_SPECIAL_E: '数电增值税专票',
+  VAT_NORMAL: '增值税普票',
+  VAT_NORMAL_E: '数电增值税普票',
+};
+
+const APP_STATUS_META: Record<string, { label: string; color: string }> = {
+  DRAFT: { label: '草稿', color: 'default' },
+  SUBMITTED: { label: '待开具', color: 'processing' },
+  APPROVED: { label: '已审核待开', color: 'cyan' },
+  ISSUING: { label: '开票中', color: 'blue' },
+  ISSUED: { label: '已开蓝票', color: 'green' },
+  REJECTED: { label: '已驳回', color: 'red' },
+  FAILED: { label: '开票失败', color: 'red' },
+  UNKNOWN: { label: '状态待核查', color: 'orange' },
+};
+
+const INVOICE_STATUS_META: Record<string, { label: string; color: string }> = {
+  ISSUED: { label: '已开具', color: 'green' },
+  RED_FLUSHED: { label: '已红冲', color: 'volcano' },
+  PENDING: { label: '开票中', color: 'processing' },
+  FAILED: { label: '失败', color: 'red' },
+};
+
+const TAX_STATUS_LABEL: Record<string, { label: string; color: string }> = {
+  PUBLISHED: { label: '已发布生效', color: 'green' },
+  ACTIVE: { label: '已生效', color: 'green' },
+  DRAFT: { label: '草稿', color: 'blue' },
+  ARCHIVED: { label: '已归档', color: 'default' },
+};
+
+function formatDateTime(raw?: string | null): string {
+  if (!raw) return '-';
+  return raw.replace('T', ' ').slice(0, 16);
+}
+
 export const InvoiceTaxConsole: React.FC = () => {
   const { message } = AntApp.useApp();
-  const [customerId, setCustomerId] = useState('501');
-  const [invoiceTitle, setInvoiceTitle] = useState('Acme Enterprise Ltd');
+  const [customerId, setCustomerId] = useState('1001');
+  const [invoiceTitle, setInvoiceTitle] = useState('星辰科技有限公司');
   const [invoiceType, setInvoiceType] = useState<'VAT_SPECIAL' | 'VAT_NORMAL'>('VAT_SPECIAL');
-  const [amount, setAmount] = useState('5000');
+  const [amount, setAmount] = useState('5520');
 
   const [taxCategoryCode, setTaxCategoryCode] = useState('LEASE_SERVICE');
   const [taxRate, setTaxRate] = useState('0.09');
   const [taxRuleId, setTaxRuleId] = useState('7101');
+
+  const [applications, setApplications] = useState<InvoiceApplicationAdminItem[]>([]);
+  const [appStatusFilter, setAppStatusFilter] = useState<string>('');
+  const [loadingApps, setLoadingApps] = useState(false);
+
+  const [invoices, setInvoices] = useState<InvoiceAdminItem[]>([]);
+  const [loadingInvoices, setLoadingInvoices] = useState(false);
+
   const [taxRules, setTaxRules] = useState<TaxRuleRow[]>([]);
   const [loadingRules, setLoadingRules] = useState(false);
+
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<OperationResult | null>(null);
 
@@ -86,6 +140,30 @@ export const InvoiceTaxConsole: React.FC = () => {
     }
   };
 
+  const loadApplicationsSilent = useCallback(async (statusOverride?: string) => {
+    setLoadingApps(true);
+    try {
+      const res = await invoiceTaxApi.listApplications(statusOverride ?? appStatusFilter);
+      setApplications(Array.isArray(res?.items) ? res.items : []);
+    } catch {
+      // silent initial load
+    } finally {
+      setLoadingApps(false);
+    }
+  }, [appStatusFilter]);
+
+  const loadInvoicesSilent = useCallback(async () => {
+    setLoadingInvoices(true);
+    try {
+      const res = await invoiceTaxApi.listInvoices();
+      setInvoices(Array.isArray(res?.items) ? res.items : []);
+    } catch {
+      // silent initial load
+    } finally {
+      setLoadingInvoices(false);
+    }
+  }, []);
+
   const loadRulesSilent = useCallback(async () => {
     setLoadingRules(true);
     try {
@@ -104,8 +182,33 @@ export const InvoiceTaxConsole: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    void loadApplicationsSilent();
+    void loadInvoicesSilent();
     void loadRulesSilent();
-  }, [loadRulesSilent]);
+  }, [loadApplicationsSilent, loadInvoicesSilent, loadRulesSilent]);
+
+  const handleIssueBlue = async (row: InvoiceApplicationAdminItem) => {
+    const rate = Number(taxRate);
+    const validRate = Number.isFinite(rate) && rate >= 0 && rate < 1 ? rate : undefined;
+    await run(`开具电子蓝票 (${row.applicationNo})`, async () => {
+      const res = await invoiceTaxApi.issueBlueInvoice(row.id, {
+        version: row.version,
+        provider: 'MOCK_NUONUO',
+        taxRate: validRate,
+      });
+      await Promise.all([loadApplicationsSilent(), loadInvoicesSilent()]);
+      return res;
+    });
+  };
+
+  const handleRedFlush = async (row: InvoiceAdminItem) => {
+    const redNo = `RED-${row.invoiceNo}-${Date.now().toString().slice(-4)}`;
+    await run(`发票红冲 (${row.invoiceNo})`, async () => {
+      const res = await invoiceTaxApi.redFlush(row.id, redNo, row.version);
+      await loadInvoicesSilent();
+      return res;
+    });
+  };
 
   const handleLoadRules = async () => {
     setLoadingRules(true);
@@ -121,6 +224,183 @@ export const InvoiceTaxConsole: React.FC = () => {
       setLoadingRules(false);
     }
   };
+
+  const pendingCount = applications.filter((a) => a.status === 'SUBMITTED' || a.status === 'APPROVED').length;
+  const issuedCount = invoices.filter((i) => i.status === 'ISSUED').length;
+
+  const appColumns: ColumnsType<InvoiceApplicationAdminItem> = [
+    {
+      title: '申请单号',
+      dataIndex: 'applicationNo',
+      key: 'applicationNo',
+      width: 175,
+      render: (val: string, r) => (
+        <div style={{ whiteSpace: 'nowrap' }}>
+          <div className="alop-mono" style={{ fontWeight: 600 }}>{val}</div>
+          <div style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>客户 #{r.customerId}</div>
+        </div>
+      ),
+    },
+    {
+      title: '发票抬头 / 种类',
+      key: 'title',
+      width: 190,
+      render: (_, r) => (
+        <div style={{ whiteSpace: 'nowrap' }}>
+          <div style={{ fontWeight: 600 }}>{r.title}</div>
+          <div style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+            {INVOICE_TYPE_LABEL[r.invoiceType] ?? r.invoiceType}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: '申请金额',
+      dataIndex: 'requestedAmount',
+      key: 'requestedAmount',
+      width: 105,
+      align: 'right',
+      render: (val: number) => (
+        <span className="alop-mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+          ¥{Number(val ?? 0).toFixed(2)}
+        </span>
+      ),
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      width: 90,
+      render: (val: string) => {
+        const meta = APP_STATUS_META[val] ?? { label: val, color: 'default' };
+        return <Tag color={meta.color} style={{ marginInlineEnd: 0, whiteSpace: 'nowrap' }}>{meta.label}</Tag>;
+      },
+    },
+    {
+      title: '提交时间',
+      dataIndex: 'submittedAt',
+      key: 'submittedAt',
+      width: 140,
+      render: (val?: string | null) => (
+        <span className="alop-mono" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{formatDateTime(val)}</span>
+      ),
+    },
+    {
+      title: '操作',
+      key: 'action',
+      width: 108,
+      align: 'right',
+      render: (_, r) =>
+        r.status === 'SUBMITTED' || r.status === 'APPROVED' ? (
+          <PermissionGuard code="invoice:apply">
+            <button
+              type="button"
+              className="alop-action-primary"
+              style={{ padding: '4px 10px', fontSize: 12, whiteSpace: 'nowrap' }}
+              disabled={busy}
+              onClick={() => void handleIssueBlue(r)}
+            >
+              <Stamp size={13} aria-hidden="true" />
+              <span>开具蓝票</span>
+            </button>
+          </PermissionGuard>
+        ) : (
+          <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)', whiteSpace: 'nowrap' }}>已处理</span>
+        ),
+    },
+  ];
+
+  const invoiceColumns: ColumnsType<InvoiceAdminItem> = [
+    {
+      title: '发票号码',
+      dataIndex: 'invoiceNo',
+      key: 'invoiceNo',
+      width: 175,
+      render: (val: string, r) => (
+        <div style={{ whiteSpace: 'nowrap' }}>
+          <div className="alop-mono" style={{ fontWeight: 600 }}>{val}</div>
+          <div style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+            {r.applicationNo || `申请 #${r.applicationId}`}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: '抬头 / 票种',
+      key: 'title',
+      width: 195,
+      render: (_, r) => (
+        <div style={{ whiteSpace: 'nowrap' }}>
+          <div style={{ fontWeight: 600 }}>{r.title || `客户 #${r.customerId ?? '-'}`}</div>
+          <div style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+            {INVOICE_TYPE_LABEL[r.invoiceType] ?? r.invoiceType} · {r.blueOrRed === 'RED' ? '红字' : '蓝字'}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: '价税合计 / 税额',
+      key: 'amount',
+      width: 130,
+      align: 'right',
+      render: (_, r) => (
+        <div style={{ whiteSpace: 'nowrap' }}>
+          <div className="alop-mono" style={{ fontWeight: 700 }}>¥{Number(r.amount ?? 0).toFixed(2)}</div>
+          <div className="alop-mono" style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+            税额 ¥{Number(r.taxAmount ?? 0).toFixed(2)}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      width: 86,
+      render: (val: string) => {
+        const meta = INVOICE_STATUS_META[val] ?? { label: val, color: 'default' };
+        return <Tag color={meta.color} style={{ marginInlineEnd: 0, whiteSpace: 'nowrap' }}>{meta.label}</Tag>;
+      },
+    },
+    {
+      title: '开具时间',
+      dataIndex: 'issuedAt',
+      key: 'issuedAt',
+      width: 140,
+      render: (val?: string | null) => (
+        <span className="alop-mono" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{formatDateTime(val)}</span>
+      ),
+    },
+    {
+      title: '操作',
+      key: 'action',
+      width: 96,
+      align: 'right',
+      render: (_, r) =>
+        r.status === 'ISSUED' && r.blueOrRed === 'BLUE' ? (
+          <PermissionGuard code="invoice:red-flush">
+            <Popconfirm
+              title="确认对该蓝票执行红冲？"
+              description="红冲后原蓝票将标记为「已红冲」并记录审计日志。"
+              okText="确认红冲"
+              cancelText="取消"
+              onConfirm={() => void handleRedFlush(r)}
+            >
+              <button
+                type="button"
+                style={{ padding: '4px 10px', fontSize: 12, whiteSpace: 'nowrap' }}
+                disabled={busy}
+              >
+                <Prohibit size={13} aria-hidden="true" />
+                <span>红冲</span>
+              </button>
+            </Popconfirm>
+          </PermissionGuard>
+        ) : (
+          <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)', whiteSpace: 'nowrap' }}>不可红冲</span>
+        ),
+    },
+  ];
 
   const ruleColumns: ColumnsType<TaxRuleRow> = [
     {
@@ -138,7 +418,7 @@ export const InvoiceTaxConsole: React.FC = () => {
             {r.taxCategoryCode ? `${TAX_CATEGORY_LABEL[r.taxCategoryCode] ?? r.taxCategoryCode}` : '-'}
           </span>
           <span className="alop-mono" style={{ marginLeft: 6, fontSize: 12, color: 'var(--alop-ink-muted)' }}>
-            {r.jurisdictionCode || 'CN'} · {r.taxCategoryCode || ''}
+            {r.jurisdictionCode || 'CN'}
           </span>
         </div>
       ),
@@ -150,7 +430,7 @@ export const InvoiceTaxConsole: React.FC = () => {
       width: 96,
       align: 'right',
       render: (val?: number) => (
-        <span className="alop-mono" style={{ fontWeight: 700 }}>
+        <span className="alop-mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
           {val !== undefined ? `${(Number(val) * 100).toFixed(2)}%` : '-'}
         </span>
       ),
@@ -159,10 +439,11 @@ export const InvoiceTaxConsole: React.FC = () => {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      width: 100,
-      render: (val?: string) => (
-        <Tag color={val === 'PUBLISHED' || val === 'ACTIVE' ? 'green' : 'blue'}>{val || 'DRAFT'}</Tag>
-      ),
+      width: 112,
+      render: (val?: string) => {
+        const meta = TAX_STATUS_LABEL[val || 'DRAFT'] ?? { label: val || '草稿', color: 'blue' };
+        return <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>{meta.label}</Tag>;
+      },
     },
   ];
 
@@ -172,23 +453,97 @@ export const InvoiceTaxConsole: React.FC = () => {
         icon={<Invoice size={20} weight="duotone" />}
         title="发票管理与税务规则"
         code="Invoice & Tax Rules Console"
-        description="基于有效核销额度（InvoiceQuotaReservation）发起蓝票申请，统一维护多管辖区增值税与计税规则版本。"
+        description="统一处理租客 C 端提交的开票申请、执行电子蓝票开具与红冲作废，并维护多管辖区增值税规则版本。"
       />
 
       <div className="alop-callout alop-callout-info">
         <Info size={16} aria-hidden="true" />
         <span>
-          <strong>开票合规闭环：</strong>开票依据为有效 Allocation 而非 Bill；税率规则须先创建草稿并经审核发布生效，历史已开票税快照不可篡改。
+          <strong>开票合规闭环：</strong>租客在小程序勾选已核销款项提交申请后即进入下方待办队列；财务一键开具蓝票后自动写入审计日志并在租客端实时展示，已开蓝票支持 CAS 乐观锁红冲。
         </span>
       </div>
 
+      {/* Pending Applications Queue */}
+      <div className="alop-panel">
+        <div className="alop-toolbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <FileText size={18} weight="duotone" />
+            <h2 className="alop-page-h2" style={{ margin: 0 }}>开票申请待办队列</h2>
+            <Tag color={pendingCount > 0 ? 'processing' : 'default'}>待开具 {pendingCount} 笔</Tag>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Select
+              size="small"
+              style={{ width: 120 }}
+              value={appStatusFilter}
+              onChange={(val) => {
+                setAppStatusFilter(val);
+                void loadApplicationsSilent(val);
+              }}
+              options={[
+                { value: '', label: '全部状态' },
+                { value: 'SUBMITTED', label: '仅看待开具' },
+                { value: 'ISSUED', label: '已开蓝票' },
+              ]}
+            />
+            <button type="button" onClick={() => void loadApplicationsSilent()} disabled={loadingApps}>
+              <ArrowClockwise size={14} aria-hidden="true" />
+              <span>刷新队列</span>
+            </button>
+          </div>
+        </div>
+        <Table<InvoiceApplicationAdminItem>
+          size="middle"
+          rowKey="id"
+          columns={appColumns}
+          dataSource={applications}
+          loading={loadingApps}
+          scroll={{ x: 'max-content' }}
+          pagination={{ pageSize: 6, hideOnSinglePage: true }}
+          locale={{
+            emptyText: (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无开票申请记录" />
+            ),
+          }}
+        />
+      </div>
+
+      {/* Issued Invoices Ledger */}
+      <div className="alop-panel">
+        <div className="alop-toolbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <Invoice size={18} weight="duotone" />
+            <h2 className="alop-page-h2" style={{ margin: 0 }}>已开具电子发票台账</h2>
+            <Tag color="green">有效蓝票 {issuedCount} 张</Tag>
+          </div>
+          <button type="button" onClick={() => void loadInvoicesSilent()} disabled={loadingInvoices}>
+            <ArrowClockwise size={14} aria-hidden="true" />
+            <span>刷新台账</span>
+          </button>
+        </div>
+        <Table<InvoiceAdminItem>
+          size="middle"
+          rowKey="id"
+          columns={invoiceColumns}
+          dataSource={invoices}
+          loading={loadingInvoices}
+          scroll={{ x: 'max-content' }}
+          pagination={{ pageSize: 6, hideOnSinglePage: true }}
+          locale={{
+            emptyText: (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无已开具电子发票" />
+            ),
+          }}
+        />
+      </div>
+
       <div className="alop-two-col">
-        {/* Invoice Application Card */}
+        {/* Manual Invoice Application Card */}
         <div className="alop-panel">
           <div className="alop-panel-head">
             <div>
-              <h2 className="alop-page-h2">电子发票申请</h2>
-              <p className="alop-panel-subtitle">提交开票申请并预占对应客户的可用开票额度</p>
+              <h2 className="alop-page-h2">代客发起开票申请</h2>
+              <p className="alop-panel-subtitle">财务人员可手工代客提交开票申请并进入上方开票队列</p>
             </div>
             <Tag color="cyan">额度预占保护</Tag>
           </div>
@@ -202,14 +557,14 @@ export const InvoiceTaxConsole: React.FC = () => {
                   className={`alop-chip${invoiceType === 'VAT_SPECIAL' ? ' is-active' : ''}`}
                   onClick={() => setInvoiceType('VAT_SPECIAL')}
                 >
-                  增值税专票 (VAT_SPECIAL)
+                  增值税专票
                 </button>
                 <button
                   type="button"
                   className={`alop-chip${invoiceType === 'VAT_NORMAL' ? ' is-active' : ''}`}
                   onClick={() => setInvoiceType('VAT_NORMAL')}
                 >
-                  增值税普票 (VAT_NORMAL)
+                  增值税普票
                 </button>
               </div>
             </div>
@@ -221,7 +576,7 @@ export const InvoiceTaxConsole: React.FC = () => {
                   id="inv-cust-id"
                   value={customerId}
                   onChange={(e) => setCustomerId(e.target.value)}
-                  placeholder="501"
+                  placeholder="1001"
                 />
               </div>
               <div className="alop-inline-field">
@@ -230,7 +585,7 @@ export const InvoiceTaxConsole: React.FC = () => {
                   id="inv-amount"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  placeholder="5000"
+                  placeholder="5520"
                 />
               </div>
             </div>
@@ -252,15 +607,17 @@ export const InvoiceTaxConsole: React.FC = () => {
                   className="alop-action-primary"
                   disabled={busy}
                   onClick={() =>
-                    run('提交电子开票申请', () =>
-                      invoiceTaxApi.applyInvoice({
+                    run('提交电子开票申请', async () => {
+                      const created = await invoiceTaxApi.applyInvoice({
                         applicationNo: `INVAPP-${Date.now()}`,
                         customerId: Number(customerId),
                         invoiceType,
                         title: invoiceTitle,
                         requestedAmount: Number(amount),
-                      })
-                    )
+                      });
+                      await loadApplicationsSilent();
+                      return created;
+                    })
                   }
                 >
                   <Stamp size={15} aria-hidden="true" />
@@ -276,9 +633,9 @@ export const InvoiceTaxConsole: React.FC = () => {
           <div className="alop-panel-head">
             <div>
               <h2 className="alop-page-h2">税务规则配置与发布</h2>
-              <p className="alop-panel-subtitle">维护 CN / LEASE_SERVICE 等税目草稿、发布及生效税率解析</p>
+              <p className="alop-panel-subtitle">维护租赁、物业、水电等税目草稿、发布及生效税率解析</p>
             </div>
-            <Tag color="blue">VAT_EXCLUSIVE</Tag>
+            <Tag color="blue">价外增值税</Tag>
           </div>
 
           <div className="alop-form-stack">

@@ -8,21 +8,30 @@
     <id column="id" property="id"/>
     <result column="invoice_no" property="invoiceNo"/>
     <result column="application_id" property="applicationId"/>
+    <result column="provider" property="provider"/>
     <result column="invoice_type" property="invoiceType"/>
     <result column="blue_or_red" property="blueOrRed"/>
     <result column="amount" property="amount"/>
     <result column="tax_amount" property="taxAmount"/>
     <result column="status" property="status"/>
     <result column="issued_at" property="issuedAt"/>
+    <result column="version" property="version"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="title" property="title"/>
+    <result column="application_no" property="applicationNo"/>
   </resultMap>
 
   <resultMap id="InvoiceApplicationRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationRowEntity">
     <id column="id" property="id"/>
     <result column="tenant_id" property="tenantId"/>
+    <result column="application_no" property="applicationNo"/>
+    <result column="customer_id" property="customerId"/>
     <result column="invoice_type" property="invoiceType"/>
+    <result column="title" property="title"/>
     <result column="requested_amount" property="requestedAmount"/>
     <result column="provider_request_no" property="providerRequestNo"/>
     <result column="status" property="status"/>
+    <result column="submitted_at" property="submittedAt"/>
     <result column="version" property="version"/>
   </resultMap>
 
@@ -58,9 +67,19 @@
 
   <insert id="insertApplication">
     INSERT INTO invoice_application (
-      id, tenant_id, application_no, customer_id, invoice_type, title, requested_amount, status, version
+      id, tenant_id, application_no, customer_id, invoice_type, title, requested_amount,
+      status, submitted_by, submitted_at, version
     ) VALUES (
-      #{id}, #{tenantId}, #{applicationNo}, #{customerId}, #{invoiceType}, #{title}, #{requestedAmount}, 'SUBMITTED', 0
+      #{id}, #{tenantId}, #{applicationNo}, #{customerId}, #{invoiceType}, #{title}, #{requestedAmount},
+      'SUBMITTED', #{submittedBy}, #{submittedAt}, 0
+    )
+  </insert>
+
+  <insert id="insertApplicationItem">
+    INSERT INTO invoice_application_item (
+      id, tenant_id, application_id, allocation_id, requested_amount
+    ) VALUES (
+      #{id}, #{tenantId}, #{applicationId}, #{allocationId}, #{requestedAmount}
     )
   </insert>
 
@@ -70,19 +89,69 @@
         version = version + 1
     WHERE tenant_id = #{tenantId}
       AND id = #{applicationId}
-      AND status = 'SUBMITTED'
+      AND status IN ('SUBMITTED', 'APPROVED')
       AND version = #{expectedVersion}
   </update>
 
   <insert id="insertBlueInvoice">
     INSERT INTO invoice (
       id, tenant_id, invoice_no, application_id, provider, invoice_type,
-      blue_or_red, amount, tax_amount, status, issued_at, version, created_at, updated_at
+      blue_or_red, amount, tax_amount, status, issued_at, version, created_at, updated_at, created_by, updated_by
     ) VALUES (
       #{id}, #{tenantId}, #{invoiceNo}, #{applicationId}, #{provider}, #{invoiceType},
-      'BLUE', #{amount}, #{taxAmount}, 'ISSUED', #{now}, 0, #{now}, #{now}
+      'BLUE', #{amount}, #{taxAmount}, 'ISSUED', #{now}, 0, #{now}, #{now}, #{operatorId}, #{operatorId}
     )
   </insert>
+
+  <insert id="insertInvoiceItem">
+    INSERT INTO invoice_item (
+      id, tenant_id, invoice_id, item_name, tax_rate, amount, tax_amount
+    ) VALUES (
+      #{id}, #{tenantId}, #{invoiceId}, #{itemName}, #{taxRate}, #{amount}, #{taxAmount}
+    )
+  </insert>
+
+  <select id="findApplicationById" resultMap="InvoiceApplicationRowMap">
+    SELECT id, tenant_id, application_no, customer_id, invoice_type, title,
+           requested_amount, provider_request_no, status, submitted_at, version
+    FROM invoice_application
+    WHERE tenant_id = #{tenantId} AND id = #{applicationId}
+  </select>
+
+  <select id="listApplications" resultMap="InvoiceApplicationRowMap">
+    SELECT id, tenant_id, application_no, customer_id, invoice_type, title,
+           requested_amount, provider_request_no, status, submitted_at, version
+    FROM invoice_application
+    WHERE tenant_id = #{tenantId}
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="listCustomerApplications" resultMap="InvoiceApplicationRowMap">
+    SELECT id, tenant_id, application_no, customer_id, invoice_type, title,
+           requested_amount, provider_request_no, status, submitted_at, version
+    FROM invoice_application
+    WHERE tenant_id = #{tenantId} AND customer_id = #{customerId}
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="listInvoices" resultMap="InvoiceRowMap">
+    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.invoice_type, i.blue_or_red,
+           i.amount, i.tax_amount, i.status, i.issued_at, i.version,
+           a.customer_id, a.title, a.application_no
+    FROM invoice i
+    LEFT JOIN invoice_application a ON a.id = i.application_id AND a.tenant_id = i.tenant_id
+    WHERE i.tenant_id = #{tenantId}
+    <if test="status != null and status != ''">
+      AND i.status = #{status}
+    </if>
+    ORDER BY i.id DESC
+    LIMIT #{limit}
+  </select>
 
   <update id="redFlushInvoiceCas">
     UPDATE invoice
@@ -233,8 +302,9 @@
   </update>
 
   <select id="listCustomerInvoices" resultMap="InvoiceRowMap">
-    SELECT i.id, i.invoice_no, i.application_id, i.invoice_type, i.blue_or_red,
-           i.amount, i.tax_amount, i.status, i.issued_at
+    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.invoice_type, i.blue_or_red,
+           i.amount, i.tax_amount, i.status, i.issued_at, i.version,
+           a.customer_id, a.title, a.application_no
     FROM invoice i
     JOIN invoice_application a ON a.id = i.application_id AND a.tenant_id = i.tenant_id
     WHERE i.tenant_id = #{tenantId} AND a.customer_id = #{customerId}

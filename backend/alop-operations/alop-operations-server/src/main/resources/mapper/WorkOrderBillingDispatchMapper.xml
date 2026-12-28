@@ -61,8 +61,22 @@
     WHERE tenant_id = #{tenantId} AND work_order_id = #{workOrderId}
   </select>
 
+  <resultMap id="WorkOrderBillingRefResultMap"
+             type="cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderBillingRefRowEntity">
+    <id column="id" property="id"/>
+    <result column="work_order_no" property="workOrderNo"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="agreement_id" property="agreementId"/>
+  </resultMap>
+
   <select id="findWorkOrderCustomerId" resultType="java.lang.Long">
     SELECT customer_id
+    FROM operation_work_order
+    WHERE tenant_id = #{tenantId} AND id = #{workOrderId}
+  </select>
+
+  <select id="findWorkOrderBillingRef" resultMap="WorkOrderBillingRefResultMap">
+    SELECT id, work_order_no, customer_id, agreement_id
     FROM operation_work_order
     WHERE tenant_id = #{tenantId} AND id = #{workOrderId}
   </select>

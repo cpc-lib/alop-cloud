@@ -20,6 +20,15 @@ public interface InvoiceMapper {
       @Param("customerId") long customerId,
       @Param("invoiceType") String invoiceType,
       @Param("title") String title,
+      @Param("requestedAmount") BigDecimal requestedAmount,
+      @Param("submittedBy") Long submittedBy,
+      @Param("submittedAt") LocalDateTime submittedAt);
+
+  int insertApplicationItem(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("applicationId") long applicationId,
+      @Param("allocationId") long allocationId,
       @Param("requestedAmount") BigDecimal requestedAmount);
 
   int issueApplicationCas(
@@ -36,7 +45,36 @@ public interface InvoiceMapper {
       @Param("invoiceType") String invoiceType,
       @Param("amount") BigDecimal amount,
       @Param("taxAmount") BigDecimal taxAmount,
+      @Param("operatorId") Long operatorId,
       @Param("now") LocalDateTime now);
+
+  int insertInvoiceItem(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("invoiceId") long invoiceId,
+      @Param("itemName") String itemName,
+      @Param("taxRate") BigDecimal taxRate,
+      @Param("amount") BigDecimal amount,
+      @Param("taxAmount") BigDecimal taxAmount);
+
+  InvoiceApplicationRowEntity findApplicationById(
+      @Param("tenantId") long tenantId,
+      @Param("applicationId") long applicationId);
+
+  List<InvoiceApplicationRowEntity> listApplications(
+      @Param("tenantId") long tenantId,
+      @Param("status") String status,
+      @Param("limit") int limit);
+
+  List<InvoiceApplicationRowEntity> listCustomerApplications(
+      @Param("tenantId") long tenantId,
+      @Param("customerId") long customerId,
+      @Param("limit") int limit);
+
+  List<InvoiceRowEntity> listInvoices(
+      @Param("tenantId") long tenantId,
+      @Param("status") String status,
+      @Param("limit") int limit);
 
   int redFlushInvoiceCas(
       @Param("tenantId") long tenantId,

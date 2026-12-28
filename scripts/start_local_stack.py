@@ -197,6 +197,13 @@ def generate_init_sql() -> None:
     ])
     operations_hr_sql = read_sqls([
         ROOT / "backend" / "alop-operations" / "alop-operations-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__hr_leave_request.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
+    ap_sql = read_sqls([
+        flyway / "ap" / "V1__init.sql",
+        ROOT / "backend" / "alop-ap" / "alop-ap-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_ap_extension.sql",
+        ROOT / "backend" / "alop-ap" / "alop-ap-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__ap_payout_order_extension.sql",
+        flyway / "integration" / "V1__init.sql",
     ])
     infra_geo_sql = read_sqls([
         ROOT / "backend" / "alop-infra" / "alop-infra-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__tenant_geo_config.sql",
@@ -468,6 +475,10 @@ CREATE TABLE IF NOT EXISTS file_binding (
 CREATE DATABASE IF NOT EXISTS alop_integration CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE alop_integration;
 {integration_domain_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_ap CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_ap;
+{ap_sql}
 """
     (GEN_DIR / "init.sql").write_text(seed_sql, encoding="utf-8")
     print(f"[SQL] Built multi-schema init.sql under {GEN_DIR / 'init.sql'}")

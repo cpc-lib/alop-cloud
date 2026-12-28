@@ -20,6 +20,9 @@ public class InvoiceRowEntity {
   private Integer version;
   private LocalDateTime createdAt;
   private LocalDateTime updatedAt;
+  private Long customerId;
+  private String title;
+  private String applicationNo;
 
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
@@ -51,4 +54,10 @@ public class InvoiceRowEntity {
   public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
   public LocalDateTime getUpdatedAt() { return updatedAt; }
   public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
+  public Long getCustomerId() { return customerId; }
+  public void setCustomerId(Long customerId) { this.customerId = customerId; }
+  public String getTitle() { return title; }
+  public void setTitle(String title) { this.title = title; }
+  public String getApplicationNo() { return applicationNo; }
+  public void setApplicationNo(String applicationNo) { this.applicationNo = applicationNo; }
 }

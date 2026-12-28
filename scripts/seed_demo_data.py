@@ -571,7 +571,16 @@ VALUES
   (991001, 100, 'INVAPP-2026-DEMO-01', 1001, 'VAT_NORMAL_E', 'Acme Demo Corp',
    NULL, 'CMB Shanghai Branch', NULL, 'Shanghai JingAn District', NULL,
    6000.00, 'ISSUED', 1001, NOW(3), 1001, NOW(3),
-   'REQ-DEMO-INV-01', 1, 'NONE', NULL, NULL);
+   'REQ-DEMO-INV-01', 1, 'NONE', NULL, NULL),
+  (991002, 100, 'INVAPP-2026-DEMO-02', 1001, 'VAT_SPECIAL', '星辰科技有限公司',
+   NULL, '招商银行上海静安支行', NULL, '上海市静安区南京西路1601号', NULL,
+   5520.00, 'SUBMITTED', 1001, NOW(3), NULL, NULL,
+   NULL, 0, 'NONE', NULL, NULL);
+
+INSERT IGNORE INTO invoice_application_item
+  (id, tenant_id, application_id, allocation_id, requested_amount)
+VALUES
+  (991102, 100, 991002, 984101, 5520.00);
 
 INSERT IGNORE INTO invoice
   (id, tenant_id, invoice_no, application_id, provider, provider_invoice_id,

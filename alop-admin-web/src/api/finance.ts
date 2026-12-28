@@ -40,8 +40,69 @@ export const paymentApi = {
     apiRequest('/api/admin/v1/payment-merchants', { method: 'POST', body: JSON.stringify(payload) }),
 };
 
+export interface InvoiceApplicationAdminItem {
+  id: number;
+  applicationNo: string;
+  customerId: number;
+  invoiceType: string;
+  title: string;
+  requestedAmount: number;
+  status: string;
+  submittedAt: string | null;
+  version: number;
+}
+
+export interface InvoiceAdminItem {
+  id: number;
+  invoiceNo: string;
+  applicationId: number;
+  applicationNo: string | null;
+  customerId: number | null;
+  title: string | null;
+  provider: string;
+  invoiceType: string;
+  blueOrRed: string;
+  amount: number;
+  taxAmount: number;
+  status: string;
+  issuedAt: string | null;
+  version: number;
+}
+
+export interface IssuedBlueInvoiceAdminResult {
+  invoiceId: number;
+  invoiceNo: string;
+  applicationId: number;
+  invoiceType: string;
+  amount: number;
+  taxAmount: number;
+  taxRate: number;
+  provider: string;
+  status: string;
+}
+
 export const invoiceTaxApi = {
   applyInvoice: financeApi.applyInvoice,
+  listApplications: (status?: string) => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return apiRequest<{ items: InvoiceApplicationAdminItem[] }>(`/api/admin/v1/invoice-applications${qs}`, {
+      method: 'GET',
+    });
+  },
+  listInvoices: (status?: string) => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return apiRequest<{ items: InvoiceAdminItem[] }>(`/api/admin/v1/invoices${qs}`, {
+      method: 'GET',
+    });
+  },
+  issueBlueInvoice: (
+    applicationId: number,
+    payload: { version: number; invoiceNo?: string; provider?: string; taxRate?: number }
+  ) =>
+    apiRequest<IssuedBlueInvoiceAdminResult>(`/api/admin/v1/invoice-applications/${applicationId}/issue`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   submitApplication: (applicationId: number, version = 0) =>
     apiRequest(`/api/admin/v1/invoice-applications/${applicationId}/submit`, {
       method: 'POST',

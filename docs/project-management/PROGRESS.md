@@ -5,7 +5,23 @@
 
 ---
 
-## 0.0 2026-12-28 最新交付（C 端可开票核销闭环 + 运维事件 RabbitMQ 站内信自动推送 + V7.0 阶段性发版包与 K8s 100% 校验）
+## 0.0 2026-12-28 最新交付（电子发票 C 端申请→管理端审核开蓝票→红冲全周期闭环 + 运维工单 RabbitMQ 自动生成维修账单与外部师傅 AP 应付单）
+
+- **电子发票全生命周期闭环（`alop-invoice` + `alop-admin-web` + `alop-miniapp`，零新 DDL、强类型零 `Map`）**：
+  - `alop-invoice`：[InvoiceService.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/application/service/InvoiceService.java)、[InvoiceMapper.xml](../../backend/alop-invoice/alop-invoice-server/src/main/resources/mapper/InvoiceMapper.xml)、[InvoiceV1Controller.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/interfaces/rest/InvoiceV1Controller.java) 与 [AppInvoiceV1Controller.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/interfaces/rest/AppInvoiceV1Controller.java) 全面升级：
+    - C 端 `POST /api/app/v1/invoices/applications` 原子持久化 `invoice_application` + `invoice_application_item`（绑定所选 `allocationId`，强制归属 `actor.userId()` 忽略请求体伪造 `customerId`）；新增 `GET /api/app/v1/invoices/applications/me` 展示个人申请进度。
+    - 管理端新增 `GET /api/admin/v1/invoice-applications`、`GET /api/admin/v1/invoices` 与 `POST /api/admin/v1/invoice-applications/{applicationId}/issue`（CAS `SUBMITTED/APPROVED → ISSUED`、按税率价税分离自动计算税额、同事务落库 `invoice` + `invoice_item` + `audit_log`，重复开具返回 `409`）；彻底消除 `submitApplication` 运行时返回 `Map<String, Object>`，改用强类型 `SubmitApplicationResult`，并为所有写操作补齐显式本地 JDBC 事务（`inLocalTransaction`）。
+  - `alop-admin-web`：[InvoiceTaxConsole.tsx](../../alop-admin-web/src/features/invoice/InvoiceTaxConsole.tsx) 升级为完整的发票工作台，新增「开票申请待办队列（一键开具蓝票）」与「已开具电子发票台账（含二次确认 CAS 红冲）」，修复默认客户与冗余英文后缀并补全税务规则中文税目映射。
+  - `alop-miniapp`：[list.vue](../../alop-miniapp/src/pages/invoice/list.vue) 升级为「已开发票 / 申请进度」双分段视图，实时展示租客待财务开票申请与已开具蓝/红票；[seed_demo_data.py](../../scripts/seed_demo_data.py) 补齐待开具演示申请 `991002`（`INVAPP-2026-DEMO-02`，`¥5,520.00`）。
+- **运维工单 → 计费账单（`REPAIR`）与 AP 应付（`WORK_ORDER_DISPATCH`）异步消息闭环（`alop-operations` Outbox → RabbitMQ → `alop-billing` / `alop-ap` Inbox）**：
+  - `alop-operations`：[WorkOrderBillingDispatchService.java](../../backend/alop-operations/alop-operations-server/src/main/java/cc/ivera/alop/operations/application/service/WorkOrderBillingDispatchService.java) 在租客确认报价（`operations.work_order.bill_requested.v1`）补齐 `customerId`/`agreementId`/`workOrderNo`，在外部师傅完工（`operations.work_order.ap_payable_requested.v1`）同事务补齐 `vendorSettleAmount`/`currency`。
+  - `alop-billing`：新增 Inbox 幂等消费者 [WorkOrderBillRequestedConsumer.java](../../backend/alop-billing/alop-billing-server/src/main/java/cc/ivera/alop/billing/interfaces/mq/WorkOrderBillRequestedConsumer.java)（自动落库 `BILL-WO-{workOrderId}` `REPAIR` `DRAFT` 账单与可追溯明细），并修复 [BillingMessagingConfiguration.java](../../backend/alop-billing/alop-billing-server/src/main/java/cc/ivera/alop/billing/infrastructure/config/BillingMessagingConfiguration.java) Spring `SqlSessionFactory` 共享连接事务隐患及多队列 `@Qualifier`。
+  - `alop-ap`：新增 Inbox 幂等消费者 [WorkOrderApPayableConsumer.java](../../backend/alop-ap/alop-ap-server/src/main/java/cc/ivera/alop/ap/interfaces/mq/WorkOrderApPayableConsumer.java)（自动落库 `AP-WO-{dispatchId}` `WORK_ORDER_DISPATCH` `OPEN` 应付单）；同步更新 [docker-compose.local.yml](../../deployment/docker-compose/docker-compose.local.yml)（启用 `alop-billing` 与 `alop-ap` 消费者）及 [start_local_stack.py](../../scripts/start_local_stack.py)（同步 `alop_ap`/`alop_operations` 通用表初始化）。
+- **验证**：23 模块 Maven 增量 Reactor（含 `alop-invoice-server`、`alop-operations-server`、`alop-billing-server`、`alop-ap-server` 及新增 `WorkOrderBillRequestedConsumerTest` / `WorkOrderApPayableConsumerTest`）全部 `BUILD SUCCESS`；`alop-admin-web` 与 `alop-miniapp`（H5 + 微信小程序）构建全绿；[verify_closed_loops.py](../../scripts/verify_closed_loops.py) 升级至 **`36/36 PASSED, 0 FAILED`**（端到端实测 RabbitMQ 自动生成 `REPAIR` 账单、`WORK_ORDER_DISPATCH` 应付单以及电子发票 C 端申请→管理端开蓝票→红冲全链路）；管理端 `5173` 与小程序 `5174` 浏览器可视化核验 `0` JS 报错；`SPEC_EXIT=0`、零相对导入、零无类型 `Map`。
+
+---
+
+## 0.0a 2026-12-28 交付（C 端可开票核销闭环 + 运维事件 RabbitMQ 站内信自动推送 + V7.0 阶段性发版包与 K8s 100% 校验）
 
 - **电子发票 C 端自动关联可开票收款闭环（`alop-finance` + `alop-gateway` + `alop-miniapp`，零新 DDL、强类型零 `Map`）**：
   - 遵循冻结 SPEC §6.4（开票依据有效 `payment_allocation`，排除非应税押金负债 `SECURITY_DEPOSIT`/`DEPOSIT`/`DEPOSIT_TOP_UP`），在 `alop-finance` 新增 `InvoiceableAllocationRowEntity`、`FinanceMapper.listCustomerInvoiceableAllocations`、`FinanceEnterpriseService.listCustomerInvoiceableAllocations` 与 `AppFinanceV1Controller` `GET /api/app/v1/finance/invoiceable-allocations`（严格按 `actor.userId()` 隔离并扣减冲正与已预占开票配额）。

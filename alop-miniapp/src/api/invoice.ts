@@ -17,8 +17,24 @@ export interface InvoiceableAllocationItem {
   allocatedAt: string | null
 }
 
+export interface CustomerInvoiceApplicationItem {
+  applicationId: number
+  applicationNo: string
+  invoiceType: string
+  title: string
+  requestedAmount: number
+  status: string
+  submittedAt: string | null
+}
+
 export const listInvoices = () =>
   request<any>({ url: '/api/app/v1/invoices/me', method: 'GET' })
+
+export const listMyInvoiceApplications = () =>
+  request<CustomerInvoiceApplicationItem[]>({
+    url: '/api/app/v1/invoices/applications/me',
+    method: 'GET'
+  })
 
 export const listInvoiceableAllocations = () =>
   request<{ items: InvoiceableAllocationItem[] }>({

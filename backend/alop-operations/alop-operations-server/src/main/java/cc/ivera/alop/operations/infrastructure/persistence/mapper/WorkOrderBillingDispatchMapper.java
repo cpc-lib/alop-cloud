@@ -1,5 +1,6 @@
 package cc.ivera.alop.operations.infrastructure.persistence.mapper;
 
+import cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderBillingRefRowEntity;
 import cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderChargeEntity;
 import cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderDispatchEntity;
 import java.math.BigDecimal;
@@ -16,6 +17,10 @@ public interface WorkOrderBillingDispatchMapper {
       @Param("workOrderId") long workOrderId);
 
   Long findWorkOrderCustomerId(
+      @Param("tenantId") long tenantId,
+      @Param("workOrderId") long workOrderId);
+
+  WorkOrderBillingRefRowEntity findWorkOrderBillingRef(
       @Param("tenantId") long tenantId,
       @Param("workOrderId") long workOrderId);
 

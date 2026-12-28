@@ -36,18 +36,48 @@ public class InvoiceV1Controller {
     this.service = Objects.requireNonNull(service, "service must not be null");
   }
 
+  public record ApplyInvoiceItemReq(long allocationId, BigDecimal amount) {}
+
   public record ApplyInvoiceReq(
-      String applicationNo, long customerId, String invoiceType, String title, BigDecimal requestedAmount) {}
+      String applicationNo, long customerId, String invoiceType, String title,
+      BigDecimal requestedAmount, List<ApplyInvoiceItemReq> items) {}
 
   public record SubmitApplicationReq(Integer version) {}
+
+  public record IssueBlueInvoiceReq(
+      Integer version, String invoiceNo, String provider, BigDecimal taxRate) {}
 
   public record EmailDeliveryReq(
       List<InvoiceService.EmailRecipientCmd> recipients, Boolean attachPdf, Boolean attachOfd,
       String templateCode, Long parentInstructionId) {}
 
   public record ApplicationIdResponse(long applicationId) {}
+  public record ApplicationListResponse(List<InvoiceService.InvoiceApplicationSummary> items) {}
+  public record InvoiceListResponse(List<InvoiceService.InvoiceSummary> items) {}
   public record RedInvoiceIdResponse(long redInvoiceId) {}
   public record EmailDeliveryListResponse(List<InvoiceService.DeliveryInstructionView> items) {}
+
+  @RequirePermission("invoice:apply")
+  @GetMapping("/invoice-applications")
+  public ResponseEntity<ApiEnvelope<ApplicationListResponse>> listApplications(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "status", required = false) String status,
+      @RequestParam(value = "limit", defaultValue = "50") int limit,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> new ApplicationListResponse(
+        service.listApplications(actor.tenantId(), status, limit)));
+  }
+
+  @RequirePermission("invoice:apply")
+  @GetMapping("/invoices")
+  public ResponseEntity<ApiEnvelope<InvoiceListResponse>> listInvoices(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "status", required = false) String status,
+      @RequestParam(value = "limit", defaultValue = "50") int limit,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> new InvoiceListResponse(
+        service.listInvoices(actor.tenantId(), status, limit)));
+  }
 
   @RequirePermission("invoice:apply")
   @PostMapping({"/invoices/applications", "/invoice-applications"})
@@ -55,20 +85,42 @@ public class InvoiceV1Controller {
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @RequestBody ApplyInvoiceReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    List<InvoiceService.ApplicationItemCmd> items = req.items() == null
+        ? List.of()
+        : req.items().stream()
+            .filter(Objects::nonNull)
+            .map(i -> new InvoiceService.ApplicationItemCmd(i.allocationId(), i.amount()))
+            .toList();
     return execute(traceId, () -> new ApplicationIdResponse(
-        service.createApplication(actor.tenantId(), req.applicationNo(), req.customerId(),
-            req.invoiceType(), req.title(), req.requestedAmount())));
+        service.createApplicationWithItems(
+            actor.tenantId(), req.applicationNo(), req.customerId(),
+            req.invoiceType(), req.title(), req.requestedAmount(), actor.userId(), items)));
   }
 
   @RequirePermission("invoice:apply")
   @PostMapping("/invoice-applications/{applicationId}/submit")
-  public ResponseEntity<ApiEnvelope<Object>> submit(
+  public ResponseEntity<ApiEnvelope<InvoiceService.SubmitApplicationResult>> submit(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
       @PathVariable("applicationId") long applicationId,
       @RequestBody(required = false) SubmitApplicationReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     Integer version = req != null ? req.version() : null;
     return execute(traceId, () -> service.submitApplication(actor.tenantId(), applicationId, actor.userId(), version));
+  }
+
+  @RequirePermission("invoice:apply")
+  @PostMapping("/invoice-applications/{applicationId}/issue")
+  public ResponseEntity<ApiEnvelope<InvoiceService.IssuedBlueInvoiceResult>> issueBlueInvoice(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("applicationId") long applicationId,
+      @RequestBody(required = false) IssueBlueInvoiceReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    Integer version = req != null ? req.version() : null;
+    String invoiceNo = req != null ? req.invoiceNo() : null;
+    String provider = req != null ? req.provider() : null;
+    BigDecimal taxRate = req != null ? req.taxRate() : null;
+    return execute(traceId, () -> service.issueBlueInvoiceFromApplication(
+        actor.tenantId(), applicationId, version, invoiceNo, provider, taxRate, actor.userId()));
   }
 
   @RequirePermission("invoice:red-flush")
@@ -112,6 +164,9 @@ public class InvoiceV1Controller {
     try {
       T data = action.run();
       return ResponseEntity.ok(ApiEnvelope.ok(data, tid));
+    } catch (IllegalArgumentException ex) {
+      return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+          .body(ApiEnvelope.error("INVOICE_BAD_REQUEST", ex.getMessage(), tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));

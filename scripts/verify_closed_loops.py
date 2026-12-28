@@ -85,6 +85,14 @@ def mysql_exec(db: str, sql: str) -> str:
     return res.stdout
 
 
+def mysql_query(db: str, sql: str) -> str:
+    cmd = ["docker", "exec", MYSQL_CONTAINER, "mysql", "-N", "-B", f"-u{MYSQL_USER}", f"-p{MYSQL_PASS}", db, "-e", sql]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"MySQL error ({db}): {res.stderr.strip()}")
+    return res.stdout.strip()
+
+
 def login(account: str, tenant_id: str = "100") -> str:
     code, res = req("POST", f"{GW}/api/admin/v1/auth/login", {"account": account, "password": DEMO_PWD}, tenant_id=tenant_id)
     if code != 200:
@@ -620,6 +628,66 @@ def run_loop_6_repair_quote_and_verify(alice_tok: str, manager_tok: str) -> None
             f"reject={c_rej}/{r_rej.get('data', {}).get('paymentStatus')}, wf={c_wfa}/{r_wfa.get('data', {}).get('status')}, confirm={c_cfm}/{r_cfm.get('data', {}).get('paymentStatus')}",
         )
 
+        # 2b. Confirm quote -> Outbox -> RabbitMQ -> alop-billing auto-creates REPAIR DRAFT bill
+        bill_row = ""
+        for _ in range(10):
+            bill_row = mysql_query(
+                "alop_billing",
+                f"SELECT CONCAT(b.bill_no,'|',b.status,'|',b.payable_amount,'|',i.charge_type) "
+                f"FROM bill b JOIN bill_item i ON i.bill_id = b.id AND i.tenant_id = b.tenant_id "
+                f"WHERE b.tenant_id = 100 AND b.bill_no = 'BILL-WO-{wo_id}' LIMIT 1;",
+            ).strip()
+            if bill_row:
+                break
+            time.sleep(1)
+        record(
+            loop,
+            "Quote confirm -> Outbox -> RabbitMQ -> alop-billing REPAIR bill",
+            bill_row == f"BILL-WO-{wo_id}|DRAFT|220.00|REPAIR",
+            f"billRow={bill_row or 'MISSING'}",
+        )
+
+        # 2c. External freelancer dispatch complete -> Outbox -> RabbitMQ -> alop-ap auto-creates OPEN payable
+        c_disp, r_disp = req(
+            "POST",
+            f"{GW}/api/admin/v1/work-orders/{wo_id}/dispatches",
+            {
+                "dispatchMode": "DIRECT",
+                "assigneeType": "EXTERNAL_FREELANCER",
+                "assigneeId": 2001,
+                "supplierId": 987001,
+                "warrantyDays": 30,
+            },
+            token=alice_tok,
+        )
+        disp_id = r_disp.get("data", {}).get("id")
+        disp_ver = r_disp.get("data", {}).get("version", 0)
+        c_dcmp, r_dcmp = (0, {})
+        ap_row = ""
+        if c_disp == 200 and disp_id:
+            c_dcmp, r_dcmp = req(
+                "POST",
+                f"{GW}/api/admin/v1/work-orders/dispatches/{disp_id}/complete",
+                {"version": disp_ver, "afterFileIds": "988001"},
+                token=alice_tok,
+            )
+            if c_dcmp == 200:
+                for _ in range(10):
+                    ap_row = mysql_query(
+                        "alop_ap",
+                        f"SELECT CONCAT(payable_no,'|',supplier_id,'|',source_type,'|',payable_amount,'|',status) "
+                        f"FROM payable WHERE tenant_id = 100 AND source_type = 'WORK_ORDER_DISPATCH' AND source_id = {disp_id} LIMIT 1;",
+                    ).strip()
+                    if ap_row:
+                        break
+                    time.sleep(1)
+        record(
+            loop,
+            "External dispatch complete -> Outbox -> RabbitMQ -> alop-ap payable",
+            c_disp == 200 and c_dcmp == 200 and ap_row == f"AP-WO-{disp_id}|987001|WORK_ORDER_DISPATCH|110.00|OPEN",
+            f"dispatch={c_disp}/{disp_id}, complete={c_dcmp}, apRow={ap_row or 'MISSING'}",
+        )
+
         # 3. Verify & rate: blocked 409 while OPEN, succeeds after COMPLETED -> CLOSED, duplicate 409, IDOR 404
         c_v_early, r_v_early = req("POST", f"{GW}/api/app/v1/work-orders/{wo_id}/verify-and-rate", {"rating": 5, "comment": "too early"}, token=alice_tok)
         mysql_exec("alop_operations", f"UPDATE operation_work_order SET status = 'COMPLETED' WHERE id = {wo_id};")
@@ -643,8 +711,19 @@ def run_loop_6_repair_quote_and_verify(alice_tok: str, manager_tok: str) -> None
     finally:
         if wo_id:
             mysql_exec(
+                "alop_billing",
+                f"DELETE FROM bill_item WHERE bill_id IN (SELECT id FROM bill WHERE tenant_id = 100 AND bill_no = 'BILL-WO-{wo_id}');"
+                f"DELETE FROM bill WHERE tenant_id = 100 AND bill_no = 'BILL-WO-{wo_id}';"
+                f"DELETE FROM mq_inbox WHERE tenant_id = 100 AND consumer_group = 'alop-billing.work-order-bill-requested' AND event_id IN (SELECT event_id FROM alop_operations.mq_outbox WHERE payload LIKE '%\"workOrderId\":{wo_id}%');",
+            )
+            mysql_exec(
+                "alop_ap",
+                f"DELETE FROM payable WHERE tenant_id = 100 AND source_type = 'WORK_ORDER_DISPATCH' AND source_id IN (SELECT id FROM alop_operations.work_order_dispatch WHERE work_order_id = {wo_id});"
+                f"DELETE FROM mq_inbox WHERE tenant_id = 100 AND consumer_group = 'alop-ap.work-order-ap-payable' AND event_id IN (SELECT event_id FROM alop_operations.mq_outbox WHERE payload LIKE '%\"workOrderId\":{wo_id}%');",
+            )
+            mysql_exec(
                 "alop_operations",
-                f"DELETE FROM mq_outbox WHERE aggregate_id = '{wo_id}' OR (aggregate_type = 'WorkOrderCharge' AND payload LIKE '%\"workOrderId\":{wo_id}%');"
+                f"DELETE FROM mq_outbox WHERE aggregate_id = '{wo_id}' OR payload LIKE '%\"workOrderId\":{wo_id}%';"
                 f"DELETE FROM operation_work_order_log WHERE work_order_id = {wo_id};"
                 f"DELETE FROM work_order_charge WHERE work_order_id = {wo_id};"
                 f"DELETE FROM work_order_dispatch WHERE work_order_id = {wo_id};"
@@ -663,6 +742,107 @@ def run_loop_6_repair_quote_and_verify(alice_tok: str, manager_tok: str) -> None
             )
 
 
+def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
+    loop = "LOOP-7: E-Invoice C-Portal Apply -> Admin Issue -> Red-Flush"
+    app_id = None
+    inv_id = None
+    app_no = f"INVAPP-E2E-{int(time.time())}"
+    try:
+        # 1. C-portal applies invoice with selected allocationId=984101
+        c_apply, r_apply = req(
+            "POST",
+            f"{GW}/api/app/v1/invoices/applications",
+            {
+                "applicationNo": app_no,
+                "customerId": 999999,
+                "invoiceType": "VAT_NORMAL",
+                "title": "星辰科技 E2E 测试抬头",
+                "requestedAmount": 1060.00,
+                "items": [{"allocationId": 984101, "amount": 1060.00}],
+            },
+            token=alice_tok,
+        )
+        app_id = r_apply.get("data", {}).get("applicationId")
+        item_cnt = int(mysql_query(
+            "alop_invoice",
+            f"SELECT COUNT(1) FROM invoice_application_item WHERE application_id = {app_id or 0};",
+        ).strip() or "0")
+        c_my_apps, r_my_apps = req("GET", f"{GW}/api/app/v1/invoices/applications/me", token=alice_tok)
+        c_mgr_apps, r_mgr_apps = req("GET", f"{GW}/api/app/v1/invoices/applications/me", token=manager_tok)
+        my_app_hit = any(a.get("applicationId") == app_id for a in (r_my_apps.get("data") or []))
+        mgr_app_hit = any(a.get("applicationId") == app_id for a in (r_mgr_apps.get("data") or []))
+        c_adm_apps, r_adm_apps = req("GET", f"{GW}/api/admin/v1/invoice-applications?status=SUBMITTED", token=alice_tok)
+        adm_app_hit = any(a.get("id") == app_id for a in (r_adm_apps.get("data", {}).get("items") or []))
+        record(
+            loop,
+            "C-portal apply -> items persisted -> Admin pending queue (IDOR isolated)",
+            c_apply == 200 and bool(app_id) and item_cnt == 1 and my_app_hit and not mgr_app_hit and c_adm_apps == 200 and adm_app_hit,
+            f"apply={c_apply}/{app_id}, items={item_cnt}, myApp={my_app_hit}, mgrLeak={mgr_app_hit}, adminQueue={adm_app_hit}",
+        )
+
+        # 2. Admin one-click issue blue invoice -> duplicate 409 -> visible in C-portal /invoices/me
+        c_iss, r_iss = req(
+            "POST",
+            f"{GW}/api/admin/v1/invoice-applications/{app_id}/issue",
+            {"version": 0, "provider": "MOCK_NUONUO"},
+            token=alice_tok,
+        )
+        iss_data = r_iss.get("data") or {}
+        inv_id = iss_data.get("invoiceId")
+        inv_no = iss_data.get("invoiceNo")
+        inv_tax = float(iss_data.get("taxAmount", 0) or 0)
+        c_iss_dup, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/invoice-applications/{app_id}/issue",
+            {"version": 0, "provider": "MOCK_NUONUO"},
+            token=alice_tok,
+        )
+        c_my_inv, r_my_inv = req("GET", f"{GW}/api/app/v1/invoices/me", token=alice_tok)
+        my_inv_hit = any(i.get("invoiceId") == inv_id and i.get("status") == "ISSUED" for i in (r_my_inv.get("data") or []))
+        c_adm_inv, r_adm_inv = req("GET", f"{GW}/api/admin/v1/invoices", token=alice_tok)
+        adm_inv_hit = any(i.get("id") == inv_id for i in (r_adm_inv.get("data", {}).get("items") or []))
+        record(
+            loop,
+            "Admin issue blue invoice (tax=60.00, dup 409) -> C-portal visible",
+            c_iss == 200 and bool(inv_id) and abs(inv_tax - 60.0) < 0.01 and c_iss_dup == 409 and my_inv_hit and adm_inv_hit,
+            f"issue={c_iss}/{inv_no}, tax={inv_tax}, dup={c_iss_dup}, myInv={my_inv_hit}, admInv={adm_inv_hit}",
+        )
+
+        # 3. Admin red-flush CAS (stale version 409, valid version 0 -> RED_FLUSHED)
+        c_rf_stale, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/invoices/{inv_id}/red-flush?version=99&redInvoiceNo=RED-STALE-{inv_id}",
+            token=alice_tok,
+        )
+        c_rf_ok, r_rf_ok = req(
+            "POST",
+            f"{GW}/api/admin/v1/invoices/{inv_id}/red-flush?version=0&redInvoiceNo=RED-{inv_id}",
+            token=alice_tok,
+        )
+        inv_status = mysql_query("alop_invoice", f"SELECT status FROM invoice WHERE id = {inv_id};").strip()
+        record(
+            loop,
+            "Admin red-flush CAS (stale 409 -> RED_FLUSHED)",
+            c_rf_stale == 409 and c_rf_ok == 200 and inv_status == "RED_FLUSHED",
+            f"stale={c_rf_stale}, redFlush={c_rf_ok}/{r_rf_ok.get('data', {}).get('redInvoiceId')}, status={inv_status}",
+        )
+    finally:
+        if inv_id:
+            mysql_exec(
+                "alop_invoice",
+                f"DELETE FROM audit_log WHERE business_type = 'INVOICE' AND business_id = {inv_id};"
+                f"DELETE FROM invoice_relation WHERE source_invoice_id = {inv_id};"
+                f"DELETE FROM invoice_item WHERE invoice_id = {inv_id};"
+                f"DELETE FROM invoice WHERE id = {inv_id};",
+            )
+        if app_id:
+            mysql_exec(
+                "alop_invoice",
+                f"DELETE FROM invoice_application_item WHERE application_id = {app_id};"
+                f"DELETE FROM invoice_application WHERE id = {app_id};",
+            )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-docker-health", action="store_true")
@@ -678,6 +858,7 @@ def main() -> int:
     run_loop_4_deposit_carryover(alice_tok, manager_tok)
     run_loop_5_tax_callback_health(alice_tok, not args.skip_docker_health)
     run_loop_6_repair_quote_and_verify(alice_tok, manager_tok)
+    run_loop_7_invoice_lifecycle(alice_tok, manager_tok)
 
     passed = sum(1 for r in RESULTS if r.passed)
     failed = len(RESULTS) - passed

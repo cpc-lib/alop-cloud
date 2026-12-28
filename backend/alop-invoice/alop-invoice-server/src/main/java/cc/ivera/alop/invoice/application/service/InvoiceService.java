@@ -15,19 +15,19 @@ import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.RedFlushApplicationRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.mapper.InvoiceMapper;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
@@ -48,7 +48,27 @@ public class InvoiceService {
   public static final ErrorDefinition INVOICE_NOT_FOUND =
       new ErrorDefinition("INVOICE_RESOURCE_NOT_FOUND", 404, false, "Invoice resource not found");
 
+  public static final ErrorDefinition APPLICATION_NOT_ISSUABLE =
+      new ErrorDefinition("INVOICE_APPLICATION_NOT_ISSUABLE", 409, false, "Invoice application is not in SUBMITTED/APPROVED status");
+
   public record EmailRecipientCmd(String type, String email, String displayName) {}
+
+  public record ApplicationItemCmd(long allocationId, BigDecimal amount) {}
+
+  public record SubmitApplicationResult(long applicationId, String status, int version) {}
+
+  public record InvoiceApplicationSummary(
+      long id, String applicationNo, long customerId, String invoiceType, String title,
+      BigDecimal requestedAmount, String status, LocalDateTime submittedAt, int version) {}
+
+  public record InvoiceSummary(
+      long id, String invoiceNo, long applicationId, String applicationNo, Long customerId,
+      String title, String provider, String invoiceType, String blueOrRed,
+      BigDecimal amount, BigDecimal taxAmount, String status, LocalDateTime issuedAt, int version) {}
+
+  public record IssuedBlueInvoiceResult(
+      long invoiceId, String invoiceNo, long applicationId, String invoiceType,
+      BigDecimal amount, BigDecimal taxAmount, BigDecimal taxRate, String provider, String status) {}
 
   public record DeliveryInstructionView(
       long instructionId, long tenantId, long invoiceId, long applicationId,
@@ -88,12 +108,125 @@ public class InvoiceService {
   public long createApplication(
       long tenantId, String applicationNo, long customerId, String invoiceType,
       String title, BigDecimal requestedAmount) throws SQLException {
-    long id = idGenerator.getAsLong();
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      session.getMapper(InvoiceMapper.class).insertApplication(
-          id, tenantId, applicationNo, customerId, invoiceType, title, requestedAmount);
+    return createApplicationWithItems(
+        tenantId, applicationNo, customerId, invoiceType, title, requestedAmount, customerId, List.of());
+  }
+
+  public long createApplicationWithItems(
+      long tenantId, String applicationNo, long customerId, String invoiceType,
+      String title, BigDecimal requestedAmount, long submittedBy, List<ApplicationItemCmd> items) throws SQLException {
+    if (applicationNo == null || applicationNo.isBlank()) {
+      throw new IllegalArgumentException("applicationNo is required");
     }
-    return id;
+    if (title == null || title.isBlank()) {
+      throw new IllegalArgumentException("title is required");
+    }
+    BigDecimal resolvedAmount = requestedAmount == null
+        ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+        : requestedAmount.setScale(2, RoundingMode.HALF_UP);
+    if (resolvedAmount.compareTo(BigDecimal.ZERO) <= 0) {
+      throw new IllegalArgumentException("requestedAmount must be positive");
+    }
+    String cleanType = (invoiceType == null || invoiceType.isBlank())
+        ? "VAT_NORMAL" : invoiceType.trim().toUpperCase(Locale.ROOT);
+    long id = idGenerator.getAsLong();
+    LocalDateTime nowUtc = toUtc(clock.instant());
+    return inLocalTransaction((mapper, conn) -> {
+      mapper.insertApplication(
+          id, tenantId, applicationNo.trim(), customerId, cleanType,
+          title.trim(), resolvedAmount, submittedBy, nowUtc);
+      if (items != null) {
+        for (ApplicationItemCmd item : items) {
+          if (item != null && item.allocationId() > 0 && item.amount() != null
+              && item.amount().compareTo(BigDecimal.ZERO) > 0) {
+            mapper.insertApplicationItem(
+                idGenerator.getAsLong(), tenantId, id, item.allocationId(),
+                item.amount().setScale(2, RoundingMode.HALF_UP));
+          }
+        }
+      }
+      return id;
+    });
+  }
+
+  public List<InvoiceApplicationSummary> listApplications(long tenantId, String status, int limit) {
+    int safeLimit = Math.max(1, Math.min(limit, 200));
+    String cleanStatus = (status == null || status.isBlank()) ? null : status.trim().toUpperCase(Locale.ROOT);
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(InvoiceMapper.class).listApplications(tenantId, cleanStatus, safeLimit).stream()
+          .map(InvoiceService::mapApplicationSummary)
+          .toList();
+    }
+  }
+
+  public List<InvoiceApplicationSummary> listCustomerApplications(long tenantId, long customerId, int limit) {
+    int safeLimit = Math.max(1, Math.min(limit, 100));
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(InvoiceMapper.class).listCustomerApplications(tenantId, customerId, safeLimit).stream()
+          .map(InvoiceService::mapApplicationSummary)
+          .toList();
+    }
+  }
+
+  public List<InvoiceSummary> listInvoices(long tenantId, String status, int limit) {
+    int safeLimit = Math.max(1, Math.min(limit, 200));
+    String cleanStatus = (status == null || status.isBlank()) ? null : status.trim().toUpperCase(Locale.ROOT);
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(InvoiceMapper.class).listInvoices(tenantId, cleanStatus, safeLimit).stream()
+          .map(InvoiceService::mapInvoiceSummary)
+          .toList();
+    }
+  }
+
+  public IssuedBlueInvoiceResult issueBlueInvoiceFromApplication(
+      long tenantId, long applicationId, Integer expectedVersion,
+      String invoiceNo, String provider, BigDecimal taxRateOverride, long operatorId) throws SQLException {
+    Instant now = clock.instant();
+    LocalDateTime nowUtc = toUtc(now);
+    return inLocalTransaction((mapper, conn) -> {
+      InvoiceApplicationRowEntity app = mapper.findApplicationById(tenantId, applicationId);
+      if (app == null) {
+        throw new BusinessException(INVOICE_NOT_FOUND);
+      }
+      if (!"SUBMITTED".equals(app.getStatus()) && !"APPROVED".equals(app.getStatus())) {
+        throw new BusinessException(APPLICATION_NOT_ISSUABLE);
+      }
+      int currentVersion = app.getVersion() == null ? 0 : app.getVersion();
+      int matchVersion = expectedVersion != null ? expectedVersion : currentVersion;
+      if (mapper.issueApplicationCas(tenantId, applicationId, matchVersion) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      String resolvedInvoiceNo = (invoiceNo != null && !invoiceNo.isBlank())
+          ? invoiceNo.trim() : "INV-" + now.toEpochMilli();
+      String resolvedProvider = (provider != null && !provider.isBlank())
+          ? provider.trim().toUpperCase(Locale.ROOT) : "MOCK_NUONUO";
+      BigDecimal amount = app.getRequestedAmount() == null
+          ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+          : app.getRequestedAmount().setScale(2, RoundingMode.HALF_UP);
+      BigDecimal resolvedRate = resolveTaxRate(app.getInvoiceType(), taxRateOverride);
+      BigDecimal divisor = BigDecimal.ONE.add(resolvedRate);
+      BigDecimal taxAmount = resolvedRate.compareTo(BigDecimal.ZERO) > 0
+          ? amount.multiply(resolvedRate).divide(divisor, 2, RoundingMode.HALF_UP)
+          : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+      long invoiceId = idGenerator.getAsLong();
+      mapper.insertBlueInvoice(
+          invoiceId, tenantId, resolvedInvoiceNo, applicationId,
+          resolvedProvider, app.getInvoiceType(), amount, taxAmount, operatorId, nowUtc);
+      mapper.insertInvoiceItem(
+          idGenerator.getAsLong(), tenantId, invoiceId,
+          "不动产经营租赁及配套服务费", resolvedRate, amount, taxAmount);
+      if (auditLogWriter != null) {
+        auditLogWriter.append(conn, AuditLogEntry.simple(
+            tenantId, operatorId, "INVOICE", invoiceId, "INVOICE_ISSUED",
+            "{\"appStatus\":\"" + safeJson(app.getStatus()) + "\",\"version\":" + matchVersion + "}",
+            "{\"invoiceNo\":\"" + safeJson(resolvedInvoiceNo) + "\",\"applicationId\":" + applicationId
+                + ",\"amount\":\"" + amount.toPlainString() + "\",\"taxAmount\":\"" + taxAmount.toPlainString() + "\"}",
+            null, null, now));
+      }
+      return new IssuedBlueInvoiceResult(
+          invoiceId, resolvedInvoiceNo, applicationId, app.getInvoiceType(),
+          amount, taxAmount, resolvedRate, resolvedProvider, "ISSUED");
+    });
   }
 
   public long issueBlueInvoice(
@@ -103,29 +236,22 @@ public class InvoiceService {
     long invoiceId = idGenerator.getAsLong();
     Instant now = clock.instant();
     LocalDateTime nowUtc = toUtc(now);
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
-      try {
-        if (mapper.issueApplicationCas(tenantId, applicationId, expectedAppVersion) != 1) {
-          session.rollback();
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-        }
-        mapper.insertBlueInvoice(invoiceId, tenantId, invoiceNo, applicationId, provider, invoiceType, amount, taxAmount, nowUtc);
-        if (auditLogWriter != null) {
-          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
-              tenantId, 0L, "INVOICE", invoiceId, "INVOICE_ISSUED",
-              null,
-              "{\"invoiceNo\":\"" + safeJson(invoiceNo) + "\",\"applicationId\":" + applicationId
-                  + ",\"amount\":\"" + amount.toPlainString() + "\",\"taxAmount\":\"" + taxAmount.toPlainString() + "\"}",
-              null, null, now));
-        }
-        session.commit();
-        return invoiceId;
-      } catch (SQLException | RuntimeException | Error ex) {
-        session.rollback();
-        throw ex;
+    return inLocalTransaction((mapper, conn) -> {
+      if (mapper.issueApplicationCas(tenantId, applicationId, expectedAppVersion) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-    }
+      mapper.insertBlueInvoice(
+          invoiceId, tenantId, invoiceNo, applicationId, provider, invoiceType, amount, taxAmount, null, nowUtc);
+      if (auditLogWriter != null) {
+        auditLogWriter.append(conn, AuditLogEntry.simple(
+            tenantId, 0L, "INVOICE", invoiceId, "INVOICE_ISSUED",
+            null,
+            "{\"invoiceNo\":\"" + safeJson(invoiceNo) + "\",\"applicationId\":" + applicationId
+                + ",\"amount\":\"" + amount.toPlainString() + "\",\"taxAmount\":\"" + taxAmount.toPlainString() + "\"}",
+            null, null, now));
+      }
+      return invoiceId;
+    });
   }
 
   public long redFlushInvoice(long tenantId, long originalInvoiceId, int expectedVersion, String redInvoiceNo)
@@ -133,29 +259,21 @@ public class InvoiceService {
     long redId = idGenerator.getAsLong();
     Instant now = clock.instant();
     LocalDateTime nowUtc = toUtc(now);
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
-      try {
-        if (mapper.redFlushInvoiceCas(tenantId, originalInvoiceId, expectedVersion, nowUtc) != 1) {
-          session.rollback();
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-        }
-        mapper.insertInvoiceRelation(idGenerator.getAsLong(), tenantId, originalInvoiceId, redId);
-        if (auditLogWriter != null) {
-          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
-              tenantId, 0L, "INVOICE", originalInvoiceId, "INVOICE_RED_FLUSHED",
-              "{\"status\":\"ISSUED\",\"version\":" + expectedVersion + "}",
-              "{\"status\":\"RED_FLUSHED\",\"redInvoiceId\":" + redId
-                  + ",\"redInvoiceNo\":\"" + safeJson(redInvoiceNo) + "\"}",
-              null, null, now));
-        }
-        session.commit();
-        return redId;
-      } catch (SQLException | RuntimeException | Error ex) {
-        session.rollback();
-        throw ex;
+    return inLocalTransaction((mapper, conn) -> {
+      if (mapper.redFlushInvoiceCas(tenantId, originalInvoiceId, expectedVersion, nowUtc) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-    }
+      mapper.insertInvoiceRelation(idGenerator.getAsLong(), tenantId, originalInvoiceId, redId);
+      if (auditLogWriter != null) {
+        auditLogWriter.append(conn, AuditLogEntry.simple(
+            tenantId, 0L, "INVOICE", originalInvoiceId, "INVOICE_RED_FLUSHED",
+            "{\"status\":\"ISSUED\",\"version\":" + expectedVersion + "}",
+            "{\"status\":\"RED_FLUSHED\",\"redInvoiceId\":" + redId
+                + ",\"redInvoiceNo\":\"" + safeJson(redInvoiceNo) + "\"}",
+            null, null, now));
+      }
+      return redId;
+    });
   }
 
   public String findInvoiceStatus(long tenantId, long invoiceId) throws SQLException {
@@ -166,8 +284,8 @@ public class InvoiceService {
     }
   }
 
-  public Map<String, Object> submitApplication(long tenantId, long applicationId, long operatorId, Integer expectedVersion)
-      throws SQLException {
+  public SubmitApplicationResult submitApplication(
+      long tenantId, long applicationId, long operatorId, Integer expectedVersion) throws SQLException {
     LocalDateTime now = toUtc(clock.instant());
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
@@ -178,7 +296,7 @@ public class InvoiceService {
       String status = row.getStatus();
       int version = row.getVersion() == null ? 0 : row.getVersion();
       if ("SUBMITTED".equals(status)) {
-        return Map.of("applicationId", applicationId, "status", "SUBMITTED", "version", version);
+        return new SubmitApplicationResult(applicationId, "SUBMITTED", version);
       }
       if (!"DRAFT".equals(status)) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
@@ -187,7 +305,7 @@ public class InvoiceService {
       if (mapper.submitApplicationCas(tenantId, applicationId, operatorId, matchVersion, now) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      return Map.of("applicationId", applicationId, "status", "SUBMITTED", "version", matchVersion + 1);
+      return new SubmitApplicationResult(applicationId, "SUBMITTED", matchVersion + 1);
     }
   }
 
@@ -207,35 +325,28 @@ public class InvoiceService {
         .collect(Collectors.joining(",")));
     ScopeFilter scope = resolveScope(tenantId);
 
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
-      try {
-        InvoiceRowEntity inv = mapper.findInvoiceAppAndNoScoped(tenantId, invoiceId, scope.mode(), scope.userId());
-        if (inv == null) {
-          throw new BusinessException(INVOICE_NOT_FOUND);
-        }
-        long applicationId = inv.getApplicationId();
-        String invoiceNo = inv.getInvoiceNo();
-        String deliveryType = parentInstructionId != null ? "MANUAL_RESEND" : "MANUAL_SEND";
-        mapper.insertDeliveryInstruction(
-            instructionId, tenantId, invoiceId, applicationId, deliveryType,
-            parentInstructionId, resolvedTemplate, "Invoice " + invoiceNo, recipientHash, requestedBy, nowUtc);
-        for (EmailRecipientCmd rec : recipients) {
-          String cleanEmail = rec.email().trim();
-          mapper.insertDeliveryRecipient(
-              idGenerator.getAsLong(), tenantId, instructionId,
-              rec.type() == null ? "TO" : rec.type().trim().toUpperCase(Locale.ROOT),
-              cleanEmail, sha256Hex(cleanEmail.toLowerCase(Locale.ROOT)), rec.displayName(), nowUtc);
-        }
-        session.commit();
-        return new DeliveryInstructionView(
-            instructionId, tenantId, invoiceId, applicationId, deliveryType,
-            "ADMIN_CONSOLE", resolvedTemplate, "PENDING", now, null, 0);
-      } catch (RuntimeException | Error ex) {
-        session.rollback();
-        throw ex;
+    return inLocalTransaction((mapper, conn) -> {
+      InvoiceRowEntity inv = mapper.findInvoiceAppAndNoScoped(tenantId, invoiceId, scope.mode(), scope.userId());
+      if (inv == null) {
+        throw new BusinessException(INVOICE_NOT_FOUND);
       }
-    }
+      long applicationId = inv.getApplicationId();
+      String invoiceNo = inv.getInvoiceNo();
+      String deliveryType = parentInstructionId != null ? "MANUAL_RESEND" : "MANUAL_SEND";
+      mapper.insertDeliveryInstruction(
+          instructionId, tenantId, invoiceId, applicationId, deliveryType,
+          parentInstructionId, resolvedTemplate, "Invoice " + invoiceNo, recipientHash, requestedBy, nowUtc);
+      for (EmailRecipientCmd rec : recipients) {
+        String cleanEmail = rec.email().trim();
+        mapper.insertDeliveryRecipient(
+            idGenerator.getAsLong(), tenantId, instructionId,
+            rec.type() == null ? "TO" : rec.type().trim().toUpperCase(Locale.ROOT),
+            cleanEmail, sha256Hex(cleanEmail.toLowerCase(Locale.ROOT)), rec.displayName(), nowUtc);
+      }
+      return new DeliveryInstructionView(
+          instructionId, tenantId, invoiceId, applicationId, deliveryType,
+          "ADMIN_CONSOLE", resolvedTemplate, "PENDING", now, null, 0);
+    });
   }
 
   public List<DeliveryInstructionView> listEmailDeliveries(long tenantId, long invoiceId) throws SQLException {
@@ -300,38 +411,33 @@ public class InvoiceService {
       if ("ISSUED".equals(norm) && (outcome.invoiceNo() == null || outcome.invoiceNo().isBlank())) {
         continue;
       }
-      try (SqlSession session = sqlSessionFactory.openSession(false)) {
-        InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
-        try {
-          int updated = mapper.resolveUnknownApplicationCas(tenantId, appId, norm, version);
-          if (updated == 1) {
-            if ("ISSUED".equals(norm)) {
-              long invoiceId = idGenerator.getAsLong();
-              BigDecimal amt = outcome.amount() != null ? outcome.amount() : requestedAmount;
-              BigDecimal taxAmt = outcome.taxAmount() != null ? outcome.taxAmount() : BigDecimal.ZERO;
-              String provider = (outcome.provider() == null || outcome.provider().isBlank()) ? "UNKNOWN" : outcome.provider().trim();
-              mapper.insertBlueInvoice(invoiceId, tenantId, outcome.invoiceNo().trim(), appId, provider, invoiceType, amt, taxAmt, nowUtc);
-              if (auditLogWriter != null) {
-                auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
-                    tenantId, 0L, "INVOICE", invoiceId, "INVOICE_ISSUED_RECONCILED",
-                    "{\"appStatus\":\"UNKNOWN\"}",
-                    "{\"invoiceNo\":\"" + safeJson(outcome.invoiceNo().trim()) + "\",\"applicationId\":" + appId + "}",
-                    null, null, now));
-              }
-            } else if (auditLogWriter != null) {
-              auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
-                  tenantId, 0L, "INVOICE_APP", appId, "INVOICE_APP_" + norm,
-                  "{\"status\":\"UNKNOWN\"}", "{\"status\":\"" + norm + "\"}", null, null, now));
-            }
-            session.commit();
-            resolved++;
-          } else {
-            session.rollback();
-          }
-        } catch (SQLException | RuntimeException | Error ex) {
-          session.rollback();
-          throw ex;
+      boolean updatedRow = inLocalTransaction((mapper, conn) -> {
+        int updated = mapper.resolveUnknownApplicationCas(tenantId, appId, norm, version);
+        if (updated != 1) {
+          return false;
         }
+        if ("ISSUED".equals(norm)) {
+          long invoiceId = idGenerator.getAsLong();
+          BigDecimal amt = outcome.amount() != null ? outcome.amount() : requestedAmount;
+          BigDecimal taxAmt = outcome.taxAmount() != null ? outcome.taxAmount() : BigDecimal.ZERO;
+          String provider = (outcome.provider() == null || outcome.provider().isBlank()) ? "UNKNOWN" : outcome.provider().trim();
+          mapper.insertBlueInvoice(invoiceId, tenantId, outcome.invoiceNo().trim(), appId, provider, invoiceType, amt, taxAmt, null, nowUtc);
+          if (auditLogWriter != null) {
+            auditLogWriter.append(conn, AuditLogEntry.simple(
+                tenantId, 0L, "INVOICE", invoiceId, "INVOICE_ISSUED_RECONCILED",
+                "{\"appStatus\":\"UNKNOWN\"}",
+                "{\"invoiceNo\":\"" + safeJson(outcome.invoiceNo().trim()) + "\",\"applicationId\":" + appId + "}",
+                null, null, now));
+          }
+        } else if (auditLogWriter != null) {
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, 0L, "INVOICE_APP", appId, "INVOICE_APP_" + norm,
+              "{\"status\":\"UNKNOWN\"}", "{\"status\":\"" + norm + "\"}", null, null, now));
+        }
+        return true;
+      });
+      if (updatedRow) {
+        resolved++;
       }
     }
     return resolved;
@@ -363,36 +469,31 @@ public class InvoiceService {
         continue;
       }
       String targetStatus = succeeded ? "SUCCEEDED" : norm;
-      try (SqlSession session = sqlSessionFactory.openSession(false)) {
-        InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
-        try {
-          int updated = mapper.resolveUnknownRedFlushApplicationCas(tenantId, redAppId, targetStatus);
-          if (updated == 1) {
-            if (succeeded) {
-              long redId = idGenerator.getAsLong();
-              mapper.redFlushInvoiceWithoutVersion(tenantId, originalInvoiceId, nowUtc);
-              mapper.insertInvoiceRelation(idGenerator.getAsLong(), tenantId, originalInvoiceId, redId);
-              if (auditLogWriter != null) {
-                auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
-                    tenantId, 0L, "INVOICE", originalInvoiceId, "INVOICE_RED_FLUSH_RECONCILED",
-                    "{\"redAppStatus\":\"UNKNOWN\"}",
-                    "{\"redAppId\":" + redAppId + ",\"redInvoiceId\":" + redId + ",\"status\":\"RED_FLUSHED\"}",
-                    null, null, now));
-              }
-            } else if (auditLogWriter != null) {
-              auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
-                  tenantId, 0L, "INVOICE_RED_APP", redAppId, "INVOICE_RED_APP_" + norm,
-                  "{\"status\":\"UNKNOWN\"}", "{\"status\":\"" + norm + "\"}", null, null, now));
-            }
-            session.commit();
-            resolved++;
-          } else {
-            session.rollback();
-          }
-        } catch (SQLException | RuntimeException | Error ex) {
-          session.rollback();
-          throw ex;
+      boolean updatedRow = inLocalTransaction((mapper, conn) -> {
+        int updated = mapper.resolveUnknownRedFlushApplicationCas(tenantId, redAppId, targetStatus);
+        if (updated != 1) {
+          return false;
         }
+        if (succeeded) {
+          long redId = idGenerator.getAsLong();
+          mapper.redFlushInvoiceWithoutVersion(tenantId, originalInvoiceId, nowUtc);
+          mapper.insertInvoiceRelation(idGenerator.getAsLong(), tenantId, originalInvoiceId, redId);
+          if (auditLogWriter != null) {
+            auditLogWriter.append(conn, AuditLogEntry.simple(
+                tenantId, 0L, "INVOICE", originalInvoiceId, "INVOICE_RED_FLUSH_RECONCILED",
+                "{\"redAppStatus\":\"UNKNOWN\"}",
+                "{\"redAppId\":" + redAppId + ",\"redInvoiceId\":" + redId + ",\"status\":\"RED_FLUSHED\"}",
+                null, null, now));
+          }
+        } else if (auditLogWriter != null) {
+          auditLogWriter.append(conn, AuditLogEntry.simple(
+              tenantId, 0L, "INVOICE_RED_APP", redAppId, "INVOICE_RED_APP_" + norm,
+              "{\"status\":\"UNKNOWN\"}", "{\"status\":\"" + norm + "\"}", null, null, now));
+        }
+        return true;
+      });
+      if (updatedRow) {
+        resolved++;
       }
     }
     return resolved;
@@ -417,6 +518,84 @@ public class InvoiceService {
               r.getIssuedAt()))
           .toList();
     }
+  }
+
+  @FunctionalInterface
+  private interface TxWork<T> {
+    T run(InvoiceMapper mapper, Connection conn) throws SQLException;
+  }
+
+  private <T> T inLocalTransaction(TxWork<T> work) throws SQLException {
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      Connection conn = session.getConnection();
+      boolean prevAutoCommit = conn.getAutoCommit();
+      if (prevAutoCommit) {
+        conn.setAutoCommit(false);
+      }
+      boolean committed = false;
+      try {
+        InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
+        T out = work.run(mapper, conn);
+        session.flushStatements();
+        conn.commit();
+        committed = true;
+        return out;
+      } finally {
+        if (!committed) {
+          try {
+            conn.rollback();
+          } catch (SQLException ignored) {
+          }
+        }
+        if (prevAutoCommit) {
+          try {
+            conn.setAutoCommit(true);
+          } catch (SQLException ignored) {
+          }
+        }
+      }
+    }
+  }
+
+  private static BigDecimal resolveTaxRate(String invoiceType, BigDecimal override) {
+    if (override != null && override.compareTo(BigDecimal.ZERO) >= 0 && override.compareTo(BigDecimal.ONE) < 0) {
+      return override;
+    }
+    if (invoiceType != null && invoiceType.toUpperCase(Locale.ROOT).startsWith("VAT_SPECIAL")) {
+      return new BigDecimal("0.09");
+    }
+    return new BigDecimal("0.06");
+  }
+
+  private static InvoiceApplicationSummary mapApplicationSummary(InvoiceApplicationRowEntity r) {
+    return new InvoiceApplicationSummary(
+        r.getId(),
+        r.getApplicationNo(),
+        r.getCustomerId() == null ? 0L : r.getCustomerId(),
+        r.getInvoiceType(),
+        r.getTitle(),
+        r.getRequestedAmount() == null ? BigDecimal.ZERO : r.getRequestedAmount(),
+        r.getStatus(),
+        r.getSubmittedAt(),
+        r.getVersion() == null ? 0 : r.getVersion());
+  }
+
+  private static InvoiceSummary mapInvoiceSummary(InvoiceRowEntity r) {
+    return new InvoiceSummary(
+        r.getId(),
+        r.getInvoiceNo(),
+        r.getApplicationId() == null ? 0L : r.getApplicationId(),
+        r.getApplicationNo(),
+        r.getCustomerId(),
+        r.getTitle(),
+        r.getProvider(),
+        r.getInvoiceType(),
+        r.getBlueOrRed(),
+        r.getAmount() == null ? BigDecimal.ZERO : r.getAmount(),
+        r.getTaxAmount() == null ? BigDecimal.ZERO : r.getTaxAmount(),
+        r.getStatus(),
+        r.getIssuedAt(),
+        r.getVersion() == null ? 0 : r.getVersion());
   }
 
   private record ScopeFilter(String mode, Long userId) {}

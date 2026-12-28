@@ -25,6 +25,11 @@ public interface ApMapper {
       @Param("dueDate") LocalDate dueDate,
       @Param("now") LocalDateTime now);
 
+  Integer existsPayableBySource(
+      @Param("tenantId") long tenantId,
+      @Param("sourceType") String sourceType,
+      @Param("sourceId") long sourceId);
+
   int recordPayoutCas(
       @Param("tenantId") long tenantId,
       @Param("payableId") long payableId,

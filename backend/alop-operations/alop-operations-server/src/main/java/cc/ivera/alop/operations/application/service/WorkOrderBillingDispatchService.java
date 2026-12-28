@@ -7,6 +7,7 @@ import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.common.workflow.WorkflowApprovalPort;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.framework.outbox.OutboxEvent;
+import cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderBillingRefRowEntity;
 import cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderChargeEntity;
 import cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderDispatchEntity;
 import cc.ivera.alop.operations.infrastructure.persistence.mapper.WorkOrderBillingDispatchMapper;
@@ -242,6 +243,12 @@ public class WorkOrderBillingDispatchService {
       }
       WorkOrderChargeEntity updated = mapper.findChargeByWorkOrder(tenantId, workOrderId);
       ChargeView view = toChargeView(updated);
+      WorkOrderBillingRefRowEntity woRef = resolveBillingRefBestEffort(mapper, tenantId, workOrderId);
+      String woNo = (woRef != null && woRef.getWorkOrderNo() != null)
+          ? woRef.getWorkOrderNo().replace("\\", "\\\\").replace("\"", "\\\"")
+          : "WO-" + workOrderId;
+      Long custId = woRef != null ? woRef.getCustomerId() : null;
+      Long agId = woRef != null ? woRef.getAgreementId() : null;
       enqueueEventIfConfigured(
           conn,
           tenantId,
@@ -250,6 +257,9 @@ public class WorkOrderBillingDispatchService {
           view.version(),
           "operations.work_order.bill_requested.v1",
           "{\"workOrderId\":" + workOrderId
+              + ",\"workOrderNo\":\"" + woNo + "\""
+              + ",\"customerId\":" + (custId == null ? "null" : custId)
+              + ",\"agreementId\":" + (agId == null ? "null" : agId)
               + ",\"totalAmount\":\"" + view.totalAmount().toPlainString()
               + "\",\"currency\":\"" + view.currency()
               + "\",\"payerType\":\"" + view.payerType() + "\"}");
@@ -476,6 +486,10 @@ public class WorkOrderBillingDispatchService {
           "VENDOR_COMPANY".equals(updated.assigneeType())
               || "EXTERNAL_FREELANCER".equals(updated.assigneeType());
       if (externalSettlementRequired) {
+        WorkOrderChargeEntity charge = mapper.findChargeByWorkOrder(tenantId, updated.workOrderId());
+        BigDecimal settleAmt = charge != null ? scaledMoney(charge.getVendorSettleAmount()) : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        String currency = (charge != null && charge.getCurrency() != null && !charge.getCurrency().isBlank())
+            ? charge.getCurrency() : "CNY";
         enqueueEventIfConfigured(
             conn,
             tenantId,
@@ -487,7 +501,9 @@ public class WorkOrderBillingDispatchService {
                 + ",\"dispatchId\":" + updated.id()
                 + ",\"assigneeType\":\"" + updated.assigneeType()
                 + "\",\"assigneeId\":" + (updated.assigneeId() == null ? "null" : updated.assigneeId())
-                + ",\"supplierId\":" + (updated.supplierId() == null ? "null" : updated.supplierId()) + "}");
+                + ",\"supplierId\":" + (updated.supplierId() == null ? "null" : updated.supplierId())
+                + ",\"vendorSettleAmount\":\"" + settleAmt.toPlainString()
+                + "\",\"currency\":\"" + currency + "\"}");
       }
       Long customerId = resolveCustomerIdBestEffort(mapper, tenantId, updated.workOrderId());
       if (customerId != null && customerId > 0) {
@@ -652,6 +668,15 @@ public class WorkOrderBillingDispatchService {
       WorkOrderBillingDispatchMapper mapper, long tenantId, long workOrderId) {
     try {
       return mapper.findWorkOrderCustomerId(tenantId, workOrderId);
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+  }
+
+  private static WorkOrderBillingRefRowEntity resolveBillingRefBestEffort(
+      WorkOrderBillingDispatchMapper mapper, long tenantId, long workOrderId) {
+    try {
+      return mapper.findWorkOrderBillingRef(tenantId, workOrderId);
     } catch (RuntimeException ignored) {
       return null;
     }

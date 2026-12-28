@@ -60,6 +60,14 @@
     )
   </insert>
 
+  <select id="existsPayableBySource" resultType="java.lang.Integer">
+    SELECT 1 FROM payable
+    WHERE tenant_id = #{tenantId}
+      AND source_type = #{sourceType}
+      AND source_id = #{sourceId}
+    LIMIT 1
+  </select>
+
   <update id="recordPayoutCas">
     UPDATE payable
     SET paid_amount = paid_amount + #{amount},
