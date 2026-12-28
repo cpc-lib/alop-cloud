@@ -13,6 +13,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
+  Calculator,
   CheckCircle,
   FileText,
   Gavel,
@@ -26,6 +27,7 @@ import {
   reservationApi,
   type AgreementListItem,
 } from '@/api/business';
+import { billingRuleApi, type RentPricingRuleItem } from '@/api/finance';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { DepositSettlementDrawer } from '@/features/agreement/DepositSettlementDrawer';
 import { RenewalPrelistDrawer } from '@/features/agreement/RenewalPrelistDrawer';
@@ -85,6 +87,16 @@ export const AgreementConsole: React.FC = () => {
   );
   const [version, setVersion] = useState(0);
 
+  // Rent pricing rule binding for quick draft calculation
+  const [rentRules, setRentRules] = useState<RentPricingRuleItem[]>([]);
+  const [selectedRuleId, setSelectedRuleId] = useState<number | undefined>(undefined);
+  const [draftAreaSqm, setDraftAreaSqm] = useState('100');
+  const [draftStartDate, setDraftStartDate] = useState('2027-01-01');
+  const [draftEndDate, setDraftEndDate] = useState('2027-12-31');
+  const [draftTotalAmount, setDraftTotalAmount] = useState('120000');
+  const [draftDepositAmount, setDraftDepositAmount] = useState('20000');
+  const [simulatingDraft, setSimulatingDraft] = useState(false);
+
   // Real tenant agreement ledger
   const [agreements, setAgreements] = useState<AgreementListItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -117,6 +129,39 @@ export const AgreementConsole: React.FC = () => {
     void loadAgreements();
   }, [loadAgreements]);
 
+  useEffect(() => {
+    billingRuleApi
+      .listRentRules('ACTIVE')
+      .then((res) => setRentRules(Array.isArray(res?.items) ? res.items : []))
+      .catch(() => setRentRules([]));
+  }, []);
+
+  const handleApplyRentRule = async () => {
+    if (!selectedRuleId) {
+      message.warning('请先选择一条租金规则模板');
+      return;
+    }
+    setSimulatingDraft(true);
+    try {
+      const sim = await billingRuleApi.simulateRentSchedule({
+        ruleId: selectedRuleId,
+        areaSqm: Number(draftAreaSqm || 100),
+        startDate: draftStartDate,
+        endDate: draftEndDate,
+      });
+      setDraftTotalAmount(String(sim.totalPayableAmount));
+      const suggestedDeposit = Number((Number(sim.baseMonthlyRent) * 2).toFixed(2));
+      setDraftDepositAmount(String(suggestedDeposit));
+      message.success(
+        `已按规则测算：${sim.periodCount} 期总租金 ${fmtMoney(sim.totalPayableAmount)}，建议押金（2个月）${fmtMoney(suggestedDeposit)}`,
+      );
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '按租金规则测算失败');
+    } finally {
+      setSimulatingDraft(false);
+    }
+  };
+
   const openSettleDrawer = (row: AgreementListItem) => {
     setActiveAgreement(row);
     setSettleDrawerOpen(true);
@@ -145,11 +190,11 @@ export const AgreementConsole: React.FC = () => {
         customerId: Number(flow.customerId || 501),
         quotationVersionId: 601,
         reservationId: Number(reservationId),
-        startTime: '2026-12-20T00:00:00Z',
-        endTime: '2027-12-20T00:00:00Z',
+        startTime: `${draftStartDate}T00:00:00Z`,
+        endTime: `${draftEndDate}T23:59:59Z`,
         currency: 'CNY',
-        totalAmount: 120000,
-        depositAmount: 20000,
+        totalAmount: Number(draftTotalAmount || 120000),
+        depositAmount: Number(draftDepositAmount || 20000),
       })) as { id?: number | string; agreementId?: number | string; version?: number };
       const idStr = String(res?.id ?? res?.agreementId ?? '');
       if (idStr) setAgreementId(idStr);
@@ -421,6 +466,89 @@ export const AgreementConsole: React.FC = () => {
                   id="ag-no"
                   value={agreementNo}
                   onChange={(e) => setAgreementNo(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {rentRules.length > 0 && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  background: '#f8fafc',
+                  border: '1px solid var(--alop-border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ fontSize: 12, fontWeight: 600 }}>引用租金规则自动测算（联动 alop-billing）</div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Select
+                    size="small"
+                    allowClear
+                    placeholder="选择已生效租金规则模板"
+                    value={selectedRuleId}
+                    onChange={setSelectedRuleId}
+                    style={{ flex: 1, minWidth: 200 }}
+                    options={rentRules.map((r) => ({ value: r.id, label: `${r.ruleName} (${r.ruleCode})` }))}
+                  />
+                  <input
+                    aria-label="计租面积"
+                    value={draftAreaSqm}
+                    onChange={(e) => setDraftAreaSqm(e.target.value)}
+                    placeholder="面积㎡"
+                    style={{ width: 76 }}
+                  />
+                  <Button
+                    size="small"
+                    icon={<Calculator size={13} />}
+                    loading={simulatingDraft}
+                    disabled={!selectedRuleId}
+                    onClick={() => void handleApplyRentRule()}
+                  >
+                    按规则测算填入
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="alop-form-row-2">
+              <div className="alop-inline-field">
+                <label htmlFor="ag-start">起租日期</label>
+                <input
+                  id="ag-start"
+                  type="date"
+                  value={draftStartDate}
+                  onChange={(e) => setDraftStartDate(e.target.value)}
+                />
+              </div>
+              <div className="alop-inline-field">
+                <label htmlFor="ag-end">到期日期</label>
+                <input
+                  id="ag-end"
+                  type="date"
+                  value={draftEndDate}
+                  onChange={(e) => setDraftEndDate(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="alop-form-row-2">
+              <div className="alop-inline-field">
+                <label htmlFor="ag-total">租期总额 (¥)</label>
+                <input
+                  id="ag-total"
+                  value={draftTotalAmount}
+                  onChange={(e) => setDraftTotalAmount(e.target.value)}
+                />
+              </div>
+              <div className="alop-inline-field">
+                <label htmlFor="ag-deposit">履约押金 (¥)</label>
+                <input
+                  id="ag-deposit"
+                  value={draftDepositAmount}
+                  onChange={(e) => setDraftDepositAmount(e.target.value)}
                 />
               </div>
             </div>

@@ -26,3 +26,9 @@ export const submitCompetingBid = (
   data: { bidMonthlyRent: number; proposedTermMonths?: number; remark?: string }
 ) =>
   request<any>({ url: `/api/app/v1/agreements/${agreementId}/prelisting/bids`, method: 'POST', data })
+
+export const getMyDeposit = (agreementId: string | number) =>
+  request<any>({ url: `/api/app/v1/security-deposits/${agreementId}`, method: 'GET' })
+
+export const listMyDepositTransactions = (agreementId: string | number) =>
+  request<{ items: any[] }>({ url: `/api/app/v1/security-deposits/${agreementId}/transactions`, method: 'GET' })

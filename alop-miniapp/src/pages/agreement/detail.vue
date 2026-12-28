@@ -1,12 +1,21 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import { getAgreement, getRenewalOverview, submitCompetingBid, submitRenewalDecision } from '@/api/agreement'
+import {
+  getAgreement,
+  getMyDeposit,
+  getRenewalOverview,
+  listMyDepositTransactions,
+  submitCompetingBid,
+  submitRenewalDecision
+} from '@/api/agreement'
 import AlopProgressBar, { type ProgressStep } from '@/components/AlopProgressBar.vue'
 
 const agreementId = ref('')
 const detail = ref<any>(null)
 const renewal = ref<any>(null)
+const deposit = ref<any>(null)
+const depositTxs = ref<any[]>([])
 const renewalBusy = ref(false)
 const bidRent = ref('')
 const bidRemark = ref('')
@@ -29,6 +38,33 @@ const AGREEMENT_STATUS_LABEL: Record<string, string> = {
   EXPIRED: '已到期',
   CLOSED: '已结清关闭'
 }
+
+const DEPOSIT_STATUS_LABEL: Record<string, string> = {
+  HELD: '在押托管',
+  PAID: '在押已实收',
+  TOP_UP_REQUIRED: '待补交押金差额',
+  CARRIED_OVER: '已结转至续租合同',
+  PARTIALLY_DEDUCTED: '部分抵扣',
+  REFUNDING: '退款出款中',
+  REFUNDED: '已结算待出款确认',
+  REFUND_FAILED: '出款失败待处理',
+  CLOSED: '已出款结清'
+}
+
+const DEPOSIT_TX_LABEL: Record<string, string> = {
+  RECEIPT: '押金收取',
+  DEDUCTION: '退租抵扣',
+  CARRYOVER_OUT: '续租转出',
+  CARRYOVER_IN: '续租转入',
+  TOP_UP_RECEIPT: '补差实收',
+  REFUND_SUCCESS: '押金释放',
+  REFUND_CONFIRMED: '出款成功'
+}
+
+const depositStatusText = computed(() => {
+  const s = String(deposit.value?.status || '')
+  return DEPOSIT_STATUS_LABEL[s] || s
+})
 
 const statusText = computed(() => {
   const s = String(detail.value?.status || 'DRAFT')
@@ -87,7 +123,14 @@ async function loadDetail(id: string) {
   errorMessage.value = ''
   try {
     detail.value = await getAgreement(id)
-    renewal.value = await getRenewalOverview(id).catch(() => null)
+    const [renRes, depRes, txRes] = await Promise.all([
+      getRenewalOverview(id).catch(() => null),
+      getMyDeposit(id).catch(() => null),
+      listMyDepositTransactions(id).catch(() => ({ items: [] }))
+    ])
+    renewal.value = renRes
+    deposit.value = depRes
+    depositTxs.value = Array.isArray(txRes?.items) ? txRes.items.slice(0, 5) : []
     if (renewal.value?.prelisting?.askingMonthlyRent && !bidRent.value) {
       bidRent.value = String(renewal.value.prelisting.askingMonthlyRent)
     }
@@ -202,6 +245,41 @@ onLoad((query) => {
       </view>
     </view>
 
+    <view v-if="deposit" class="card renewal-card">
+      <view class="card-top">
+        <text class="section-title">押金托管与补差进度</text>
+        <text class="status-pill">{{ depositStatusText }}</text>
+      </view>
+      <view v-if="deposit.status === 'TOP_UP_REQUIRED' && Number(deposit.shortfallAmount) > 0" class="shortfall-tip">
+        续租押金提高：原押金已自动结转 ¥{{ deposit.availableBalance }}，仍需补交差额 ¥{{ deposit.shortfallAmount }}（完成后自动转入在押托管）。
+      </view>
+      <view class="info-grid">
+        <view class="info-cell">
+          <text class="info-key">合同应缴押金</text>
+          <text class="info-val">¥{{ deposit.requiredAmount }}</text>
+        </view>
+        <view class="info-cell">
+          <text class="info-key">当前可用余额</text>
+          <text class="info-val">¥{{ deposit.availableBalance }}</text>
+        </view>
+        <view class="info-cell">
+          <text class="info-key">累计抵扣</text>
+          <text class="info-val">¥{{ deposit.deductedAmount }}</text>
+        </view>
+        <view class="info-cell">
+          <text class="info-key">累计退还</text>
+          <text class="info-val">¥{{ deposit.refundedAmount }}</text>
+        </view>
+      </view>
+      <view v-if="depositTxs.length > 0" class="tx-list">
+        <view v-for="tx in depositTxs" :key="tx.id" class="tx-row">
+          <text class="tx-type">{{ DEPOSIT_TX_LABEL[tx.transactionType] || tx.transactionType }}</text>
+          <text class="tx-reason">{{ tx.reason || '-' }}</text>
+          <text class="tx-amt">¥{{ tx.amount }}</text>
+        </view>
+      </view>
+    </view>
+
     <view v-if="renewal" class="card renewal-card">
       <view class="card-top">
         <text class="section-title">续租意向与预挂网竞租</text>
@@ -299,6 +377,34 @@ onLoad((query) => {
   font-size: 23rpx;
   margin-top: 10rpx;
 }
+.shortfall-tip {
+  background: #fff7ed;
+  border: 1px solid #fdba74;
+  color: #9a3412;
+  border-radius: 12rpx;
+  padding: 12rpx 16rpx;
+  font-size: 23rpx;
+  margin-bottom: 14rpx;
+  line-height: 1.5;
+}
+.tx-list {
+  margin-top: 14rpx;
+  border-top: 1px dashed #dfe4e1;
+  padding-top: 12rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+.tx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+  font-size: 22rpx;
+}
+.tx-type { color: #0f766e; font-weight: 600; flex-shrink: 0; }
+.tx-reason { color: #627069; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-amt { color: #141b18; font-weight: 600; flex-shrink: 0; }
 .bid-box { margin-top: 16rpx; display: flex; flex-direction: column; gap: 12rpx; }
 .bid-meta {
   background: var(--m-surface-subtle, #f7f9f8);

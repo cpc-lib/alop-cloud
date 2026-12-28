@@ -642,18 +642,22 @@ INSERT IGNORE INTO tax_category (id, tenant_id, category_code, category_name, st
   (7002, 100, 'PROPERTY_FEE',      '物业管理服务',      'ACTIVE', NOW(3), NOW(3)),
   (7003, 100, 'PARKING_FEE',       '停车位租赁服务',    'ACTIVE', NOW(3), NOW(3)),
   (7004, 100, 'UTILITY_WATER',     '自来水代收转付',    'ACTIVE', NOW(3), NOW(3)),
-  (7005, 100, 'UTILITY_ELECTRIC',  '电力代收转付',      'ACTIVE', NOW(3), NOW(3)),
-  (7006, 100, 'REPAIR_SERVICE',    '工程维修服务',      'ACTIVE', NOW(3), NOW(3));
+  (7005, 100, 'UTILITY_ELECTRIC',        '电力代收转付',      'ACTIVE', NOW(3), NOW(3)),
+  (7006, 100, 'REPAIR_SERVICE',          '工程维修服务',      'ACTIVE', NOW(3), NOW(3)),
+  (7007, 100, 'RENT_VAT',                '租金增值税',        'ACTIVE', NOW(3), NOW(3)),
+  (7008, 100, 'PROPERTY_MANAGEMENT_FEE', '物业管理费',        'ACTIVE', NOW(3), NOW(3));
 
 INSERT IGNORE INTO tax_rule
   (id, tenant_id, jurisdiction_code, tax_category_code, tax_mode, tax_rate, effective_from, effective_to, version_no, status, created_at, updated_at)
 VALUES
-  (7101, 100, 'CN', 'LEASE_SERVICE',    'VAT_EXCLUSIVE', 0.09000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
-  (7102, 100, 'CN', 'PROPERTY_FEE',     'VAT_EXCLUSIVE', 0.06000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
-  (7103, 100, 'CN', 'PARKING_FEE',      'VAT_EXCLUSIVE', 0.09000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
-  (7104, 100, 'CN', 'UTILITY_WATER',    'VAT_EXCLUSIVE', 0.03000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
-  (7105, 100, 'CN', 'UTILITY_ELECTRIC', 'VAT_EXCLUSIVE', 0.13000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
-  (7106, 100, 'CN', 'REPAIR_SERVICE',   'VAT_EXCLUSIVE', 0.06000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3));
+  (7101, 100, 'CN', 'LEASE_SERVICE',           'VAT_EXCLUSIVE', 0.09000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
+  (7102, 100, 'CN', 'PROPERTY_FEE',            'VAT_EXCLUSIVE', 0.06000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
+  (7103, 100, 'CN', 'PARKING_FEE',             'VAT_EXCLUSIVE', 0.09000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
+  (7104, 100, 'CN', 'UTILITY_WATER',           'VAT_EXCLUSIVE', 0.03000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
+  (7105, 100, 'CN', 'UTILITY_ELECTRIC',        'VAT_EXCLUSIVE', 0.13000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
+  (7106, 100, 'CN', 'REPAIR_SERVICE',          'VAT_EXCLUSIVE', 0.06000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
+  (7107, 100, 'CN', 'RENT_VAT',                'VAT_EXCLUSIVE', 0.09000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3)),
+  (7108, 100, 'CN', 'PROPERTY_MANAGEMENT_FEE', 'VAT_EXCLUSIVE', 0.06000000, '2026-01-01 00:00:00.000', NULL, 0, 'ACTIVE', NOW(3), NOW(3));
 
 USE alop_integration;
 INSERT IGNORE INTO integration_task

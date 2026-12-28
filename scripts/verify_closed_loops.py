@@ -271,7 +271,7 @@ def run_loop_3_agreement_prelisting_mq(alice_tok: str) -> None:
         )
 
 
-def run_loop_4_deposit_carryover(alice_tok: str) -> None:
+def run_loop_4_deposit_carryover(alice_tok: str, manager_tok: str) -> None:
     loop = "L4-Deposit"
     _, d988003 = req("GET", f"{GW}/api/admin/v1/security-deposits/988003", token=alice_tok)
     record(
@@ -279,6 +279,16 @@ def run_loop_4_deposit_carryover(alice_tok: str) -> None:
         "988003 deposit settled & closed",
         d988003.get("data", {}).get("status") == "CLOSED" and float(d988003.get("data", {}).get("availableBalance", -1)) == 0.0,
         f"status={d988003.get('data', {}).get('status')}, bal={d988003.get('data', {}).get('availableBalance')}",
+    )
+
+    # C-portal IDOR-isolated deposit read: alice (userId=1001) owns 988001, manager (1004) must get 404
+    c_own, r_own = req("GET", f"{GW}/api/app/v1/security-deposits/988001", token=alice_tok)
+    c_idor, _ = req("GET", f"{GW}/api/app/v1/security-deposits/988001", token=manager_tok)
+    record(
+        loop,
+        "C-portal deposit owner 200 & IDOR 404",
+        c_own == 200 and float(r_own.get("data", {}).get("availableBalance", 0)) == 12000.0 and c_idor == 404,
+        f"owner={c_own}(bal={r_own.get('data', {}).get('availableBalance')}), otherUser={c_idor}",
     )
 
     tgt_ids = [989961, 989962, 989963, 989964]
@@ -378,7 +388,10 @@ def run_loop_4_deposit_carryover(alice_tok: str) -> None:
 def run_loop_5_tax_callback_health(alice_tok: str, check_health: bool) -> None:
     loop = "L5-Tax&Ops"
     ct, rt = req("GET", f"{GW}/api/admin/v1/tax/rules/effective-rate?jurisdictionCode=CN&taxCategoryCode=RENT_VAT", token=alice_tok)
-    record(loop, "Tax effective-rate lookup (RENT_VAT)", ct == 200, f"status={ct}, data={rt.get('data')}")
+    cp, rp = req("GET", f"{GW}/api/admin/v1/tax/rules/effective-rate?jurisdictionCode=CN&taxCategoryCode=PROPERTY_MANAGEMENT_FEE", token=alice_tok)
+    r_rent = float(rt.get("data", {}).get("taxRate", 0)) if ct == 200 else 0.0
+    r_prop = float(rp.get("data", {}).get("taxRate", 0)) if cp == 200 else 0.0
+    record(loop, "Tax effective-rate lookup (RENT_VAT 9% & PROP 6%)", ct == 200 and cp == 200 and abs(r_rent - 0.09) < 1e-6 and abs(r_prop - 0.06) < 1e-6, f"RENT_VAT={r_rent}, PROP={r_prop}")
 
     cc, _ = req("POST", f"{GW}/api/callback/v1/payments/wechat", {"event": "test"}, headers={"X-Callback-Signature": "bad-sig"})
     record(loop, "Payment webhook fail-closed (403/503)", cc in (403, 503), f"status={cc}")
@@ -402,7 +415,7 @@ def main() -> int:
     run_loop_1_security_datascope_catalog(alice_tok, manager_tok)
     run_loop_2_billing_rules(alice_tok, cashier_tok)
     run_loop_3_agreement_prelisting_mq(alice_tok)
-    run_loop_4_deposit_carryover(alice_tok)
+    run_loop_4_deposit_carryover(alice_tok, manager_tok)
     run_loop_5_tax_callback_health(alice_tok, not args.skip_docker_health)
 
     passed = sum(1 for r in RESULTS if r.passed)

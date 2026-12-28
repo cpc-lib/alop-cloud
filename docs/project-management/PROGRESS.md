@@ -5,7 +5,22 @@
 
 ---
 
-## 0.0 2026-12-28 全链路闭环回归总验收（5 大业务闭环 + 85 模块 + 12 类真实 IT）
+## 0.0 2026-12-28 最新交付（C 端押金补差可视化、起草合同联动租金规则、VAT 税率修复与 K8s 桥接同步）
+
+- **C 端租客押金托管与续租补差进度闭环（`alop-finance` + `alop-gateway` + `alop-miniapp`）**：
+  - `alop-finance` 新增强类型、零 `Map` 的 [AppFinanceV1Controller.java](../../backend/alop-finance/alop-finance-server/src/main/java/cc/ivera/alop/finance/interfaces/rest/AppFinanceV1Controller.java)（`GET /api/app/v1/security-deposits/{agreementId}` 与 `/transactions`），严格按 `actor.userId()` 实施同租户归属隔离（非本人返回 `404`），自动计算并透出 `shortfallAmount`（续租押金差额）。
+  - `alop-gateway`（`application.yml` 与 `application-local.yml`）新增 `/api/app/v1/security-deposits/**` 路由至 `alop-finance`；`alop-miniapp` `pages/agreement/detail.vue` 新增「押金托管与补差进度」卡片（含 `TOP_UP_REQUIRED` 橙色差额提醒条及最近 5 条押金流水）。
+- **管理端起草合同联动租金规则库（`alop-admin-web`）**：
+  - `AgreementConsole.tsx`「快速起草与签署」支持拉取已生效 `rent_pricing_rule` 模板，按计租面积与起止日期一键测算并自动回填租期总额与建议押金（2 个月基准月租），打通「计费规则 → 合同起草 → 押金结转」主链路。
+- **税率演示基线补齐（`alop-tax`）**：
+  - `scripts/seed_demo_data.py` 补齐 `RENT_VAT`（9% `VAT_EXCLUSIVE`）与 `PROPERTY_MANAGEMENT_FEE`（6% `VAT_EXCLUSIVE`）税目及生效税率规则，解决此前 `RENT_VAT` 查询返回 `0` 的问题。
+- **K8s 生产清单同步（`deployment/k8s/services.yaml`）**：
+  - 为 `alop-payment` 同步 `ALOP_FINANCE_INTERNAL_BASE_URL`、为 `alop-finance` 同步 `ALOP_PAYMENT_INTERNAL_BASE_URL`（均配合 `ALOP_INTERNAL_AUTH_TOKEN` 最小权限秘钥引用）。
+- **验证**：`32/32` Maven Reactor `BUILD SUCCESS`（`alop-finance-server` **37/37 PASS** 含 `AppFinanceV1ControllerTest`、`alop-gateway` 策略测试全过）；`alop-admin-web`（`8.94s`）与 `alop-miniapp`（`build:h5` + `build:mp-weixin`）全部通过；升级后的 `scripts/verify_closed_loops.py` **`23/23 PASSED, 0 FAILED`**（实测 `RENT_VAT=0.09`、`PROP=0.06`、C 端押金本人 `200`/`¥12,000`、他客 IDOR `404`、30/30 容器健康）；`SPEC_EXIT=0`、零相对导入、零无类型 `Map`。
+
+---
+
+## 0.0a 2026-12-28 全链路闭环回归总验收（5 大业务闭环 + 85 模块 + 12 类真实 IT）
 
 - **新增可复用自恢复闭环回归套件**：[verify_closed_loops.py](../../scripts/verify_closed_loops.py)（一键执行 `python scripts/verify_closed_loops.py`，自动清理临时记录并恢复演示数据）。
 - **5 大业务闭环实测结果（`22/22 PASSED, 0 FAILED`，耗时 `11s`）**：
