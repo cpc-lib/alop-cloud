@@ -1,6 +1,7 @@
 package cc.ivera.alop.tenant.infrastructure.client;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.security.InternalTokenVerifier;
 import cc.ivera.alop.tenant.api.client.TenantAdmissionClient;
 import cc.ivera.alop.tenant.api.dto.TenantAdmissionResponse;
 import cc.ivera.alop.tenant.application.error.TenantLifecycleErrors;
@@ -13,9 +14,15 @@ public final class HttpTenantAdmissionClient implements TenantAdmissionClient {
     private static final String ADMISSION_PATH = "/internal/tenants/{tenantId}/admission";
 
     private final RestClient restClient;
+    private final String internalToken;
 
     public HttpTenantAdmissionClient(RestClient restClient) {
+        this(restClient, null);
+    }
+
+    public HttpTenantAdmissionClient(RestClient restClient, String internalToken) {
         this.restClient = Objects.requireNonNull(restClient, "restClient");
+        this.internalToken = internalToken == null ? "" : internalToken.trim();
     }
 
     @Override
@@ -24,11 +31,13 @@ public final class HttpTenantAdmissionClient implements TenantAdmissionClient {
             throw new IllegalArgumentException("tenantId must be positive");
         }
         try {
-            TenantAdmissionResponse response = restClient.get()
+            RestClient.RequestHeadersSpec<?> spec = restClient.get()
                     .uri(ADMISSION_PATH, tenantId)
-                    .accept(MediaType.APPLICATION_JSON)
-                    .retrieve()
-                    .body(TenantAdmissionResponse.class);
+                    .accept(MediaType.APPLICATION_JSON);
+            if (!internalToken.isEmpty()) {
+                spec = spec.header(InternalTokenVerifier.HEADER_NAME, internalToken);
+            }
+            TenantAdmissionResponse response = spec.retrieve().body(TenantAdmissionResponse.class);
             if (response == null) {
                 throw new BusinessException(TenantLifecycleErrors.TENANT_UNAVAILABLE);
             }

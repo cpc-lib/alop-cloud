@@ -25,13 +25,20 @@ import java.util.Objects;
 public class HttpTenantDirectoryClient implements TenantDirectoryClient {
 
   private static final int MAX_RESPONSE_BYTES = 16 * 1024;
+  private static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
 
   private final HttpClient httpClient;
   private final URI endpointUri;
   private final Duration timeout;
+  private final String internalToken;
   private final ObjectMapper objectMapper = new ObjectMapper();
 
   public HttpTenantDirectoryClient(HttpClient httpClient, String baseUrl, Duration timeout) {
+    this(httpClient, baseUrl, timeout, null);
+  }
+
+  public HttpTenantDirectoryClient(
+      HttpClient httpClient, String baseUrl, Duration timeout, String internalToken) {
     this.httpClient = Objects.requireNonNull(httpClient, "httpClient must not be null");
     if (baseUrl == null || baseUrl.isBlank()) {
       throw new IllegalArgumentException("alop.security.tenant.base-url is required");
@@ -39,6 +46,7 @@ public class HttpTenantDirectoryClient implements TenantDirectoryClient {
     String normalized = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
     this.endpointUri = URI.create(normalized + "/internal/tenant/v1/directory/batch-query");
     this.timeout = Objects.requireNonNull(timeout, "timeout must not be null");
+    this.internalToken = internalToken == null ? "" : internalToken.trim();
   }
 
   @Override
@@ -52,6 +60,9 @@ public class HttpTenantDirectoryClient implements TenantDirectoryClient {
           .timeout(timeout)
           .header("Content-Type", "application/json")
           .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
+      if (!internalToken.isEmpty()) {
+        reqBuilder.header(INTERNAL_TOKEN_HEADER, internalToken);
+      }
       TraceHeaderPropagator.injectCurrentTrace(reqBuilder);
       HttpRequest request = reqBuilder.build();
       HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());

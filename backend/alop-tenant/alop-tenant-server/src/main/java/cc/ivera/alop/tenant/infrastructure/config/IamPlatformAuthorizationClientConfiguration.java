@@ -4,6 +4,7 @@ import cc.ivera.alop.tenant.application.security.PlatformAuthorizationPort;
 import cc.ivera.alop.tenant.infrastructure.security.IamPlatformAuthorizationClient;
 import cc.ivera.alop.tenant.infrastructure.security.IamPlatformAuthorizationClientProperties;
 import java.net.http.HttpClient;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.SslBundles;
@@ -17,7 +18,8 @@ import org.springframework.web.client.RestClient;
 public class IamPlatformAuthorizationClientConfiguration {
     @Bean
     PlatformAuthorizationPort platformAuthorizationPort(
-            IamPlatformAuthorizationClientProperties properties, SslBundles sslBundles) {
+            IamPlatformAuthorizationClientProperties properties, SslBundles sslBundles,
+            @Value("${alop.internal.auth-token:}") String internalAuthToken) {
         properties.validate();
         SslBundle bundle = sslBundles.getBundle(properties.getSslBundle());
         HttpClient httpClient = HttpClient.newBuilder()
@@ -30,6 +32,6 @@ public class IamPlatformAuthorizationClientConfiguration {
                 .baseUrl(properties.getBaseUrl().toString())
                 .requestFactory(requestFactory)
                 .build();
-        return new IamPlatformAuthorizationClient(restClient);
+        return new IamPlatformAuthorizationClient(restClient, internalAuthToken);
     }
 }

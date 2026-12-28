@@ -1,2 +1,3 @@
 cc.ivera.alop.framework.security.AlopDownstreamSecurityAutoConfiguration
+cc.ivera.alop.framework.security.AlopInternalZoneSecurityAutoConfiguration
 cc.ivera.alop.framework.security.AlopTraceMdcAutoConfiguration

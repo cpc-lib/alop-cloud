@@ -2,6 +2,7 @@ package cc.ivera.alop.tenant.infrastructure.security;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
+import cc.ivera.alop.framework.security.InternalTokenVerifier;
 import cc.ivera.alop.tenant.application.error.TenantCreateErrors;
 import cc.ivera.alop.tenant.application.security.PlatformActor;
 import cc.ivera.alop.tenant.application.security.PlatformAuthorizationPort;
@@ -25,9 +26,15 @@ public final class IamPlatformAuthorizationClient implements PlatformAuthorizati
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final RestClient restClient;
+    private final String internalToken;
 
     public IamPlatformAuthorizationClient(RestClient restClient) {
+        this(restClient, null);
+    }
+
+    public IamPlatformAuthorizationClient(RestClient restClient, String internalToken) {
         this.restClient = Objects.requireNonNull(restClient, "restClient");
+        this.internalToken = internalToken == null ? "" : internalToken.trim();
     }
 
     @Override
@@ -38,12 +45,15 @@ public final class IamPlatformAuthorizationClient implements PlatformAuthorizati
         }
         try {
             String requestBody = JSON.writeValueAsString(Map.of("permissionCode", permissionCode));
-            return restClient.post()
+            RestClient.RequestBodySpec spec = restClient.post()
                     .uri(AUTHORIZE_PATH)
                     .header(HttpHeaders.AUTHORIZATION, bearer)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .accept(MediaType.APPLICATION_JSON)
-                    .body(requestBody)
+                    .accept(MediaType.APPLICATION_JSON);
+            if (!internalToken.isEmpty()) {
+                spec = spec.header(InternalTokenVerifier.HEADER_NAME, internalToken);
+            }
+            return spec.body(requestBody)
                     .exchange((req, res) -> mapResponse(res, permissionCode));
         } catch (BusinessException failure) {
             throw failure;

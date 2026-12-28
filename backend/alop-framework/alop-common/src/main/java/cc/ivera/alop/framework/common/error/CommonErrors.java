@@ -22,6 +22,10 @@ public final class CommonErrors {
             new ErrorDefinition("TENANT_PACKAGE_NOT_FOUND", 404, false, "租户套餐不存在或不可用");
     public static final ErrorDefinition TENANT_CREATE_REQUEST_CONFLICT =
             new ErrorDefinition("TENANT_CREATE_REQUEST_CONFLICT", 409, false, "租户创建请求标识已被使用");
+    public static final ErrorDefinition INTERNAL_AUTH_FAILED =
+            new ErrorDefinition("INTERNAL_AUTH_FAILED", 503, false, "内部服务调用鉴权失败");
+    public static final ErrorDefinition DEPENDENCY_UNAVAILABLE =
+            new ErrorDefinition("DEPENDENCY_UNAVAILABLE", 503, true, "下游服务不可用");
 
     private CommonErrors() {
     }

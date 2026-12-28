@@ -1,6 +1,7 @@
 package cc.ivera.alop.tenant.infrastructure.client;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.security.InternalTokenVerifier;
 import cc.ivera.alop.tenant.api.client.TenantDirectoryClient;
 import cc.ivera.alop.tenant.api.dto.TenantDirectoryBatchQueryRequest;
 import cc.ivera.alop.tenant.api.dto.TenantDirectoryBatchQueryResponse;
@@ -14,19 +15,29 @@ public final class HttpTenantDirectoryClient implements TenantDirectoryClient {
     private static final String BATCH_QUERY_PATH = "/internal/tenants/batch-query";
 
     private final RestClient restClient;
+    private final String internalToken;
 
     public HttpTenantDirectoryClient(RestClient restClient) {
+        this(restClient, null);
+    }
+
+    public HttpTenantDirectoryClient(RestClient restClient, String internalToken) {
         this.restClient = Objects.requireNonNull(restClient, "restClient");
+        this.internalToken = internalToken == null ? "" : internalToken.trim();
     }
 
     @Override
     public TenantDirectoryBatchQueryResponse queryBatch(TenantDirectoryBatchQueryRequest request) {
         Objects.requireNonNull(request, "request");
         try {
-            TenantDirectoryBatchQueryResponse response = restClient.post()
+            RestClient.RequestBodySpec spec = restClient.post()
                     .uri(BATCH_QUERY_PATH)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .accept(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON);
+            if (!internalToken.isEmpty()) {
+                spec = spec.header(InternalTokenVerifier.HEADER_NAME, internalToken);
+            }
+            TenantDirectoryBatchQueryResponse response = spec
                     .body(request)
                     .retrieve()
                     .body(TenantDirectoryBatchQueryResponse.class);

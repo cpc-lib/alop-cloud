@@ -149,6 +149,7 @@ public class IamAuthConfiguration {
       @Value("${alop.security.tenant.base-url}") String tenantBaseUrl,
       @Value("${alop.security.tenant.ssl-bundle:}") String sslBundleName,
       @Value("${alop.security.tenant.directory-timeout:500ms}") Duration timeout,
+      @Value("${alop.internal.auth-token:}") String internalAuthToken,
       SslBundles sslBundles) {
     URI uri = validateHttpsBaseUrl(tenantBaseUrl);
     if (sslBundleName == null || sslBundleName.isBlank()) {
@@ -166,7 +167,7 @@ public class IamAuthConfiguration {
         .followRedirects(HttpClient.Redirect.NEVER)
         .connectTimeout(timeout)
         .build();
-    return new HttpTenantDirectoryClient(client, uri.toString(), timeout);
+    return new HttpTenantDirectoryClient(client, uri.toString(), timeout, internalAuthToken);
   }
 
   @Bean

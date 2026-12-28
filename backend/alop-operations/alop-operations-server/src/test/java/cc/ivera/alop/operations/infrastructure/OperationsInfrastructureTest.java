@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.inbox.JdbcInboxDeduplicator;
@@ -249,6 +250,14 @@ class OperationsInfrastructureTest {
       exchange.getResponseBody().write(bytes);
       exchange.close();
     });
+    server.createContext("/internal/operations/v1/work-orders/998", exchange -> {
+      exchange.sendResponseHeaders(403, -1);
+      exchange.close();
+    });
+    server.createContext("/internal/operations/v1/work-orders/997", exchange -> {
+      exchange.sendResponseHeaders(500, -1);
+      exchange.close();
+    });
     server.start();
     try {
       HttpOperationsClient client = new HttpOperationsClient(
@@ -257,6 +266,15 @@ class OperationsInfrastructureTest {
       assertEquals("WO-INT-1", dto.workOrderNo());
       assertNotNull(client.listOpenWorkOrders(10L));
       assertTrue(client.findWorkOrder(10L, 999L).isEmpty());
+
+      // Rejected internal credentials must never masquerade as "not found".
+      BusinessException auth = assertThrows(BusinessException.class,
+          () -> client.findWorkOrder(10L, 998L));
+      assertEquals(CommonErrors.INTERNAL_AUTH_FAILED.code(), auth.error().code());
+      // Transport/server faults surface as an explicit dependency error.
+      BusinessException dependency = assertThrows(BusinessException.class,
+          () -> client.findWorkOrder(10L, 997L));
+      assertEquals(CommonErrors.DEPENDENCY_UNAVAILABLE.code(), dependency.error().code());
     } finally {
       server.stop(0);
     }

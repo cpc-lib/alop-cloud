@@ -21,13 +21,20 @@ import reactor.core.publisher.Mono;
 public final class IamMembershipAuthorityClient implements GatewayMembershipAuthority {
     static final String VERIFY_PATH = "/internal/iam/v1/membership/verify";
     static final String SELECTED_TENANT_HEADER = "X-Selected-Tenant-Id";
+    static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
 
     private final WebClient webClient;
     private final Duration timeout;
     private final int maxInFlight;
+    private final String internalToken;
     private final AtomicInteger inFlight = new AtomicInteger();
 
     public IamMembershipAuthorityClient(WebClient webClient, Duration timeout, int maxInFlight) {
+        this(webClient, timeout, maxInFlight, null);
+    }
+
+    public IamMembershipAuthorityClient(
+            WebClient webClient, Duration timeout, int maxInFlight, String internalToken) {
         this.webClient = Objects.requireNonNull(webClient, "webClient");
         if (timeout == null || timeout.isZero() || timeout.isNegative()) {
             throw new IllegalArgumentException("timeout must be positive");
@@ -37,6 +44,7 @@ public final class IamMembershipAuthorityClient implements GatewayMembershipAuth
         }
         this.timeout = timeout;
         this.maxInFlight = maxInFlight;
+        this.internalToken = internalToken == null ? "" : internalToken.trim();
     }
 
     @Override
@@ -73,6 +81,9 @@ public final class IamMembershipAuthorityClient implements GatewayMembershipAuth
                         .headers(headers -> {
                             headers.setBearerAuth(jwt.getTokenValue());
                             headers.set(SELECTED_TENANT_HEADER, Long.toString(selectedTenantId));
+                            if (!internalToken.isEmpty()) {
+                                headers.set(INTERNAL_TOKEN_HEADER, internalToken);
+                            }
                         })
                         .exchangeToMono(IamMembershipAuthorityClient::handleResponse)
                         .timeout(timeout)

@@ -19,13 +19,20 @@ import reactor.core.publisher.Mono;
 public final class TenantAdmissionClient implements GatewayTenantAdmissionAuthority {
     static final String VERIFY_PATH = "/internal/tenant/v1/admission/verify";
     static final String SELECTED_TENANT_HEADER = "X-Selected-Tenant-Id";
+    static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
 
     private final WebClient webClient;
     private final Duration timeout;
     private final int maxInFlight;
+    private final String internalToken;
     private final AtomicInteger inFlight = new AtomicInteger();
 
     public TenantAdmissionClient(WebClient webClient, Duration timeout, int maxInFlight) {
+        this(webClient, timeout, maxInFlight, null);
+    }
+
+    public TenantAdmissionClient(
+            WebClient webClient, Duration timeout, int maxInFlight, String internalToken) {
         this.webClient = Objects.requireNonNull(webClient, "webClient");
         if (timeout == null || timeout.isZero() || timeout.isNegative()) {
             throw new IllegalArgumentException("timeout must be positive");
@@ -35,6 +42,7 @@ public final class TenantAdmissionClient implements GatewayTenantAdmissionAuthor
         }
         this.timeout = timeout;
         this.maxInFlight = maxInFlight;
+        this.internalToken = internalToken == null ? "" : internalToken.trim();
     }
 
     @Override
@@ -51,6 +59,11 @@ public final class TenantAdmissionClient implements GatewayTenantAdmissionAuthor
                 return webClient.post()
                         .uri(VERIFY_PATH)
                         .header(SELECTED_TENANT_HEADER, Long.toString(selectedTenantId))
+                        .headers(headers -> {
+                            if (!internalToken.isEmpty()) {
+                                headers.set(INTERNAL_TOKEN_HEADER, internalToken);
+                            }
+                        })
                         .exchangeToMono(TenantAdmissionClient::handleResponse)
                         .timeout(timeout)
                         .flatMap(body -> validateActiveResponse(body, selectedTenantId))

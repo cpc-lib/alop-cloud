@@ -12,6 +12,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.ssl.SslBundle;
@@ -103,19 +104,23 @@ public class GatewayTenantSecurityConfiguration {
     @Bean
     GatewayMembershipAuthority gatewayMembershipAuthority(
             @Qualifier("iamMembershipWebClient") WebClient iamMembershipWebClient,
-            IamMembershipClientProperties properties) {
+            IamMembershipClientProperties properties,
+            @Value("${alop.internal.auth-token:}") String internalAuthToken) {
         properties.validate();
         return new IamMembershipAuthorityClient(
-                iamMembershipWebClient, properties.getVerifyTimeout(), properties.getMaxInFlight());
+                iamMembershipWebClient, properties.getVerifyTimeout(), properties.getMaxInFlight(),
+                internalAuthToken);
     }
 
     @Bean
     GatewayTenantAdmissionAuthority gatewayTenantAdmissionAuthority(
             @Qualifier("tenantAdmissionWebClient") WebClient tenantAdmissionWebClient,
-            TenantAdmissionClientProperties properties) {
+            TenantAdmissionClientProperties properties,
+            @Value("${alop.internal.auth-token:}") String internalAuthToken) {
         properties.validate();
         return new TenantAdmissionClient(
-                tenantAdmissionWebClient, properties.getVerifyTimeout(), properties.getMaxInFlight());
+                tenantAdmissionWebClient, properties.getVerifyTimeout(), properties.getMaxInFlight(),
+                internalAuthToken);
     }
 
     @Bean("publicRoutePolicy")

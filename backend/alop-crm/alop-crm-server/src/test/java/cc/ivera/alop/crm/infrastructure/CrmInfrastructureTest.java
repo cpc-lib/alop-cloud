@@ -30,6 +30,7 @@ import cc.ivera.alop.crm.infrastructure.persistence.repository.MybatisCrmReposit
 import cc.ivera.alop.crm.interfaces.internal.CrmInternalController;
 import cc.ivera.alop.crm.interfaces.mq.CrmInboundEventHandler;
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.inbox.JdbcInboxDeduplicator;
@@ -266,12 +267,27 @@ class CrmInfrastructureTest {
       exchange.getResponseBody().write(bytes);
       exchange.close();
     });
+    server.createContext("/internal/crm/v1/customers/998", exchange -> {
+      exchange.sendResponseHeaders(403, -1);
+      exchange.close();
+    });
+    server.createContext("/internal/crm/v1/customers/997", exchange -> {
+      exchange.sendResponseHeaders(500, -1);
+      exchange.close();
+    });
     server.start();
     try {
       HttpCrmClient client = new HttpCrmClient("http://localhost:" + server.getAddress().getPort());
       var dto = client.findCustomer(10L, created.id()).orElseThrow();
       assertEquals("C-INT-1", dto.customerNo());
       assertTrue(client.findCustomer(10L, 999L).isEmpty());
+
+      BusinessException auth = assertThrows(BusinessException.class,
+          () -> client.findCustomer(10L, 998L));
+      assertEquals(CommonErrors.INTERNAL_AUTH_FAILED.code(), auth.error().code());
+      BusinessException dependency = assertThrows(BusinessException.class,
+          () -> client.findCustomer(10L, 997L));
+      assertEquals(CommonErrors.DEPENDENCY_UNAVAILABLE.code(), dependency.error().code());
     } finally {
       server.stop(0);
     }

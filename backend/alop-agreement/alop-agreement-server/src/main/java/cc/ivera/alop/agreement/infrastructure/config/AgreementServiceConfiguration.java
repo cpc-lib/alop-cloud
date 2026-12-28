@@ -247,8 +247,9 @@ public class AgreementServiceConfiguration {
 
   @Bean
   ReservationCommitPort reservationCommitPort(
-      @Value("${alop.agreement.reservation.base-url:http://alop-reservation:48102}") String baseUrl) {
-    return new HttpReservationAssetClient(baseUrl);
+      @Value("${alop.agreement.reservation.base-url:http://alop-reservation:48102}") String baseUrl,
+      @Value("${alop.internal.auth-token:}") String internalAuthToken) {
+    return new HttpReservationAssetClient(baseUrl, internalAuthToken);
   }
 
   @Bean

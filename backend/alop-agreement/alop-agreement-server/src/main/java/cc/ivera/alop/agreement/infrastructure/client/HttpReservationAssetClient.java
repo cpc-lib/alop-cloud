@@ -1,6 +1,8 @@
 package cc.ivera.alop.agreement.infrastructure.client;
 
 import cc.ivera.alop.agreement.application.saga.ReservationCommitPort;
+import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.error.CommonErrors;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -20,17 +22,28 @@ import java.util.Objects;
 public class HttpReservationAssetClient implements ReservationCommitPort {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
 
   private final String baseUrl;
   private final HttpClient httpClient;
+  private final String internalToken;
 
   public HttpReservationAssetClient(String baseUrl) {
-    this(baseUrl, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build());
+    this(baseUrl, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build(), null);
+  }
+
+  public HttpReservationAssetClient(String baseUrl, String internalToken) {
+    this(baseUrl, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build(), internalToken);
   }
 
   public HttpReservationAssetClient(String baseUrl, HttpClient httpClient) {
+    this(baseUrl, httpClient, null);
+  }
+
+  public HttpReservationAssetClient(String baseUrl, HttpClient httpClient, String internalToken) {
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.httpClient = Objects.requireNonNull(httpClient, "httpClient must not be null");
+    this.internalToken = internalToken == null ? "" : internalToken.trim();
   }
 
   @Override
@@ -44,6 +57,9 @@ public class HttpReservationAssetClient implements ReservationCommitPort {
           "/internal/v1/reservations/" + reservationId + "/commit", tenantId, requestId,
           MAPPER.writeValueAsString(body));
       int status = response.statusCode();
+      if (status == 401 || status == 403) {
+        throw new BusinessException(CommonErrors.INTERNAL_AUTH_FAILED);
+      }
       if (status >= 200 && status < 300) {
         JsonNode root = parse(response.body());
         if (root != null && root.has("code") && !"0".equals(root.path("code").asText())) {
@@ -67,6 +83,9 @@ public class HttpReservationAssetClient implements ReservationCommitPort {
       HttpResponse<String> response = send("GET",
           "/internal/v1/reservations/" + reservationId, tenantId, requestId, null);
       int status = response.statusCode();
+      if (status == 401 || status == 403) {
+        throw new BusinessException(CommonErrors.INTERNAL_AUTH_FAILED);
+      }
       if (status >= 200 && status < 300) {
         JsonNode root = parse(response.body());
         JsonNode data = root == null ? null : root.path("data");
@@ -101,6 +120,9 @@ public class HttpReservationAssetClient implements ReservationCommitPort {
           "/internal/v1/reservations/" + reservationId + "/release", tenantId, requestId,
           MAPPER.writeValueAsString(body));
       int status = response.statusCode();
+      if (status == 401 || status == 403) {
+        throw new BusinessException(CommonErrors.INTERNAL_AUTH_FAILED);
+      }
       if (status < 200 || status >= 300) {
         throw new IllegalStateException("ReleaseCommittedReservation failed with HTTP " + status);
       }
@@ -120,6 +142,9 @@ public class HttpReservationAssetClient implements ReservationCommitPort {
         .header("X-Tenant-Id", Long.toString(tenantId))
         .header("X-Request-Id", requestId == null ? "" : requestId)
         .header("Accept", "application/json");
+    if (!internalToken.isEmpty()) {
+      builder.header(INTERNAL_TOKEN_HEADER, internalToken);
+    }
     if ("GET".equals(method)) {
       builder.GET();
     } else {

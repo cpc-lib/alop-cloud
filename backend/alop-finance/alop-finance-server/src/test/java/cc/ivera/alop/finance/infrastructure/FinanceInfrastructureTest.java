@@ -24,6 +24,7 @@ import cc.ivera.alop.finance.infrastructure.integration.OutboxFinanceEventPublis
 import cc.ivera.alop.finance.infrastructure.mq.FinanceEventRouter;
 import cc.ivera.alop.finance.infrastructure.persistence.repository.MybatisFinanceRepository;
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import com.sun.net.httpserver.HttpServer;
@@ -188,6 +189,10 @@ class FinanceInfrastructureTest {
       exchange.sendResponseHeaders(503, -1);
       exchange.close();
     });
+    server.createContext("/internal/v1/payments/refunds/denied/status", exchange -> {
+      exchange.sendResponseHeaders(403, -1);
+      exchange.close();
+    });
     server.start();
     try {
       HttpPaymentRefundClient client = new HttpPaymentRefundClient(
@@ -196,6 +201,9 @@ class FinanceInfrastructureTest {
       assertEquals(PaymentRefundPort.Outcome.FAILED, client.queryRefund(10L, "fail"));
       assertEquals(PaymentRefundPort.Outcome.UNKNOWN, client.queryRefund(10L, "unknown"));
       assertEquals(PaymentRefundPort.Outcome.FAILED, client.queryRefund(10L, "missing"));
+      BusinessException denied = assertThrows(BusinessException.class,
+          () -> client.queryRefund(10L, "denied"));
+      assertEquals(CommonErrors.INTERNAL_AUTH_FAILED.code(), denied.error().code());
       assertNotNull(client);
     } finally {
       server.stop(0);
