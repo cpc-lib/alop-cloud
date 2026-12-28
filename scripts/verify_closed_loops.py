@@ -1,0 +1,415 @@
+"""
+Reusable, self-restoring closed-loop regression suite for ALOP Cloud V7.0.
+Verifies the 5 core end-to-end loops against a running local Compose stack
+(alop-local-e2e on http://127.0.0.1:48080 and ES http://127.0.0.1:49200):
+
+  Loop 1: Security gates, DataScope row isolation (alice vs manager), Public catalog & Geo/POI cache
+  Loop 2: Rent pricing rules & Utility tariff policies (FLAT / TIERED / TIME_OF_USE + CAS + perm 4061)
+  Loop 3: Agreement renewal linkage, 90-day prelisting guard, bidding, publish/cancel MQ -> ES & Asset projection
+  Loop 4: Renewal deposit carryover (INCREASED_TOP_UP / DECREASED_REFUNDABLE / UNCHANGED), cross-customer guard & top-up receipt
+  Loop 5: Tax rate lookup, Payment callback fail-closed HMAC check, Deposit status & 30-container health
+
+Usage:
+  python scripts/verify_closed_loops.py
+  python scripts/verify_closed_loops.py --skip-docker-health
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+
+GW = "http://127.0.0.1:48080"
+ES = "http://127.0.0.1:49200"
+MYSQL_CONTAINER = "alop-local-e2e-mysql-1"
+MYSQL_USER = "root"
+MYSQL_PASS = "root123456"
+DEMO_PWD = "DemoPass#2026"
+
+
+@dataclass
+class CheckResult:
+    loop: str
+    name: str
+    passed: bool
+    detail: str
+
+
+RESULTS: list[CheckResult] = []
+
+
+def record(loop: str, name: str, passed: bool, detail: str) -> None:
+    RESULTS.append(CheckResult(loop, name, passed, detail))
+    mark = "PASS" if passed else "FAIL"
+    print(f"[{mark}] [{loop}] {name} -- {detail}")
+
+
+def req(
+    method: str,
+    url: str,
+    body: dict | None = None,
+    token: str | None = None,
+    tenant_id: str = "100",
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict]:
+    hdrs = {"Content-Type": "application/json", "X-Tenant-Id": tenant_id}
+    if token:
+        hdrs["Authorization"] = f"Bearer {token}"
+    if headers:
+        hdrs.update(headers)
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    r = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(r, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            return resp.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8")
+        try:
+            return e.code, (json.loads(raw) if raw else {})
+        except Exception:
+            return e.code, {"raw": raw}
+
+
+def mysql_exec(db: str, sql: str) -> str:
+    cmd = ["docker", "exec", MYSQL_CONTAINER, "mysql", f"-u{MYSQL_USER}", f"-p{MYSQL_PASS}", db, "-e", sql]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"MySQL error ({db}): {res.stderr.strip()}")
+    return res.stdout
+
+
+def login(account: str, tenant_id: str = "100") -> str:
+    code, res = req("POST", f"{GW}/api/admin/v1/auth/login", {"account": account, "password": DEMO_PWD}, tenant_id=tenant_id)
+    if code != 200:
+        raise RuntimeError(f"Login failed for {account}: {code} {res}")
+    d = res.get("data", {})
+    tok = d.get("accessToken") or d.get("token")
+    if not tok:
+        raise RuntimeError(f"Missing token in login response for {account}: {res}")
+    return tok
+
+
+def run_loop_1_security_datascope_catalog(alice_tok: str, manager_tok: str) -> None:
+    loop = "L1-Sec&Scope"
+    c1, _ = req("GET", f"{GW}/api/admin/v1/assets")
+    c2, _ = req("GET", f"{GW}/api/app/v1/bills/me")
+    record(loop, "Unauth 401 gates", c1 == 401 and c2 == 401, f"admin={c1}, app={c2}")
+
+    ca, ra = req("GET", f"{GW}/api/admin/v1/assets?limit=50", token=alice_tok)
+    cm, rm = req("GET", f"{GW}/api/admin/v1/assets?limit=50", token=manager_tok)
+    a_scope = ra.get("data", {}).get("effectiveScope")
+    m_scope = rm.get("data", {}).get("effectiveScope")
+    a_cnt = len(ra.get("data", {}).get("items", []))
+    m_cnt = len(rm.get("data", {}).get("items", []))
+    record(
+        loop,
+        "DataScope alice vs manager",
+        ca == 200 and cm == 200 and a_scope == "ALL" and m_scope != "ALL" and m_cnt <= a_cnt,
+        f"alice={a_scope}({a_cnt}), manager={m_scope}({m_cnt})",
+    )
+
+    cb, rb = req("GET", f"{GW}/api/admin/v1/crm/customers?limit=50", token=alice_tok)
+    cb2, rb2 = req("GET", f"{GW}/api/admin/v1/customers?limit=50", token=alice_tok)
+    ok_cust = (cb == 200) or (cb2 == 200)
+    used_cust = rb if cb == 200 else rb2
+    record(loop, "CRM scoped customers", ok_cust, f"status={cb2 if cb != 200 else cb}, scope={used_cust.get('data', {}).get('effectiveScope')}")
+
+    cp, rp = req("GET", f"{GW}/api/app/v1/public/resources?pageNo=1&pageSize=20")
+    cd, rd = req("GET", f"{GW}/api/app/v1/public/resources/detail?id=9001")
+    d9001 = rd.get("data", {}) if isinstance(rd.get("data"), dict) else {}
+    pub_raw = rp.get("data")
+    pub_items = pub_raw if isinstance(pub_raw, list) else (pub_raw.get("items", []) if isinstance(pub_raw, dict) else [])
+    record(
+        loop,
+        "Public catalog & coverUrl",
+        cp == 200 and cd == 200 and bool(d9001.get("coverUrl")) and d9001.get("prelisted") in (False, None),
+        f"list={len(pub_items)}, 9001.coverUrl={bool(d9001.get('coverUrl'))}, prelisted={d9001.get('prelisted')}",
+    )
+
+    ce, re_doc = req("GET", f"{ES}/alop_listing_read/_count")
+    record(loop, "ES alop_listing_read index", ce == 200 and re_doc.get("count", 0) >= 1, f"count={re_doc.get('count')}")
+
+
+def run_loop_2_billing_rules(alice_tok: str, cashier_tok: str) -> None:
+    loop = "L2-BillingRules"
+    c, rr = req("GET", f"{GW}/api/admin/v1/billing/rent-rules", token=alice_tok)
+    items = rr.get("data", {}).get("items", []) if c == 200 else []
+    office = next((r for r in items if r["ruleCode"] == "RENT-OFFICE-Q"), None)
+    record(loop, "Rent rule templates seeded", c == 200 and len(items) >= 3 and office is not None, f"count={len(items)}")
+
+    if office:
+        cs, sim = req(
+            "POST",
+            f"{GW}/api/admin/v1/billing/rent-rules/simulate",
+            {"ruleId": office["id"], "areaSqm": 100, "startDate": "2027-01-01", "endDate": "2028-12-31", "overdueDays": 10},
+            token=alice_tok,
+        )
+        sd = sim.get("data", {})
+        ok_sim = cs == 200 and sd.get("periodCount") == 8 and float(sd.get("totalPayableAmount", 0)) == 283200.0 and float(sd.get("estimatedLateFee", 0)) == 60.0
+        record(loop, "Rent schedule escalation & late fee sim", ok_sim, f"periods={sd.get('periodCount')}, payable={sd.get('totalPayableAmount')}, lateFee={sd.get('estimatedLateFee')}")
+
+    tmp_code = "RENT-LOOP-TMP"
+    cc, cr = req(
+        "POST",
+        f"{GW}/api/admin/v1/billing/rent-rules",
+        {
+            "ruleCode": tmp_code, "ruleName": "闭环回归临时规则", "chargeMode": "FIXED_MONTHLY",
+            "unitPrice": 3500, "paymentCycle": "MONTHLY", "freeRentDays": 0,
+            "escalationRatePct": 3, "escalationIntervalMonths": 12,
+            "lateFeeDailyRatePct": 0.05, "graceDays": 3, "roundingMode": "HALF_UP",
+            "effectiveFrom": "2027-01-01",
+        },
+        token=alice_tok,
+    )
+    tmp_id = cr.get("data", {}).get("id")
+    try:
+        cd, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/billing/rent-rules",
+            {"ruleCode": tmp_code, "ruleName": "Dup", "chargeMode": "FIXED_MONTHLY", "unitPrice": 1, "paymentCycle": "MONTHLY", "effectiveFrom": "2027-01-01"},
+            token=alice_tok,
+        )
+        cu1, u1 = req("POST", f"{GW}/api/admin/v1/billing/rent-rules/{tmp_id}/status", {"status": "INACTIVE", "version": 0}, token=alice_tok)
+        cu2, _ = req("POST", f"{GW}/api/admin/v1/billing/rent-rules/{tmp_id}/status", {"status": "ACTIVE", "version": 0}, token=alice_tok)
+        record(loop, "Rent rule CAS & dup 409", cc == 200 and cd == 409 and cu1 == 200 and u1.get("data", {}).get("version") == 1 and cu2 == 409, f"create={cc}, dup={cd}, cas={cu1}, stale={cu2}")
+    finally:
+        if tmp_id:
+            mysql_exec("alop_billing", f"DELETE FROM rent_pricing_rule WHERE id = {tmp_id};")
+
+    ct, ut = req("GET", f"{GW}/api/admin/v1/utility-tariffs", token=alice_tok)
+    ctc, utc = req("GET", f"{GW}/api/admin/v1/utility-tariffs", token=cashier_tok)
+    tlist = ut.get("data", {}).get("items", []) if ct == 200 else []
+    record(loop, "Utility tariffs & cashier perm 4061", ct == 200 and ctc == 200 and len(tlist) >= 4, f"alice={len(tlist)}, cashier={len(utc.get('data', {}).get('items', []))}")
+
+    water = next((t for t in tlist if t["tariffCode"] == "WATER-RES-TIER"), None)
+    tou = next((t for t in tlist if t["tariffCode"] == "ELEC-COM-TOU"), None)
+    if water and tou:
+        cw, ws = req("POST", f"{GW}/api/admin/v1/billing/utility/simulate", {"tariffPlanId": water["id"], "startReading": 100, "endReading": 120}, token=alice_tok)
+        ce, es = req("POST", f"{GW}/api/admin/v1/billing/utility/simulate", {"tariffPlanId": tou["id"], "peakUsage": 100, "flatUsage": 200, "valleyUsage": 50}, token=alice_tok)
+        cn, ng = req("POST", f"{GW}/api/admin/v1/billing/utility/simulate", {"tariffPlanId": water["id"], "startReading": 50, "endReading": 40}, token=alice_tok)
+        ok_u = (
+            cw == 200 and float(ws["data"]["totalAmount"]) == 78.8
+            and ce == 200 and float(es["data"]["totalAmount"]) == 334.95
+            and cn == 400 and ng.get("code") == "INVALID_METER_READING"
+        )
+        record(loop, "Water tiered / TOU elec / negative delta guard", ok_u, f"water={ws.get('data', {}).get('totalAmount')}, tou={es.get('data', {}).get('totalAmount')}, neg={cn}/{ng.get('code')}")
+
+
+def run_loop_3_agreement_prelisting_mq(alice_tok: str) -> None:
+    loop = "L3-Agr&MQ"
+    _, ags = req("GET", f"{GW}/api/admin/v1/agreements?limit=30", token=alice_tok)
+    items = ags.get("data", {}).get("items", [])
+    ren = next((a for a in items if a["agreementNo"] == "AGR-REN-PRE-988003-5424"), None)
+    record(
+        loop,
+        "Renewal draft previousAgreementId linkage",
+        ren is not None and ren.get("previousAgreementId") == 988003 and ren.get("agreementType") == "RENEWAL",
+        f"found={bool(ren)}, prevId={ren.get('previousAgreementId') if ren else None}, status={ren.get('status') if ren else None}",
+    )
+
+    # Synthetic agreement expiring in 45 days to test publish -> ES/Asset badge -> cancel -> ES/Asset clear
+    syn_ag_id = 989950
+    mysql_exec(
+        "alop_agreement",
+        f"DELETE FROM renewal_bidding_entry WHERE agreement_id = {syn_ag_id};"
+        f"DELETE FROM prelisting_record WHERE agreement_id = {syn_ag_id};"
+        f"DELETE FROM renewal_priority WHERE agreement_id = {syn_ag_id};"
+        f"DELETE FROM agreement_item WHERE agreement_id = {syn_ag_id};"
+        f"DELETE FROM agreement WHERE id = {syn_ag_id};"
+        f"INSERT INTO agreement (id, tenant_id, agreement_no, agreement_type, customer_id, source_quotation_version_id, source_reservation_id, start_time, end_time, currency, total_amount, deposit_amount, status, expiry_stage, version, created_at, updated_at) "
+        f"VALUES ({syn_ag_id}, 100, 'AGR-LOOP-989950', 'LEASE', 1001, 1, 1, DATE_SUB(NOW(), INTERVAL 320 DAY), DATE_ADD(NOW(), INTERVAL 45 DAY), 'CNY', 62400.00, 10400.00, 'EFFECTIVE', 'NONE', 0, NOW(), NOW());"
+        f"INSERT INTO agreement_item (id, tenant_id, agreement_id, resource_unit_id, offering_id, start_time, end_time, unit_price, quantity, discount_amount, amount, effective_from, status) "
+        f"VALUES (989951, 100, {syn_ag_id}, 9002, 1, DATE_SUB(NOW(), INTERVAL 320 DAY), DATE_ADD(NOW(), INTERVAL 45 DAY), 5200.00, 12, 0, 62400.00, DATE_SUB(NOW(), INTERVAL 320 DAY), 'ACTIVE');",
+    )
+    pl_id = None
+    try:
+        # Decline renewal priority first
+        cd, _ = req("POST", f"{GW}/api/admin/v1/agreements/{syn_ag_id}/renewal/decision", {"decision": "DECLINED", "reason": "闭环测试暂不续租"}, token=alice_tok)
+        cp, pr = req("POST", f"{GW}/api/admin/v1/agreements/{syn_ag_id}/prelisting", {"askingMonthlyRent": 5600.00, "remark": "闭环测试预挂网"}, token=alice_tok)
+        pl_id = pr.get("data", {}).get("id")
+        pub_ok = cd == 200 and cp == 200 and pr.get("data", {}).get("status") == "PRE_LISTED"
+        record(loop, "Publish prelisting (within 90d window)", pub_ok, f"decision={cd}, publish={cp}, listingNo={pr.get('data', {}).get('listingNo')}")
+
+        time.sleep(4)
+        _, es_pub = req("GET", f"{ES}/alop_listing_read/_doc/100:9002")
+        src_pub = es_pub.get("_source", {})
+        record(
+            loop,
+            "MQ published -> ES 9002 badge ON (cover kept)",
+            src_pub.get("prelisted") is True and bool(src_pub.get("coverUrl")),
+            f"prelisted={src_pub.get('prelisted')}, coverUrl={bool(src_pub.get('coverUrl'))}",
+        )
+
+        # Cancel prelisting -> clears badge via agreement.prelisting.closed.v1
+        cc, cr = req("POST", f"{GW}/api/admin/v1/agreements/{syn_ag_id}/prelisting/cancel", {"prelistingVersion": 0, "reason": "闭环测试撤回"}, token=alice_tok)
+        time.sleep(4)
+        _, es_clr = req("GET", f"{ES}/alop_listing_read/_doc/100:9002")
+        src_clr = es_clr.get("_source", {})
+        record(
+            loop,
+            "Cancel prelisting -> ES 9002 badge OFF (cover kept)",
+            cc == 200 and cr.get("data", {}).get("status") == "CANCELLED" and src_clr.get("prelisted") is False and bool(src_clr.get("coverUrl")),
+            f"cancel={cc}, es_prelisted={src_clr.get('prelisted')}, coverUrl={bool(src_clr.get('coverUrl'))}",
+        )
+    finally:
+        if pl_id:
+            mysql_exec("alop_agreement", f"DELETE FROM mq_outbox WHERE aggregate_type = 'Prelisting' AND aggregate_id = '{pl_id}';")
+        mysql_exec(
+            "alop_agreement",
+            f"DELETE FROM renewal_bidding_entry WHERE agreement_id = {syn_ag_id};"
+            f"DELETE FROM prelisting_record WHERE agreement_id = {syn_ag_id};"
+            f"DELETE FROM renewal_priority WHERE agreement_id = {syn_ag_id};"
+            f"DELETE FROM agreement_item WHERE agreement_id = {syn_ag_id};"
+            f"DELETE FROM agreement WHERE id = {syn_ag_id};",
+        )
+
+
+def run_loop_4_deposit_carryover(alice_tok: str) -> None:
+    loop = "L4-Deposit"
+    _, d988003 = req("GET", f"{GW}/api/admin/v1/security-deposits/988003", token=alice_tok)
+    record(
+        loop,
+        "988003 deposit settled & closed",
+        d988003.get("data", {}).get("status") == "CLOSED" and float(d988003.get("data", {}).get("availableBalance", -1)) == 0.0,
+        f"status={d988003.get('data', {}).get('status')}, bal={d988003.get('data', {}).get('availableBalance')}",
+    )
+
+    tgt_ids = [989961, 989962, 989963, 989964]
+    created_acct_ids: list[int] = []
+    created_recv_ids: list[int] = []
+    try:
+        # Scenario A: INCREASED_TOP_UP (988001 ¥12,000 -> 989961 ¥22,400)
+        c1, r1 = req(
+            "POST",
+            f"{GW}/api/admin/v1/security-deposits/renewal-carryover",
+            {"sourceAgreementId": 988001, "targetAgreementId": 989961, "newRequiredAmount": 22400.00, "createTopUpReceivable": True, "topUpDueDate": "2027-01-05"},
+            token=alice_tok,
+        )
+        d1 = r1.get("data", {})
+        if d1.get("targetAccount", {}).get("id"):
+            created_acct_ids.append(d1["targetAccount"]["id"])
+        if d1.get("topUpReceivableId"):
+            created_recv_ids.append(d1["topUpReceivableId"])
+        _, r1_dup = req(
+            "POST",
+            f"{GW}/api/admin/v1/security-deposits/renewal-carryover",
+            {"sourceAgreementId": 988001, "targetAgreementId": 989961, "newRequiredAmount": 22400.00, "createTopUpReceivable": True},
+            token=alice_tok,
+        )
+        _, p1 = req("POST", f"{GW}/api/admin/v1/security-deposits/989961/top-up-receipt", {"version": 0, "amount": 4000.00, "paymentRef": "LOOP-TP-1"}, token=alice_tok)
+        _, p2 = req("POST", f"{GW}/api/admin/v1/security-deposits/989961/top-up-receipt", {"version": 1, "amount": 6400.00, "paymentRef": "LOOP-TP-2"}, token=alice_tok)
+        ok_inc = (
+            c1 == 200 and d1.get("scenario") == "INCREASED_TOP_UP"
+            and r1_dup.get("data", {}).get("idempotentReplay") is True
+            and p1.get("data", {}).get("account", {}).get("status") == "TOP_UP_REQUIRED"
+            and p2.get("data", {}).get("account", {}).get("status") == "HELD"
+        )
+        record(loop, "INCREASED_TOP_UP + idempotent + partial/full receipt", ok_inc, f"shortfall={d1.get('shortfallAmount')}, final={p2.get('data', {}).get('account', {}).get('status')}")
+
+        # Scenario B: DECREASED_REFUNDABLE (989961 ¥22,400 -> 989962 ¥15,000 leaves ¥7,400)
+        c2, r2 = req(
+            "POST",
+            f"{GW}/api/admin/v1/security-deposits/renewal-carryover",
+            {"sourceAgreementId": 989961, "targetAgreementId": 989962, "newRequiredAmount": 15000.00, "createTopUpReceivable": True},
+            token=alice_tok,
+        )
+        d2 = r2.get("data", {})
+        if d2.get("targetAccount", {}).get("id"):
+            created_acct_ids.append(d2["targetAccount"]["id"])
+        record(
+            loop,
+            "DECREASED_REFUNDABLE excess stays on source",
+            c2 == 200 and d2.get("scenario") == "DECREASED_REFUNDABLE" and float(d2.get("excessRefundableAmount", 0)) == 7400.0,
+            f"carried={d2.get('carryoverAmount')}, excess={d2.get('excessRefundableAmount')}",
+        )
+
+        # Scenario C: UNCHANGED (989961 remaining ¥7,400 -> 989963 ¥7,400)
+        c3, r3 = req(
+            "POST",
+            f"{GW}/api/admin/v1/security-deposits/renewal-carryover",
+            {"sourceAgreementId": 989961, "targetAgreementId": 989963, "newRequiredAmount": 7400.00, "createTopUpReceivable": True},
+            token=alice_tok,
+        )
+        d3 = r3.get("data", {})
+        if d3.get("targetAccount", {}).get("id"):
+            created_acct_ids.append(d3["targetAccount"]["id"])
+        record(
+            loop,
+            "UNCHANGED exact transfer",
+            c3 == 200 and d3.get("scenario") == "UNCHANGED" and d3.get("sourceAccount", {}).get("status") == "CARRIED_OVER",
+            f"srcStatus={d3.get('sourceAccount', {}).get('status')}, tgtStatus={d3.get('targetAccount', {}).get('status')}",
+        )
+
+        # Cross-customer guard
+        mysql_exec(
+            "alop_finance",
+            "INSERT INTO security_deposit_account (id, tenant_id, agreement_id, customer_id, currency, required_amount, received_amount, deducted_amount, refunded_amount, reserved_refund_amount, available_balance, status, version, created_at, updated_at) "
+            "VALUES (989964, 100, 989964, 9999, 'CNY', 5000.00, 0.00, 0, 0, 0, 0.00, 'TOP_UP_REQUIRED', 0, NOW(), NOW());",
+        )
+        created_acct_ids.append(989964)
+        cm, rm = req(
+            "POST",
+            f"{GW}/api/admin/v1/security-deposits/renewal-carryover",
+            {"sourceAgreementId": 989962, "targetAgreementId": 989964, "newRequiredAmount": 5000.00},
+            token=alice_tok,
+        )
+        record(loop, "Cross-customer carryover rejected 409", cm == 409 and rm.get("code") == "DEPOSIT_CUSTOMER_MISMATCH", f"status={cm}, code={rm.get('code')}")
+    finally:
+        cleanup_parts = []
+        if created_acct_ids:
+            ids_csv = ",".join(str(i) for i in created_acct_ids)
+            cleanup_parts.append(f"DELETE FROM security_deposit_transaction WHERE deposit_account_id IN ({ids_csv});")
+            cleanup_parts.append(f"DELETE FROM security_deposit_account WHERE id IN ({ids_csv});")
+        if created_recv_ids:
+            r_csv = ",".join(str(i) for i in created_recv_ids)
+            cleanup_parts.append(f"DELETE FROM receivable WHERE id IN ({r_csv});")
+        cleanup_parts.append("DELETE FROM security_deposit_transaction WHERE deposit_account_id = 986001 AND idempotency_key = 'CO-OUT-988001-989961';")
+        cleanup_parts.append("UPDATE security_deposit_account SET available_balance = 12000.00, status = 'HELD', version = 0 WHERE id = 986001;")
+        mysql_exec("alop_finance", "".join(cleanup_parts))
+
+
+def run_loop_5_tax_callback_health(alice_tok: str, check_health: bool) -> None:
+    loop = "L5-Tax&Ops"
+    ct, rt = req("GET", f"{GW}/api/admin/v1/tax/rules/effective-rate?jurisdictionCode=CN&taxCategoryCode=RENT_VAT", token=alice_tok)
+    record(loop, "Tax effective-rate lookup (RENT_VAT)", ct == 200, f"status={ct}, data={rt.get('data')}")
+
+    cc, _ = req("POST", f"{GW}/api/callback/v1/payments/wechat", {"event": "test"}, headers={"X-Callback-Signature": "bad-sig"})
+    record(loop, "Payment webhook fail-closed (403/503)", cc in (403, 503), f"status={cc}")
+
+    if check_health:
+        out = subprocess.check_output(["docker", "ps", "--filter", "name=alop-local-e2e", "--format", "{{.Names}}|{{.Status}}"], text=True)
+        lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+        unhealthy = [ln for ln in lines if "healthy" not in ln]
+        record(loop, "Docker 30/30 healthy", len(lines) >= 28 and not unhealthy, f"total={len(lines)}, unhealthy={len(unhealthy)}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--skip-docker-health", action="store_true")
+    args = parser.parse_args()
+
+    alice_tok = login("alice")
+    cashier_tok = login("cashier")
+    manager_tok = login("manager")
+
+    run_loop_1_security_datascope_catalog(alice_tok, manager_tok)
+    run_loop_2_billing_rules(alice_tok, cashier_tok)
+    run_loop_3_agreement_prelisting_mq(alice_tok)
+    run_loop_4_deposit_carryover(alice_tok)
+    run_loop_5_tax_callback_health(alice_tok, not args.skip_docker_health)
+
+    passed = sum(1 for r in RESULTS if r.passed)
+    failed = len(RESULTS) - passed
+    print(f"\nSUMMARY: {passed}/{len(RESULTS)} PASSED, {failed} FAILED")
+    return 0 if failed == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

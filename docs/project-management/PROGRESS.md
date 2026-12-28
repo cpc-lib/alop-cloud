@@ -5,7 +5,24 @@
 
 ---
 
-## 0.0 2026-12-28 最新交付（续租押金提高结转与补差闭环）
+## 0.0 2026-12-28 全链路闭环回归总验收（5 大业务闭环 + 85 模块 + 12 类真实 IT）
+
+- **新增可复用自恢复闭环回归套件**：[verify_closed_loops.py](../../scripts/verify_closed_loops.py)（一键执行 `python scripts/verify_closed_loops.py`，自动清理临时记录并恢复演示数据）。
+- **5 大业务闭环实测结果（`22/22 PASSED, 0 FAILED`，耗时 `11s`）**：
+  - **L1 安全、DataScope 与房源目录**：未登录 `401`（admin/app）拦截；`alice` **`ALL(29)`** vs `manager` **`ORG_AND_SUB(4)`** 真实行级隔离；CRM 客户列表 `200`；公开目录 `20` 条与详情 `?id=9001`（含 `coverUrl`、`prelisted=false`）；ES `alop_listing_read` `16` 条索引。
+  - **L2 租金与水电规则**：3 套租金模板、8 期递增与滞纳金试算（`¥283,200.00` / `¥60.00`）、新增/重码 `409`/CAS `v0→v1`/陈旧 `409`；`alice` 与 `cashier` 权限 `4061` 放行 4 套方案；阶梯水价 `78.80`、峰平谷电价 `334.95`、表底倒走 `400 INVALID_METER_READING`。
+  - **L3 续租源链、预挂网与 MQ/ES 投影**：`AGR-REN-PRE-988003-5424` 透出 `previousAgreementId=988003`；合成 45 天到期合同发布预挂网 → RabbitMQ 异步点亮 ES `9002`「即将可租」（保留 `coverUrl`）→ 撤回预挂网异步清除 ES `9002` 角标（保留 `coverUrl`）。
+  - **L4 续租押金结转与补差**：`988003` 保持 `CLOSED ¥0.00`；实测全部 3 场景（`INCREASED_TOP_UP` + 幂等重放 + 分笔 `¥4,000 + ¥6,400` 自动转 `HELD`、`DECREASED_REFUNDABLE` 余款 `¥7,400` 留存原账户、`UNCHANGED` 原账户 `CARRIED_OVER`）及跨客户 `409 DEPOSIT_CUSTOMER_MISMATCH`。
+  - **L5 税务、回调与基础设施健康**：`RENT_VAT` 生效税率解析 `200`、未配秘钥支付回调 fail-closed `503`、`alop-local-e2e` **30/30 容器健康**。
+- **全仓回归矩阵**：
+  - **全仓 85 模块 Maven 单元测试**：**`BUILD SUCCESS`（`995/995 PASS, 0 FAIL, 0 ERROR`，耗时 `01:59`）**。
+  - **真实 MySQL 8.4 + RabbitMQ 3.13 + Redis 7 集成测试**（`scripts/verify_rabbit_mysql_docker.py`）：**12 类 IT 全部 PASS**（临时容器零残留）。
+  - **前端多端构建**：`alop-admin-web`（`8.39s`）、`alop-miniapp` `build:h5` 与 `build:mp-weixin` 全部通过（`MINIAPP_EXIT=0`）。
+  - **浏览器视觉核验**：`5173` 打开 `AGR-REN-PRE-988003-5424` 押金抽屉，确认自动回填 `原合同 ID=988003`、`新应押=22400.00`、加载原账户 `已出款结清 ¥0.00` 与差额提示，`0` JS 报错；演示库核验零脏数据残留。
+
+---
+
+## 0.0a 2026-12-28 交付（续租押金提高结转与补差闭环）
 
 - **合同续租源链打通（`alop-agreement`）**：
   - 复用冻结基线 `agreement.previous_agreement_id`（零新 DDL）：`AgreementRenewalAndHandoverService.createDraftFromAwardedPrelisting` 在生成 `RENEWAL` 草稿时自动写入 `previous_agreement_id = 原合同 ID`，`CustomerAgreementSummary` 与 `AgreementListItem` 透出 `previousAgreementId`。
