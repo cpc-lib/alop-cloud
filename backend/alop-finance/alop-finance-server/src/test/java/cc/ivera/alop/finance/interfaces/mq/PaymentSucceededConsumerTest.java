@@ -80,6 +80,62 @@ class PaymentSucceededConsumerTest {
     }
   }
 
+  @Test
+  void autoCreditsDepositTopUpAndAllocatesReceivableOnPaymentSucceeded() throws Exception {
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:finmq_topup_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("CREATE ALIAS IF NOT EXISTS UTC_TIMESTAMP AS 'java.sql.Timestamp utcTs(int scale) { return new java.sql.Timestamp(System.currentTimeMillis()); }'");
+      st.execute("CREATE TABLE mq_inbox (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, consumer_group VARCHAR(128) NOT NULL, event_id VARCHAR(64) NOT NULL, aggregate_version BIGINT NULL, status VARCHAR(32) NOT NULL, processed_at TIMESTAMP NULL, UNIQUE KEY uk_inbox(tenant_id, consumer_group, event_id))");
+      st.execute("CREATE TABLE collection_record (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, collection_no VARCHAR(64) NOT NULL, customer_id BIGINT NOT NULL, collection_type VARCHAR(32) NOT NULL, source_type VARCHAR(32) NOT NULL, source_id BIGINT NOT NULL, currency CHAR(3) NOT NULL, amount DECIMAL(18,2) NOT NULL, allocated_amount DECIMAL(18,2) NOT NULL DEFAULT 0, unallocated_amount DECIMAL(18,2) NOT NULL, collection_date TIMESTAMP NOT NULL, status VARCHAR(32) NOT NULL, version INT NOT NULL DEFAULT 0)");
+      st.execute("CREATE TABLE receivable (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, receivable_no VARCHAR(64) NOT NULL, customer_id BIGINT NOT NULL, agreement_id BIGINT NOT NULL, bill_id BIGINT NOT NULL, charge_type VARCHAR(32) NOT NULL, due_date DATE NOT NULL, original_amount DECIMAL(18,2) NOT NULL, adjustment_amount DECIMAL(18,2) NOT NULL DEFAULT 0, receivable_amount DECIMAL(18,2) NOT NULL, allocated_amount DECIMAL(18,2) NOT NULL DEFAULT 0, outstanding_amount DECIMAL(18,2) NOT NULL, status VARCHAR(32) NOT NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
+      st.execute("CREATE TABLE payment_allocation (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, collection_id BIGINT NOT NULL, receivable_id BIGINT NOT NULL, allocation_amount DECIMAL(18,2) NOT NULL, allocation_type VARCHAR(32) NOT NULL, operator_id BIGINT, allocated_at TIMESTAMP NOT NULL, status VARCHAR(32) NOT NULL)");
+      st.execute("CREATE TABLE security_deposit_account (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, agreement_id BIGINT NOT NULL, customer_id BIGINT NOT NULL, currency CHAR(3) NOT NULL, required_amount DECIMAL(18,2) NOT NULL, received_amount DECIMAL(18,2) NOT NULL DEFAULT 0, deducted_amount DECIMAL(18,2) NOT NULL DEFAULT 0, refunded_amount DECIMAL(18,2) NOT NULL DEFAULT 0, reserved_refund_amount DECIMAL(18,2) NOT NULL DEFAULT 0, available_balance DECIMAL(18,2) NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
+      st.execute("CREATE TABLE security_deposit_transaction (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, deposit_account_id BIGINT NOT NULL, transaction_type VARCHAR(32) NOT NULL, source_type VARCHAR(32) NOT NULL, source_id BIGINT, amount DECIMAL(18,2) NOT NULL, currency CHAR(3) NOT NULL, occurred_at TIMESTAMP NOT NULL, reason VARCHAR(512), idempotency_key VARCHAR(128), created_by BIGINT, created_at TIMESTAMP NOT NULL)");
+      st.execute("INSERT INTO security_deposit_account VALUES (77, 100, 9002, 1001, 'CNY', 22400.00, 12000.00, 0, 0, 0, 12000.00, 'TOP_UP_REQUIRED', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+      st.execute("INSERT INTO receivable VALUES (88, 100, 'AR-DEP-TOPUP-9002', 1001, 9002, -9002, 'DEPOSIT_TOP_UP', DATE '2027-01-05', 10400.00, 0, 10400.00, 0, 10400.00, 'OPEN', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+    }
+
+    DataSource mysqlCompatDs = mysqlDuplicateCodeProxy(ds);
+    Method factory = InternalEventContext.class.getDeclaredMethod("provider", String.class);
+    factory.setAccessible(true);
+    InternalEventContext.Provider provider = (InternalEventContext.Provider) factory.invoke(null, "alop-finance");
+    PaymentSucceededConsumer consumer = new PaymentSucceededConsumer(
+        mysqlCompatDs, new JdbcInboxDeduplicator(new SnowflakeIdGenerator(12)), provider,
+        new AtomicLong(6000L)::incrementAndGet, Clock.systemUTC());
+
+    String payload = """
+        {"eventId":"evt-topup-1","eventType":"payment.payment.succeeded.v1","eventVersion":"1.0",
+         "aggregateType":"PaymentOrder","aggregateId":"202","aggregateVersion":1,
+         "tenantId":"100","traceId":"tr-topup-1","occurredAt":"2026-12-28T03:45:00Z",
+         "data":{"paymentOrderId":202,"paymentNo":"PAY-TOPUP-202","transactionId":9902,
+                 "channel":"WECHAT","channelTradeNo":"WX-TOPUP-1","customerId":1001,
+                 "amount":"10400.00","currency":"CNY","paidAt":"2026-12-28T03:45:00Z",
+                 "businessRelations":[{"businessType":"DEPOSIT_TOP_UP","businessId":9002,"expectedAmount":"10400.00"}]}}
+        """;
+
+    assertTrue(consumer.processPayload(payload));
+    assertFalse(consumer.processPayload(payload));
+
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      try (ResultSet rs = st.executeQuery("SELECT available_balance, status FROM security_deposit_account WHERE id = 77")) {
+        assertTrue(rs.next());
+        assertEquals(new java.math.BigDecimal("22400.00"), rs.getBigDecimal(1));
+        assertEquals("HELD", rs.getString(2));
+      }
+      try (ResultSet rs = st.executeQuery("SELECT outstanding_amount, status FROM receivable WHERE id = 88")) {
+        assertTrue(rs.next());
+        assertEquals(new java.math.BigDecimal("0.00"), rs.getBigDecimal(1));
+        assertEquals("SETTLED", rs.getString(2));
+      }
+      try (ResultSet rs = st.executeQuery("SELECT unallocated_amount, status FROM collection_record WHERE tenant_id = 100")) {
+        assertTrue(rs.next());
+        assertEquals(new java.math.BigDecimal("0.00"), rs.getBigDecimal(1));
+        assertEquals("ALLOCATED", rs.getString(2));
+      }
+    }
+  }
+
   private static DataSource mysqlDuplicateCodeProxy(DataSource delegate) {
     return (DataSource) Proxy.newProxyInstance(
         PaymentSucceededConsumerTest.class.getClassLoader(),

@@ -5,7 +5,20 @@
 
 ---
 
-## 0.0 2026-12-28 最新交付（C 端押金补差可视化、起草合同联动租金规则、VAT 税率修复与 K8s 桥接同步）
+## 0.0 2026-12-28 最新交付（用户端「安全收银台」续租押金补差在线支付 → 财务自动入账与应收核销闭环）
+
+- **异步支付回执自动入账与应收核销（`alop-finance`）**：
+  - [PaymentSucceededConsumer.java](../../backend/alop-finance/alop-finance-server/src/main/java/cc/ivera/alop/finance/interfaces/mq/PaymentSucceededConsumer.java) 在坚守 V7.0 资金红线（先落 `collection_record` + 发 `finance.collection.created.v1`）基础上，解析 `payment.payment.succeeded.v1` 既有的 `data.businessRelations`：命中 `businessType = DEPOSIT_TOP_UP` 且校验同客户后，在**同一 Inbox 事务**内幂等（`PAY-TOPUP-{txId}-{agreementId}`）为 `security_deposit_account` 入账 `TOP_UP_RECEIPT`（足额自动 `TOP_UP_REQUIRED` → `HELD`），并同步以 `Collection → Allocation → Receivable` 核销对应的 `AR-DEP-TOPUP-{agreementId}` 补差应收单。
+  - 新增单测 `PaymentSucceededConsumerTest.autoCreditsDepositTopUpAndAllocatesReceivableOnPaymentSucceeded`（覆盖自动转 `HELD`、`SETTLED`、`ALLOCATED` 与重复消息幂等）。
+- **用户端安全收银台与合同详情一键拉起（`alop-miniapp`）**：
+  - [detail.vue](../../alop-miniapp/src/pages/agreement/detail.vue)：当 `TOP_UP_REQUIRED` 且存在差额时显示主按钮「**立即补交押金差额 ¥...**」，一键携带 `businessType=DEPOSIT_TOP_UP`、`businessId`、`amount`、`subject` 跳转收银台。
+  - [cashier.vue](../../alop-miniapp/src/pages/payment/cashier.vue) & [payment.ts](../../alop-miniapp/src/api/payment.ts)：新增「**续租押金补差**」单据类型标签、顶部渐变色「待付订单摘要」卡、专属自动核销说明提示及会话级幂等 `Idempotency-Key` 防双击重单。
+  - [result.vue](../../alop-miniapp/src/pages/payment/result.vue)：修复 `PAYING` / `SUCCEEDED` / `INIT` / `CREATED` 英文枚举直出，全量中文化状态徽章并支持一键返回「查看合同押金 / 返回我的账单」。
+- **验证**：`27/27` Maven Reactor `BUILD SUCCESS`（`alop-finance-server` **38/38 PASS**）；`alop-miniapp` `build:h5` 与 `build:mp-weixin` 均通过（`MINIAPP_EXIT=0`）；[verify_closed_loops.py](../../scripts/verify_closed_loops.py) 升级至 **`24/24 PASSED, 0 FAILED`**（新增 C 端 `DEPOSIT_TOP_UP` 创建与幂等防重检查）；`SPEC_EXIT=0`、零相对导入。
+
+---
+
+## 0.0a 2026-12-28 交付（C 端押金补差可视化、起草合同联动租金规则、VAT 税率修复与 K8s 桥接同步）
 
 - **C 端租客押金托管与续租补差进度闭环（`alop-finance` + `alop-gateway` + `alop-miniapp`）**：
   - `alop-finance` 新增强类型、零 `Map` 的 [AppFinanceV1Controller.java](../../backend/alop-finance/alop-finance-server/src/main/java/cc/ivera/alop/finance/interfaces/rest/AppFinanceV1Controller.java)（`GET /api/app/v1/security-deposits/{agreementId}` 与 `/transactions`），严格按 `actor.userId()` 实施同租户归属隔离（非本人返回 `404`），自动计算并透出 `shortfallAmount`（续租押金差额）。

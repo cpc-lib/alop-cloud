@@ -203,6 +203,18 @@ function goRefundDeposit() {
   uni.navigateTo({ url: `/pages/wallet/index?${q.toString()}` })
 }
 
+function goPayDepositTopUp() {
+  const shortfall = deposit.value?.shortfallAmount
+  if (!agreementId.value || !shortfall || Number(shortfall) <= 0) return
+  const q = new URLSearchParams({
+    businessType: 'DEPOSIT_TOP_UP',
+    businessId: agreementId.value,
+    amount: String(shortfall),
+    subject: `续租押金补差 - ${detail.value?.agreementNo || agreementId.value}`
+  })
+  uni.navigateTo({ url: `/pages/payment/cashier?${q.toString()}` })
+}
+
 onLoad((query) => {
   if (query?.id) {
     agreementId.value = String(query.id)
@@ -251,7 +263,10 @@ onLoad((query) => {
         <text class="status-pill">{{ depositStatusText }}</text>
       </view>
       <view v-if="deposit.status === 'TOP_UP_REQUIRED' && Number(deposit.shortfallAmount) > 0" class="shortfall-tip">
-        续租押金提高：原押金已自动结转 ¥{{ deposit.availableBalance }}，仍需补交差额 ¥{{ deposit.shortfallAmount }}（完成后自动转入在押托管）。
+        <text>续租押金提高：原押金已自动结转 ¥{{ deposit.availableBalance }}，仍需补交差额 ¥{{ deposit.shortfallAmount }}（支付成功后自动转入在押托管）。</text>
+        <button class="btn primary topup-btn" @click="goPayDepositTopUp">
+          立即补交押金差额 ¥{{ deposit.shortfallAmount }}
+        </button>
       </view>
       <view class="info-grid">
         <view class="info-cell">
@@ -382,10 +397,18 @@ onLoad((query) => {
   border: 1px solid #fdba74;
   color: #9a3412;
   border-radius: 12rpx;
-  padding: 12rpx 16rpx;
+  padding: 14rpx 16rpx;
   font-size: 23rpx;
   margin-bottom: 14rpx;
   line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+.topup-btn {
+  height: 72rpx;
+  line-height: 72rpx;
+  font-size: 25rpx;
 }
 .tx-list {
   margin-top: 14rpx;

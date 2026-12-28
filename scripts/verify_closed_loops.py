@@ -291,6 +291,51 @@ def run_loop_4_deposit_carryover(alice_tok: str, manager_tok: str) -> None:
         f"owner={c_own}(bal={r_own.get('data', {}).get('availableBalance')}), otherUser={c_idor}",
     )
 
+    # C-portal DEPOSIT_TOP_UP payment intent creation + idempotency
+    topup_idem = f"LOOP-DEP-TOPUP-{int(time.time())}"
+    cpay1, rpay1 = req(
+        "POST",
+        f"{GW}/api/app/v1/payments",
+        {
+            "targets": [{"businessType": "DEPOSIT_TOP_UP", "businessId": 989961, "expectedAmount": 100.00}],
+            "paymentMethod": "WECHAT_MINIAPP",
+            "expectedTotalAmount": 100.00,
+            "subject": "闭环测试续租押金补差",
+            "returnUrl": "/pages/payment/result",
+        },
+        token=alice_tok,
+        headers={"Idempotency-Key": topup_idem},
+    )
+    cpay2, rpay2 = req(
+        "POST",
+        f"{GW}/api/app/v1/payments",
+        {
+            "targets": [{"businessType": "DEPOSIT_TOP_UP", "businessId": 989961, "expectedAmount": 100.00}],
+            "paymentMethod": "WECHAT_MINIAPP",
+            "expectedTotalAmount": 100.00,
+            "subject": "闭环测试续租押金补差",
+            "returnUrl": "/pages/payment/result",
+        },
+        token=alice_tok,
+        headers={"Idempotency-Key": topup_idem},
+    )
+    pay_no = rpay1.get("data", {}).get("paymentNo")
+    try:
+        record(
+            loop,
+            "C-portal DEPOSIT_TOP_UP checkout intent & idempotency",
+            cpay1 == 200 and cpay2 == 200 and bool(pay_no) and pay_no == rpay2.get("data", {}).get("paymentNo"),
+            f"status={cpay1}/{cpay2}, paymentNo={pay_no}",
+        )
+    finally:
+        if pay_no:
+            mysql_exec(
+                "alop_payment",
+                f"DELETE FROM payment_attempt WHERE payment_order_id IN (SELECT id FROM payment_order WHERE payment_no = '{pay_no}');"
+                f"DELETE FROM payment_business_relation WHERE payment_order_id IN (SELECT id FROM payment_order WHERE payment_no = '{pay_no}');"
+                f"DELETE FROM payment_order WHERE payment_no = '{pay_no}';",
+            )
+
     tgt_ids = [989961, 989962, 989963, 989964]
     created_acct_ids: list[int] = []
     created_recv_ids: list[int] = []
