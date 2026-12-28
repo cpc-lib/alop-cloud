@@ -438,6 +438,22 @@ VALUES
    '您申请的提现单 {{withdrawNo}}（¥{{amount}}）已打款成功，请注意查收。',
    '您的提现申请已打款成功。', 'ACTIVE', NOW());
 
+INSERT IGNORE INTO notification_message
+  (id, tenant_id, message_no, category, business_type, business_id, business_event_id,
+   rule_code, trigger_key, recipient_ref_type, recipient_ref_id, status, priority,
+   scheduled_at, completed_at, dedup_key, trace_id, created_at, updated_at)
+VALUES
+  (988701, 100, 'MSG-DEMO-202612-01', 'BILLING', 'BILL', 982001, 'evt-demo-bill-01',
+   'BILL_DUE_SOON', 'BILL:982001:DUE', 'CUSTOMER', 1001, 'SENT', 100,
+   NOW(3), NULL, 'demo:bill:982001:due', 'seed-msg-1', DATE_SUB(NOW(3), INTERVAL 2 HOUR), NOW(3)),
+  (988702, 100, 'MSG-DEMO-202612-02', 'OPERATIONS', 'WORK_ORDER', 985001, 'evt-demo-wo-01',
+   'WORK_ORDER_QUOTED', 'WORK_ORDER:985001:QUOTED', 'CUSTOMER', 1001, 'SENT', 100,
+   NOW(3), NULL, 'demo:wo:985001:quoted', 'seed-msg-2', DATE_SUB(NOW(3), INTERVAL 1 HOUR), NOW(3)),
+  (988703, 100, 'MSG-DEMO-202612-03', 'AGREEMENT', 'AGREEMENT', 988003, 'evt-demo-ag-03',
+   'AGREEMENT_EXPIRING', 'AGREEMENT:988003:EXPIRING', 'CUSTOMER', 1001, 'READ', 100,
+   DATE_SUB(NOW(3), INTERVAL 1 DAY), DATE_SUB(NOW(3), INTERVAL 12 HOUR), 'demo:ag:988003:exp', 'seed-msg-3',
+   DATE_SUB(NOW(3), INTERVAL 1 DAY), NOW(3));
+
 INSERT IGNORE INTO notification_delivery
   (id, tenant_id, notification_message_id, channel, template_code, template_version,
    recipient_type, recipient_address_ciphertext, recipient_address_hash, provider_code,

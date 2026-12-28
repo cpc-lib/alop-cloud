@@ -40,8 +40,54 @@ export interface CreateLeaveRequest {
   reason: string;
 }
 
+export interface WorkflowInstanceView {
+  id: number;
+  tenantId: number;
+  instanceId: string;
+  processKey: string;
+  processVersion: number;
+  businessType: string;
+  businessId: number;
+  starterId: number;
+  status: string;
+  version: number;
+}
+
+export interface StartWorkflowInstanceResult {
+  instance: WorkflowInstanceView;
+  initialTask: WorkflowTaskView | null;
+}
+
 export function listPendingWorkflowTasks(): Promise<WorkflowTaskView[]> {
   return apiRequest<WorkflowTaskView[]>('/api/admin/v1/workflow/tasks/pending');
+}
+
+export function startWorkflowInstance(payload: {
+  processKey: string;
+  processVersion?: number;
+  businessType: string;
+  businessId: number;
+  amountLevel?: string;
+  discountLevel?: string;
+  creditLevel?: string;
+}): Promise<StartWorkflowInstanceResult> {
+  return apiRequest<StartWorkflowInstanceResult>('/api/admin/v1/workflow/instances', {
+    method: 'POST',
+    body: JSON.stringify({
+      processVersion: 1,
+      ...payload,
+    }),
+  });
+}
+
+export function getWorkflowInstance(
+  businessType: string,
+  businessId: number,
+): Promise<WorkflowInstanceView> {
+  return apiRequest<WorkflowInstanceView>(
+    `/api/admin/v1/workflow/instances?businessType=${encodeURIComponent(businessType)}&businessId=${businessId}`,
+    { method: 'GET' },
+  );
 }
 
 export function completeWorkflowTask(

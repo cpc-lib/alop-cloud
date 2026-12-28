@@ -5,7 +5,20 @@
 
 ---
 
-## 0.0 2026-12-28 最新交付（C 端交接单在线签字确认 + 报修报价复核/拒签/验收评价闭环 + 全仓 85 模块与真实中间件发版前总回归）
+## 0.0 2026-12-28 最新交付（管理端报价复核工作台联动 + 用户端首页/消息/预订/看房/购房/开票全站中文化与体验闭环）
+
+- **管理端报价复核闭环与审批中心中文化（`alop-admin-web`）**：
+  - [approval.ts](../../alop-admin-web/src/api/approval.ts) 新增 `startWorkflowInstance` 与 `getWorkflowInstance`；[WorkOrderBillingDispatchPanel.tsx](../../alop-admin-web/src/features/operations/WorkOrderBillingDispatchPanel.tsx) 默认加载演示工单 `#985001` 并提供 `#985001`/`#985002`/`#985003` 快捷切换芯片、实时报价与工作流复核状态标签、租客拒签提醒条、一键「提交报价内部复核」按钮（直连 `work-order-quote-approval`），同时将抢单池 `assigneeType` 全量中文化。
+  - [ApprovalCenterConsole.tsx](../../alop-admin-web/src/features/approval/ApprovalCenterConsole.tsx) 将审批角色（`TENANT_ADMIN` → `租户管理员` 等）与待办状态（`PENDING` → `待审批` 等）全部中文化。
+- **用户端全站剩余页面中文化、首页直达与消息点击跳转（`alop-miniapp`）**：
+  - [home/index.vue](../../alop-miniapp/src/pages/home/index.vue)：4 列快捷筛选栏新增深青色「**地图找房**」入口直达 `/pages/resource/map`，账单快捷缴费透传 `subject` 并裁剪 `dueDate` 为 `YYYY-MM-DD`。
+  - [notification/list.vue](../../alop-miniapp/src/pages/notification/list.vue) & [seed_demo_data.py](../../scripts/seed_demo_data.py)：补齐 `alop_notification.notification_message` 3 条演示消息种子（账单到期/报修报价/合同到期），全量中文化消息标题、业务类型与时间，新增「全部已读」与点击自动标已读并直达账单/工单/合同详情。
+  - [reservation/list.vue](../../alop-miniapp/src/pages/reservation/list.vue)、[viewing/list.vue](../../alop-miniapp/src/pages/viewing/list.vue)、[sales/list.vue](../../alop-miniapp/src/pages/sales/list.vue)、[invoice/apply.vue](../../alop-miniapp/src/pages/invoice/apply.vue)：彻底清零残余英文枚举（`BOOKED`/`HELD`/`CONFIRMED`/`CONVERTED`/`HIGH`/`VAT_NORMAL`/`allocationId` 等）并修复窄屏长单号溢出与按钮折行。
+- **验证**：`alop-admin-web` 构建通过（`6.37s`）；`alop-miniapp` `build:h5` 与 `build:mp-weixin` 均通过；双端浏览器实测（`5173` 审批中心/工单报价复核面板，`5174` 首页 4 芯片单行/看房 `已预约` 零溢出/消息 3 条中文直达卡片），`0` JS 报错；`SPEC_EXIT=0`、双端零相对导入。
+
+---
+
+## 0.0a 2026-12-28 交付（C 端交接单在线签字确认 + 报修报价复核/拒签/验收评价闭环 + 全仓 85 模块与真实中间件发版前总回归）
 
 - **C 端交接单在线签字确认闭环（`alop-agreement` + `alop-miniapp`，零新 DDL、强类型零 `Map`）**：
   - [AgreementRenewalAndHandoverService.java](../../backend/alop-agreement/alop-agreement-server/src/main/java/cc/ivera/alop/agreement/application/service/AgreementRenewalAndHandoverService.java) & [AgreementMapper.xml](../../backend/alop-agreement/alop-agreement-server/src/main/resources/mapper/AgreementMapper.xml) 新增 `confirmHandoverByCustomer` 与条件 CAS 更新 `confirmHandoverCas`（`IN_PROGRESS` / `PENDING_CONFIRMATION` → `COMPLETED`，写入 `completed_at` 与可选 `signed_file_id`；非本人 `404`、重复确认 `409 HANDOVER_ALREADY_COMPLETED`、非法状态 `409 HANDOVER_INVALID_STATE`），并在同一事务写入 `audit_log`（`HANDOVER_CONFIRMED_BY_TENANT`）。

@@ -47,6 +47,23 @@ const LEAVE_STATUS_META: Record<string, { label: string; color: string }> = {
   CANCELLED: { label: '已撤回', color: 'warning' },
 };
 
+const ROLE_LABEL: Record<string, string> = {
+  TENANT_ADMIN: '租户管理员',
+  FINANCE_AUDITOR: '财务复核员',
+  FINANCE_CASHIER: '财务出纳',
+  ASSET_MANAGER: '资产管家',
+  OPS_MANAGER: '工程运营主管',
+  APPROVER: '审批负责人',
+};
+
+const TASK_STATUS_META: Record<string, { label: string; color: string }> = {
+  PENDING: { label: '待审批', color: 'processing' },
+  RUNNING: { label: '审批中', color: 'processing' },
+  APPROVED: { label: '已通过', color: 'success' },
+  COMPLETED: { label: '已完成', color: 'success' },
+  REJECTED: { label: '已驳回', color: 'error' },
+};
+
 export const ApprovalCenterConsole: React.FC = () => {
   const { message } = AntApp.useApp();
   const [tasks, setTasks] = useState<WorkflowTaskView[]>([]);
@@ -162,12 +179,20 @@ export const ApprovalCenterConsole: React.FC = () => {
                     columns={[
                       { title: '任务 ID', dataIndex: 'id', width: 120 },
                       { title: '任务名称', dataIndex: 'taskName' },
-                      { title: '审批角色', dataIndex: 'assigneeRole', width: 150 },
+                      {
+                        title: '审批角色',
+                        dataIndex: 'assigneeRole',
+                        width: 140,
+                        render: (v: string) => ROLE_LABEL[v] ?? v,
+                      },
                       {
                         title: '状态',
                         dataIndex: 'status',
                         width: 100,
-                        render: (v: string) => <Tag color="processing">{v}</Tag>,
+                        render: (v: string) => {
+                          const meta = TASK_STATUS_META[v] ?? { label: v, color: 'default' };
+                          return <Tag color={meta.color}>{meta.label}</Tag>;
+                        },
                       },
                       { title: '版本', dataIndex: 'version', width: 70 },
                       {

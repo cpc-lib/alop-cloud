@@ -4,8 +4,30 @@ import { onShow } from '@dcloudio/uni-app'
 import { listViewings } from '@/api/viewing'
 import AlopProgressBar, { type ProgressStep } from '@/components/AlopProgressBar.vue'
 
+const STATUS_LABEL: Record<string, string> = {
+  BOOKED: '已预约',
+  SCHEDULED: '已预约',
+  PENDING: '待确认',
+  CONFIRMED: '已确认带看',
+  COMPLETED: '已完成带看',
+  CANCELLED: '已取消',
+  NO_SHOW: '未到场'
+}
+
+const INTENTION_LABEL: Record<string, string> = {
+  HIGH: '高意向',
+  MEDIUM: '中等意向',
+  LOW: '初步了解'
+}
+
 const items = ref<any[]>([])
 const errorMessage = ref('')
+
+function formatDateTime(val?: string) {
+  if (!val) return '-'
+  const s = String(val).replace('T', ' ').replace('Z', '')
+  return s.length >= 16 ? s.slice(0, 16) : s
+}
 
 function buildViewingSteps(status: string): ProgressStep[] {
   const cancelled = status === 'CANCELLED' || status === 'NO_SHOW'
@@ -56,9 +78,11 @@ onShow(() => {
     <view v-for="v in items" :key="v.viewingId ?? v.viewingNo" class="card">
       <view class="card-top">
         <text class="card-title">{{ v.viewingNo }}</text>
-        <text class="status-pill">{{ v.status }}</text>
+        <text class="status-pill">{{ STATUS_LABEL[v.status] || v.status }}</text>
       </view>
-      <view class="meta">预约时间 {{ v.appointmentTime || '-' }} · 意向 {{ v.intentionLevel || '-' }}</view>
+      <view class="meta">
+        预约时间 {{ formatDateTime(v.appointmentTime) }} · 意向 {{ INTENTION_LABEL[v.intentionLevel] || v.intentionLevel || '待评估' }}
+      </view>
       <view class="progress-wrap">
         <AlopProgressBar title="看房推进进度" :steps="buildViewingSteps(v.status)" />
       </view>
@@ -80,6 +104,8 @@ onShow(() => {
   height: 64rpx;
   line-height: 64rpx;
   margin: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .btn::after { border: none; }
 .card {
@@ -90,7 +116,16 @@ onShow(() => {
   margin-bottom: 16rpx;
 }
 .card-top { display: flex; justify-content: space-between; align-items: center; gap: 12rpx; }
-.card-title { font-size: 29rpx; font-weight: 700; color: var(--m-ink, #141b18); }
+.card-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: var(--m-ink, #141b18);
+}
 .status-pill {
   font-size: 20rpx;
   font-weight: 600;
@@ -98,6 +133,8 @@ onShow(() => {
   background: var(--m-accent-soft, #e6f5f3);
   padding: 4rpx 12rpx;
   border-radius: 8rpx;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .meta { font-size: 24rpx; color: var(--m-ink-secondary, #4a5952); margin-top: 8rpx; }
 .progress-wrap { margin-top: 16rpx; }

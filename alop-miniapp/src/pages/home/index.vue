@@ -213,8 +213,19 @@ function openBill(id: number | string) {
   uni.navigateTo({ url: `/pages/bill/detail?id=${id}` })
 }
 
+function formatDate(val?: string) {
+  if (!val) return '-'
+  const s = String(val)
+  return s.length >= 10 ? s.slice(0, 10) : s
+}
+
+function goMapSearch() {
+  uni.navigateTo({ url: '/pages/resource/map' })
+}
+
 function goPay(b: any) {
-  const url = `/pages/payment/cashier?billId=${b.billId}&amount=${b.payableAmount}`
+  const subject = encodeURIComponent(`账单支付 - ${b.billNo || b.billId}`)
+  const url = `/pages/payment/cashier?billId=${b.billId}&amount=${b.payableAmount}&subject=${subject}`
   if (!requireLogin(url)) return
   uni.navigateTo({ url })
 }
@@ -296,13 +307,14 @@ onShow(() => {
         <view class="due-left">
           <text class="due-eyebrow">近期有 {{ unpaidBills.length }} 笔待缴账单</text>
           <text class="due-num">¥{{ unpaidBills[0].payableAmount }}</text>
-          <text class="due-sub">到期日 {{ unpaidBills[0].dueDate || '-' }}</text>
+          <text class="due-sub">到期日 {{ formatDate(unpaidBills[0].dueDate) }}</text>
         </view>
         <button class="m-btn-sm" @click="goPay(unpaidBills[0])">立即缴费</button>
       </view>
 
-      <!-- Quick Search Presets (Distance Range / Orientation / Price) -->
+      <!-- Quick Search Presets (Map Search / Distance Range / Orientation) -->
       <view class="quick-filter-row">
+        <view class="qf-chip qf-chip-accent" @click="goMapSearch()">地图找房</view>
         <view class="qf-chip" @click="goSearch({ maxDistanceMeters: '500', defaultLandmark: '静安寺' })">500m 近地铁</view>
         <view class="qf-chip" @click="goSearch({ minDistanceMeters: '1000', maxDistanceMeters: '2000', defaultLandmark: '静安寺' })">1km - 2km</view>
         <view class="qf-chip" @click="goSearch({ orientation: 'SOUTH' })">朝南阳光房</view>
@@ -356,7 +368,7 @@ onShow(() => {
           </view>
           <view class="bill-foot">
             <text class="m-amount" style="font-size: 34rpx">¥{{ b.payableAmount }}</text>
-            <text class="m-kv-label">到期日 {{ b.dueDate || '-' }}</text>
+            <text class="m-kv-label">到期日 {{ formatDate(b.dueDate) }}</text>
           </view>
         </view>
       </template>
@@ -628,8 +640,8 @@ onShow(() => {
 }
 .quick-filter-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12rpx;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10rpx;
   margin-bottom: 24rpx;
 }
 .qf-chip {
@@ -639,9 +651,14 @@ onShow(() => {
   border-radius: 18rpx;
   background: var(--m-surface, #ffffff);
   color: var(--m-accent, #0e6f64);
-  font-size: 23rpx;
+  font-size: 21rpx;
   font-weight: 700;
+  white-space: nowrap;
   box-shadow: 0 4rpx 14rpx rgba(17, 24, 22, 0.045);
+}
+.qf-chip-accent {
+  background: var(--m-accent, #0e6f64);
+  color: #ffffff;
 }
 .cat-row {
   display: inline-flex;

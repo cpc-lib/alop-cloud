@@ -4,25 +4,39 @@ import { onShow } from '@dcloudio/uni-app'
 import { listReservations, cancelReservation } from '@/api/reservation'
 import AlopProgressBar, { type ProgressStep } from '@/components/AlopProgressBar.vue'
 
+const STATUS_LABEL: Record<string, string> = {
+  HELD: '已锁定档期',
+  CONFIRMED: '已确认排期',
+  CONVERTED: '已转为合同',
+  CANCELLED: '已取消',
+  EXPIRED: '已过期释放'
+}
+
 const items = ref<any[]>([])
 const errorMessage = ref('')
+
+function formatDateTime(val?: string) {
+  if (!val) return '-'
+  const s = String(val).replace('T', ' ').replace('Z', '')
+  return s.length >= 16 ? s.slice(0, 16) : s
+}
 
 function buildReservationSteps(status: string): ProgressStep[] {
   const closedBad = status === 'CANCELLED' || status === 'EXPIRED'
   const confirmed = status === 'CONFIRMED' || status === 'CONVERTED'
   const converted = status === 'CONVERTED'
   return [
-    { key: 'held', label: '档期锁定', desc: 'HELD', state: 'done' },
+    { key: 'held', label: '档期锁定', desc: '已锁房', state: 'done' },
     {
       key: 'confirmed',
       label: closedBad ? '已失效/取消' : '排期确认',
-      desc: closedBad ? status : 'CONFIRMED',
+      desc: closedBad ? (STATUS_LABEL[status] || status) : (confirmed ? '已确认' : '待确认'),
       state: closedBad ? 'error' : confirmed ? 'done' : 'active'
     },
     {
       key: 'converted',
       label: '转为合同',
-      desc: 'CONVERTED',
+      desc: converted ? '已签约' : '待转签',
       state: converted ? 'done' : confirmed ? 'active' : 'pending',
       url: '/pages/agreement/list'
     }
@@ -69,9 +83,9 @@ onShow(() => {
     <view v-for="r in items" :key="r.id ?? r.reservationId" class="card">
       <view class="card-top">
         <text class="card-title">{{ r.reservationNo }}</text>
-        <text class="status-pill">{{ r.status }}</text>
+        <text class="status-pill">{{ STATUS_LABEL[r.status] || r.status }}</text>
       </view>
-      <view class="meta">版本 v{{ r.version ?? 0 }} · 截止 {{ r.expireAt || '-' }}</view>
+      <view class="meta">保留截止 {{ formatDateTime(r.expireAt) }}</view>
       <view class="progress-wrap">
         <AlopProgressBar title="预订锁房进度" :steps="buildReservationSteps(r.status)" />
       </view>
@@ -96,6 +110,8 @@ onShow(() => {
   height: 64rpx;
   line-height: 64rpx;
   margin: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .btn::after { border: none; }
 .card {
@@ -106,7 +122,16 @@ onShow(() => {
   margin-bottom: 16rpx;
 }
 .card-top { display: flex; justify-content: space-between; align-items: center; gap: 12rpx; }
-.card-title { font-size: 29rpx; font-weight: 700; color: var(--m-ink, #141b18); }
+.card-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: var(--m-ink, #141b18);
+}
 .status-pill {
   font-size: 20rpx;
   font-weight: 600;
@@ -114,6 +139,8 @@ onShow(() => {
   background: var(--m-accent-soft, #e6f5f3);
   padding: 4rpx 12rpx;
   border-radius: 8rpx;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .meta { font-size: 24rpx; color: var(--m-ink-secondary, #4a5952); margin-top: 8rpx; }
 .progress-wrap { margin-top: 16rpx; }

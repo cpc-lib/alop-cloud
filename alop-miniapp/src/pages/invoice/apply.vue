@@ -3,8 +3,8 @@ import { ref } from 'vue'
 import { applyInvoice } from '@/api/invoice'
 
 const INVOICE_TYPES = [
-  { code: 'VAT_NORMAL', label: '增值税普票 (VAT_NORMAL)' },
-  { code: 'VAT_SPECIAL', label: '增值税专票 (VAT_SPECIAL)' }
+  { code: 'VAT_NORMAL', label: '增值税普通发票' },
+  { code: 'VAT_SPECIAL', label: '增值税专用发票' }
 ]
 
 const invoiceType = ref('VAT_NORMAL')
@@ -74,12 +74,12 @@ async function submit() {
       </view>
 
       <view class="m-field">
-        <text class="m-label">关联核销明细 ID (allocationId)</text>
-        <input v-model="allocationId" class="m-input" placeholder="例如 1" />
+        <text class="m-label">关联核销收款编号</text>
+        <input v-model="allocationId" class="m-input" placeholder="输入已核销收款明细编号（例如 1）" />
       </view>
 
       <view class="m-field">
-        <text class="m-label">申请开票金额 (CNY)</text>
+        <text class="m-label">申请开票金额（元）</text>
         <input v-model="requestedAmount" class="m-input" placeholder="输入开票金额" />
       </view>
 

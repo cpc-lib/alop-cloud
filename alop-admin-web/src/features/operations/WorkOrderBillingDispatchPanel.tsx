@@ -1,23 +1,55 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { App as AntApp, Button, Input, Select, Space, Table, Tag } from 'antd';
+import { Alert, App as AntApp, Button, Input, Select, Space, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { ArrowsClockwise, HandCoins, MapPin, PaperPlaneTilt } from '@phosphor-icons/react';
-import { workOrderBillingDispatchApi, type WorkOrderPoolItem } from '@/api/operations';
+import { ArrowsClockwise, CheckCircle, HandCoins, MapPin, PaperPlaneTilt } from '@phosphor-icons/react';
+import { getWorkflowInstance, startWorkflowInstance, type WorkflowInstanceView } from '@/api/approval';
+import { workOrderBillingDispatchApi, type WorkOrderCharge, type WorkOrderPoolItem } from '@/api/operations';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
+
+const ASSIGNEE_TYPE_LABEL: Record<string, string> = {
+  EXTERNAL_FREELANCER: '外部接单师傅',
+  VENDOR_COMPANY: '合作维修公司',
+  INTERNAL_STAFF: '内部物业人员',
+};
+
+const PAYMENT_STATUS_META: Record<string, { label: string; color: string }> = {
+  NOT_REQUIRED: { label: '无需付款', color: 'default' },
+  PENDING_QUOTE: { label: '待报价', color: 'default' },
+  QUOTED: { label: '待租客确认报价', color: 'processing' },
+  QUOTE_REJECTED: { label: '租客已拒签·待重新核价', color: 'error' },
+  UNPAID: { label: '待支付', color: 'warning' },
+  BILLED: { label: '已确认报价·待支付', color: 'cyan' },
+  PAID: { label: '已支付', color: 'success' },
+  WAIVED: { label: '已减免', color: 'default' },
+};
+
+const APPROVAL_STATUS_META: Record<string, { label: string; color: string }> = {
+  RUNNING: { label: '内部复核中', color: 'processing' },
+  APPROVED: { label: '内部已复核通过', color: 'success' },
+  REJECTED: { label: '内部复核已驳回', color: 'error' },
+};
+
+const DEMO_WORK_ORDERS = [
+  { id: '985001', label: '#985001 龙头漏水（付费报价）' },
+  { id: '985002', label: '#985002 阳台推拉门（免费维保）' },
+  { id: '985003', label: '#985003 空调保养（已完工）' },
+];
 
 export const WorkOrderBillingDispatchPanel: React.FC = () => {
   const { message } = AntApp.useApp();
-  const [workOrderId, setWorkOrderId] = useState('601');
+  const [workOrderId, setWorkOrderId] = useState('985001');
   const [chargeMode, setChargeMode] = useState<'FREE' | 'PAID'>('PAID');
   const [payerType, setPayerType] = useState<'TENANT' | 'OWNER' | 'PLATFORM'>('TENANT');
-  const [materialFee, setMaterialFee] = useState('150');
-  const [laborFee, setLaborFee] = useState('120');
-  const [vendorSettleAmount, setVendorSettleAmount] = useState('100');
-  const [reason, setReason] = useState('人为损坏门锁，需报价确认后转账单');
+  const [materialFee, setMaterialFee] = useState('120');
+  const [laborFee, setLaborFee] = useState('180');
+  const [vendorSettleAmount, setVendorSettleAmount] = useState('150');
+  const [reason, setReason] = useState('租客日常使用损耗（陶瓷阀芯+软管更换）');
+  const [currentCharge, setCurrentCharge] = useState<WorkOrderCharge | null>(null);
+  const [quoteApproval, setQuoteApproval] = useState<WorkflowInstanceView | null>(null);
 
   const [dispatchMode, setDispatchMode] = useState<'DIRECT' | 'POOL'>('POOL');
   const [assigneeType, setAssigneeType] = useState<'INTERNAL_STAFF' | 'VENDOR_COMPANY' | 'EXTERNAL_FREELANCER'>('EXTERNAL_FREELANCER');
-  const [assigneeId, setAssigneeId] = useState('9001');
+  const [assigneeId, setAssigneeId] = useState('2001');
 
   const [pool, setPool] = useState<WorkOrderPoolItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -28,6 +60,34 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
   const [recs, setRecs] = useState<
     Array<{ technicianId: number; displayName: string; distanceMeters: number; activeOrders: number; rating: number; score: number }>
   >([]);
+
+  const loadWorkOrderCharge = useCallback(async (targetId: string) => {
+    const idNum = Number(targetId);
+    if (!Number.isFinite(idNum) || idNum <= 0) return;
+    const [chargeRes, wfRes] = await Promise.allSettled([
+      workOrderBillingDispatchApi.getCharge(idNum),
+      getWorkflowInstance('WORK_ORDER_CHARGE', idNum),
+    ]);
+    if (chargeRes.status === 'fulfilled' && chargeRes.value) {
+      const c = chargeRes.value;
+      setCurrentCharge(c);
+      setChargeMode(c.chargeMode === 'FREE' ? 'FREE' : 'PAID');
+      setPayerType(
+        c.payerType === 'OWNER' || c.payerType === 'PLATFORM' ? c.payerType : 'TENANT',
+      );
+      setMaterialFee(String(c.materialFee ?? 0));
+      setLaborFee(String(c.laborFee ?? 0));
+      setVendorSettleAmount(String(c.vendorSettleAmount ?? 0));
+      setReason(c.responsibilityReason || '');
+    } else {
+      setCurrentCharge(null);
+    }
+    if (wfRes.status === 'fulfilled' && wfRes.value) {
+      setQuoteApproval(wfRes.value);
+    } else {
+      setQuoteApproval(null);
+    }
+  }, []);
 
   const handleRecommend = async () => {
     setLoading(true);
@@ -66,12 +126,14 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
 
   useEffect(() => {
     void loadPool();
-  }, [loadPool]);
+    void loadWorkOrderCharge('985001');
+  }, [loadPool, loadWorkOrderCharge]);
 
   const handleSaveCharge = async () => {
     setLoading(true);
     try {
       const res = await workOrderBillingDispatchApi.upsertCharge(Number(workOrderId), {
+        version: currentCharge?.workOrderId === Number(workOrderId) ? currentCharge.version : undefined,
         chargeMode,
         payerType,
         responsibilityReason: reason,
@@ -80,9 +142,33 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
         vendorSettleAmount: Number(vendorSettleAmount || 0),
         currency: 'CNY',
       });
-      message.success(`工单费用已保存：${res.chargeMode} / ${res.paymentStatus} / ¥${Number(res.totalAmount).toFixed(2)}`);
+      setCurrentCharge(res);
+      const stMeta = PAYMENT_STATUS_META[res.paymentStatus]?.label || res.paymentStatus;
+      message.success(`工单费用已保存：${res.chargeMode === 'FREE' ? '免费' : '付费'} / ${stMeta} / ¥${Number(res.totalAmount).toFixed(2)}`);
     } catch (err) {
       message.error(err instanceof Error ? err.message : '保存工单计费失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmitQuoteApproval = async () => {
+    const idNum = Number(workOrderId);
+    if (!Number.isFinite(idNum) || idNum <= 0) return;
+    setLoading(true);
+    try {
+      const total = Number(materialFee || 0) + Number(laborFee || 0);
+      const res = await startWorkflowInstance({
+        processKey: 'work-order-quote-approval',
+        processVersion: 1,
+        businessType: 'WORK_ORDER_CHARGE',
+        businessId: idNum,
+        amountLevel: total >= 1000 ? 'HIGH' : 'NORMAL',
+      });
+      setQuoteApproval(res.instance);
+      message.success(`已发起报价内部复核（实例 ${res.instance.instanceId}），请前往「审批待办中心」复核放行`);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '发起报价内部复核失败');
     } finally {
       setLoading(false);
     }
@@ -112,7 +198,7 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
       await workOrderBillingDispatchApi.claimPool(item.dispatchId, {
         version: item.version,
         assigneeType,
-        assigneeId: Number(assigneeId || 9001),
+        assigneeId: Number(assigneeId || 2001),
       });
       message.success(`抢单成功（工单 #${item.workOrderId}）`);
       await loadPool();
@@ -130,8 +216,12 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
       title: '承接类型',
       dataIndex: 'assigneeType',
       key: 'assigneeType',
-      width: 170,
-      render: (v: string) => <Tag color={v === 'INTERNAL_STAFF' ? 'blue' : 'purple'}>{v}</Tag>,
+      width: 150,
+      render: (v: string) => (
+        <Tag color={v === 'INTERNAL_STAFF' ? 'blue' : 'purple'}>
+          {ASSIGNEE_TYPE_LABEL[v] || v}
+        </Tag>
+      ),
     },
     { title: '质保期', dataIndex: 'warrantyDays', key: 'warrantyDays', width: 90, render: (v: number) => `${v} 天` },
     { title: '版本', dataIndex: 'version', key: 'version', width: 70 },
@@ -149,16 +239,23 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
     },
   ];
 
+  const chargeStatusMeta = currentCharge
+    ? PAYMENT_STATUS_META[currentCharge.paymentStatus] || { label: currentCharge.paymentStatus, color: 'default' }
+    : null;
+  const approvalMeta = quoteApproval
+    ? APPROVAL_STATUS_META[quoteApproval.status] || { label: quoteApproval.status, color: 'default' }
+    : null;
+
   return (
     <div className="alop-panel" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="alop-panel-head">
         <div>
           <h2 className="alop-page-h2" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <HandCoins size={18} weight="duotone" />
-            报修计费模式（免费 / 付费）与外部接单抢单池
+            报修计费模式（免费 / 付费）、报价复核门禁与外部抢单池
           </h2>
           <p className="alop-panel-subtitle">
-            收付彻底分离：付费工单经用户确认后走 Billing/Payment/Finance，外部师傅工费统一走 AP 结算；抢单池脱敏展示，乐观锁 CAS 防并发抢单。
+            收付彻底分离：付费报价须经「工作流内部复核」通过后才开放租客端确认（支持租客拒签重报与完工 5 星验收）；外部师傅工费统一走 AP 结算。
           </p>
         </div>
         <Button size="small" icon={<ArrowsClockwise size={14} />} loading={loading} onClick={() => void loadPool()}>
@@ -166,20 +263,64 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
         </Button>
       </div>
 
+      {/* Quick Demo Work Order Chips */}
+      <Space wrap size={6}>
+        <span style={{ fontSize: 12, color: 'var(--alop-text-muted)' }}>快捷工单：</span>
+        {DEMO_WORK_ORDERS.map((w) => (
+          <Tag
+            key={w.id}
+            color={workOrderId === w.id ? 'teal' : 'default'}
+            style={{ cursor: 'pointer' }}
+            onClick={() => {
+              setWorkOrderId(w.id);
+              void loadWorkOrderCharge(w.id);
+            }}
+          >
+            {w.label}
+          </Tag>
+        ))}
+      </Space>
+
       <div className="alop-two-col">
-        {/* Charge Determination */}
+        {/* Charge Determination & Internal Quote Review Gate */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ fontSize: 13, fontWeight: 600 }}>费用判定与报价</div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <span style={{ fontSize: 13, fontWeight: 600 }}>费用判定、报价与内部复核</span>
+            <Space size={6}>
+              {chargeStatusMeta && <Tag color={chargeStatusMeta.color}>{chargeStatusMeta.label}</Tag>}
+              {approvalMeta ? (
+                <Tag color={approvalMeta.color}>{approvalMeta.label}</Tag>
+              ) : (
+                chargeMode === 'PAID' && <Tag color="warning">未提交内部复核</Tag>
+              )}
+            </Space>
+          </div>
+          {currentCharge?.paymentStatus === 'QUOTE_REJECTED' && (
+            <Alert
+              type="warning"
+              showIcon
+              message="租客已拒绝此前报价，请核对下方原因并调整报价后重新保存。"
+            />
+          )}
           <Space wrap>
-            <Input size="small" addonBefore="工单ID" value={workOrderId} onChange={(e) => setWorkOrderId(e.target.value)} style={{ width: 150 }} />
+            <Input
+              size="small"
+              addonBefore="工单ID"
+              value={workOrderId}
+              onChange={(e) => setWorkOrderId(e.target.value)}
+              style={{ width: 150 }}
+            />
+            <Button size="small" onClick={() => void loadWorkOrderCharge(workOrderId)}>
+              读取报价
+            </Button>
             <Select
               size="small"
               value={chargeMode}
               onChange={setChargeMode}
-              style={{ width: 172 }}
+              style={{ width: 178 }}
               options={[
                 { value: 'FREE', label: '免费（无需付款）' },
-                { value: 'PAID', label: '付费（需确认报价）' },
+                { value: 'PAID', label: '付费（需复核）' },
               ]}
             />
             <Select
@@ -200,13 +341,25 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
             <Input size="small" addonBefore="外部结算" value={vendorSettleAmount} onChange={(e) => setVendorSettleAmount(e.target.value)} style={{ width: 145 }} />
           </Space>
           <Input size="small" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="判定原因（质保期/自然损耗/人为损坏）" />
-          <div>
+          <Space wrap>
             <PermissionGuard code="asset:edit">
               <Button size="small" type="primary" loading={loading} onClick={() => void handleSaveCharge()}>
                 保存费用判定
               </Button>
             </PermissionGuard>
-          </div>
+            {chargeMode === 'PAID' && quoteApproval?.status !== 'APPROVED' && (
+              <PermissionGuard code="asset:edit">
+                <Button
+                  size="small"
+                  icon={<CheckCircle size={14} />}
+                  loading={loading}
+                  onClick={() => void handleSubmitQuoteApproval()}
+                >
+                  提交报价内部复核
+                </Button>
+              </PermissionGuard>
+            )}
+          </Space>
         </div>
 
         {/* External Dispatch */}
