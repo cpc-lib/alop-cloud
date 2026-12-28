@@ -225,6 +225,49 @@ def run_loop_3_agreement_prelisting_mq(alice_tok: str, manager_tok: str) -> None
         f"owner={ch_own}(handovers={len(ho_list)}, meterItems={ho_items_cnt}), otherUser={ch_idor}",
     )
 
+    # C-portal online handover confirmation (IN_PROGRESS -> COMPLETED + audit_log + IDOR 404 + duplicate 409)
+    syn_ho_id = 989940
+    mysql_exec(
+        "alop_agreement",
+        f"DELETE FROM audit_log WHERE business_type = 'HANDOVER_ORDER' AND business_id = {syn_ho_id};"
+        f"DELETE FROM handover_order WHERE id = {syn_ho_id};"
+        f"INSERT INTO handover_order (id, tenant_id, handover_no, agreement_id, handover_type, planned_at, completed_at, status, signed_file_id) "
+        f"VALUES ({syn_ho_id}, 100, 'HO-LOOP-989940', 988003, 'MOVE_OUT', NOW(), NULL, 'IN_PROGRESS', NULL);",
+    )
+    try:
+        ch_c_idor, _ = req("POST", f"{GW}/api/app/v1/handovers/{syn_ho_id}/confirm", {"remark": "idor"}, token=manager_tok)
+        ch_c_ok, rh_c_ok = req("POST", f"{GW}/api/app/v1/handovers/{syn_ho_id}/confirm", {"signedFileId": 99001, "remark": "闭环实测核对水电读数确认"}, token=alice_tok)
+        ch_c_dup, rh_c_dup = req("POST", f"{GW}/api/app/v1/handovers/{syn_ho_id}/confirm", {"remark": "dup"}, token=alice_tok)
+        audit_cnt = subprocess.check_output(
+            [
+                "docker", "exec", "alop-local-e2e-mysql-1",
+                "mysql", "-N", "-uroot", "-proot123456", "alop_agreement",
+                "-e", f"SELECT COUNT(1) FROM audit_log WHERE business_type='HANDOVER_ORDER' AND business_id={syn_ho_id} AND action='HANDOVER_CONFIRMED_BY_TENANT';"
+            ],
+            text=True,
+        ).strip()
+        ok_ho_confirm = (
+            ch_c_idor == 404
+            and ch_c_ok == 200
+            and rh_c_ok.get("data", {}).get("status") == "COMPLETED"
+            and rh_c_ok.get("data", {}).get("signedFileId") == 99001
+            and ch_c_dup == 409
+            and rh_c_dup.get("code") == "HANDOVER_ALREADY_COMPLETED"
+            and audit_cnt == "1"
+        )
+        record(
+            loop,
+            "C-portal handover confirm CAS + audit + IDOR 404 + dup 409",
+            ok_ho_confirm,
+            f"idor={ch_c_idor}, confirm={ch_c_ok}/{rh_c_ok.get('data', {}).get('status')}, dup={ch_c_dup}/{rh_c_dup.get('code')}, audit={audit_cnt}",
+        )
+    finally:
+        mysql_exec(
+            "alop_agreement",
+            f"DELETE FROM audit_log WHERE business_type = 'HANDOVER_ORDER' AND business_id = {syn_ho_id};"
+            f"DELETE FROM handover_order WHERE id = {syn_ho_id};",
+        )
+
     # Synthetic agreement expiring in 45 days to test publish -> ES/Asset badge -> cancel -> ES/Asset clear
     syn_ag_id = 989950
     mysql_exec(
@@ -459,6 +502,129 @@ def run_loop_5_tax_callback_health(alice_tok: str, check_health: bool) -> None:
         record(loop, "Docker 30/30 healthy", len(lines) >= 28 and not unhealthy, f"total={len(lines)}, unhealthy={len(unhealthy)}")
 
 
+def run_loop_6_repair_quote_and_verify(alice_tok: str, manager_tok: str) -> None:
+    loop = "L6-RepairLoop"
+    wo_no = f"WO-LOOP-{int(time.time())}"
+    c_cr, r_cr = req(
+        "POST",
+        f"{GW}/api/app/v1/work-orders",
+        {"workOrderNo": wo_no, "workOrderType": "REPAIR", "resourceUnitId": 9001, "priority": "HIGH", "description": "闭环实测：厨房水槽下水管渗水"},
+        token=alice_tok,
+    )
+    wo_id = r_cr.get("data", {}).get("workOrderId")
+    wf_inst_id = None
+    try:
+        # 1. Admin submits PAID quote -> BEFORE internal workflow approval, tenant confirm-quote must be blocked 409 QUOTE_APPROVAL_REQUIRED
+        c_q1, r_q1 = req(
+            "POST",
+            f"{GW}/api/admin/v1/work-orders/{wo_id}/charge",
+            {"chargeMode": "PAID", "payerType": "TENANT", "responsibilityReason": "更换下水软管及密封圈", "materialFee": 100.00, "laborFee": 180.00, "vendorSettleAmount": 120.00, "currency": "CNY"},
+            token=alice_tok,
+        )
+        q_ver = r_q1.get("data", {}).get("version", 0)
+        c_sum0, r_sum0 = req("GET", f"{GW}/api/app/v1/work-orders/{wo_id}/billing-summary", token=alice_tok)
+        c_blk, r_blk = req("POST", f"{GW}/api/app/v1/work-orders/{wo_id}/charge/confirm-quote", {"version": q_ver}, token=alice_tok)
+        c_idor_rej, _ = req("POST", f"{GW}/api/app/v1/work-orders/{wo_id}/charge/reject-quote", {"version": q_ver, "reason": "idor"}, token=manager_tok)
+        ok_gate = (
+            c_cr == 200 and wo_id is not None
+            and c_q1 == 200 and c_sum0 == 200
+            and r_sum0.get("data", {}).get("charge", {}).get("quoteApprovalStatus") == "PENDING_SUBMIT"
+            and c_blk == 409 and r_blk.get("code") == "QUOTE_APPROVAL_REQUIRED"
+            and c_idor_rej == 404
+        )
+        record(
+            loop,
+            "Repair create + internal quote approval gate 409 + IDOR 404",
+            ok_gate,
+            f"create={c_cr}, gate={c_blk}/{r_blk.get('code')}, approval={r_sum0.get('data', {}).get('charge', {}).get('quoteApprovalStatus')}, idor={c_idor_rej}",
+        )
+
+        # 2. Tenant rejects quote -> QUOTE_REJECTED -> Admin revises quote -> Internal workflow approves -> Tenant confirms -> BILLED
+        c_rej, r_rej = req(
+            "POST",
+            f"{GW}/api/app/v1/work-orders/{wo_id}/charge/reject-quote",
+            {"version": q_ver, "reason": "人工费略高，请复核优惠"},
+            token=alice_tok,
+        )
+        rej_ver = r_rej.get("data", {}).get("version", 1)
+        c_q2, r_q2 = req(
+            "POST",
+            f"{GW}/api/admin/v1/work-orders/{wo_id}/charge",
+            {"version": rej_ver, "chargeMode": "PAID", "payerType": "TENANT", "responsibilityReason": "复核调整优惠报价", "materialFee": 90.00, "laborFee": 130.00, "vendorSettleAmount": 110.00, "currency": "CNY"},
+            token=alice_tok,
+        )
+        q2_ver = r_q2.get("data", {}).get("version", 2)
+        c_wfs, r_wfs = req(
+            "POST",
+            f"{GW}/api/admin/v1/workflow/instances",
+            {"processKey": "work-order-quote-approval", "processVersion": 1, "businessType": "WORK_ORDER_CHARGE", "businessId": wo_id, "amountLevel": "NORMAL"},
+            token=alice_tok,
+        )
+        wf_inst_id = r_wfs.get("data", {}).get("instance", {}).get("id")
+        wf_task_id = r_wfs.get("data", {}).get("initialTask", {}).get("id")
+        c_wfa, r_wfa = req(
+            "POST",
+            f"{GW}/api/admin/v1/workflow/tasks/{wf_task_id}/complete",
+            {"decision": "APPROVED", "comment": "内部复核报价合理，放行租客确认", "version": 0},
+            token=alice_tok,
+        )
+        c_cfm, r_cfm = req(
+            "POST",
+            f"{GW}/api/app/v1/work-orders/{wo_id}/charge/confirm-quote",
+            {"version": q2_ver},
+            token=alice_tok,
+        )
+        ok_quote_loop = (
+            c_rej == 200 and r_rej.get("data", {}).get("paymentStatus") == "QUOTE_REJECTED"
+            and c_q2 == 200 and float(r_q2.get("data", {}).get("totalAmount", 0)) == 220.0
+            and c_wfs == 200 and c_wfa == 200 and r_wfa.get("data", {}).get("status") == "APPROVED"
+            and c_cfm == 200 and r_cfm.get("data", {}).get("paymentStatus") == "BILLED"
+            and r_cfm.get("data", {}).get("quoteApprovalStatus") == "APPROVED"
+        )
+        record(
+            loop,
+            "Quote reject -> re-quote -> workflow approve -> tenant confirm",
+            ok_quote_loop,
+            f"reject={c_rej}/{r_rej.get('data', {}).get('paymentStatus')}, wf={c_wfa}/{r_wfa.get('data', {}).get('status')}, confirm={c_cfm}/{r_cfm.get('data', {}).get('paymentStatus')}",
+        )
+
+        # 3. Verify & rate: blocked 409 while OPEN, succeeds after COMPLETED -> CLOSED, duplicate 409, IDOR 404
+        c_v_early, r_v_early = req("POST", f"{GW}/api/app/v1/work-orders/{wo_id}/verify-and-rate", {"rating": 5, "comment": "too early"}, token=alice_tok)
+        mysql_exec("alop_operations", f"UPDATE operation_work_order SET status = 'COMPLETED' WHERE id = {wo_id};")
+        c_v_idor, _ = req("POST", f"{GW}/api/app/v1/work-orders/{wo_id}/verify-and-rate", {"rating": 5, "comment": "idor"}, token=manager_tok)
+        c_v_ok, r_v_ok = req("POST", f"{GW}/api/app/v1/work-orders/{wo_id}/verify-and-rate", {"rating": 5, "comment": "师傅专业准时，修得很彻底"}, token=alice_tok)
+        c_v_dup, r_v_dup = req("POST", f"{GW}/api/app/v1/work-orders/{wo_id}/verify-and-rate", {"rating": 4, "comment": "dup"}, token=alice_tok)
+        c_sum1, r_sum1 = req("GET", f"{GW}/api/app/v1/work-orders/{wo_id}/billing-summary", token=alice_tok)
+        ok_verify = (
+            c_v_early == 409 and r_v_early.get("code") == "WORK_ORDER_NOT_READY_FOR_VERIFY"
+            and c_v_idor == 404
+            and c_v_ok == 200 and r_v_ok.get("data", {}).get("status") == "CLOSED" and r_v_ok.get("data", {}).get("rating") == 5
+            and c_v_dup == 409 and r_v_dup.get("code") == "WORK_ORDER_ALREADY_CLOSED"
+            and c_sum1 == 200 and r_sum1.get("data", {}).get("verification", {}).get("rating") == 5
+        )
+        record(
+            loop,
+            "Tenant verify & 5-star rate -> CLOSED (early/dup 409, IDOR 404)",
+            ok_verify,
+            f"early={c_v_early}, idor={c_v_idor}, verify={c_v_ok}/{r_v_ok.get('data', {}).get('status')}, dup={c_v_dup}, summaryRating={r_sum1.get('data', {}).get('verification', {}).get('rating')}",
+        )
+    finally:
+        if wo_id:
+            mysql_exec(
+                "alop_operations",
+                f"DELETE FROM operation_work_order_log WHERE work_order_id = {wo_id};"
+                f"DELETE FROM work_order_charge WHERE work_order_id = {wo_id};"
+                f"DELETE FROM work_order_dispatch WHERE work_order_id = {wo_id};"
+                f"DELETE FROM operation_work_order WHERE id = {wo_id};",
+            )
+        if wf_inst_id:
+            mysql_exec(
+                "alop_workflow",
+                f"DELETE FROM workflow_task WHERE workflow_instance_id = {wf_inst_id};"
+                f"DELETE FROM workflow_instance WHERE id = {wf_inst_id};",
+            )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-docker-health", action="store_true")
@@ -473,6 +639,7 @@ def main() -> int:
     run_loop_3_agreement_prelisting_mq(alice_tok, manager_tok)
     run_loop_4_deposit_carryover(alice_tok, manager_tok)
     run_loop_5_tax_callback_health(alice_tok, not args.skip_docker_health)
+    run_loop_6_repair_quote_and_verify(alice_tok, manager_tok)
 
     passed = sum(1 for r in RESULTS if r.passed)
     failed = len(RESULTS) - passed

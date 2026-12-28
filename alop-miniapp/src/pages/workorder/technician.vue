@@ -130,11 +130,27 @@ const handleComplete = async (item: TechnicianDispatchItem) => {
 const statusLabel = (status: string) => {
   const map: Record<string, string> = {
     OFFERED: '待抢单',
+    POOL_OPEN: '待抢单',
     ACCEPTED: '待上门打卡',
     ARRIVED: '维修中',
     COMPLETED: '已完工',
   }
   return map[status] || status
+}
+
+const assigneeTypeLabel = (type: string) => {
+  const map: Record<string, string> = {
+    EXTERNAL_FREELANCER: '外部认证师傅',
+    VENDOR_COMPANY: '合作维保公司',
+    INTERNAL_STAFF: '自营工程团队',
+  }
+  return map[type] || type
+}
+
+const formatDeadline = (val: string | null | undefined) => {
+  if (!val) return '-'
+  const s = String(val).replace('T', ' ').replace('Z', '')
+  return s.length >= 16 ? s.slice(0, 16) : s
 }
 
 onShow(() => {
@@ -180,7 +196,7 @@ onShow(() => {
         <view class="m-kv-list">
           <view class="m-kv-row">
             <text class="m-kv-label">承接类型</text>
-            <text class="m-kv-val">{{ item.assigneeType }}</text>
+            <text class="m-kv-val">{{ assigneeTypeLabel(item.assigneeType) }}</text>
           </view>
           <view class="m-kv-row">
             <text class="m-kv-label">返修质保</text>
@@ -188,7 +204,7 @@ onShow(() => {
           </view>
           <view v-if="item.respondDeadlineAt" class="m-kv-row">
             <text class="m-kv-label">接单截止</text>
-            <text class="m-kv-val">{{ item.respondDeadlineAt }}</text>
+            <text class="m-kv-val">{{ formatDeadline(item.respondDeadlineAt) }}</text>
           </view>
         </view>
         <button

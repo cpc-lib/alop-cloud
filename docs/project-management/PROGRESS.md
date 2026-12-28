@@ -5,7 +5,28 @@
 
 ---
 
-## 0.0 2026-12-28 最新交付（C 端房屋交接与水电抄表自动闭环 + 用户端枚举全量中文化）
+## 0.0 2026-12-28 最新交付（C 端交接单在线签字确认 + 报修报价复核/拒签/验收评价闭环 + 全仓 85 模块与真实中间件发版前总回归）
+
+- **C 端交接单在线签字确认闭环（`alop-agreement` + `alop-miniapp`，零新 DDL、强类型零 `Map`）**：
+  - [AgreementRenewalAndHandoverService.java](../../backend/alop-agreement/alop-agreement-server/src/main/java/cc/ivera/alop/agreement/application/service/AgreementRenewalAndHandoverService.java) & [AgreementMapper.xml](../../backend/alop-agreement/alop-agreement-server/src/main/resources/mapper/AgreementMapper.xml) 新增 `confirmHandoverByCustomer` 与条件 CAS 更新 `confirmHandoverCas`（`IN_PROGRESS` / `PENDING_CONFIRMATION` → `COMPLETED`，写入 `completed_at` 与可选 `signed_file_id`；非本人 `404`、重复确认 `409 HANDOVER_ALREADY_COMPLETED`、非法状态 `409 HANDOVER_INVALID_STATE`），并在同一事务写入 `audit_log`（`HANDOVER_CONFIRMED_BY_TENANT`）。
+  - [AppAgreementV1Controller.java](../../backend/alop-agreement/alop-agreement-server/src/main/java/cc/ivera/alop/agreement/interfaces/rest/AppAgreementV1Controller.java) 开放 `POST /api/app/v1/handovers/{handoverId}/confirm`；[handover/detail.vue](../../alop-miniapp/src/pages/handover/detail.vue) 新增确认备注输入、二次确认弹窗与归档状态反馈。
+- **用户端报修工单、报价内部复核门禁与验收评价闭环（`alop-common` + `alop-operations` + `alop-miniapp`）**：
+  - 修复 [HttpWorkflowApprovalAdapter.java](../../backend/alop-framework/alop-common/src/main/java/cc/ivera/alop/framework/common/workflow/HttpWorkflowApprovalAdapter.java) 内部鉴权请求头（统一为 `X-Internal-Token` 对齐 `InternalTokenVerifier.HEADER_NAME`），修复 [OperationsWorkOrderMapper.xml](../../backend/alop-operations/alop-operations-server/src/main/resources/mapper/OperationsWorkOrderMapper.xml) 在严格 MySQL 8.4 下插入工单缺失 `created_at`/`updated_at` 的隐患。
+  - [OperationsServiceConfiguration.java](../../backend/alop-operations/alop-operations-server/src/main/java/cc/ivera/alop/operations/infrastructure/config/OperationsServiceConfiguration.java) 接入按环境变量启用的 `HttpWorkflowApprovalAdapter`（已同步至 [docker-compose.local.yml](../../deployment/docker-compose/docker-compose.local.yml) 与 [services.yaml](../../deployment/k8s/services.yaml)），在 `work-order-quote-approval` 未审批前强制拦截 `409 QUOTE_APPROVAL_REQUIRED`。
+  - [WorkOrderBillingDispatchService.java](../../backend/alop-operations/alop-operations-server/src/main/java/cc/ivera/alop/operations/application/service/WorkOrderBillingDispatchService.java)、[OperationsWorkOrderService.java](../../backend/alop-operations/alop-operations-server/src/main/java/cc/ivera/alop/operations/application/service/OperationsWorkOrderService.java) & [AppWorkOrderV1Controller.java](../../backend/alop-operations/alop-operations-server/src/main/java/cc/ivera/alop/operations/interfaces/rest/AppWorkOrderV1Controller.java) 新增：
+    - `POST /api/app/v1/work-orders/{workOrderId}/charge/reject-quote`（归属校验 + CAS `QUOTED → QUOTE_REJECTED` + 原因留痕 + `operation_work_order_log`）。
+    - `POST /api/app/v1/work-orders/{workOrderId}/verify-and-rate`（归属校验 + 1–5 星校验 + CAS `COMPLETED/WAITING_VERIFICATION → CLOSED` + 评分与评价写入 `operation_work_order_log`）。
+    - `GET /api/app/v1/work-orders/{workOrderId}/billing-summary` 透出 `quoteApprovalStatus` 与 `verification`（零敏感内部结算字段泄露）。
+  - [workorder/detail.vue](../../alop-miniapp/src/pages/workorder/detail.vue)、[list.vue](../../alop-miniapp/src/pages/workorder/list.vue)、[technician.vue](../../alop-miniapp/src/pages/workorder/technician.vue)：补齐 `WAITING_VERIFICATION`/`QUOTE_REJECTED`/`EXTERNAL_FREELANCER` 等中文化与时间裁剪，上线「报价内部复核」徽章、「同意报价并去支付 / 拒绝报价」并排操作区与「完工验收与 5 星评价」卡片；[seed_demo_data.py](../../scripts/seed_demo_data.py) 对齐 `985101` `QUOTED`、`985202` `OFFERED` 及 `993003` 已复核工作流实例。
+- **发版前全量总回归验证**：
+  - **全仓 85 模块 Maven 单元测试**：**`BUILD SUCCESS`（`997/997 PASS, 0 FAIL, 0 ERROR, 0 SKIPPED`，耗时 `01:49`）**。
+  - **真实 MySQL 8.4 + RabbitMQ 3.13 + Redis 7 集成测试**（`python scripts/verify_rabbit_mysql_docker.py`）：**12 类 IT 全部 PASS**（临时容器零残留）。
+  - **实时 30 容器闭环回归**（[verify_closed_loops.py](../../scripts/verify_closed_loops.py)）：升级至 **`29/29 PASSED, 0 FAILED`**（新增交接单在线确认 CAS+审计+IDOR `404`+重复 `409`、报修报价内部复核门禁 `409`、租客拒签/重报/审批/同意及完工 5 星验收全链路断言）。
+  - **前端与浏览器核验**：`alop-miniapp` `build:h5` + `build:mp-weixin` 均通过；`5174` 实测交接单在线确认区、工单列表、`985003` 5 星评价卡与 `985001` 报价复核/拒签双按钮排版对齐，`0` JS 报错；`SPEC_EXIT=0`、零相对导入、零无类型 `Map`。
+
+---
+
+## 0.0a 2026-12-28 交付（C 端房屋交接与水电抄表自动闭环 + 用户端枚举全量中文化）
 
 - **C 端合同交接单与水电抄表明细接口（`alop-agreement`，强类型零 `Map` + IDOR 隔离）**：
   - [AppAgreementV1Controller.java](../../backend/alop-agreement/alop-agreement-server/src/main/java/cc/ivera/alop/agreement/interfaces/rest/AppAgreementV1Controller.java) 新增 `GET /api/app/v1/agreements/{agreementId}/handovers`（返回合同下全部入驻/退租交接单、嵌套 `handover_item` 抄表/损耗明细及费用合计）与 `GET /api/app/v1/handovers/{handoverId}/items`，严格校验 `customerId == actor.userId()`（同租户非本人返回 `404`），复用既有网关 `/api/app/v1/agreements/**` 与 `/api/app/v1/handovers/**` 路由。

@@ -236,6 +236,12 @@ public interface AgreementMapper {
       @Param("agreementId") long agreementId,
       @Param("plannedAt") LocalDateTime plannedAt);
 
+  int confirmHandoverCas(
+      @Param("tenantId") long tenantId,
+      @Param("handoverId") long handoverId,
+      @Param("completedAt") LocalDateTime completedAt,
+      @Param("signedFileId") Long signedFileId);
+
   List<HandoverItemRowEntity> listHandoverItemsByOrder(
       @Param("tenantId") long tenantId,
       @Param("handoverOrderId") long handoverOrderId);

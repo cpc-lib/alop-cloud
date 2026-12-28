@@ -52,6 +52,11 @@ public class AgreementRenewalAndHandoverService {
       new ErrorDefinition("AGREEMENT_NOT_FOUND", 404, false, "Agreement not found");
   public static final ErrorDefinition HANDOVER_NOT_FOUND =
       new ErrorDefinition("HANDOVER_NOT_FOUND", 404, false, "Handover order not found");
+  public static final ErrorDefinition HANDOVER_ALREADY_COMPLETED =
+      new ErrorDefinition("HANDOVER_ALREADY_COMPLETED", 409, false, "Handover order is already completed");
+  public static final ErrorDefinition HANDOVER_INVALID_STATE =
+      new ErrorDefinition("HANDOVER_INVALID_STATE", 409, false,
+          "Only IN_PROGRESS or PENDING_CONFIRMATION handover orders can be confirmed");
   public static final ErrorDefinition PRELIST_NOT_FOUND =
       new ErrorDefinition("PRELIST_NOT_FOUND", 404, false, "Pre-listing record not found");
   public static final ErrorDefinition BID_NOT_FOUND =
@@ -240,6 +245,43 @@ public class AgreementRenewalAndHandoverService {
       return new HandoverItemView(
           id, handoverOrderId, normType, normName,
           normBefore, normAfter, computedAmount, evidenceFileId);
+    });
+  }
+
+  public HandoverOrderView confirmHandoverByCustomer(
+      long tenantId, long handoverId, long customerId, Long signedFileId, String remark)
+      throws SQLException {
+    Instant now = clock.instant();
+    LocalDateTime nowDt = toUtc(now);
+    String normRemark = trimOrNull(remark);
+    return inLocalTransaction((mapper, conn) -> {
+      HandoverOrderRowEntity existing = mapper.findMyHandover(tenantId, handoverId, customerId);
+      if (existing == null) {
+        throw new BusinessException(HANDOVER_NOT_FOUND);
+      }
+      String curStatus = existing.getStatus();
+      if ("COMPLETED".equals(curStatus)) {
+        throw new BusinessException(HANDOVER_ALREADY_COMPLETED);
+      }
+      if (!"IN_PROGRESS".equals(curStatus) && !"PENDING_CONFIRMATION".equals(curStatus)) {
+        throw new BusinessException(HANDOVER_INVALID_STATE);
+      }
+      if (mapper.confirmHandoverCas(tenantId, handoverId, nowDt, signedFileId) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      HandoverOrderRowEntity updated = mapper.findHandoverOrderById(tenantId, handoverId);
+      if (auditLogWriter != null) {
+        String beforeJson = "{\"status\":\"" + escapeJson(curStatus) + "\"}";
+        String afterJson = "{\"status\":\"COMPLETED\",\"completedAt\":\"" + now
+            + "\",\"signedFileId\":" + (updated.getSignedFileId() == null ? "null" : updated.getSignedFileId()) + "}";
+        auditLogWriter.append(conn, AuditLogEntry.simple(
+            tenantId, customerId, "HANDOVER_ORDER", handoverId,
+            "HANDOVER_CONFIRMED_BY_TENANT",
+            beforeJson, afterJson,
+            normRemark != null ? normRemark : "租客核对水电抄表并在线确认交接单",
+            null, now));
+      }
+      return mapHandover(updated);
     });
   }
 

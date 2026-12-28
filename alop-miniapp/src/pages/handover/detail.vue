@@ -1,13 +1,21 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import { getHandover, listAgreementHandovers, listHandoverItems } from '@/api/agreement'
+import {
+  confirmHandover,
+  getHandover,
+  listAgreementHandovers,
+  listHandoverItems
+} from '@/api/agreement'
 
 const STATUS_LABEL: Record<string, string> = {
+  DRAFT: '草稿待发起',
   PENDING: '待验收',
   IN_PROGRESS: '验收中',
+  PENDING_CONFIRMATION: '待租客确认',
   COMPLETED: '已完成',
-  SIGNED: '已签字归档'
+  SIGNED: '已签字归档',
+  CANCELLED: '已取消'
 }
 
 const ITEM_TYPE_LABEL: Record<string, string> = {
@@ -24,7 +32,19 @@ const handoverId = ref('')
 const agreementId = ref('')
 const handovers = ref<any[]>([])
 const loading = ref(false)
+const confirmingId = ref<number | null>(null)
+const remarkMap = ref<Record<number, string>>({})
 const errorMessage = ref('')
+
+function canConfirm(ho: any) {
+  return ho?.status === 'IN_PROGRESS' || ho?.status === 'PENDING_CONFIRMATION'
+}
+
+function formatDateTime(val: string | null | undefined) {
+  if (!val) return '-'
+  const s = String(val).replace('T', ' ').replace('Z', '')
+  return s.length >= 16 ? s.slice(0, 16) : s
+}
 
 async function loadByAgreement(agId: string) {
   loading.value = true
@@ -58,6 +78,44 @@ async function loadByHandoverId() {
   } finally {
     loading.value = false
   }
+}
+
+async function executeConfirm(ho: any) {
+  const id = Number(ho.handoverId)
+  if (!id || confirmingId.value !== null) return
+  confirmingId.value = id
+  errorMessage.value = ''
+  try {
+    const remark = (remarkMap.value[id] || '').trim() || '租客核对水电读数与验收项无误，确认签字归档'
+    const updated = await confirmHandover(id, { remark })
+    handovers.value = handovers.value.map((row) =>
+      Number(row.handoverId) === id ? { ...row, ...updated } : row
+    )
+    uni.showToast({ title: '交接单已确认归档', icon: 'success' })
+  } catch (err: any) {
+    const msg = err?.message || '确认交接单失败'
+    errorMessage.value = msg
+    uni.showToast({ title: msg, icon: 'none' })
+  } finally {
+    confirmingId.value = null
+  }
+}
+
+function handleConfirmClick(ho: any) {
+  const amtText = Number(ho.totalAmount || 0) > 0
+    ? `，抄表及验收费用合计 ¥${Number(ho.totalAmount).toFixed(2)}`
+    : ''
+  uni.showModal({
+    title: '确认房屋交接单',
+    content: `确认交接单 ${ho.handoverNo} 的水电抄表与查验明细无误${amtText}？确认后状态将归档为「已完成」。`,
+    confirmText: '确认归档',
+    cancelText: '再核对',
+    success: (res) => {
+      if (res.confirm) {
+        void executeConfirm(ho)
+      }
+    }
+  })
 }
 
 function typeLabel(t: string) {
@@ -106,7 +164,15 @@ onLoad((query) => {
           <text class="m-card-title">{{ ho.handoverNo }}</text>
           <text class="ho-type-tag">{{ typeLabel(ho.handoverType) }}</text>
         </view>
-        <text class="m-badge">{{ STATUS_LABEL[ho.status] || ho.status }}</text>
+        <text
+          class="m-badge"
+          :class="{
+            'ho-badge-done': ho.status === 'COMPLETED' || ho.status === 'SIGNED',
+            'ho-badge-warn': ho.status === 'PENDING_CONFIRMATION' || ho.status === 'IN_PROGRESS'
+          }"
+        >
+          {{ STATUS_LABEL[ho.status] || ho.status }}
+        </text>
       </view>
 
       <view class="m-kv-list">
@@ -116,7 +182,13 @@ onLoad((query) => {
         </view>
         <view class="m-kv-row">
           <text class="m-kv-label">签字文件凭证</text>
-          <text class="m-kv-val">{{ ho.signedFileId ? `文件 #${ho.signedFileId}` : '待双方签字归档' }}</text>
+          <text class="m-kv-val">
+            {{ ho.signedFileId ? `文件 #${ho.signedFileId}` : (ho.status === 'COMPLETED' ? '租客已在线签字确认' : '待双方签字归档') }}
+          </text>
+        </view>
+        <view v-if="ho.completedAt" class="m-kv-row">
+          <text class="m-kv-label">确认归档时间</text>
+          <text class="m-kv-val">{{ formatDateTime(ho.completedAt) }}</text>
         </view>
         <view v-if="Number(ho.totalAmount || 0) > 0" class="m-kv-row">
           <text class="m-kv-label">抄表/验收费用合计</text>
@@ -140,6 +212,28 @@ onLoad((query) => {
         </view>
       </view>
       <view v-else class="items-empty">暂无抄表或损耗计费项</view>
+
+      <!-- Online Tenant Confirmation Section -->
+      <view v-if="canConfirm(ho)" class="confirm-box">
+        <text class="confirm-tip">
+          请核对以上水电燃气表底读数与费用明细；确认无误后点击下方按钮完成在线签字归档，同步留存审计凭证。
+        </text>
+        <input
+          v-model="remarkMap[ho.handoverId]"
+          class="m-input confirm-input"
+          placeholder="可选：填写确认备注（如：水电表底核对无误）"
+        />
+        <button
+          class="m-btn-primary confirm-btn"
+          :disabled="confirmingId === ho.handoverId"
+          @click="handleConfirmClick(ho)"
+        >
+          {{ confirmingId === ho.handoverId ? '正在签字归档...' : '核对无误，在线签字确认交接单' }}
+        </button>
+      </view>
+      <view v-else-if="ho.status === 'COMPLETED' || ho.status === 'SIGNED'" class="confirmed-banner">
+        已完成在线确认归档，相关水电抄表记录将作为退租押金结算依据。
+      </view>
     </view>
   </view>
 </template>
@@ -159,6 +253,14 @@ onLoad((query) => {
   font-size: 22rpx;
   color: var(--m-ink-muted, #627069);
   margin-top: 4rpx;
+}
+.ho-badge-done {
+  background: #e6f7ee;
+  color: #0f7644;
+}
+.ho-badge-warn {
+  background: #e0f2fe;
+  color: #0369a1;
 }
 .items-box {
   margin-top: 16rpx;
@@ -217,5 +319,37 @@ onLoad((query) => {
   margin-top: 12rpx;
   font-size: 22rpx;
   color: var(--m-ink-muted, #627069);
+}
+.confirm-box {
+  margin-top: 18rpx;
+  padding-top: 16rpx;
+  border-top: 1px solid #edf2f0;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+.confirm-tip {
+  font-size: 22rpx;
+  color: #475569;
+  line-height: 1.5;
+  background: #f0fdfa;
+  border: 1rpx solid #ccfbf1;
+  border-radius: 10rpx;
+  padding: 12rpx 14rpx;
+}
+.confirm-input {
+  font-size: 24rpx;
+}
+.confirm-btn {
+  margin-top: 2rpx;
+}
+.confirmed-banner {
+  margin-top: 16rpx;
+  padding: 12rpx 14rpx;
+  border-radius: 10rpx;
+  background: #ecfdf5;
+  color: #065f46;
+  font-size: 22rpx;
+  line-height: 1.45;
 }
 </style>

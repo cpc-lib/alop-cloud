@@ -206,6 +206,19 @@ public class WorkOrderBillingDispatchService {
     this.workflowApprovalPort = port == null ? WorkflowApprovalPort.disabled() : port;
   }
 
+  public String getQuoteApprovalStatus(long tenantId, long workOrderId) {
+    if (!workflowApprovalPort.isEnabled()) {
+      return "NOT_REQUIRED";
+    }
+    try {
+      return workflowApprovalPort.findApproval(tenantId, "WORK_ORDER_CHARGE", workOrderId)
+          .map(WorkflowApprovalPort.ApprovalSnapshot::status)
+          .orElse("PENDING_SUBMIT");
+    } catch (RuntimeException ex) {
+      return "UNAVAILABLE";
+    }
+  }
+
   public ChargeView confirmQuote(long tenantId, long workOrderId, int expectedVersion) {
     if (workflowApprovalPort.isEnabled()) {
       var approval = workflowApprovalPort.findApproval(tenantId, "WORK_ORDER_CHARGE", workOrderId);
@@ -246,6 +259,50 @@ public class WorkOrderBillingDispatchService {
         }
       }
     }
+  }
+
+  public ChargeView rejectQuote(long tenantId, long workOrderId, int expectedVersion, String reason) {
+    String cleanReason = trimOrNull(reason);
+    if (cleanReason == null) {
+      cleanReason = "租客对报价存疑，申请重新核价";
+    }
+    LocalDateTime now = toUtc(clock.instant());
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      boolean committed = false;
+      try {
+        WorkOrderBillingDispatchMapper mapper = session.getMapper(WorkOrderBillingDispatchMapper.class);
+        WorkOrderChargeEntity existing = mapper.findChargeByWorkOrder(tenantId, workOrderId);
+        if (existing == null) {
+          throw new BusinessException(NOT_FOUND);
+        }
+        String mergedReason = mergeRejectionReason(existing.getResponsibilityReason(), cleanReason);
+        if (mapper.rejectChargeQuote(tenantId, workOrderId, expectedVersion, mergedReason, now) != 1) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        WorkOrderChargeEntity updated = mapper.findChargeByWorkOrder(tenantId, workOrderId);
+        session.commit();
+        committed = true;
+        return toChargeView(updated);
+      } finally {
+        if (!committed) {
+          session.rollback();
+        }
+      }
+    }
+  }
+
+  private static String mergeRejectionReason(String existing, String rejection) {
+    String base = trimOrNull(existing);
+    if (base != null) {
+      int idx = base.indexOf(" [租客拒签:");
+      if (idx >= 0) {
+        base = base.substring(0, idx).trim();
+      }
+    }
+    String combined = (base == null || base.isEmpty())
+        ? "[租客拒签: " + rejection + "]"
+        : base + " [租客拒签: " + rejection + "]";
+    return combined.length() > 256 ? combined.substring(0, 256) : combined;
   }
 
   public DispatchView createDispatch(

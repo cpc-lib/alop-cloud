@@ -56,6 +56,7 @@ public class AppAgreementV1Controller {
   public record AppSignReq(Integer version, String requestId) {}
   public record AppRenewalDecisionReq(String decision, String reason) {}
   public record AppBidReq(BigDecimal bidMonthlyRent, Integer proposedTermMonths, String remark) {}
+  public record AppConfirmHandoverReq(Long signedFileId, String remark) {}
 
   public record AppAgreementItem(
       long agreementId, String agreementNo, String agreementType, long customerId,
@@ -198,6 +199,45 @@ public class AppAgreementV1Controller {
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App handover items unavailable", tid));
+    }
+  }
+
+  @PostMapping("/handovers/{handoverId}/confirm")
+  public ResponseEntity<ApiEnvelope<AppHandoverWithItems>> confirmMyHandover(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("handoverId") long handoverId,
+      @RequestBody(required = false) AppConfirmHandoverReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    if (renewalService == null) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "Handover service unavailable", tid));
+    }
+    try {
+      AgreementRenewalAndHandoverService.HandoverOrderView updated =
+          renewalService.confirmHandoverByCustomer(
+              actor.tenantId(),
+              handoverId,
+              actor.userId(),
+              req == null ? null : req.signedFileId(),
+              req == null ? null : req.remark());
+      List<AgreementRenewalAndHandoverService.HandoverItemView> items =
+          renewalService.listHandoverItems(actor.tenantId(), updated.id());
+      BigDecimal sum = items.stream()
+          .map(i -> i.amount() == null ? BigDecimal.ZERO : i.amount())
+          .reduce(BigDecimal.ZERO, BigDecimal::add);
+      return ResponseEntity.ok(ApiEnvelope.ok(
+          new AppHandoverWithItems(
+              updated.id(), updated.handoverNo(), updated.agreementId(), updated.handoverType(),
+              updated.status(), updated.signedFileId(), updated.plannedAt(), updated.completedAt(),
+              sum, items),
+          tid));
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
+    } catch (SQLException | RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App handover confirm unavailable", tid));
     }
   }
 

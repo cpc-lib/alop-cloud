@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
  */
 public class HttpWorkflowApprovalAdapter implements WorkflowApprovalPort {
 
-  public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Auth-Token";
+  public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
 
   private static final Pattern INSTANCE_RECORD_ID_PAT = Pattern.compile("\"id\"\\s*:\\s*(\\d+)");
   private static final Pattern INSTANCE_ID_PAT = Pattern.compile("\"instanceId\"\\s*:\\s*\"([^\"]+)\"");

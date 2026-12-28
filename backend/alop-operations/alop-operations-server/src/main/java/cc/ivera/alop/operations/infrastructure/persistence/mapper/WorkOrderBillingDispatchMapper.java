@@ -50,6 +50,13 @@ public interface WorkOrderBillingDispatchMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("confirmedAt") LocalDateTime confirmedAt);
 
+  int rejectChargeQuote(
+      @Param("tenantId") long tenantId,
+      @Param("workOrderId") long workOrderId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("responsibilityReason") String responsibilityReason,
+      @Param("rejectedAt") LocalDateTime rejectedAt);
+
   int insertDispatch(
       @Param("id") long id,
       @Param("tenantId") long tenantId,

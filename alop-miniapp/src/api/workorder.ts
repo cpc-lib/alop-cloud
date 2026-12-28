@@ -22,6 +22,15 @@ export interface WorkOrderChargeSummary {
   billId: number | null
   userConfirmedAt: string | null
   version: number
+  quoteApprovalStatus?: string | null
+}
+
+export interface WorkOrderVerificationSummary {
+  workOrderId: number
+  status: string
+  rating: number
+  comment: string
+  verifiedAt: string | null
 }
 
 export interface WorkOrderDispatchEvidence {
@@ -36,6 +45,7 @@ export interface WorkOrderDispatchEvidence {
 export interface WorkOrderBillingSummary {
   charge: WorkOrderChargeSummary | null
   dispatch: WorkOrderDispatchEvidence | null
+  verification?: WorkOrderVerificationSummary | null
 }
 
 export const getWorkOrderBillingSummary = (workOrderId: string | number) =>
@@ -49,6 +59,20 @@ export const confirmWorkOrderQuote = (workOrderId: string | number, version: num
     url: `/api/app/v1/work-orders/${workOrderId}/charge/confirm-quote`,
     method: 'POST',
     data: { version },
+  })
+
+export const rejectWorkOrderQuote = (workOrderId: string | number, version: number, reason: string) =>
+  request<WorkOrderChargeSummary>({
+    url: `/api/app/v1/work-orders/${workOrderId}/charge/reject-quote`,
+    method: 'POST',
+    data: { version, reason },
+  })
+
+export const verifyAndRateWorkOrder = (workOrderId: string | number, rating: number, comment: string) =>
+  request<WorkOrderVerificationSummary>({
+    url: `/api/app/v1/work-orders/${workOrderId}/verify-and-rate`,
+    method: 'POST',
+    data: { rating, comment },
   })
 
 export interface TechnicianPoolItem {

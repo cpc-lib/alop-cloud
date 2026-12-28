@@ -41,7 +41,8 @@ class AppAgreementV1ControllerTest {
         "CNY", new BigDecimal("120000.00"), new BigDecimal("20000.00"));
     lifecycle.submit(10L, ag.id(), 0);
     try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
-      st.execute("INSERT INTO handover_order VALUES (901, 10, 'HO-901', " + ag.id() + ", 'MOVE_IN', CURRENT_TIMESTAMP, NULL, 'PENDING', NULL)");
+      st.execute("INSERT INTO handover_order VALUES (901, 10, 'HO-901', " + ag.id() + ", 'MOVE_IN', CURRENT_TIMESTAMP, NULL, 'IN_PROGRESS', NULL)");
+      st.execute("INSERT INTO handover_order VALUES (902, 10, 'HO-902', " + ag.id() + ", 'MOVE_OUT', CURRENT_TIMESTAMP, NULL, 'DRAFT', NULL)");
       st.execute("INSERT INTO handover_item VALUES (951, 10, 901, 'WATER_METER', '水表初始读数', '100', '110', 45.00, NULL)");
     }
 
@@ -77,11 +78,25 @@ class AppAgreementV1ControllerTest {
 
     var byAg = controller.listMyAgreementHandovers(t10, ag.id(), "t6");
     assertEquals(HttpStatus.OK, byAg.getStatusCode());
-    assertEquals(1, byAg.getBody().data().items().size());
-    assertEquals(1, byAg.getBody().data().items().get(0).items().size());
-    assertEquals(new BigDecimal("45.00"), byAg.getBody().data().items().get(0).totalAmount());
+    assertEquals(2, byAg.getBody().data().items().size());
+    var ho901 = byAg.getBody().data().items().stream().filter(i -> i.handoverId() == 901L).findFirst().orElseThrow();
+    assertEquals(1, ho901.items().size());
+    assertEquals(new BigDecimal("45.00"), ho901.totalAmount());
     assertEquals(HttpStatus.NOT_FOUND, controller.listMyAgreementHandovers(otherSameTenant, ag.id(), "t7").getStatusCode());
     assertEquals(HttpStatus.OK, controller.listMyHandoverItems(t10, 901L, "t8").getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, controller.listMyHandoverItems(otherSameTenant, 901L, "t9").getStatusCode());
+
+    // Confirm handover: owner IN_PROGRESS -> COMPLETED, DRAFT -> 409, repeat -> 409, other customer -> 404
+    assertEquals(HttpStatus.NOT_FOUND, controller.confirmMyHandover(
+        otherSameTenant, 901L, new AppAgreementV1Controller.AppConfirmHandoverReq(null, "idor"), "t10").getStatusCode());
+    assertEquals(HttpStatus.CONFLICT, controller.confirmMyHandover(
+        t10, 902L, new AppAgreementV1Controller.AppConfirmHandoverReq(null, "draft"), "t11").getStatusCode());
+    var confirmed = controller.confirmMyHandover(
+        t10, 901L, new AppAgreementV1Controller.AppConfirmHandoverReq(555L, "确认无误"), "t12");
+    assertEquals(HttpStatus.OK, confirmed.getStatusCode());
+    assertEquals("COMPLETED", confirmed.getBody().data().status());
+    assertEquals(555L, confirmed.getBody().data().signedFileId());
+    assertEquals(HttpStatus.CONFLICT, controller.confirmMyHandover(
+        t10, 901L, new AppAgreementV1Controller.AppConfirmHandoverReq(null, "dup"), "t13").getStatusCode());
   }
 }

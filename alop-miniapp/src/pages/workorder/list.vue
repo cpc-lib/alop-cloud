@@ -8,7 +8,11 @@ const TYPE_LABEL: Record<string, string> = {
   MAINTENANCE: '维修保养',
   INSPECTION: '巡检核验',
   SERVICE: '综合服务',
-  CLEANING: '保洁服务'
+  CLEANING: '保洁服务',
+  RENOVATION: '装修改造',
+  HANDOVER: '房屋交接',
+  SECURITY: '安防事务',
+  CUSTOMER_ISSUE: '租客诉求'
 }
 
 const PRIORITY_LABEL: Record<string, string> = {
@@ -22,8 +26,9 @@ const STATUS_LABEL: Record<string, string> = {
   OPEN: '待处理',
   ASSIGNED: '已派单',
   IN_PROGRESS: '处理中',
-  COMPLETED: '已完成',
-  CLOSED: '已关闭',
+  WAITING_VERIFICATION: '待验收确认',
+  COMPLETED: '已完成·待评价',
+  CLOSED: '已验收关闭',
   CANCELLED: '已取消'
 }
 

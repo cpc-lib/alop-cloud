@@ -15,30 +15,72 @@
     <result column="description" property="description"/>
   </resultMap>
 
+  <resultMap id="WorkOrderLogRowMap" type="cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderLogRowEntity">
+    <id column="id" property="id"/>
+    <result column="work_order_id" property="workOrderId"/>
+    <result column="action" property="action"/>
+    <result column="from_status" property="fromStatus"/>
+    <result column="to_status" property="toStatus"/>
+    <result column="operator_id" property="operatorId"/>
+    <result column="remark" property="remark"/>
+    <result column="occurred_at" property="occurredAt"/>
+  </resultMap>
+
   <insert id="insertWorkOrder">
     INSERT INTO operation_work_order (
-      id, tenant_id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description
+      id, tenant_id, work_order_no, work_order_type, resource_unit_id, priority, status, sla_due_at, description, version, created_at, updated_at
     ) VALUES (
-      #{id}, #{tenantId}, #{workOrderNo}, #{type}, #{resourceUnitId}, #{priority}, 'OPEN', #{slaDueAt}, #{description}
+      #{id}, #{tenantId}, #{workOrderNo}, #{type}, #{resourceUnitId}, #{priority}, 'OPEN', #{slaDueAt}, #{description}, 0, #{now}, #{now}
     )
   </insert>
 
   <insert id="insertWorkOrderForCustomer">
     INSERT INTO operation_work_order (
-      id, tenant_id, work_order_no, work_order_type, resource_unit_id, customer_id, priority, status, sla_due_at, description
+      id, tenant_id, work_order_no, work_order_type, resource_unit_id, customer_id, priority, status, sla_due_at, description, version, created_at, updated_at
     ) VALUES (
-      #{id}, #{tenantId}, #{workOrderNo}, #{type}, #{resourceUnitId}, #{customerId}, #{priority}, 'OPEN', #{slaDueAt}, #{description}
+      #{id}, #{tenantId}, #{workOrderNo}, #{type}, #{resourceUnitId}, #{customerId}, #{priority}, 'OPEN', #{slaDueAt}, #{description}, 0, #{now}, #{now}
     )
   </insert>
 
   <update id="assignAndCompleteCas">
     UPDATE operation_work_order
     SET assignee_id = #{assigneeId},
-        status = 'COMPLETED'
+        status = 'COMPLETED',
+        version = version + 1,
+        updated_at = #{now}
     WHERE tenant_id = #{tenantId}
       AND id = #{workOrderId}
       AND status = 'OPEN'
   </update>
+
+  <update id="closeVerifiedWorkOrderCas">
+    UPDATE operation_work_order
+    SET status = 'CLOSED',
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{workOrderId}
+      AND customer_id = #{customerId}
+      AND status IN ('WAITING_VERIFICATION', 'COMPLETED')
+  </update>
+
+  <insert id="insertWorkOrderLog">
+    INSERT INTO operation_work_order_log (
+      id, tenant_id, work_order_id, action, from_status, to_status, operator_id, remark, occurred_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{workOrderId}, #{action}, #{fromStatus}, #{toStatus}, #{operatorId}, #{remark}, #{occurredAt}
+    )
+  </insert>
+
+  <select id="findLatestCustomerVerificationLog" resultMap="WorkOrderLogRowMap">
+    SELECT id, work_order_id, action, from_status, to_status, operator_id, remark, occurred_at
+    FROM operation_work_order_log
+    WHERE tenant_id = #{tenantId}
+      AND work_order_id = #{workOrderId}
+      AND action = 'TENANT_VERIFIED_RATED'
+    ORDER BY occurred_at DESC, id DESC
+    LIMIT 1
+  </select>
 
   <select id="findStatus" resultType="java.lang.String">
     SELECT status FROM operation_work_order WHERE tenant_id = #{tenantId} AND id = #{workOrderId}

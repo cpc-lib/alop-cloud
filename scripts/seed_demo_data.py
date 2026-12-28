@@ -342,7 +342,7 @@ INSERT IGNORE INTO work_order_charge
    bill_id, ap_payable_id, user_confirmed_at, version, updated_at)
 VALUES
   (985101, 100, 985001, 'PAID', 'TENANT', '租客日常使用损耗（陶瓷阀芯+软管更换）',
-   120.00, 180.00, 300.00, 150.00, 'CNY', 'UNPAID', 982002, NULL, NULL, 0, NOW()),
+   120.00, 180.00, 300.00, 150.00, 'CNY', 'QUOTED', 982002, NULL, NULL, 0, NOW()),
   (985102, 100, 985002, 'FREE', 'PROPERTY', '建筑结构与质保期内免费维护',
    0.00, 0.00, 0.00, 80.00, 'CNY', 'NOT_REQUIRED', NULL, NULL, NOW(), 0, NOW()),
   (985103, 100, 985003, 'FREE', 'PROPERTY', '年度预防性保养计划',
@@ -355,7 +355,7 @@ VALUES
   (985201, 100, 985001, 'ASSIGNED', 'EXTERNAL_FREELANCER', 2001, 987001,
    'ARRIVED', DATE_ADD(NOW(), INTERVAL 6 HOUR), DATE_SUB(NOW(), INTERVAL 2 HOUR), NOW(), NULL, 90, 0, NOW()),
   (985202, 100, 985002, 'POOL', 'EXTERNAL_FREELANCER', NULL, NULL,
-   'POOL_OPEN', DATE_ADD(NOW(), INTERVAL 18 HOUR), NULL, NULL, NULL, 30, 0, NOW()),
+   'OFFERED', DATE_ADD(NOW(), INTERVAL 18 HOUR), NULL, NULL, NULL, 30, 0, NOW()),
   (985203, 100, 985003, 'ASSIGNED', 'EXTERNAL_FREELANCER', 2001, 987003,
    'COMPLETED', DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_SUB(NOW(), INTERVAL 3 DAY), DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_SUB(NOW(), INTERVAL 2 DAY), 60, 1, NOW());
 
@@ -565,7 +565,9 @@ VALUES
   (993001, 100, 'wf-leave-demo-02', 'hr-leave-approval', 1,
    'HR_LEAVE', 995002, 1004, 'RUNNING', '{"days":2.0,"leaveType":"ANNUAL"}', 0, NOW(), NULL),
   (993002, 100, 'wf-agr-demo-02', 'lease-approval', 1,
-   'AGREEMENT', 988002, 1004, 'RUNNING', '{"totalAmount":96000,"agreementNo":"AGR-2026-DEMO-02"}', 0, NOW(), NULL);
+   'AGREEMENT', 988002, 1004, 'RUNNING', '{"totalAmount":96000,"agreementNo":"AGR-2026-DEMO-02"}', 0, NOW(), NULL),
+  (993003, 100, 'wf-wo-quote-demo-01', 'work-order-quote-approval', 1,
+   'WORK_ORDER_CHARGE', 985001, 1004, 'APPROVED', '{"amountLevel":"NORMAL","workOrderNo":"WO-DEMO-QUOTED-01"}', 1, DATE_SUB(NOW(), INTERVAL 1 HOUR), NOW());
 
 INSERT IGNORE INTO workflow_task
   (id, tenant_id, workflow_instance_id, task_key, task_name, assignee_role, assignee_id,

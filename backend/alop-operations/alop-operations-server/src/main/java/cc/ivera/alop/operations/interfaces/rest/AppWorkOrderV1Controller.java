@@ -53,6 +53,8 @@ public class AppWorkOrderV1Controller {
   }
 
   public record AppConfirmQuoteReq(int version) {}
+  public record AppRejectQuoteReq(int version, String reason) {}
+  public record AppVerifyRateReq(int rating, String comment) {}
 
   public record AppCreateWorkOrderReq(
       String workOrderNo, String workOrderType, Long resourceUnitId,
@@ -65,12 +67,17 @@ public class AppWorkOrderV1Controller {
   public record CustomerChargeSummary(
       long workOrderId, String chargeMode, String payerType, String responsibilityReason,
       BigDecimal materialFee, BigDecimal laborFee, BigDecimal totalAmount, String currency,
-      String paymentStatus, Long billId, LocalDateTime userConfirmedAt, int version) {}
+      String paymentStatus, Long billId, LocalDateTime userConfirmedAt, int version,
+      String quoteApprovalStatus) {}
   public record CustomerDispatchSummary(
       String status, LocalDateTime arrivedAt, LocalDateTime completedAt,
       String beforeFileIds, String afterFileIds, int warrantyDays) {}
+  public record CustomerVerificationSummary(
+      long workOrderId, String status, int rating, String comment, Instant verifiedAt) {}
   public record WorkOrderBillingSummaryResponse(
-      CustomerChargeSummary charge, CustomerDispatchSummary dispatch) {}
+      CustomerChargeSummary charge,
+      CustomerDispatchSummary dispatch,
+      CustomerVerificationSummary verification) {}
 
   @PostMapping
   public ResponseEntity<ApiEnvelope<WorkOrderCreatedResponse>> createWorkOrder(
@@ -134,7 +141,7 @@ public class AppWorkOrderV1Controller {
   }
 
   /**
-   * Customer-safe billing & repair evidence summary for the caller's own work order.
+   * Customer-safe billing, repair evidence, quote approval gate, and verification summary.
    * Deliberately omits internal vendorSettleAmount / apPayableId fields.
    */
   @GetMapping("/{workOrderId}/billing-summary")
@@ -154,7 +161,10 @@ public class AppWorkOrderV1Controller {
         try {
           WorkOrderBillingDispatchService.ChargeView c =
               billingDispatchService.getCharge(actor.tenantId(), workOrderId);
-          charge = mapCustomerCharge(c);
+          String approvalStatus = "PAID".equals(c.chargeMode())
+              ? billingDispatchService.getQuoteApprovalStatus(actor.tenantId(), workOrderId)
+              : "NOT_REQUIRED";
+          charge = mapCustomerCharge(c, approvalStatus);
         } catch (BusinessException ignored) {
           charge = null;
         }
@@ -171,7 +181,13 @@ public class AppWorkOrderV1Controller {
               latest.warrantyDays());
         }
       }
-      return ResponseEntity.ok(ApiEnvelope.ok(new WorkOrderBillingSummaryResponse(charge, dispatch), tid));
+      OperationsWorkOrderService.CustomerVerificationView v =
+          workOrderService.findCustomerVerification(actor.tenantId(), workOrderId);
+      CustomerVerificationSummary verification = v == null
+          ? null
+          : new CustomerVerificationSummary(v.workOrderId(), v.status(), v.rating(), v.comment(), v.verifiedAt());
+      return ResponseEntity.ok(ApiEnvelope.ok(
+          new WorkOrderBillingSummaryResponse(charge, dispatch, verification), tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "Work-order billing summary unavailable", tid));
@@ -196,7 +212,11 @@ public class AppWorkOrderV1Controller {
       }
       WorkOrderBillingDispatchService.ChargeView updated =
           billingDispatchService.confirmQuote(actor.tenantId(), workOrderId, req.version());
-      return ResponseEntity.ok(ApiEnvelope.ok(mapCustomerCharge(updated), tid));
+      workOrderService.recordLogBestEffort(
+          actor.tenantId(), workOrderId, "QUOTE_CONFIRMED", "QUOTED", "BILLED",
+          actor.userId(), "租客在线确认维修报价 ¥" + updated.totalAmount().toPlainString());
+      String approvalStatus = billingDispatchService.getQuoteApprovalStatus(actor.tenantId(), workOrderId);
+      return ResponseEntity.ok(ApiEnvelope.ok(mapCustomerCharge(updated, approvalStatus), tid));
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
@@ -206,7 +226,66 @@ public class AppWorkOrderV1Controller {
     }
   }
 
-  private static CustomerChargeSummary mapCustomerCharge(WorkOrderBillingDispatchService.ChargeView c) {
+  @PostMapping("/{workOrderId}/charge/reject-quote")
+  public ResponseEntity<ApiEnvelope<CustomerChargeSummary>> rejectQuote(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("workOrderId") long workOrderId,
+      @RequestBody AppRejectQuoteReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    try {
+      if (workOrderService.findCustomerWorkOrder(actor.tenantId(), workOrderId, actor.userId()) == null) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(ApiEnvelope.error("WORK_ORDER_NOT_FOUND", "Work order not found", tid));
+      }
+      if (billingDispatchService == null) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "Billing service unavailable", tid));
+      }
+      WorkOrderBillingDispatchService.ChargeView updated =
+          billingDispatchService.rejectQuote(actor.tenantId(), workOrderId, req.version(), req.reason());
+      workOrderService.recordLogBestEffort(
+          actor.tenantId(), workOrderId, "QUOTE_REJECTED", "QUOTED", "QUOTE_REJECTED",
+          actor.userId(), req.reason() != null && !req.reason().isBlank() ? req.reason().trim() : "租客拒绝报价");
+      String approvalStatus = billingDispatchService.getQuoteApprovalStatus(actor.tenantId(), workOrderId);
+      return ResponseEntity.ok(ApiEnvelope.ok(mapCustomerCharge(updated, approvalStatus), tid));
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
+    } catch (RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "Reject quote unavailable", tid));
+    }
+  }
+
+  @PostMapping("/{workOrderId}/verify-and-rate")
+  public ResponseEntity<ApiEnvelope<CustomerVerificationSummary>> verifyAndRate(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("workOrderId") long workOrderId,
+      @RequestBody AppVerifyRateReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    try {
+      OperationsWorkOrderService.CustomerVerificationView v =
+          workOrderService.verifyAndRateByCustomer(
+              actor.tenantId(), workOrderId, actor.userId(), req.rating(), req.comment());
+      return ResponseEntity.ok(ApiEnvelope.ok(
+          new CustomerVerificationSummary(v.workOrderId(), v.status(), v.rating(), v.comment(), v.verifiedAt()),
+          tid));
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
+    } catch (IllegalArgumentException ex) {
+      return ResponseEntity.badRequest()
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
+    } catch (RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("OPERATIONS_UNAVAILABLE", "Verify and rate unavailable", tid));
+    }
+  }
+
+  private static CustomerChargeSummary mapCustomerCharge(
+      WorkOrderBillingDispatchService.ChargeView c, String quoteApprovalStatus) {
     return new CustomerChargeSummary(
         c.workOrderId(),
         c.chargeMode(),
@@ -219,7 +298,8 @@ public class AppWorkOrderV1Controller {
         c.paymentStatus(),
         c.billId(),
         c.userConfirmedAt(),
-        c.version());
+        c.version(),
+        quoteApprovalStatus);
   }
 
   private static CustomerWorkOrderItem mapRow(OperationsWorkOrderService.CustomerWorkOrderSummary r) {

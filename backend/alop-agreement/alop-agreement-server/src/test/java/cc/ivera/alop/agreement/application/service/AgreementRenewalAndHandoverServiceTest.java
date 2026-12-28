@@ -207,5 +207,29 @@ public class AgreementRenewalAndHandoverServiceTest {
         attacker, 988003L, new AppAgreementV1Controller.AppRenewalDecisionReq("DECLINED", "idor"), "t3").getStatusCode());
     assertEquals(HttpStatus.NOT_FOUND, appCtrl.submitMyCompetingBid(
         attacker, 988003L, new AppAgreementV1Controller.AppBidReq(new BigDecimal("12000"), 12, "idor"), "t4").getStatusCode());
+
+    // 8. Customer handover confirmation (IN_PROGRESS -> COMPLETED + audit_log + IDOR 404 + duplicate 409)
+    assertEquals(HttpStatus.NOT_FOUND, appCtrl.confirmMyHandover(
+        attacker, ho.id(), new AppAgreementV1Controller.AppConfirmHandoverReq(777L, "idor"), "t5").getStatusCode());
+    var confirmedHo = appCtrl.confirmMyHandover(
+        owner, ho.id(), new AppAgreementV1Controller.AppConfirmHandoverReq(888L, "水电读数核对无误"), "t6");
+    assertEquals(HttpStatus.OK, confirmedHo.getStatusCode());
+    assertEquals("COMPLETED", confirmedHo.getBody().data().status());
+    assertEquals(888L, confirmedHo.getBody().data().signedFileId());
+    assertEquals(new BigDecimal("251.00"), confirmedHo.getBody().data().totalAmount());
+    // Repeat confirm rejected with 409 HANDOVER_ALREADY_COMPLETED
+    var dupConfirm = appCtrl.confirmMyHandover(
+        owner, ho.id(), new AppAgreementV1Controller.AppConfirmHandoverReq(null, "repeat"), "t7");
+    assertEquals(HttpStatus.CONFLICT, dupConfirm.getStatusCode());
+    assertEquals("HANDOVER_ALREADY_COMPLETED", dupConfirm.getBody().code());
+    // Audit log recorded in same transaction
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         ResultSet rs = st.executeQuery(
+             "SELECT COUNT(1) FROM audit_log WHERE business_type = 'HANDOVER_ORDER' AND business_id = "
+                 + ho.id() + " AND action = 'HANDOVER_CONFIRMED_BY_TENANT'")) {
+      assertTrue(rs.next());
+      assertEquals(1, rs.getInt(1));
+    }
   }
 }

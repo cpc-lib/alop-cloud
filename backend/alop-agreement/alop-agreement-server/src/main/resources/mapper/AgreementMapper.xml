@@ -464,6 +464,16 @@
     )
   </insert>
 
+  <update id="confirmHandoverCas">
+    UPDATE handover_order
+    SET status = 'COMPLETED',
+        completed_at = #{completedAt},
+        signed_file_id = COALESCE(#{signedFileId}, signed_file_id)
+    WHERE tenant_id = #{tenantId}
+      AND id = #{handoverId}
+      AND status IN ('IN_PROGRESS', 'PENDING_CONFIRMATION')
+  </update>
+
   <select id="listHandoverItemsByOrder" resultMap="HandoverItemRowResultMap">
     SELECT id, tenant_id, handover_order_id, item_type, item_name, before_value, after_value,
            amount, evidence_file_id

@@ -103,6 +103,19 @@
       AND payment_status IN ('QUOTED', 'PENDING_QUOTE')
   </update>
 
+  <update id="rejectChargeQuote">
+    UPDATE work_order_charge
+    SET payment_status = 'QUOTE_REJECTED',
+        responsibility_reason = #{responsibilityReason},
+        version = version + 1,
+        updated_at = #{rejectedAt}
+    WHERE tenant_id = #{tenantId}
+      AND work_order_id = #{workOrderId}
+      AND version = #{expectedVersion}
+      AND charge_mode = 'PAID'
+      AND payment_status IN ('QUOTED', 'PENDING_QUOTE')
+  </update>
+
   <insert id="insertDispatch">
     INSERT INTO work_order_dispatch (
       id, tenant_id, work_order_id, dispatch_mode, assignee_type, assignee_id, supplier_id,

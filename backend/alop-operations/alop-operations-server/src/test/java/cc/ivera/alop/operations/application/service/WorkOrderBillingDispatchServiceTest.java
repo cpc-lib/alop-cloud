@@ -78,10 +78,26 @@ class WorkOrderBillingDispatchServiceTest {
     assertThrows(BusinessException.class, () ->
         service.upsertCharge(100L, 501L, 0, "FREE", "PLATFORM", "stale", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "CNY"));
 
-    // User confirms quote -> BILLED (ready for alop-billing)
-    WorkOrderBillingDispatchService.ChargeView confirmed = service.confirmQuote(100L, 501L, paid.version());
+    // User rejects initial quote -> QUOTE_REJECTED (CAS version++)
+    WorkOrderBillingDispatchService.ChargeView rejected = service.rejectQuote(
+        100L, 501L, paid.version(), "材料费报价偏高，请复核");
+    assertEquals("QUOTE_REJECTED", rejected.paymentStatus());
+    assertEquals(paid.version() + 1, rejected.version());
+    assertTrue(rejected.responsibilityReason().contains("材料费报价偏高"));
+
+    // Stale reject / confirm rejected
+    assertThrows(BusinessException.class, () -> service.rejectQuote(100L, 501L, paid.version(), "stale"));
+
+    // Manager revises quote -> back to QUOTED, then user confirms -> BILLED
+    WorkOrderBillingDispatchService.ChargeView revised = service.upsertCharge(
+        100L, 501L, rejected.version(), "PAID", "TENANT", "人为损坏玻璃门（调整优惠价）",
+        new BigDecimal("150.00"), new BigDecimal("100.00"), new BigDecimal("90.00"), "CNY");
+    assertEquals("QUOTED", revised.paymentStatus());
+    assertEquals(new BigDecimal("250.00"), revised.totalAmount());
+
+    WorkOrderBillingDispatchService.ChargeView confirmed = service.confirmQuote(100L, 501L, revised.version());
     assertEquals("BILLED", confirmed.paymentStatus());
-    assertEquals(paid.version() + 1, confirmed.version());
+    assertEquals(revised.version() + 1, confirmed.version());
 
     // Tenant isolation
     assertThrows(BusinessException.class, () -> service.getCharge(200L, 501L));

@@ -2,6 +2,7 @@ package cc.ivera.alop.operations.infrastructure.config;
 
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
+import cc.ivera.alop.framework.common.workflow.HttpWorkflowApprovalAdapter;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.operations.application.command.OperationsCommandHandler;
 import cc.ivera.alop.operations.application.query.OperationsQueryHandler;
@@ -44,13 +45,20 @@ public class OperationsServiceConfiguration {
       SqlSessionFactory sqlSessionFactory,
       SnowflakeIdGenerator operationsIdGenerator,
       JdbcOutboxStore operationsOutboxStore,
-      ObjectProvider<InternalEventContext.Provider> contextProvider) {
-    return new WorkOrderBillingDispatchService(
+      ObjectProvider<InternalEventContext.Provider> contextProvider,
+      @Value("${alop.operations.quote-approval-gate.enabled:false}") boolean quoteApprovalGateEnabled,
+      @Value("${alop.workflow.internal-base-url:http://alop-workflow:48104}") String workflowBaseUrl,
+      @Value("${alop.internal.auth-token:}") String internalAuthToken) {
+    WorkOrderBillingDispatchService svc = new WorkOrderBillingDispatchService(
         sqlSessionFactory,
         operationsIdGenerator::nextId,
         Clock.systemUTC(),
         operationsOutboxStore,
         contextProvider.getIfAvailable());
+    if (quoteApprovalGateEnabled) {
+      svc.setWorkflowApprovalPort(new HttpWorkflowApprovalAdapter(workflowBaseUrl, internalAuthToken));
+    }
+    return svc;
   }
 
   @Bean
