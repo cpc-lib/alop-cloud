@@ -82,6 +82,18 @@ class BusinessEventNotificationConsumerTest {
          "tenantId":"10","traceId":"tr-wo-c-1","occurredAt":"2026-12-28T01:00:00Z",
          "data":{"workOrderId":801,"dispatchId":901,"customerId":301}}
         """;
+    String invIssuedPayload = """
+        {"eventId":"evt-inv-i-1","eventType":"invoice.invoice.issued.v1","eventVersion":"1.0",
+         "aggregateType":"Invoice","aggregateId":"992001","aggregateVersion":0,
+         "tenantId":"10","traceId":"tr-inv-i-1","occurredAt":"2026-12-28T02:00:00Z",
+         "data":{"invoiceId":992001,"invoiceNo":"INV-2026-01","applicationId":991001,"customerId":301,"amount":"1060.00"}}
+        """;
+    String invRedPayload = """
+        {"eventId":"evt-inv-r-1","eventType":"invoice.invoice.red_flushed.v1","eventVersion":"1.0",
+         "aggregateType":"Invoice","aggregateId":"992001","aggregateVersion":1,
+         "tenantId":"10","traceId":"tr-inv-r-1","occurredAt":"2026-12-28T03:00:00Z",
+         "data":{"invoiceId":992001,"redInvoiceId":992099,"applicationId":991001,"customerId":301,"amount":"1060.00"}}
+        """;
 
     assertTrue(consumer.processPayload(agPayload, BusinessEventNotificationConsumer.AGREEMENT_SIGNED_EVENT));
     assertFalse(consumer.processPayload(agPayload, BusinessEventNotificationConsumer.AGREEMENT_SIGNED_EVENT));
@@ -93,6 +105,10 @@ class BusinessEventNotificationConsumerTest {
     assertFalse(consumer.processPayload(woQuotedPayload, BusinessEventNotificationConsumer.WORK_ORDER_QUOTED_EVENT));
     assertTrue(consumer.processPayload(woCompletedPayload, BusinessEventNotificationConsumer.WORK_ORDER_COMPLETED_EVENT));
     assertFalse(consumer.processPayload(woCompletedPayload, BusinessEventNotificationConsumer.WORK_ORDER_COMPLETED_EVENT));
+    assertTrue(consumer.processPayload(invIssuedPayload, BusinessEventNotificationConsumer.INVOICE_ISSUED_EVENT));
+    assertFalse(consumer.processPayload(invIssuedPayload, BusinessEventNotificationConsumer.INVOICE_ISSUED_EVENT));
+    assertTrue(consumer.processPayload(invRedPayload, BusinessEventNotificationConsumer.INVOICE_RED_FLUSHED_EVENT));
+    assertFalse(consumer.processPayload(invRedPayload, BusinessEventNotificationConsumer.INVOICE_RED_FLUSHED_EVENT));
 
     assertThrows(IllegalArgumentException.class,
         () -> consumer.processPayload(billPayload, BusinessEventNotificationConsumer.AGREEMENT_SIGNED_EVENT));
@@ -106,15 +122,15 @@ class BusinessEventNotificationConsumerTest {
              "SELECT COUNT(*), COUNT(DISTINCT rule_code), COUNT(DISTINCT recipient_ref_id) "
                  + "FROM notification_message WHERE tenant_id = 10")) {
       rs.next();
-      assertEquals(5, rs.getInt(1));
-      assertEquals(5, rs.getInt(2));
+      assertEquals(7, rs.getInt(1));
+      assertEquals(7, rs.getInt(2));
       assertEquals(1, rs.getInt(3));
     }
     try (Connection conn = ds.getConnection();
          Statement st = conn.createStatement();
          ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM mq_inbox WHERE tenant_id = 10")) {
       rs.next();
-      assertEquals(5, rs.getInt(1));
+      assertEquals(7, rs.getInt(1));
     }
   }
 

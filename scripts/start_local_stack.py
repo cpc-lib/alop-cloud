@@ -196,6 +196,8 @@ def generate_init_sql() -> None:
         flyway / "integration" / "V1__init.sql",
     ])
     operations_hr_sql = read_sqls([
+        ROOT / "backend" / "alop-operations" / "alop-operations-server" / "src" / "main" / "resources" / "db" / "migration" / "V1__operations_schema.sql",
+        ROOT / "backend" / "alop-operations" / "alop-operations-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__work_order_billing_and_dispatch.sql",
         ROOT / "backend" / "alop-operations" / "alop-operations-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__hr_leave_request.sql",
         flyway / "integration" / "V1__init.sql",
     ])
@@ -203,6 +205,10 @@ def generate_init_sql() -> None:
         flyway / "ap" / "V1__init.sql",
         ROOT / "backend" / "alop-ap" / "alop-ap-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_ap_extension.sql",
         ROOT / "backend" / "alop-ap" / "alop-ap-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__ap_payout_order_extension.sql",
+        flyway / "integration" / "V1__init.sql",
+    ])
+    owner_settlement_sql = read_sqls([
+        flyway / "owner-settlement" / "V1__init.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     infra_geo_sql = read_sqls([
@@ -479,6 +485,10 @@ USE alop_integration;
 CREATE DATABASE IF NOT EXISTS alop_ap CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE alop_ap;
 {ap_sql}
+
+CREATE DATABASE IF NOT EXISTS alop_owner_settlement CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE alop_owner_settlement;
+{owner_settlement_sql}
 """
     (GEN_DIR / "init.sql").write_text(seed_sql, encoding="utf-8")
     print(f"[SQL] Built multi-schema init.sql under {GEN_DIR / 'init.sql'}")

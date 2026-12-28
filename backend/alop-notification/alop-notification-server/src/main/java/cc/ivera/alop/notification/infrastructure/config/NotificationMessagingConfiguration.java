@@ -107,6 +107,36 @@ public class NotificationMessagingConfiguration {
         .with(BusinessEventNotificationConsumer.WORK_ORDER_COMPLETED_EVENT);
   }
 
+  @Bean("invoiceIssuedNotificationQueue")
+  Queue invoiceIssuedNotificationQueue(
+      @Value("${alop.notification.consumer.invoice-issued-queue:alop-notification.invoice-issued}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding invoiceIssuedNotificationBinding(
+      @Qualifier("invoiceIssuedNotificationQueue") Queue invoiceIssuedNotificationQueue,
+      @Qualifier("notificationEventsExchange") TopicExchange notificationEventsExchange) {
+    return BindingBuilder.bind(invoiceIssuedNotificationQueue)
+        .to(notificationEventsExchange)
+        .with(BusinessEventNotificationConsumer.INVOICE_ISSUED_EVENT);
+  }
+
+  @Bean("invoiceRedFlushedNotificationQueue")
+  Queue invoiceRedFlushedNotificationQueue(
+      @Value("${alop.notification.consumer.invoice-red-flushed-queue:alop-notification.invoice-red-flushed}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding invoiceRedFlushedNotificationBinding(
+      @Qualifier("invoiceRedFlushedNotificationQueue") Queue invoiceRedFlushedNotificationQueue,
+      @Qualifier("notificationEventsExchange") TopicExchange notificationEventsExchange) {
+    return BindingBuilder.bind(invoiceRedFlushedNotificationQueue)
+        .to(notificationEventsExchange)
+        .with(BusinessEventNotificationConsumer.INVOICE_RED_FLUSHED_EVENT);
+  }
+
   @Bean
   BusinessEventNotificationConsumer businessEventNotificationConsumer(
       DataSource dataSource,

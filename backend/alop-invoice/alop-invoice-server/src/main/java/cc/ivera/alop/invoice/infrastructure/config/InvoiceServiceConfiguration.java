@@ -2,10 +2,13 @@ package cc.ivera.alop.invoice.infrastructure.config;
 
 import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
+import cc.ivera.alop.framework.common.messaging.InternalEventContext;
+import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.invoice.application.service.InvoiceService;
 import java.time.Clock;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.mybatis.spring.annotation.MapperScan;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,8 +28,23 @@ public class InvoiceServiceConfiguration {
   }
 
   @Bean
+  JdbcOutboxStore invoiceOutboxStore() {
+    return new JdbcOutboxStore();
+  }
+
+  @Bean
   InvoiceService invoiceService(
-      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids, JdbcAuditLogWriter invoiceAuditLogWriter) {
-    return new InvoiceService(sqlSessionFactory, ids::nextId, Clock.systemUTC(), invoiceAuditLogWriter);
+      SqlSessionFactory sqlSessionFactory,
+      SnowflakeIdGenerator ids,
+      JdbcAuditLogWriter invoiceAuditLogWriter,
+      JdbcOutboxStore invoiceOutboxStore,
+      ObjectProvider<InternalEventContext.Provider> contextProvider) {
+    return new InvoiceService(
+        sqlSessionFactory,
+        ids::nextId,
+        Clock.systemUTC(),
+        invoiceAuditLogWriter,
+        invoiceOutboxStore,
+        contextProvider.getIfAvailable());
   }
 }

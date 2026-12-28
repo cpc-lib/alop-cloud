@@ -1,4 +1,4 @@
-import { apiRequest } from '@/api/client';
+import { apiDownloadBlob, apiRequest } from '@/api/client';
 
 export const financeApi = {
   issueBill: (billId: number, version = 0) =>
@@ -112,6 +112,11 @@ export const invoiceTaxApi = {
     apiRequest(`/api/admin/v1/invoices/${invoiceId}/red-flush?version=${version}&redInvoiceNo=${encodeURIComponent(redInvoiceNo)}`, {
       method: 'POST',
     }),
+  downloadInvoicePdf: (invoiceId: number | string, invoiceNo?: string) =>
+    apiDownloadBlob(
+      `/api/admin/v1/invoices/${invoiceId}/pdf`,
+      `${(invoiceNo || `invoice-${invoiceId}`).replace(/[^A-Za-z0-9._-]/g, '_')}.pdf`
+    ),
   listTaxRules: () => apiRequest('/api/admin/v1/tax/rules', { method: 'GET' }),
   createTaxRule: (payload: Record<string, unknown>) =>
     apiRequest('/api/admin/v1/tax/rules', { method: 'POST', body: JSON.stringify(payload) }),

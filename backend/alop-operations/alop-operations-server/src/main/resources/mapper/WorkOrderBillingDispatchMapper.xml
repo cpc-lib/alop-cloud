@@ -136,6 +136,26 @@
       AND payment_status IN ('QUOTED', 'PENDING_QUOTE')
   </update>
 
+  <update id="linkChargeBillId">
+    UPDATE work_order_charge
+    SET bill_id = #{billId},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND work_order_id = #{workOrderId}
+      AND (bill_id IS NULL OR bill_id != #{billId})
+  </update>
+
+  <update id="linkChargeApPayableId">
+    UPDATE work_order_charge
+    SET ap_payable_id = #{apPayableId},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND work_order_id = #{workOrderId}
+      AND (ap_payable_id IS NULL OR ap_payable_id != #{apPayableId})
+  </update>
+
   <insert id="insertDispatch">
     INSERT INTO work_order_dispatch (
       id, tenant_id, work_order_id, dispatch_mode, assignee_type, assignee_id, supplier_id,

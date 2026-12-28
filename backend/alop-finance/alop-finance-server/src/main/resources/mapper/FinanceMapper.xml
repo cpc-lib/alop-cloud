@@ -434,6 +434,26 @@
     )
   </insert>
 
+  <insert id="insertInvoiceQuotaReservationWithStatus">
+    INSERT INTO invoice_quota_reservation (
+      id, tenant_id, allocation_id, invoice_application_id,
+      reserved_amount, status, version, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{allocationId}, #{invoiceApplicationId},
+      #{reservedAmount}, #{status}, 0, #{now}, #{now}
+    )
+  </insert>
+
+  <update id="updateInvoiceQuotaReservationStatus">
+    UPDATE invoice_quota_reservation
+    SET status = #{targetStatus},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId}
+      AND invoice_application_id = #{invoiceApplicationId}
+      AND status != #{targetStatus}
+  </update>
+
   <select id="findReconciliationBatch" resultMap="ReconciliationBatchRowMap">
     SELECT id, batch_no, status, matched_count, exception_count
     FROM reconciliation_batch

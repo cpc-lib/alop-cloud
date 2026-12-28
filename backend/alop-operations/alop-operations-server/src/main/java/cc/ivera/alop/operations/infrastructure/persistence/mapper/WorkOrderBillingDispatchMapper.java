@@ -66,6 +66,18 @@ public interface WorkOrderBillingDispatchMapper {
       @Param("responsibilityReason") String responsibilityReason,
       @Param("rejectedAt") LocalDateTime rejectedAt);
 
+  int linkChargeBillId(
+      @Param("tenantId") long tenantId,
+      @Param("workOrderId") long workOrderId,
+      @Param("billId") long billId,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
+  int linkChargeApPayableId(
+      @Param("tenantId") long tenantId,
+      @Param("workOrderId") long workOrderId,
+      @Param("apPayableId") long apPayableId,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
   int insertDispatch(
       @Param("id") long id,
       @Param("tenantId") long tenantId,

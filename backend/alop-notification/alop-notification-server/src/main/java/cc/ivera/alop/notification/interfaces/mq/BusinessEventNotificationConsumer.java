@@ -32,12 +32,16 @@ public class BusinessEventNotificationConsumer {
   public static final String PAYMENT_SUCCEEDED_EVENT = "payment.payment.succeeded.v1";
   public static final String WORK_ORDER_QUOTED_EVENT = "operations.work_order.quoted.v1";
   public static final String WORK_ORDER_COMPLETED_EVENT = "operations.work_order.completed.v1";
+  public static final String INVOICE_ISSUED_EVENT = "invoice.invoice.issued.v1";
+  public static final String INVOICE_RED_FLUSHED_EVENT = "invoice.invoice.red_flushed.v1";
 
   public static final String AGREEMENT_SIGNED_GROUP = "alop-notification.agreement-signed";
   public static final String BILL_ISSUED_GROUP = "alop-notification.bill-issued";
   public static final String PAYMENT_SUCCEEDED_GROUP = "alop-notification.payment-succeeded";
   public static final String WORK_ORDER_QUOTED_GROUP = "alop-notification.work-order-quoted";
   public static final String WORK_ORDER_COMPLETED_GROUP = "alop-notification.work-order-completed";
+  public static final String INVOICE_ISSUED_GROUP = "alop-notification.invoice-issued";
+  public static final String INVOICE_RED_FLUSHED_GROUP = "alop-notification.invoice-red-flushed";
 
   private static final Logger log = LoggerFactory.getLogger(BusinessEventNotificationConsumer.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -94,6 +98,20 @@ public class BusinessEventNotificationConsumer {
       ackMode = "MANUAL")
   public void onWorkOrderCompleted(Message message, Channel channel) throws IOException {
     handleDelivery(message, channel, WORK_ORDER_COMPLETED_EVENT);
+  }
+
+  @RabbitListener(
+      queues = "${alop.notification.consumer.invoice-issued-queue:alop-notification.invoice-issued}",
+      ackMode = "MANUAL")
+  public void onInvoiceIssued(Message message, Channel channel) throws IOException {
+    handleDelivery(message, channel, INVOICE_ISSUED_EVENT);
+  }
+
+  @RabbitListener(
+      queues = "${alop.notification.consumer.invoice-red-flushed-queue:alop-notification.invoice-red-flushed}",
+      ackMode = "MANUAL")
+  public void onInvoiceRedFlushed(Message message, Channel channel) throws IOException {
+    handleDelivery(message, channel, INVOICE_RED_FLUSHED_EVENT);
   }
 
   private void handleDelivery(Message message, Channel channel, String expectedEventType) throws IOException {
@@ -231,6 +249,22 @@ public class BusinessEventNotificationConsumer {
         }
         yield new SpecMapping(
             WORK_ORDER_COMPLETED_GROUP, "OPERATIONS", "WORK_ORDER", workOrderId, customerId, "WORK_ORDER_COMPLETED");
+      }
+      case INVOICE_ISSUED_EVENT -> {
+        long invoiceId = data.path("invoiceId").asLong(0L);
+        if (invoiceId <= 0) {
+          throw new IllegalArgumentException("Missing positive invoiceId");
+        }
+        yield new SpecMapping(
+            INVOICE_ISSUED_GROUP, "INVOICE", "INVOICE", invoiceId, customerId, "INVOICE_ISSUED");
+      }
+      case INVOICE_RED_FLUSHED_EVENT -> {
+        long invoiceId = data.path("invoiceId").asLong(0L);
+        if (invoiceId <= 0) {
+          throw new IllegalArgumentException("Missing positive invoiceId");
+        }
+        yield new SpecMapping(
+            INVOICE_RED_FLUSHED_GROUP, "INVOICE", "INVOICE", invoiceId, customerId, "INVOICE_RED_FLUSHED");
       }
       default -> throw new IllegalArgumentException("Unsupported eventType: " + eventType);
     };

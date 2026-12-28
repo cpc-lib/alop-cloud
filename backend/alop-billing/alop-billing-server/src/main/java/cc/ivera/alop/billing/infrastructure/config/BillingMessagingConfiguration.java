@@ -6,12 +6,14 @@ import cc.ivera.alop.billing.interfaces.mq.WorkOrderBillRequestedConsumer;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.inbox.JdbcInboxDeduplicator;
+import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import java.time.Clock;
 import javax.sql.DataSource;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.TopicExchange;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -99,8 +101,14 @@ public class BillingMessagingConfiguration {
   WorkOrderBillRequestedConsumer workOrderBillRequestedConsumer(
       DataSource dataSource,
       InternalEventContext.Provider internalContextProvider,
-      SnowflakeIdGenerator ids) {
+      SnowflakeIdGenerator ids,
+      ObjectProvider<JdbcOutboxStore> outboxStoreProvider) {
     return new WorkOrderBillRequestedConsumer(
-        dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, ids::nextId, Clock.systemUTC());
+        dataSource,
+        new JdbcInboxDeduplicator(ids),
+        internalContextProvider,
+        ids::nextId,
+        Clock.systemUTC(),
+        outboxStoreProvider.getIfAvailable());
   }
 }

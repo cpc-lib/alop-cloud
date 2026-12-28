@@ -2,7 +2,9 @@ package cc.ivera.alop.invoice.infrastructure.persistence.mapper;
 
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryInstructionRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryRecipientRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationItemRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceItemRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.RedFlushApplicationRowEntity;
 import java.math.BigDecimal;
@@ -75,6 +77,23 @@ public interface InvoiceMapper {
       @Param("tenantId") long tenantId,
       @Param("status") String status,
       @Param("limit") int limit);
+
+  InvoiceRowEntity findInvoiceById(
+      @Param("tenantId") long tenantId,
+      @Param("invoiceId") long invoiceId);
+
+  InvoiceRowEntity findCustomerInvoiceById(
+      @Param("tenantId") long tenantId,
+      @Param("invoiceId") long invoiceId,
+      @Param("customerId") long customerId);
+
+  List<InvoiceItemRowEntity> listInvoiceItems(
+      @Param("tenantId") long tenantId,
+      @Param("invoiceId") long invoiceId);
+
+  List<InvoiceApplicationItemRowEntity> listApplicationItems(
+      @Param("tenantId") long tenantId,
+      @Param("applicationId") long applicationId);
 
   int redFlushInvoiceCas(
       @Param("tenantId") long tenantId,

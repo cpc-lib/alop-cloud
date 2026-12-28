@@ -5,12 +5,14 @@ import cc.ivera.alop.ap.interfaces.mq.WorkOrderApPayableConsumer;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.inbox.JdbcInboxDeduplicator;
+import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import java.time.Clock;
 import javax.sql.DataSource;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.TopicExchange;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -71,12 +73,23 @@ public class ApMessagingConfiguration {
   }
 
   @Bean
+  JdbcOutboxStore apOutboxStore() {
+    return new JdbcOutboxStore();
+  }
+
+  @Bean
   WorkOrderApPayableConsumer workOrderApPayableConsumer(
       DataSource dataSource,
       InternalEventContext.Provider internalContextProvider,
-      @Value("${alop.ap.worker-id:15}") long workerId) {
+      @Value("${alop.ap.worker-id:15}") long workerId,
+      ObjectProvider<JdbcOutboxStore> outboxStoreProvider) {
     SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
     return new WorkOrderApPayableConsumer(
-        dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, ids::nextId, Clock.systemUTC());
+        dataSource,
+        new JdbcInboxDeduplicator(ids),
+        internalContextProvider,
+        ids::nextId,
+        Clock.systemUTC(),
+        outboxStoreProvider.getIfAvailable());
   }
 }

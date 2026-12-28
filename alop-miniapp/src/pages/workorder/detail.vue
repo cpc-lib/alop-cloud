@@ -165,7 +165,7 @@ const handleConfirmAndPay = async () => {
     charge.value = updated
     uni.showToast({ title: '报价已确认，正在前往支付', icon: 'none' })
     const query = updated.billId
-      ? `billId=${updated.billId}&amount=${updated.totalAmount}&subject=${encodeURIComponent(`维修工单-${detail.value?.workOrderNo || currentId.value}`)}`
+      ? `businessType=BILL&billId=${updated.billId}&businessId=${updated.billId}&amount=${updated.totalAmount}&subject=${encodeURIComponent(`维修账单-${detail.value?.workOrderNo || currentId.value}`)}`
       : `workOrderId=${currentId.value}&amount=${updated.totalAmount}&subject=${encodeURIComponent(`维修工单-${detail.value?.workOrderNo || currentId.value}`)}`
     uni.navigateTo({ url: `/pages/payment/cashier?${query}` })
   } catch (err: any) {
@@ -216,7 +216,7 @@ const handleVerifyAndRate = async () => {
 const goToPay = () => {
   if (!charge.value) return
   const query = charge.value.billId
-    ? `billId=${charge.value.billId}&amount=${charge.value.totalAmount}&subject=${encodeURIComponent(`维修工单-${detail.value?.workOrderNo || currentId.value}`)}`
+    ? `businessType=BILL&billId=${charge.value.billId}&businessId=${charge.value.billId}&amount=${charge.value.totalAmount}&subject=${encodeURIComponent(`维修账单-${detail.value?.workOrderNo || currentId.value}`)}`
     : `workOrderId=${currentId.value}&amount=${charge.value.totalAmount}&subject=${encodeURIComponent(`维修工单-${detail.value?.workOrderNo || currentId.value}`)}`
   uni.navigateTo({ url: `/pages/payment/cashier?${query}` })
 }
@@ -299,6 +299,10 @@ onLoad(async (query) => {
             <text class="m-kv-label">人工费</text>
             <text class="m-kv-val">{{ formatYuan(charge.laborFee) }}</text>
           </view>
+          <view v-if="charge.billId" class="m-kv-row">
+            <text class="m-kv-label">关联维修账单</text>
+            <text class="m-kv-val">账单 #{{ charge.billId }}</text>
+          </view>
           <view class="m-kv-row wo-total-row">
             <text class="m-kv-label">应付合计</text>
             <text class="wo-total-price" :class="isPaid ? 'is-paid' : 'is-free'">
@@ -354,7 +358,7 @@ onLoad(async (query) => {
             class="wo-cta-btn"
             @tap="goToPay"
           >
-            去支付 {{ formatYuan(charge.totalAmount) }}
+            {{ charge.billId ? `立即前往账单收银台缴费 ${formatYuan(charge.totalAmount)}` : `去支付 ${formatYuan(charge.totalAmount)}` }}
           </button>
         </view>
         <view v-else class="wo-muted">工程师上门检测后将确认是否产生费用，暂无需付款。</view>

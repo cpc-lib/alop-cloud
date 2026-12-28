@@ -250,6 +250,21 @@ public interface FinanceMapper {
       @Param("reservedAmount") BigDecimal reservedAmount,
       @Param("now") LocalDateTime now);
 
+  int insertInvoiceQuotaReservationWithStatus(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("allocationId") long allocationId,
+      @Param("invoiceApplicationId") long invoiceApplicationId,
+      @Param("reservedAmount") BigDecimal reservedAmount,
+      @Param("status") String status,
+      @Param("now") LocalDateTime now);
+
+  int updateInvoiceQuotaReservationStatus(
+      @Param("tenantId") long tenantId,
+      @Param("invoiceApplicationId") long invoiceApplicationId,
+      @Param("targetStatus") String targetStatus,
+      @Param("now") LocalDateTime now);
+
   ReconciliationBatchRowEntity findReconciliationBatch(
       @Param("tenantId") long tenantId,
       @Param("channel") String channel,

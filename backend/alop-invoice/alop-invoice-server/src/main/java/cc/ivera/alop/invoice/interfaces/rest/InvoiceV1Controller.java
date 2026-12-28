@@ -11,7 +11,10 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -121,6 +124,25 @@ public class InvoiceV1Controller {
     BigDecimal taxRate = req != null ? req.taxRate() : null;
     return execute(traceId, () -> service.issueBlueInvoiceFromApplication(
         actor.tenantId(), applicationId, version, invoiceNo, provider, taxRate, actor.userId()));
+  }
+
+  @RequirePermission("invoice:apply")
+  @GetMapping(value = "/invoices/{invoiceId}/pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+  public ResponseEntity<byte[]> downloadInvoicePdf(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("invoiceId") long invoiceId) {
+    try {
+      InvoiceService.InvoicePdfDocument doc = service.renderInvoicePdfForAdmin(actor.tenantId(), invoiceId);
+      HttpHeaders headers = new HttpHeaders();
+      headers.setContentType(MediaType.APPLICATION_PDF);
+      headers.setContentDisposition(ContentDisposition.attachment().filename(doc.filename()).build());
+      headers.setCacheControl("no-store");
+      return new ResponseEntity<>(doc.content(), headers, HttpStatus.OK);
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus())).build();
+    } catch (RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+    }
   }
 
   @RequirePermission("invoice:red-flush")

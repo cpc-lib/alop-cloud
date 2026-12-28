@@ -1,5 +1,6 @@
 package cc.ivera.alop.invoice.interfaces.rest;
 
+import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.invoice.application.service.InvoiceService;
@@ -11,9 +12,13 @@ import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -137,6 +142,25 @@ public class AppInvoiceV1Controller {
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ApiEnvelope.error("INVOICE_UNAVAILABLE", "App invoice list unavailable", tid));
+    }
+  }
+
+  @GetMapping(value = "/{invoiceId}/pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+  public ResponseEntity<byte[]> downloadMyInvoicePdf(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("invoiceId") long invoiceId) {
+    try {
+      InvoiceService.InvoicePdfDocument doc =
+          invoiceService.renderInvoicePdfForCustomer(actor.tenantId(), actor.userId(), invoiceId);
+      HttpHeaders headers = new HttpHeaders();
+      headers.setContentType(MediaType.APPLICATION_PDF);
+      headers.setContentDisposition(ContentDisposition.attachment().filename(doc.filename()).build());
+      headers.setCacheControl("no-store");
+      return new ResponseEntity<>(doc.content(), headers, HttpStatus.OK);
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus())).build();
+    } catch (RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
     }
   }
 

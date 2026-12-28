@@ -4,6 +4,8 @@ import cc.ivera.alop.ap.infrastructure.persistence.mapper.ApMapper;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.inbox.JdbcInboxDeduplicator;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
+import cc.ivera.alop.framework.outbox.OutboxEvent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
@@ -33,11 +35,13 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
 /**
  * Idempotent RabbitMQ consumer translating {@code operations.work_order.ap_payable_requested.v1}
  * events into {@code alop_ap.payable} rows ({@code source_type='WORK_ORDER_DISPATCH'})
- * protected by {@link JdbcInboxDeduplicator} and {@code uk_payable_source}.
+ * protected by {@link JdbcInboxDeduplicator} and {@code uk_payable_source}, and optionally
+ * emitting {@code ap.work_order_payable.created.v1} via Outbox for back-write to operations.
  */
 public class WorkOrderApPayableConsumer {
 
   public static final String EVENT_TYPE = "operations.work_order.ap_payable_requested.v1";
+  public static final String CREATED_EVENT_TYPE = "ap.work_order_payable.created.v1";
   public static final String CONSUMER_GROUP = "alop-ap.work-order-ap-payable";
   public static final String SOURCE_TYPE = "WORK_ORDER_DISPATCH";
 
@@ -50,6 +54,7 @@ public class WorkOrderApPayableConsumer {
   private final InternalEventContext.Provider internalContextProvider;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcOutboxStore outboxStore;
 
   public WorkOrderApPayableConsumer(
       DataSource dataSource,
@@ -57,6 +62,16 @@ public class WorkOrderApPayableConsumer {
       InternalEventContext.Provider internalContextProvider,
       LongSupplier idGenerator,
       Clock clock) {
+    this(dataSource, inbox, internalContextProvider, idGenerator, clock, null);
+  }
+
+  public WorkOrderApPayableConsumer(
+      DataSource dataSource,
+      JdbcInboxDeduplicator inbox,
+      InternalEventContext.Provider internalContextProvider,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore) {
     this(
         dataSource,
         MybatisSqlSessionFactoryHelper.build(
@@ -66,7 +81,8 @@ public class WorkOrderApPayableConsumer {
         inbox,
         internalContextProvider,
         idGenerator,
-        clock);
+        clock,
+        outboxStore);
   }
 
   public WorkOrderApPayableConsumer(
@@ -76,12 +92,24 @@ public class WorkOrderApPayableConsumer {
       InternalEventContext.Provider internalContextProvider,
       LongSupplier idGenerator,
       Clock clock) {
+    this(dataSource, sqlSessionFactory, inbox, internalContextProvider, idGenerator, clock, null);
+  }
+
+  public WorkOrderApPayableConsumer(
+      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
+      JdbcInboxDeduplicator inbox,
+      InternalEventContext.Provider internalContextProvider,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.inbox = Objects.requireNonNull(inbox, "inbox must not be null");
     this.internalContextProvider = Objects.requireNonNull(internalContextProvider, "internalContextProvider must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.outboxStore = outboxStore;
   }
 
   @RabbitListener(
@@ -115,6 +143,7 @@ public class WorkOrderApPayableConsumer {
     long tenantId = parsePositiveLong(root.path("tenantId").asText(""), "tenantId");
     long aggregateVersion = root.path("aggregateVersion").asLong(0L);
     JsonNode data = root.path("data");
+    long workOrderId = data.path("workOrderId").asLong(0L);
     long dispatchId = data.path("dispatchId").asLong(0L);
     long supplierId = data.path("supplierId").asLong(0L);
     String amountRaw = data.path("vendorSettleAmount").asText("0.00").trim();
@@ -152,9 +181,33 @@ public class WorkOrderApPayableConsumer {
                 if (mapper.existsPayableBySource(tenantId, SOURCE_TYPE, dispatchId) != null) {
                   return;
                 }
+                long payableId = idGenerator.getAsLong();
+                String payableNo = "AP-WO-" + dispatchId;
                 mapper.insertPayable(
-                    idGenerator.getAsLong(), tenantId, "AP-WO-" + dispatchId, supplierId,
+                    payableId, tenantId, payableNo, supplierId,
                     SOURCE_TYPE, dispatchId, currency, amount, dueDate, nowUtc);
+                if (outboxStore != null && workOrderId > 0) {
+                  String outEventId = "evt-" + idGenerator.getAsLong();
+                  String outPayload = "{\"eventId\":\"" + outEventId
+                      + "\",\"eventType\":\"" + CREATED_EVENT_TYPE
+                      + "\",\"eventVersion\":\"1.0\""
+                      + ",\"aggregateType\":\"Payable\""
+                      + ",\"aggregateId\":\"" + payableId + "\""
+                      + ",\"aggregateVersion\":0"
+                      + ",\"tenantId\":\"" + tenantId + "\""
+                      + ",\"traceId\":\"" + outEventId + "\""
+                      + ",\"occurredAt\":\"" + now + "\""
+                      + ",\"data\":{\"workOrderId\":" + workOrderId
+                      + ",\"dispatchId\":" + dispatchId
+                      + ",\"payableId\":" + payableId
+                      + ",\"payableNo\":\"" + payableNo + "\""
+                      + ",\"supplierId\":" + supplierId
+                      + ",\"amount\":\"" + amount.toPlainString() + "\"}}";
+                  OutboxEvent evt = new OutboxEvent(
+                      idGenerator.getAsLong(), tenantId, outEventId, "Payable",
+                      Long.toString(payableId), 0L, CREATED_EVENT_TYPE, "1.0", outPayload);
+                  outboxStore.enqueue(txConn, internalContextProvider.context(), "alop-ap", evt);
+                }
               } finally {
                 txSession.clearCache();
               }

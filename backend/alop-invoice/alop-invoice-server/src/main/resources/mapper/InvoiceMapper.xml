@@ -35,6 +35,22 @@
     <result column="version" property="version"/>
   </resultMap>
 
+  <resultMap id="InvoiceItemRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceItemRowEntity">
+    <id column="id" property="id"/>
+    <result column="invoice_id" property="invoiceId"/>
+    <result column="item_name" property="itemName"/>
+    <result column="tax_rate" property="taxRate"/>
+    <result column="amount" property="amount"/>
+    <result column="tax_amount" property="taxAmount"/>
+  </resultMap>
+
+  <resultMap id="InvoiceApplicationItemRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationItemRowEntity">
+    <id column="id" property="id"/>
+    <result column="application_id" property="applicationId"/>
+    <result column="allocation_id" property="allocationId"/>
+    <result column="requested_amount" property="requestedAmount"/>
+  </resultMap>
+
   <resultMap id="RedFlushApplicationRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.RedFlushApplicationRowEntity">
     <id column="id" property="id"/>
     <result column="tenant_id" property="tenantId"/>
@@ -151,6 +167,38 @@
     </if>
     ORDER BY i.id DESC
     LIMIT #{limit}
+  </select>
+
+  <select id="findInvoiceById" resultMap="InvoiceRowMap">
+    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.invoice_type, i.blue_or_red,
+           i.amount, i.tax_amount, i.status, i.issued_at, i.version,
+           a.customer_id, a.title, a.application_no
+    FROM invoice i
+    LEFT JOIN invoice_application a ON a.id = i.application_id AND a.tenant_id = i.tenant_id
+    WHERE i.tenant_id = #{tenantId} AND i.id = #{invoiceId}
+  </select>
+
+  <select id="findCustomerInvoiceById" resultMap="InvoiceRowMap">
+    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.invoice_type, i.blue_or_red,
+           i.amount, i.tax_amount, i.status, i.issued_at, i.version,
+           a.customer_id, a.title, a.application_no
+    FROM invoice i
+    JOIN invoice_application a ON a.id = i.application_id AND a.tenant_id = i.tenant_id
+    WHERE i.tenant_id = #{tenantId} AND i.id = #{invoiceId} AND a.customer_id = #{customerId}
+  </select>
+
+  <select id="listInvoiceItems" resultMap="InvoiceItemRowMap">
+    SELECT id, invoice_id, item_name, tax_rate, amount, tax_amount
+    FROM invoice_item
+    WHERE tenant_id = #{tenantId} AND invoice_id = #{invoiceId}
+    ORDER BY id ASC
+  </select>
+
+  <select id="listApplicationItems" resultMap="InvoiceApplicationItemRowMap">
+    SELECT id, application_id, allocation_id, requested_amount
+    FROM invoice_application_item
+    WHERE tenant_id = #{tenantId} AND application_id = #{applicationId}
+    ORDER BY id ASC
   </select>
 
   <update id="redFlushInvoiceCas">

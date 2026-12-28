@@ -6,11 +6,16 @@ import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
+import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.datascope.DataScopeContext;
 import cc.ivera.alop.framework.datascope.DataScopeContextHolder;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
+import cc.ivera.alop.framework.outbox.OutboxEvent;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryInstructionRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationItemRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceItemRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.RedFlushApplicationRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.mapper.InvoiceMapper;
@@ -36,14 +41,21 @@ import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * Lock-free, optimistic-CAS MyBatis-Plus + XML Invoice service (INV-001: application -> blue invoice -> red-flush).
+ * Lock-free, optimistic-CAS MyBatis-Plus + XML Invoice service (INV-001: application -> blue invoice -> red-flush,
+ * plus PDF rendering and transactional Outbox event publishing).
  */
 public class InvoiceService {
+
+  public static final String EVENT_APPLICATION_SUBMITTED = "invoice.application.submitted.v1";
+  public static final String EVENT_INVOICE_ISSUED = "invoice.invoice.issued.v1";
+  public static final String EVENT_INVOICE_RED_FLUSHED = "invoice.invoice.red_flushed.v1";
 
   private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
   private final JdbcAuditLogWriter auditLogWriter;
+  private final JdbcOutboxStore outboxStore;
+  private final InternalEventContext.Provider internalContextProvider;
 
   public static final ErrorDefinition INVOICE_NOT_FOUND =
       new ErrorDefinition("INVOICE_RESOURCE_NOT_FOUND", 404, false, "Invoice resource not found");
@@ -56,6 +68,8 @@ public class InvoiceService {
   public record ApplicationItemCmd(long allocationId, BigDecimal amount) {}
 
   public record SubmitApplicationResult(long applicationId, String status, int version) {}
+
+  public record InvoicePdfDocument(String filename, byte[] content) {}
 
   public record InvoiceApplicationSummary(
       long id, String applicationNo, long customerId, String invoiceType, String title,
@@ -94,15 +108,37 @@ public class InvoiceService {
     this(MybatisSqlSessionFactoryHelper.build(
         Objects.requireNonNull(dataSource, "dataSource must not be null"),
         List.of(InvoiceMapper.class),
-        List.of("mapper/InvoiceMapper.xml")), idGenerator, clock, auditLogWriter);
+        List.of("mapper/InvoiceMapper.xml")), idGenerator, clock, auditLogWriter, null, null);
+  }
+
+  public InvoiceService(
+      DataSource dataSource, LongSupplier idGenerator, Clock clock,
+      JdbcAuditLogWriter auditLogWriter, JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider) {
+    this(MybatisSqlSessionFactoryHelper.build(
+        Objects.requireNonNull(dataSource, "dataSource must not be null"),
+        List.of(InvoiceMapper.class),
+        List.of("mapper/InvoiceMapper.xml")), idGenerator, clock, auditLogWriter, outboxStore, internalContextProvider);
   }
 
   public InvoiceService(
       SqlSessionFactory sqlSessionFactory, LongSupplier idGenerator, Clock clock, JdbcAuditLogWriter auditLogWriter) {
+    this(sqlSessionFactory, idGenerator, clock, auditLogWriter, null, null);
+  }
+
+  public InvoiceService(
+      SqlSessionFactory sqlSessionFactory,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcAuditLogWriter auditLogWriter,
+      JdbcOutboxStore outboxStore,
+      InternalEventContext.Provider internalContextProvider) {
     this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
     this.auditLogWriter = auditLogWriter;
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
   }
 
   public long createApplication(
@@ -135,15 +171,29 @@ public class InvoiceService {
       mapper.insertApplication(
           id, tenantId, applicationNo.trim(), customerId, cleanType,
           title.trim(), resolvedAmount, submittedBy, nowUtc);
+      Long primaryAllocationId = null;
       if (items != null) {
         for (ApplicationItemCmd item : items) {
           if (item != null && item.allocationId() > 0 && item.amount() != null
               && item.amount().compareTo(BigDecimal.ZERO) > 0) {
+            if (primaryAllocationId == null) {
+              primaryAllocationId = item.allocationId();
+            }
             mapper.insertApplicationItem(
                 idGenerator.getAsLong(), tenantId, id, item.allocationId(),
                 item.amount().setScale(2, RoundingMode.HALF_UP));
           }
         }
+      }
+      if (primaryAllocationId != null) {
+        enqueueEventIfConfigured(
+            conn, tenantId, "InvoiceApplication", Long.toString(id), 0L,
+            EVENT_APPLICATION_SUBMITTED,
+            "{\"applicationId\":" + id
+                + ",\"applicationNo\":\"" + safeJson(applicationNo.trim()) + "\""
+                + ",\"customerId\":" + customerId
+                + ",\"allocationId\":" + primaryAllocationId
+                + ",\"requestedAmount\":\"" + resolvedAmount.toPlainString() + "\"}");
       }
       return id;
     });
@@ -176,6 +226,62 @@ public class InvoiceService {
           .map(InvoiceService::mapInvoiceSummary)
           .toList();
     }
+  }
+
+  public InvoicePdfDocument renderInvoicePdfForAdmin(long tenantId, long invoiceId) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
+      InvoiceRowEntity row = mapper.findInvoiceById(tenantId, invoiceId);
+      if (row == null) {
+        throw new BusinessException(INVOICE_NOT_FOUND);
+      }
+      return buildPdfDocument(mapper, tenantId, row);
+    }
+  }
+
+  public InvoicePdfDocument renderInvoicePdfForCustomer(long tenantId, long customerId, long invoiceId) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
+      InvoiceRowEntity row = mapper.findCustomerInvoiceById(tenantId, invoiceId, customerId);
+      if (row == null) {
+        throw new BusinessException(INVOICE_NOT_FOUND);
+      }
+      return buildPdfDocument(mapper, tenantId, row);
+    }
+  }
+
+  private static InvoicePdfDocument buildPdfDocument(InvoiceMapper mapper, long tenantId, InvoiceRowEntity row) {
+    List<InvoicePdfGenerator.PdfLineItem> pdfItems = List.of();
+    try {
+      List<InvoiceItemRowEntity> rows = mapper.listInvoiceItems(tenantId, row.getId());
+      if (rows != null && !rows.isEmpty()) {
+        pdfItems = rows.stream()
+            .map(i -> new InvoicePdfGenerator.PdfLineItem(
+                i.getItemName(), i.getTaxRate(), i.getAmount(), i.getTaxAmount()))
+            .toList();
+      }
+    } catch (RuntimeException ignored) {
+      pdfItems = List.of();
+    }
+    InvoicePdfGenerator.InvoicePdfData data = new InvoicePdfGenerator.InvoicePdfData(
+        row.getId(),
+        row.getInvoiceNo(),
+        row.getApplicationNo(),
+        row.getCustomerId(),
+        row.getTitle(),
+        row.getInvoiceType(),
+        row.getBlueOrRed(),
+        row.getStatus(),
+        row.getProvider(),
+        row.getAmount(),
+        row.getTaxAmount(),
+        row.getIssuedAt(),
+        pdfItems);
+    byte[] bytes = InvoicePdfGenerator.generate(data);
+    String safeName = (row.getInvoiceNo() == null || row.getInvoiceNo().isBlank())
+        ? ("invoice-" + row.getId())
+        : row.getInvoiceNo().replaceAll("[^A-Za-z0-9._-]", "_");
+    return new InvoicePdfDocument(safeName + ".pdf", bytes);
   }
 
   public IssuedBlueInvoiceResult issueBlueInvoiceFromApplication(
@@ -223,6 +329,20 @@ public class InvoiceService {
                 + ",\"amount\":\"" + amount.toPlainString() + "\",\"taxAmount\":\"" + taxAmount.toPlainString() + "\"}",
             null, null, now));
       }
+      Long primaryAllocationId = resolvePrimaryAllocationIdBestEffort(mapper, tenantId, applicationId);
+      long customerId = app.getCustomerId() == null ? 0L : app.getCustomerId();
+      enqueueEventIfConfigured(
+          conn, tenantId, "Invoice", Long.toString(invoiceId), 0L,
+          EVENT_INVOICE_ISSUED,
+          "{\"invoiceId\":" + invoiceId
+              + ",\"invoiceNo\":\"" + safeJson(resolvedInvoiceNo) + "\""
+              + ",\"applicationId\":" + applicationId
+              + ",\"customerId\":" + customerId
+              + ",\"invoiceType\":\"" + safeJson(app.getInvoiceType()) + "\""
+              + ",\"amount\":\"" + amount.toPlainString() + "\""
+              + ",\"taxAmount\":\"" + taxAmount.toPlainString() + "\""
+              + ",\"provider\":\"" + safeJson(resolvedProvider) + "\""
+              + ",\"allocationId\":" + (primaryAllocationId == null ? "null" : primaryAllocationId) + "}");
       return new IssuedBlueInvoiceResult(
           invoiceId, resolvedInvoiceNo, applicationId, app.getInvoiceType(),
           amount, taxAmount, resolvedRate, resolvedProvider, "ISSUED");
@@ -237,6 +357,7 @@ public class InvoiceService {
     Instant now = clock.instant();
     LocalDateTime nowUtc = toUtc(now);
     return inLocalTransaction((mapper, conn) -> {
+      InvoiceApplicationRowEntity app = mapper.findApplicationById(tenantId, applicationId);
       if (mapper.issueApplicationCas(tenantId, applicationId, expectedAppVersion) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
@@ -250,6 +371,20 @@ public class InvoiceService {
                 + ",\"amount\":\"" + amount.toPlainString() + "\",\"taxAmount\":\"" + taxAmount.toPlainString() + "\"}",
             null, null, now));
       }
+      Long primaryAllocationId = resolvePrimaryAllocationIdBestEffort(mapper, tenantId, applicationId);
+      long customerId = (app != null && app.getCustomerId() != null) ? app.getCustomerId() : 0L;
+      enqueueEventIfConfigured(
+          conn, tenantId, "Invoice", Long.toString(invoiceId), 0L,
+          EVENT_INVOICE_ISSUED,
+          "{\"invoiceId\":" + invoiceId
+              + ",\"invoiceNo\":\"" + safeJson(invoiceNo) + "\""
+              + ",\"applicationId\":" + applicationId
+              + ",\"customerId\":" + customerId
+              + ",\"invoiceType\":\"" + safeJson(invoiceType) + "\""
+              + ",\"amount\":\"" + amount.toPlainString() + "\""
+              + ",\"taxAmount\":\"" + taxAmount.toPlainString() + "\""
+              + ",\"provider\":\"" + safeJson(provider) + "\""
+              + ",\"allocationId\":" + (primaryAllocationId == null ? "null" : primaryAllocationId) + "}");
       return invoiceId;
     });
   }
@@ -260,6 +395,7 @@ public class InvoiceService {
     Instant now = clock.instant();
     LocalDateTime nowUtc = toUtc(now);
     return inLocalTransaction((mapper, conn) -> {
+      InvoiceRowEntity existing = mapper.findInvoiceById(tenantId, originalInvoiceId);
       if (mapper.redFlushInvoiceCas(tenantId, originalInvoiceId, expectedVersion, nowUtc) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
@@ -272,6 +408,22 @@ public class InvoiceService {
                 + ",\"redInvoiceNo\":\"" + safeJson(redInvoiceNo) + "\"}",
             null, null, now));
       }
+      long appId = (existing != null && existing.getApplicationId() != null) ? existing.getApplicationId() : 0L;
+      long custId = (existing != null && existing.getCustomerId() != null) ? existing.getCustomerId() : 0L;
+      String invNo = existing != null ? existing.getInvoiceNo() : "";
+      BigDecimal amt = (existing != null && existing.getAmount() != null) ? existing.getAmount() : BigDecimal.ZERO;
+      Long primaryAllocationId = appId > 0 ? resolvePrimaryAllocationIdBestEffort(mapper, tenantId, appId) : null;
+      enqueueEventIfConfigured(
+          conn, tenantId, "Invoice", Long.toString(originalInvoiceId), expectedVersion + 1L,
+          EVENT_INVOICE_RED_FLUSHED,
+          "{\"invoiceId\":" + originalInvoiceId
+              + ",\"redInvoiceId\":" + redId
+              + ",\"redInvoiceNo\":\"" + safeJson(redInvoiceNo) + "\""
+              + ",\"invoiceNo\":\"" + safeJson(invNo) + "\""
+              + ",\"applicationId\":" + appId
+              + ",\"customerId\":" + custId
+              + ",\"amount\":\"" + amt.toPlainString() + "\""
+              + ",\"allocationId\":" + (primaryAllocationId == null ? "null" : primaryAllocationId) + "}");
       return redId;
     });
   }
@@ -518,6 +670,49 @@ public class InvoiceService {
               r.getIssuedAt()))
           .toList();
     }
+  }
+
+  private void enqueueEventIfConfigured(
+      Connection conn,
+      long tenantId,
+      String aggregateType,
+      String aggregateId,
+      long aggregateVersion,
+      String eventType,
+      String dataJson) throws SQLException {
+    if (outboxStore == null || internalContextProvider == null) {
+      return;
+    }
+    String eventId = "evt-" + idGenerator.getAsLong();
+    String payload = "{\"eventId\":\"" + eventId
+        + "\",\"eventType\":\"" + eventType
+        + "\",\"eventVersion\":\"1.0\""
+        + ",\"aggregateType\":\"" + aggregateType + "\""
+        + ",\"aggregateId\":\"" + aggregateId + "\""
+        + ",\"aggregateVersion\":" + aggregateVersion
+        + ",\"tenantId\":\"" + tenantId + "\""
+        + ",\"traceId\":\"" + eventId + "\""
+        + ",\"occurredAt\":\"" + clock.instant() + "\""
+        + ",\"data\":" + dataJson + "}";
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, aggregateType,
+        aggregateId, aggregateVersion, eventType, "1.0", payload);
+    outboxStore.enqueue(conn, internalContextProvider.context(), "alop-invoice", evt);
+  }
+
+  private static Long resolvePrimaryAllocationIdBestEffort(InvoiceMapper mapper, long tenantId, long applicationId) {
+    try {
+      List<InvoiceApplicationItemRowEntity> items = mapper.listApplicationItems(tenantId, applicationId);
+      if (items != null) {
+        for (InvoiceApplicationItemRowEntity it : items) {
+          if (it != null && it.getAllocationId() != null && it.getAllocationId() > 0) {
+            return it.getAllocationId();
+          }
+        }
+      }
+    } catch (RuntimeException ignored) {
+    }
+    return null;
   }
 
   @FunctionalInterface

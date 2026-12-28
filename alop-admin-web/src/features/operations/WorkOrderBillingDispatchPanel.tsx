@@ -286,12 +286,18 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
             <span style={{ fontSize: 13, fontWeight: 600 }}>费用判定、报价与内部复核</span>
-            <Space size={6}>
+            <Space size={6} wrap>
               {chargeStatusMeta && <Tag color={chargeStatusMeta.color}>{chargeStatusMeta.label}</Tag>}
               {approvalMeta ? (
                 <Tag color={approvalMeta.color}>{approvalMeta.label}</Tag>
               ) : (
                 chargeMode === 'PAID' && <Tag color="warning">未提交内部复核</Tag>
+              )}
+              {currentCharge?.billId && (
+                <Tag color="teal">已关联账单 #{currentCharge.billId}</Tag>
+              )}
+              {currentCharge?.apPayableId && (
+                <Tag color="purple">已生成应付单 #{currentCharge.apPayableId}</Tag>
               )}
             </Space>
           </div>

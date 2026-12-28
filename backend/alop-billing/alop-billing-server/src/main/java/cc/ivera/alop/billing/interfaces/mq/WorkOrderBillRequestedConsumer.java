@@ -4,6 +4,8 @@ import cc.ivera.alop.billing.infrastructure.persistence.mapper.BillingMapper;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.inbox.JdbcInboxDeduplicator;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
+import cc.ivera.alop.framework.outbox.OutboxEvent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
@@ -32,11 +34,13 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
 /**
  * Idempotent RabbitMQ consumer translating {@code operations.work_order.bill_requested.v1}
  * events into {@code DRAFT} repair {@code bill} + {@code bill_item} ({@code charge_type='REPAIR'})
- * inside a single JDBC transaction guarded by {@link JdbcInboxDeduplicator} and {@code uk_bill}.
+ * inside a single JDBC transaction guarded by {@link JdbcInboxDeduplicator} and {@code uk_bill},
+ * and optionally emitting {@code billing.work_order_bill.created.v1} via Outbox for back-write.
  */
 public class WorkOrderBillRequestedConsumer {
 
   public static final String EVENT_TYPE = "operations.work_order.bill_requested.v1";
+  public static final String CREATED_EVENT_TYPE = "billing.work_order_bill.created.v1";
   public static final String CONSUMER_GROUP = "alop-billing.work-order-bill-requested";
 
   private static final Logger log = LoggerFactory.getLogger(WorkOrderBillRequestedConsumer.class);
@@ -48,6 +52,7 @@ public class WorkOrderBillRequestedConsumer {
   private final InternalEventContext.Provider internalContextProvider;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private final JdbcOutboxStore outboxStore;
 
   public WorkOrderBillRequestedConsumer(
       DataSource dataSource,
@@ -55,6 +60,16 @@ public class WorkOrderBillRequestedConsumer {
       InternalEventContext.Provider internalContextProvider,
       LongSupplier idGenerator,
       Clock clock) {
+    this(dataSource, inbox, internalContextProvider, idGenerator, clock, null);
+  }
+
+  public WorkOrderBillRequestedConsumer(
+      DataSource dataSource,
+      JdbcInboxDeduplicator inbox,
+      InternalEventContext.Provider internalContextProvider,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore) {
     this(
         dataSource,
         MybatisSqlSessionFactoryHelper.build(
@@ -64,7 +79,8 @@ public class WorkOrderBillRequestedConsumer {
         inbox,
         internalContextProvider,
         idGenerator,
-        clock);
+        clock,
+        outboxStore);
   }
 
   public WorkOrderBillRequestedConsumer(
@@ -74,12 +90,24 @@ public class WorkOrderBillRequestedConsumer {
       InternalEventContext.Provider internalContextProvider,
       LongSupplier idGenerator,
       Clock clock) {
+    this(dataSource, sqlSessionFactory, inbox, internalContextProvider, idGenerator, clock, null);
+  }
+
+  public WorkOrderBillRequestedConsumer(
+      DataSource dataSource,
+      SqlSessionFactory sqlSessionFactory,
+      JdbcInboxDeduplicator inbox,
+      InternalEventContext.Provider internalContextProvider,
+      LongSupplier idGenerator,
+      Clock clock,
+      JdbcOutboxStore outboxStore) {
     this.dataSource = Objects.requireNonNull(dataSource, "dataSource must not be null");
     this.sqlSessionFactory = Objects.requireNonNull(sqlSessionFactory, "sqlSessionFactory must not be null");
     this.inbox = Objects.requireNonNull(inbox, "inbox must not be null");
     this.internalContextProvider = Objects.requireNonNull(internalContextProvider, "internalContextProvider must not be null");
     this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.outboxStore = outboxStore;
   }
 
   @RabbitListener(
@@ -166,6 +194,27 @@ public class WorkOrderBillRequestedConsumer {
                     idGenerator.getAsLong(), tenantId, billId, "REPAIR",
                     "维修工单费用 (" + workOrderNo + ")",
                     BigDecimal.ONE, amount, amount, BigDecimal.ZERO, amount, 0L, traceJson);
+                if (outboxStore != null) {
+                  String outEventId = "evt-" + idGenerator.getAsLong();
+                  String outPayload = "{\"eventId\":\"" + outEventId
+                      + "\",\"eventType\":\"" + CREATED_EVENT_TYPE
+                      + "\",\"eventVersion\":\"1.0\""
+                      + ",\"aggregateType\":\"Bill\""
+                      + ",\"aggregateId\":\"" + billId + "\""
+                      + ",\"aggregateVersion\":0"
+                      + ",\"tenantId\":\"" + tenantId + "\""
+                      + ",\"traceId\":\"" + outEventId + "\""
+                      + ",\"occurredAt\":\"" + now + "\""
+                      + ",\"data\":{\"workOrderId\":" + workOrderId
+                      + ",\"billId\":" + billId
+                      + ",\"billNo\":\"" + escapeJson(billNo) + "\""
+                      + ",\"customerId\":" + customerId
+                      + ",\"amount\":\"" + amount.toPlainString() + "\"}}";
+                  OutboxEvent evt = new OutboxEvent(
+                      idGenerator.getAsLong(), tenantId, outEventId, "Bill",
+                      Long.toString(billId), 0L, CREATED_EVENT_TYPE, "1.0", outPayload);
+                  outboxStore.enqueue(txConn, internalContextProvider.context(), "alop-billing", evt);
+                }
               } finally {
                 session.clearCache();
               }

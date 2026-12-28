@@ -77,6 +77,8 @@ export interface WorkOrderCharge {
   vendorSettleAmount: number;
   currency: string;
   paymentStatus: string;
+  billId?: number | string | null;
+  apPayableId?: number | string | null;
   version: number;
 }
 

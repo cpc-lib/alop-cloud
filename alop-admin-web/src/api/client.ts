@@ -98,3 +98,43 @@ export async function apiRequest<T>(
   }
   return envelope.data as T;
 }
+
+export async function apiDownloadBlob(path: string, fallbackFilename: string): Promise<{ filename: string; bytes: number }> {
+  const headers: Record<string, string> = {};
+  const token = getAuthToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  const tenantId = getSelectedTenantId();
+  if (tenantId) {
+    headers['X-Tenant-Id'] = String(tenantId);
+  }
+  const res = await fetch(path, {
+    method: 'GET',
+    headers,
+    ...(USE_COOKIE_MODE ? { credentials: 'include' as RequestCredentials } : {}),
+  });
+  if (res.status === 401) {
+    clearSession();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+    }
+    throw new Error('UNAUTHORIZED');
+  }
+  if (!res.ok) {
+    throw new Error(`下载失败 (HTTP ${res.status})`);
+  }
+  const blob = await res.blob();
+  const cd = res.headers.get('Content-Disposition') || '';
+  const match = cd.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return { filename, bytes: blob.size };
+}

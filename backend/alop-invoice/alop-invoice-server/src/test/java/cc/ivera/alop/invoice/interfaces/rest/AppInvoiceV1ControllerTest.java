@@ -1,11 +1,14 @@
 package cc.ivera.alop.invoice.interfaces.rest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cc.ivera.alop.framework.common.tenant.TenantContext;
 import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.invoice.application.service.InvoiceService;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Clock;
@@ -62,5 +65,13 @@ class AppInvoiceV1ControllerTest {
     List<AppInvoiceV1Controller.CustomerInvoiceItem> otherItems = controller.listMyInvoices(otherSameTenant, "t3").getBody().data();
     assertEquals(0, otherItems.size());
     assertEquals(0, controller.listMyApplications(otherSameTenant, "t4").getBody().data().size());
+
+    // PDF download: owner gets valid %PDF-1.4 bytes, same-tenant other customer gets 404 IDOR block
+    ResponseEntity<byte[]> pdfOk = controller.downloadMyInvoicePdf(t10, 801L);
+    assertEquals(HttpStatus.OK, pdfOk.getStatusCode());
+    assertNotNull(pdfOk.getBody());
+    assertTrue(new String(pdfOk.getBody(), StandardCharsets.ISO_8859_1).startsWith("%PDF-1.4"));
+    ResponseEntity<byte[]> pdfIdor = controller.downloadMyInvoicePdf(otherSameTenant, 801L);
+    assertEquals(HttpStatus.NOT_FOUND, pdfIdor.getStatusCode());
   }
 }

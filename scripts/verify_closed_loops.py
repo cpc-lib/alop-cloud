@@ -77,6 +77,18 @@ def req(
             return e.code, {"raw": raw}
 
 
+def req_raw(method: str, url: str, token: str | None = None, tenant_id: str = "100") -> tuple[int, str, bytes]:
+    headers = {"X-Tenant-Id": tenant_id}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    r = urllib.request.Request(url, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(r, timeout=15) as resp:
+            return resp.status, resp.headers.get("Content-Type", ""), resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get("Content-Type", ""), e.read()
+
+
 def mysql_exec(db: str, sql: str) -> str:
     cmd = ["docker", "exec", MYSQL_CONTAINER, "mysql", f"-u{MYSQL_USER}", f"-p{MYSQL_PASS}", db, "-e", sql]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -688,6 +700,28 @@ def run_loop_6_repair_quote_and_verify(alice_tok: str, manager_tok: str) -> None
             f"dispatch={c_disp}/{disp_id}, complete={c_dcmp}, apRow={ap_row or 'MISSING'}",
         )
 
+        # 2d. Async back-write: alop-billing & alop-ap Outbox -> RabbitMQ -> alop_operations.work_order_charge.bill_id & ap_payable_id
+        bw_row = ""
+        for _ in range(12):
+            bw_row = mysql_query(
+                "alop_operations",
+                f"SELECT CONCAT(COALESCE(bill_id,0),'|',COALESCE(ap_payable_id,0)) "
+                f"FROM work_order_charge WHERE tenant_id = 100 AND work_order_id = {wo_id} LIMIT 1;",
+            ).strip()
+            parts = bw_row.split("|") if bw_row else ["0", "0"]
+            if len(parts) == 2 and parts[0] != "0" and parts[1] != "0":
+                break
+            time.sleep(1)
+        c_sum_bw, r_sum_bw = req("GET", f"{GW}/api/app/v1/work-orders/{wo_id}/billing-summary", token=alice_tok)
+        bw_parts = bw_row.split("|") if bw_row else ["0", "0"]
+        c_bill_id = (r_sum_bw.get("data") or {}).get("charge", {}).get("billId")
+        record(
+            loop,
+            "Billing & AP Outbox -> RabbitMQ -> work_order_charge bill_id & ap_payable_id back-write",
+            len(bw_parts) == 2 and bw_parts[0] != "0" and bw_parts[1] != "0" and c_sum_bw == 200 and str(c_bill_id) == bw_parts[0],
+            f"dbBillId={bw_parts[0]}, dbApPayableId={bw_parts[1]}, cPortalBillId={c_bill_id}",
+        )
+
         # 3. Verify & rate: blocked 409 while OPEN, succeeds after COMPLETED -> CLOSED, duplicate 409, IDOR 404
         c_v_early, r_v_early = req("POST", f"{GW}/api/app/v1/work-orders/{wo_id}/verify-and-rate", {"rating": 5, "comment": "too early"}, token=alice_tok)
         mysql_exec("alop_operations", f"UPDATE operation_work_order SET status = 'COMPLETED' WHERE id = {wo_id};")
@@ -712,17 +746,20 @@ def run_loop_6_repair_quote_and_verify(alice_tok: str, manager_tok: str) -> None
         if wo_id:
             mysql_exec(
                 "alop_billing",
+                f"DELETE FROM mq_outbox WHERE payload LIKE '%\"workOrderId\":{wo_id}%';"
                 f"DELETE FROM bill_item WHERE bill_id IN (SELECT id FROM bill WHERE tenant_id = 100 AND bill_no = 'BILL-WO-{wo_id}');"
                 f"DELETE FROM bill WHERE tenant_id = 100 AND bill_no = 'BILL-WO-{wo_id}';"
                 f"DELETE FROM mq_inbox WHERE tenant_id = 100 AND consumer_group = 'alop-billing.work-order-bill-requested' AND event_id IN (SELECT event_id FROM alop_operations.mq_outbox WHERE payload LIKE '%\"workOrderId\":{wo_id}%');",
             )
             mysql_exec(
                 "alop_ap",
+                f"DELETE FROM mq_outbox WHERE payload LIKE '%\"workOrderId\":{wo_id}%';"
                 f"DELETE FROM payable WHERE tenant_id = 100 AND source_type = 'WORK_ORDER_DISPATCH' AND source_id IN (SELECT id FROM alop_operations.work_order_dispatch WHERE work_order_id = {wo_id});"
                 f"DELETE FROM mq_inbox WHERE tenant_id = 100 AND consumer_group = 'alop-ap.work-order-ap-payable' AND event_id IN (SELECT event_id FROM alop_operations.mq_outbox WHERE payload LIKE '%\"workOrderId\":{wo_id}%');",
             )
             mysql_exec(
                 "alop_operations",
+                f"DELETE FROM mq_inbox WHERE tenant_id = 100 AND consumer_group IN ('alop-operations.work-order-bill-linked','alop-operations.work-order-ap-linked');"
                 f"DELETE FROM mq_outbox WHERE aggregate_id = '{wo_id}' OR payload LIKE '%\"workOrderId\":{wo_id}%';"
                 f"DELETE FROM operation_work_order_log WHERE work_order_id = {wo_id};"
                 f"DELETE FROM work_order_charge WHERE work_order_id = {wo_id};"
@@ -808,7 +845,53 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
             f"issue={c_iss}/{inv_no}, tax={inv_tax}, dup={c_iss_dup}, myInv={my_inv_hit}, admInv={adm_inv_hit}",
         )
 
-        # 3. Admin red-flush CAS (stale version 409, valid version 0 -> RED_FLUSHED)
+        # 2b. Invoice PDF download (Admin 200, C-portal owner 200 %PDF-1.4..%%EOF, IDOR other customer 404)
+        c_pdf_adm, ct_adm, b_adm = req_raw("GET", f"{GW}/api/admin/v1/invoices/{inv_id}/pdf", token=alice_tok)
+        c_pdf_app, ct_app, b_app = req_raw("GET", f"{GW}/api/app/v1/invoices/{inv_id}/pdf", token=alice_tok)
+        c_pdf_idor, _, _ = req_raw("GET", f"{GW}/api/app/v1/invoices/{inv_id}/pdf", token=manager_tok)
+        ok_pdf = (
+            c_pdf_adm == 200 and "application/pdf" in ct_adm and b_adm.startswith(b"%PDF-1.4")
+            and c_pdf_app == 200 and "application/pdf" in ct_app and b_app.startswith(b"%PDF-1.4") and b_app.strip().endswith(b"%%EOF")
+            and c_pdf_idor == 404
+        )
+        record(
+            loop,
+            "Invoice PDF download (Admin 200, C-portal 200 %PDF-1.4, IDOR 404)",
+            ok_pdf,
+            f"admin={c_pdf_adm}({len(b_adm)}B), app={c_pdf_app}({len(b_app)}B), idor={c_pdf_idor}",
+        )
+
+        # 2c. Invoice issued Outbox -> RabbitMQ -> Notification unread red dot + Finance quota COMMITTED (4460.00 remaining)
+        inv_notif = None
+        quota_committed = ""
+        for _ in range(12):
+            if inv_notif is None:
+                cm_in, rm_in = req("GET", f"{GW}/api/app/v1/notifications/me", token=alice_tok)
+                if cm_in == 200 and isinstance(rm_in.get("data"), list):
+                    inv_notif = next(
+                        (m for m in rm_in["data"] if m.get("businessType") == "INVOICE" and m.get("businessId") == inv_id and m.get("ruleCode") == "INVOICE_ISSUED"),
+                        None,
+                    )
+            if quota_committed != "COMMITTED|1060.00":
+                quota_committed = mysql_query(
+                    "alop_finance",
+                    f"SELECT CONCAT(status,'|',reserved_amount) FROM invoice_quota_reservation "
+                    f"WHERE tenant_id = 100 AND invoice_application_id = {app_id} LIMIT 1;",
+                ).strip()
+            if inv_notif is not None and quota_committed == "COMMITTED|1060.00":
+                break
+            time.sleep(1)
+        c_alloc_mid, r_alloc_mid = req("GET", f"{GW}/api/app/v1/finance/invoiceable-allocations", token=alice_tok)
+        a984101_mid = next((x for x in ((r_alloc_mid.get("data") or {}).get("items") or []) if x.get("allocationId") == 984101), None)
+        rem_mid = float(a984101_mid.get("remainingInvoiceableAmount", 0)) if a984101_mid else -1.0
+        record(
+            loop,
+            "Invoice issued Outbox -> RabbitMQ -> Notification + Finance quota COMMITTED",
+            inv_notif is not None and quota_committed == "COMMITTED|1060.00" and c_alloc_mid == 200 and abs(rem_mid - 4460.0) < 0.01,
+            f"notif={bool(inv_notif)}, quota={quota_committed or 'MISSING'}, remaining984101={rem_mid}",
+        )
+
+        # 3. Admin red-flush CAS (stale version 409, valid version 0 -> RED_FLUSHED) -> Finance quota RELEASED (5520.00 restored)
         c_rf_stale, _ = req(
             "POST",
             f"{GW}/api/admin/v1/invoices/{inv_id}/red-flush?version=99&redInvoiceNo=RED-STALE-{inv_id}",
@@ -820,16 +903,34 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
             token=alice_tok,
         )
         inv_status = mysql_query("alop_invoice", f"SELECT status FROM invoice WHERE id = {inv_id};").strip()
+        quota_released = ""
+        for _ in range(12):
+            quota_released = mysql_query(
+                "alop_finance",
+                f"SELECT status FROM invoice_quota_reservation WHERE tenant_id = 100 AND invoice_application_id = {app_id} LIMIT 1;",
+            ).strip()
+            if quota_released == "RELEASED":
+                break
+            time.sleep(1)
+        c_alloc_end, r_alloc_end = req("GET", f"{GW}/api/app/v1/finance/invoiceable-allocations", token=alice_tok)
+        a984101_end = next((x for x in ((r_alloc_end.get("data") or {}).get("items") or []) if x.get("allocationId") == 984101), None)
+        rem_end = float(a984101_end.get("remainingInvoiceableAmount", 0)) if a984101_end else -1.0
         record(
             loop,
-            "Admin red-flush CAS (stale 409 -> RED_FLUSHED)",
-            c_rf_stale == 409 and c_rf_ok == 200 and inv_status == "RED_FLUSHED",
-            f"stale={c_rf_stale}, redFlush={c_rf_ok}/{r_rf_ok.get('data', {}).get('redInvoiceId')}, status={inv_status}",
+            "Admin red-flush CAS (stale 409 -> RED_FLUSHED) + Finance quota RELEASED",
+            c_rf_stale == 409 and c_rf_ok == 200 and inv_status == "RED_FLUSHED" and quota_released == "RELEASED" and abs(rem_end - 5520.0) < 0.01,
+            f"stale={c_rf_stale}, redFlush={c_rf_ok}, status={inv_status}, quota={quota_released}, restored984101={rem_end}",
         )
     finally:
         if inv_id:
             mysql_exec(
+                "alop_notification",
+                f"DELETE FROM mq_inbox WHERE event_id IN (SELECT business_event_id FROM notification_message WHERE business_type = 'INVOICE' AND business_id = {inv_id});"
+                f"DELETE FROM notification_message WHERE business_type = 'INVOICE' AND business_id = {inv_id};",
+            )
+            mysql_exec(
                 "alop_invoice",
+                f"DELETE FROM mq_outbox WHERE aggregate_id = '{inv_id}' OR payload LIKE '%\"invoiceId\":{inv_id}%';"
                 f"DELETE FROM audit_log WHERE business_type = 'INVOICE' AND business_id = {inv_id};"
                 f"DELETE FROM invoice_relation WHERE source_invoice_id = {inv_id};"
                 f"DELETE FROM invoice_item WHERE invoice_id = {inv_id};"
@@ -837,7 +938,13 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
             )
         if app_id:
             mysql_exec(
+                "alop_finance",
+                f"DELETE FROM mq_inbox WHERE tenant_id = 100 AND consumer_group IN ('alop-finance.invoice-app-submitted','alop-finance.invoice-issued','alop-finance.invoice-red-flushed');"
+                f"DELETE FROM invoice_quota_reservation WHERE tenant_id = 100 AND invoice_application_id = {app_id};",
+            )
+            mysql_exec(
                 "alop_invoice",
+                f"DELETE FROM mq_outbox WHERE aggregate_id = '{app_id}' OR payload LIKE '%\"applicationId\":{app_id}%';"
                 f"DELETE FROM invoice_application_item WHERE application_id = {app_id};"
                 f"DELETE FROM invoice_application WHERE id = {app_id};",
             )

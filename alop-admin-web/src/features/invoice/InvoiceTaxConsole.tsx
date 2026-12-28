@@ -5,6 +5,7 @@ import {
   ArrowClockwise,
   Calculator,
   CheckCircle,
+  DownloadSimple,
   FileText,
   Info,
   Invoice,
@@ -210,6 +211,12 @@ export const InvoiceTaxConsole: React.FC = () => {
     });
   };
 
+  const handleDownloadPdf = async (row: InvoiceAdminItem) => {
+    await run(`下载电子发票 PDF (${row.invoiceNo})`, () =>
+      invoiceTaxApi.downloadInvoicePdf(row.id, row.invoiceNo)
+    );
+  };
+
   const handleLoadRules = async () => {
     setLoadingRules(true);
     try {
@@ -374,31 +381,46 @@ export const InvoiceTaxConsole: React.FC = () => {
     {
       title: '操作',
       key: 'action',
-      width: 96,
+      width: 158,
       align: 'right',
-      render: (_, r) =>
-        r.status === 'ISSUED' && r.blueOrRed === 'BLUE' ? (
-          <PermissionGuard code="invoice:red-flush">
-            <Popconfirm
-              title="确认对该蓝票执行红冲？"
-              description="红冲后原蓝票将标记为「已红冲」并记录审计日志。"
-              okText="确认红冲"
-              cancelText="取消"
-              onConfirm={() => void handleRedFlush(r)}
+      render: (_, r) => (
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+          <PermissionGuard code="invoice:apply">
+            <button
+              type="button"
+              className="alop-action-info"
+              style={{ padding: '4px 9px', fontSize: 12, whiteSpace: 'nowrap' }}
+              disabled={busy}
+              onClick={() => void handleDownloadPdf(r)}
             >
-              <button
-                type="button"
-                style={{ padding: '4px 10px', fontSize: 12, whiteSpace: 'nowrap' }}
-                disabled={busy}
-              >
-                <Prohibit size={13} aria-hidden="true" />
-                <span>红冲</span>
-              </button>
-            </Popconfirm>
+              <DownloadSimple size={13} aria-hidden="true" />
+              <span>PDF</span>
+            </button>
           </PermissionGuard>
-        ) : (
-          <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)', whiteSpace: 'nowrap' }}>不可红冲</span>
-        ),
+          {r.status === 'ISSUED' && r.blueOrRed === 'BLUE' ? (
+            <PermissionGuard code="invoice:red-flush">
+              <Popconfirm
+                title="确认对该蓝票执行红冲？"
+                description="红冲后原蓝票将标记为「已红冲」、释放已占开票额度并推送租客通知。"
+                okText="确认红冲"
+                cancelText="取消"
+                onConfirm={() => void handleRedFlush(r)}
+              >
+                <button
+                  type="button"
+                  style={{ padding: '4px 9px', fontSize: 12, whiteSpace: 'nowrap' }}
+                  disabled={busy}
+                >
+                  <Prohibit size={13} aria-hidden="true" />
+                  <span>红冲</span>
+                </button>
+              </Popconfirm>
+            </PermissionGuard>
+          ) : (
+            <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)', whiteSpace: 'nowrap' }}>已红冲</span>
+          )}
+        </div>
+      ),
     },
   ];
 

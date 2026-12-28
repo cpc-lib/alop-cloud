@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import {
+  downloadInvoicePdf,
   listInvoices,
   listMyInvoiceApplications,
   type CustomerInvoiceApplicationItem
@@ -35,6 +36,7 @@ const INVOICE_TYPE_LABEL: Record<string, string> = {
 const activeTab = ref<'invoices' | 'applications'>('invoices')
 const items = ref<any[]>([])
 const applications = ref<CustomerInvoiceApplicationItem[]>([])
+const downloadingId = ref<string | number | null>(null)
 const errorMessage = ref('')
 
 async function fetchList() {
@@ -58,6 +60,19 @@ function goApply() {
 function formatDate(raw?: string | null) {
   if (!raw) return '-'
   return String(raw).replace('T', ' ').slice(0, 16)
+}
+
+async function handleDownloadPdf(inv: any) {
+  if (!inv?.invoiceId || downloadingId.value) return
+  downloadingId.value = inv.invoiceId
+  try {
+    await downloadInvoicePdf(inv.invoiceId, inv.invoiceNo)
+    uni.showToast({ title: '电子发票 PDF 已开始下载', icon: 'success' })
+  } catch (err: any) {
+    uni.showToast({ title: err?.message || '下载 PDF 失败', icon: 'none' })
+  } finally {
+    downloadingId.value = null
+  }
 }
 
 onShow(() => {
@@ -122,6 +137,15 @@ onShow(() => {
               </text>
             </text>
           </view>
+        </view>
+        <view class="inv-card-actions">
+          <button
+            class="inv-pdf-btn"
+            :disabled="downloadingId === inv.invoiceId"
+            @click="handleDownloadPdf(inv)"
+          >
+            {{ downloadingId === inv.invoiceId ? '正在生成 PDF...' : '下载电子发票 PDF' }}
+          </button>
         </view>
       </view>
     </template>
@@ -188,5 +212,24 @@ onShow(() => {
   color: #ffffff;
   background: var(--m-accent, #0e6f64);
   border-color: var(--m-accent, #0e6f64);
+}
+.inv-card-actions {
+  margin-top: 20rpx;
+  padding-top: 18rpx;
+  border-top: 1px dashed var(--m-border, #ecefed);
+  display: flex;
+  justify-content: flex-end;
+}
+.inv-pdf-btn {
+  margin: 0;
+  padding: 0 28rpx;
+  height: 68rpx;
+  line-height: 68rpx;
+  border-radius: 14rpx;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: var(--m-accent, #0e6f64);
+  background: var(--m-accent-soft, #e9f4f2);
+  border: 1px solid var(--m-accent-border, #bde0d9);
 }
 </style>
