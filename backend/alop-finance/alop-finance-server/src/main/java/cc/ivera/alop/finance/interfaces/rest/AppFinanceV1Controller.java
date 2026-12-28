@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -59,6 +60,24 @@ public class AppFinanceV1Controller {
       String reason) {}
 
   public record AppDepositTxListResponse(List<AppSecurityDepositTxItem> items) {}
+
+  public record AppInvoiceableAllocationItem(
+      long allocationId,
+      long collectionId,
+      String collectionNo,
+      long receivableId,
+      String receivableNo,
+      long agreementId,
+      long billId,
+      String chargeType,
+      LocalDate dueDate,
+      String currency,
+      BigDecimal allocatedAmount,
+      BigDecimal invoicedAmount,
+      BigDecimal remainingInvoiceableAmount,
+      Instant allocatedAt) {}
+
+  public record AppInvoiceableAllocationListResponse(List<AppInvoiceableAllocationItem> items) {}
 
   @GetMapping("/security-deposits/{agreementId}")
   public ResponseEntity<ApiEnvelope<AppSecurityDepositView>> getMyDeposit(
@@ -125,6 +144,42 @@ public class AppFinanceV1Controller {
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ApiEnvelope.error("FINANCE_UNAVAILABLE", "Deposit service unavailable", tid));
+    }
+  }
+
+  /**
+   * Lists the authenticated tenant customer's own posted allocations with remaining invoiceable quota.
+   * Strictly scoped to {@code actor.userId()} (IDOR isolated) and excludes non-taxable deposit liabilities.
+   */
+  @GetMapping("/finance/invoiceable-allocations")
+  public ResponseEntity<ApiEnvelope<AppInvoiceableAllocationListResponse>> listMyInvoiceableAllocations(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    try {
+      List<AppInvoiceableAllocationItem> items = enterpriseService
+          .listCustomerInvoiceableAllocations(actor.tenantId(), actor.userId(), 50)
+          .stream()
+          .map(v -> new AppInvoiceableAllocationItem(
+              v.allocationId(),
+              v.collectionId(),
+              v.collectionNo(),
+              v.receivableId(),
+              v.receivableNo(),
+              v.agreementId(),
+              v.billId(),
+              v.chargeType(),
+              v.dueDate(),
+              v.currency(),
+              v.allocatedAmount(),
+              v.invoicedAmount(),
+              v.remainingInvoiceableAmount(),
+              v.allocatedAt()))
+          .toList();
+      return ResponseEntity.ok(ApiEnvelope.ok(new AppInvoiceableAllocationListResponse(items), tid));
+    } catch (RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("FINANCE_UNAVAILABLE", "Invoiceable allocations unavailable", tid));
     }
   }
 

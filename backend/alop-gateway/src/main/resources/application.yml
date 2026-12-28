@@ -63,7 +63,7 @@ spring:
             - id: alop-finance
               uri: lb://alop-finance
               predicates:
-                - Path=/api/admin/v1/finance/**,/api/admin/v1/collections/**,/api/admin/v1/receivables/**,/api/admin/v1/allocations/**,/api/admin/v1/reconciliation/**,/api/admin/v1/security-deposits/**,/api/app/v1/security-deposits/**
+                - Path=/api/admin/v1/finance/**,/api/admin/v1/collections/**,/api/admin/v1/receivables/**,/api/admin/v1/allocations/**,/api/admin/v1/reconciliation/**,/api/admin/v1/security-deposits/**,/api/app/v1/security-deposits/**,/api/app/v1/finance/**
             - id: alop-invoice
               uri: lb://alop-invoice
               predicates:

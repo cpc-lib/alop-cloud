@@ -5,7 +5,22 @@
 
 ---
 
-## 0.0 2026-12-28 最新交付（管理端报价复核工作台联动 + 用户端首页/消息/预订/看房/购房/开票全站中文化与体验闭环）
+## 0.0 2026-12-28 最新交付（C 端可开票核销闭环 + 运维事件 RabbitMQ 站内信自动推送 + V7.0 阶段性发版包与 K8s 100% 校验）
+
+- **电子发票 C 端自动关联可开票收款闭环（`alop-finance` + `alop-gateway` + `alop-miniapp`，零新 DDL、强类型零 `Map`）**：
+  - 遵循冻结 SPEC §6.4（开票依据有效 `payment_allocation`，排除非应税押金负债 `SECURITY_DEPOSIT`/`DEPOSIT`/`DEPOSIT_TOP_UP`），在 `alop-finance` 新增 `InvoiceableAllocationRowEntity`、`FinanceMapper.listCustomerInvoiceableAllocations`、`FinanceEnterpriseService.listCustomerInvoiceableAllocations` 与 `AppFinanceV1Controller` `GET /api/app/v1/finance/invoiceable-allocations`（严格按 `actor.userId()` 隔离并扣减冲正与已预占开票配额）。
+  - `alop-gateway`（`application.yml` & `application-local.yml`）新增 `/api/app/v1/finance/**` 路由；`alop-miniapp` [apply.vue](../../alop-miniapp/src/pages/invoice/apply.vue) 自动加载并默认勾选已缴核销列表、实时汇总开票金额，彻底免除手填 `allocationId`；[seed_demo_data.py](../../scripts/seed_demo_data.py) 补齐 `984001` 收款与 `984101` 核销演示记录（`¥5,520.00`）。
+- **运维事件自动触发站内信闭环（`alop-operations` Outbox → RabbitMQ → `alop-notification` Inbox）**：
+  - `alop-operations` 补齐 `alop.messaging.internal.service-name: alop-operations`、`OperationsOutboxRelayConfiguration`（Claim-Token Outbox Relay），修复 `WorkOrderBillingDispatchService` 在 Spring 托管 `SqlSessionFactory` 下的显式本地事务边界（`inLocalTransaction`），在付费报价保存与派单完工时同事务写入 `operations.work_order.quoted.v1` / `operations.work_order.completed.v1`。
+  - `alop-notification` 修复 `NotificationServiceConfiguration` 共享 `mq_inbox` 事务连接抛出 `UnsupportedOperationException` 的生产隐患，升级 `NotificationMessagingConfiguration`（全 `@Qualifier` 防多队列冲突）与 `BusinessEventNotificationConsumer` 幂等消费两类运维事件直写 `notification_message`；同步更新 [docker-compose.local.yml](../../deployment/docker-compose/docker-compose.local.yml) 与 [services.yaml](../../deployment/k8s/services.yaml)。
+- **V7.0 阶段性发版说明与 K8s 全面核验**：
+  - 新增正式发版说明与生产上线核对清单：[RELEASE-NOTES-2026-12-28.md](RELEASE-NOTES-2026-12-28.md)。
+  - 完成 `deployment/k8s/*.yaml`（11 文件 / 63 资源 / 25 工作负载）`kubectl apply --dry-run=client` 与 Python 全量审计，顺手补齐 [external-secrets.example.yaml](../../deployment/k8s/external-secrets.example.yaml) 缺失的 16 项秘钥映射，实现与 `secrets.example.yaml` / `services.yaml` **28/28 `secretKeyRef` 100% 对齐**（零问题、零明文秘钥）。
+- **验证**：`alop-finance-server`、`alop-gateway`、`alop-operations-server`、`alop-notification-server` 构建与单测全绿（含 `AppFinanceV1ControllerTest` 可开票核销 & IDOR、`BusinessEventNotificationConsumerTest` 5 事件幂等）；`alop-miniapp` `build:h5` + `build:mp-weixin` 均通过；[verify_closed_loops.py](../../scripts/verify_closed_loops.py) 升级至 **`31/31 PASSED, 0 FAILED`**（实测 `984101` 可开票 `¥5,520` + 他客空集、实测报修报价经 RabbitMQ 自动生成未读站内信 `MSG-...`）；浏览器核验 `#/pages/invoice/apply` `200 OK` 自动勾选 `¥5,520.00`、`0` JS 报错；`SPEC_EXIT=0`、零相对导入、零无类型 `Map`。
+
+---
+
+## 0.0a 2026-12-28 交付（管理端报价复核工作台联动 + 用户端首页/消息/预订/看房/购房/开票全站中文化与体验闭环）
 
 - **管理端报价复核闭环与审批中心中文化（`alop-admin-web`）**：
   - [approval.ts](../../alop-admin-web/src/api/approval.ts) 新增 `startWorkflowInstance` 与 `getWorkflowInstance`；[WorkOrderBillingDispatchPanel.tsx](../../alop-admin-web/src/features/operations/WorkOrderBillingDispatchPanel.tsx) 默认加载演示工单 `#985001` 并提供 `#985001`/`#985002`/`#985003` 快捷切换芯片、实时报价与工作流复核状态标签、租客拒签提醒条、一键「提交报价内部复核」按钮（直连 `work-order-quote-approval`），同时将抢单池 `assigneeType` 全量中文化。

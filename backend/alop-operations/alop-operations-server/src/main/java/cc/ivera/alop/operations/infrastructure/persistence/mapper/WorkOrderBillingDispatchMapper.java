@@ -15,6 +15,10 @@ public interface WorkOrderBillingDispatchMapper {
       @Param("tenantId") long tenantId,
       @Param("workOrderId") long workOrderId);
 
+  Long findWorkOrderCustomerId(
+      @Param("tenantId") long tenantId,
+      @Param("workOrderId") long workOrderId);
+
   int insertCharge(
       @Param("id") long id,
       @Param("tenantId") long tenantId,

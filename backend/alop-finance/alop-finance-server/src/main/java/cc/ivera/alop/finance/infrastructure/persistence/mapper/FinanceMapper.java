@@ -2,6 +2,7 @@ package cc.ivera.alop.finance.infrastructure.persistence.mapper;
 
 import cc.ivera.alop.finance.infrastructure.persistence.entity.CollectionRecordRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceQuotaReservationRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceableAllocationRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.PaymentAllocationRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.ReceivableRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBatchRowEntity;
@@ -551,4 +552,9 @@ public interface FinanceMapper {
   PaymentAllocationRowEntity findPaymentAllocationDetailById(
       @Param("tenantId") long tenantId,
       @Param("allocationId") long allocationId);
+
+  List<InvoiceableAllocationRowEntity> listCustomerInvoiceableAllocations(
+      @Param("tenantId") long tenantId,
+      @Param("customerId") long customerId,
+      @Param("limit") int limit);
 }

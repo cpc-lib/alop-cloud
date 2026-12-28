@@ -851,4 +851,57 @@
     WHERE tenant_id = #{tenantId} AND id = #{allocationId}
   </select>
 
+  <resultMap id="InvoiceableAllocationRowMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceableAllocationRowEntity">
+    <id column="allocation_id" property="allocationId"/>
+    <result column="collection_id" property="collectionId"/>
+    <result column="collection_no" property="collectionNo"/>
+    <result column="receivable_id" property="receivableId"/>
+    <result column="receivable_no" property="receivableNo"/>
+    <result column="agreement_id" property="agreementId"/>
+    <result column="bill_id" property="billId"/>
+    <result column="charge_type" property="chargeType"/>
+    <result column="due_date" property="dueDate"/>
+    <result column="currency" property="currency"/>
+    <result column="allocation_amount" property="allocationAmount"/>
+    <result column="reversed_amount" property="reversedAmount"/>
+    <result column="reserved_invoice_amount" property="reservedInvoiceAmount"/>
+    <result column="allocated_at" property="allocatedAt"/>
+  </resultMap>
+
+  <select id="listCustomerInvoiceableAllocations" resultMap="InvoiceableAllocationRowMap">
+    SELECT pa.id AS allocation_id,
+           pa.collection_id,
+           cr.collection_no,
+           pa.receivable_id,
+           r.receivable_no,
+           r.agreement_id,
+           r.bill_id,
+           r.charge_type,
+           r.due_date,
+           COALESCE(cr.currency, 'CNY') AS currency,
+           pa.allocation_amount,
+           COALESCE((SELECT SUM(ar.reversal_amount)
+                     FROM allocation_reversal ar
+                     WHERE ar.tenant_id = pa.tenant_id
+                       AND ar.original_allocation_id = pa.id), 0) AS reversed_amount,
+           COALESCE((SELECT SUM(iq.reserved_amount)
+                     FROM invoice_quota_reservation iq
+                     WHERE iq.tenant_id = pa.tenant_id
+                       AND iq.allocation_id = pa.id
+                       AND iq.status IN ('RESERVED', 'COMMITTED')), 0) AS reserved_invoice_amount,
+           pa.allocated_at
+    FROM payment_allocation pa
+    JOIN receivable r
+      ON r.id = pa.receivable_id AND r.tenant_id = pa.tenant_id
+    LEFT JOIN collection_record cr
+      ON cr.id = pa.collection_id AND cr.tenant_id = pa.tenant_id
+    WHERE pa.tenant_id = #{tenantId}
+      AND r.customer_id = #{customerId}
+      AND pa.status = 'POSTED'
+      AND r.charge_type NOT IN ('SECURITY_DEPOSIT', 'DEPOSIT', 'DEPOSIT_TOP_UP')
+    ORDER BY pa.allocated_at DESC, pa.id DESC
+    LIMIT #{limit}
+  </select>
+
 </mapper>

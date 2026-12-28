@@ -61,6 +61,12 @@
     WHERE tenant_id = #{tenantId} AND work_order_id = #{workOrderId}
   </select>
 
+  <select id="findWorkOrderCustomerId" resultType="java.lang.Long">
+    SELECT customer_id
+    FROM operation_work_order
+    WHERE tenant_id = #{tenantId} AND id = #{workOrderId}
+  </select>
+
   <insert id="insertCharge">
     INSERT INTO work_order_charge (
       id, tenant_id, work_order_id, charge_mode, payer_type, responsibility_reason,

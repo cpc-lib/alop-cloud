@@ -1,5 +1,6 @@
 package cc.ivera.alop.finance.application.service;
 
+import cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceableAllocationRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositTransactionRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.UnidentifiedCollectionRowEntity;
@@ -903,6 +904,57 @@ public class FinanceEnterpriseService {
         throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
       }
       return mapUnidentified(after);
+    }
+  }
+
+  public record InvoiceableAllocationView(
+      long allocationId,
+      long collectionId,
+      String collectionNo,
+      long receivableId,
+      String receivableNo,
+      long agreementId,
+      long billId,
+      String chargeType,
+      LocalDate dueDate,
+      String currency,
+      BigDecimal allocatedAmount,
+      BigDecimal invoicedAmount,
+      BigDecimal remainingInvoiceableAmount,
+      Instant allocatedAt) {}
+
+  public List<InvoiceableAllocationView> listCustomerInvoiceableAllocations(
+      long tenantId, long customerId, int limit) {
+    int safeLimit = Math.max(1, Math.min(limit, 100));
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      List<InvoiceableAllocationRowEntity> rows =
+          session.getMapper(FinanceMapper.class)
+              .listCustomerInvoiceableAllocations(tenantId, customerId, safeLimit);
+      return rows.stream()
+          .map(r -> {
+            BigDecimal allocated = r.getAllocationAmount() == null ? BigDecimal.ZERO : r.getAllocationAmount();
+            BigDecimal reversed = r.getReversedAmount() == null ? BigDecimal.ZERO : r.getReversedAmount();
+            BigDecimal invoiced = r.getReservedInvoiceAmount() == null ? BigDecimal.ZERO : r.getReservedInvoiceAmount();
+            BigDecimal remaining = allocated.subtract(reversed).subtract(invoiced)
+                .setScale(2, RoundingMode.HALF_UP);
+            return new InvoiceableAllocationView(
+                r.getAllocationId(),
+                r.getCollectionId() == null ? 0L : r.getCollectionId(),
+                r.getCollectionNo(),
+                r.getReceivableId() == null ? 0L : r.getReceivableId(),
+                r.getReceivableNo(),
+                r.getAgreementId() == null ? 0L : r.getAgreementId(),
+                r.getBillId() == null ? 0L : r.getBillId(),
+                r.getChargeType(),
+                r.getDueDate(),
+                r.getCurrency() == null ? "CNY" : r.getCurrency(),
+                allocated.setScale(2, RoundingMode.HALF_UP),
+                invoiced.setScale(2, RoundingMode.HALF_UP),
+                remaining,
+                toInstant(r.getAllocatedAt()));
+          })
+          .filter(v -> v.remainingInvoiceableAmount().compareTo(BigDecimal.ZERO) > 0)
+          .toList();
     }
   }
 

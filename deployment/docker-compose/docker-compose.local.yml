@@ -506,6 +506,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
       alop-iam:
         condition: service_healthy
     volumes:
@@ -531,6 +533,9 @@ services:
       ALOP_WORKFLOW_INTERNAL_BASE_URL: http://alop-workflow:48104
       ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
       ALOP_OPERATIONS_QUOTE_APPROVAL_GATE_ENABLED: "true"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      ALOP_OUTBOX_RELAY_ENABLED: "true"
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
           "operations-client":{
@@ -656,6 +661,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
       alop-iam:
         condition: service_healthy
     volumes:
@@ -679,6 +686,9 @@ services:
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: notification-client
       ALOP_NOTIFICATION_CALLBACK_SECRET: ${ALOP_LOCAL_NOTIFICATION_CALLBACK_SECRET:-}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      ALOP_NOTIFICATION_CONSUMER_ENABLED: "true"
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
           "notification-client":{

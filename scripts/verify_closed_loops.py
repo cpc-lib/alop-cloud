@@ -345,6 +345,19 @@ def run_loop_4_deposit_carryover(alice_tok: str, manager_tok: str) -> None:
         f"owner={c_own}(bal={r_own.get('data', {}).get('availableBalance')}), otherUser={c_idor}",
     )
 
+    # C-portal invoiceable allocations (excludes DEPOSIT_TOP_UP, strict IDOR isolation)
+    ci_own, ri_own = req("GET", f"{GW}/api/app/v1/finance/invoiceable-allocations", token=alice_tok)
+    ci_oth, ri_oth = req("GET", f"{GW}/api/app/v1/finance/invoiceable-allocations", token=manager_tok)
+    inv_items = ri_own.get("data", {}).get("items", []) if ci_own == 200 else []
+    oth_items = ri_oth.get("data", {}).get("items", []) if ci_oth == 200 else []
+    a984101 = next((x for x in inv_items if x.get("allocationId") == 984101), None)
+    record(
+        loop,
+        "C-portal invoiceable allocations (owner 200, IDOR empty)",
+        ci_own == 200 and a984101 is not None and float(a984101.get("remainingInvoiceableAmount", 0)) > 0 and len(oth_items) == 0,
+        f"owner={ci_own}(count={len(inv_items)}, 984101={a984101.get('remainingInvoiceableAmount') if a984101 else None}), otherCount={len(oth_items)}",
+    )
+
     # C-portal DEPOSIT_TOP_UP payment intent creation + idempotency
     topup_idem = f"LOOP-DEP-TOPUP-{int(time.time())}"
     cpay1, rpay1 = req(
@@ -539,6 +552,25 @@ def run_loop_6_repair_quote_and_verify(alice_tok: str, manager_tok: str) -> None
             f"create={c_cr}, gate={c_blk}/{r_blk.get('code')}, approval={r_sum0.get('data', {}).get('charge', {}).get('quoteApprovalStatus')}, idor={c_idor_rej}",
         )
 
+        # 1b. Async Outbox -> RabbitMQ -> Notification Inbox -> C-portal unread message
+        pushed_msg = None
+        for _ in range(8):
+            cm_n, rm_n = req("GET", f"{GW}/api/app/v1/notifications/me", token=alice_tok)
+            if cm_n == 200 and isinstance(rm_n.get("data"), list):
+                pushed_msg = next(
+                    (m for m in rm_n["data"] if m.get("businessType") == "WORK_ORDER" and m.get("businessId") == wo_id and m.get("ruleCode") == "WORK_ORDER_QUOTED"),
+                    None,
+                )
+                if pushed_msg is not None:
+                    break
+            time.sleep(1)
+        record(
+            loop,
+            "Ops quote -> Outbox -> RabbitMQ -> C-portal unread notification",
+            pushed_msg is not None and pushed_msg.get("status") != "READ",
+            f"found={bool(pushed_msg)}, msgNo={pushed_msg.get('messageNo') if pushed_msg else None}, status={pushed_msg.get('status') if pushed_msg else None}",
+        )
+
         # 2. Tenant rejects quote -> QUOTE_REJECTED -> Admin revises quote -> Internal workflow approves -> Tenant confirms -> BILLED
         c_rej, r_rej = req(
             "POST",
@@ -612,10 +644,16 @@ def run_loop_6_repair_quote_and_verify(alice_tok: str, manager_tok: str) -> None
         if wo_id:
             mysql_exec(
                 "alop_operations",
+                f"DELETE FROM mq_outbox WHERE aggregate_id = '{wo_id}' OR (aggregate_type = 'WorkOrderCharge' AND payload LIKE '%\"workOrderId\":{wo_id}%');"
                 f"DELETE FROM operation_work_order_log WHERE work_order_id = {wo_id};"
                 f"DELETE FROM work_order_charge WHERE work_order_id = {wo_id};"
                 f"DELETE FROM work_order_dispatch WHERE work_order_id = {wo_id};"
                 f"DELETE FROM operation_work_order WHERE id = {wo_id};",
+            )
+            mysql_exec(
+                "alop_notification",
+                f"DELETE FROM mq_inbox WHERE event_id IN (SELECT business_event_id FROM notification_message WHERE business_type = 'WORK_ORDER' AND business_id = {wo_id});"
+                f"DELETE FROM notification_message WHERE business_type = 'WORK_ORDER' AND business_id = {wo_id};",
             )
         if wf_inst_id:
             mysql_exec(

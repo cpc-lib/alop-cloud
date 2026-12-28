@@ -284,6 +284,19 @@ VALUES
   (983003, 100, 'AR-DEMO-202611-01', 1001, 988001, 982003, 'RENT', '2026-11-30',
    5520.00, 0.00, 5520.00, 5520.00, 0.00, 'SETTLED', 1, NOW(), NOW());
 
+INSERT IGNORE INTO collection_record
+  (id, tenant_id, collection_no, customer_id, collection_type, source_type, source_id,
+   currency, amount, allocated_amount, unallocated_amount, collection_date, status, version)
+VALUES
+  (984001, 100, 'COL-DEMO-202611-01', 1001, 'ONLINE', 'PAYMENT', 984901,
+   'CNY', 5520.00, 5520.00, 0.00, DATE_SUB(NOW(), INTERVAL 15 DAY), 'ALLOCATED', 1);
+
+INSERT IGNORE INTO payment_allocation
+  (id, tenant_id, collection_id, receivable_id, allocation_amount, allocation_type,
+   operator_id, allocated_at, status)
+VALUES
+  (984101, 100, 984001, 983003, 5520.00, 'AUTO', 1001, DATE_SUB(NOW(), INTERVAL 15 DAY), 'POSTED');
+
 -- =====================================================================
 -- 5. alop_payment: payment_order & withdraw_order for Alice
 -- =====================================================================

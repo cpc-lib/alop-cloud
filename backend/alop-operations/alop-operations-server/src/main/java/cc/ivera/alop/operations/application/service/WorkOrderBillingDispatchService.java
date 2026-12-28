@@ -10,6 +10,7 @@ import cc.ivera.alop.framework.outbox.OutboxEvent;
 import cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderChargeEntity;
 import cc.ivera.alop.operations.infrastructure.persistence.entity.WorkOrderDispatchEntity;
 import cc.ivera.alop.operations.infrastructure.persistence.mapper.WorkOrderBillingDispatchMapper;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -143,57 +144,62 @@ public class WorkOrderBillingDispatchService {
     String payer = normalizeEnum(payerType, PAYER_TYPES, "payerType");
     BigDecimal mat = nonNegativeMoney(materialFee);
     BigDecimal lab = nonNegativeMoney(laborFee);
-    BigDecimal total = mat.add(lab).setScale(2, RoundingMode.HALF_UP);
+    BigDecimal total = "FREE".equals(mode)
+        ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+        : mat.add(lab).setScale(2, RoundingMode.HALF_UP);
     BigDecimal settle = nonNegativeMoney(vendorSettleAmount);
-    if ("FREE".equals(mode)) {
-      total = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
-    }
     String paymentStatus = "FREE".equals(mode)
         ? "NOT_REQUIRED"
         : (total.compareTo(BigDecimal.ZERO) > 0 ? "QUOTED" : "PENDING_QUOTE");
     String normCurrency = (currency == null || currency.isBlank()) ? "CNY" : currency.trim().toUpperCase(Locale.ROOT);
     LocalDateTime now = toUtc(clock.instant());
 
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      boolean committed = false;
-      try {
-        WorkOrderBillingDispatchMapper mapper = session.getMapper(WorkOrderBillingDispatchMapper.class);
-        WorkOrderChargeEntity existing = mapper.findChargeByWorkOrder(tenantId, workOrderId);
-        if (existing == null) {
-          long id = idGenerator.getAsLong();
-          mapper.insertCharge(
-              id, tenantId, workOrderId, mode, payer, trimOrNull(responsibilityReason),
-              mat, lab, total, settle, normCurrency, paymentStatus, now);
-        } else {
-          int ver = expectedVersion != null ? expectedVersion : existing.getVersion();
-          if (mapper.updateCharge(
-              tenantId, workOrderId, ver, mode, payer, trimOrNull(responsibilityReason),
-              mat, lab, total, settle, paymentStatus, now) != 1) {
-            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-          }
-        }
-        WorkOrderChargeEntity updated = mapper.findChargeByWorkOrder(tenantId, workOrderId);
-        ChargeView view = toChargeView(updated);
-        enqueueEventIfConfigured(
-            session,
-            tenantId,
-            "WorkOrderCharge",
-            Long.toString(view.id()),
-            view.version(),
-            "operations.work_order.bill_requested.v1",
-            "{\"workOrderId\":" + workOrderId
-                + ",\"totalAmount\":\"" + view.totalAmount().toPlainString()
-                + "\",\"currency\":\"" + view.currency()
-                + "\",\"payerType\":\"" + view.payerType() + "\"}");
-        session.commit();
-        committed = true;
-        return view;
-      } finally {
-        if (!committed) {
-          session.rollback();
+    return inLocalTransaction((mapper, conn) -> {
+      WorkOrderChargeEntity existing = mapper.findChargeByWorkOrder(tenantId, workOrderId);
+      if (existing == null) {
+        long id = idGenerator.getAsLong();
+        mapper.insertCharge(
+            id, tenantId, workOrderId, mode, payer, trimOrNull(responsibilityReason),
+            mat, lab, total, settle, normCurrency, paymentStatus, now);
+      } else {
+        int ver = expectedVersion != null ? expectedVersion : existing.getVersion();
+        if (mapper.updateCharge(
+            tenantId, workOrderId, ver, mode, payer, trimOrNull(responsibilityReason),
+            mat, lab, total, settle, paymentStatus, now) != 1) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
       }
-    }
+      WorkOrderChargeEntity updated = mapper.findChargeByWorkOrder(tenantId, workOrderId);
+      ChargeView view = toChargeView(updated);
+      enqueueEventIfConfigured(
+          conn,
+          tenantId,
+          "WorkOrderCharge",
+          Long.toString(view.id()),
+          view.version(),
+          "operations.work_order.bill_requested.v1",
+          "{\"workOrderId\":" + workOrderId
+              + ",\"totalAmount\":\"" + view.totalAmount().toPlainString()
+              + "\",\"currency\":\"" + view.currency()
+              + "\",\"payerType\":\"" + view.payerType() + "\"}");
+      if ("PAID".equals(mode) && "QUOTED".equals(paymentStatus)) {
+        Long customerId = resolveCustomerIdBestEffort(mapper, tenantId, workOrderId);
+        if (customerId != null && customerId > 0) {
+          enqueueEventIfConfigured(
+              conn,
+              tenantId,
+              "WorkOrder",
+              Long.toString(workOrderId),
+              view.version(),
+              "operations.work_order.quoted.v1",
+              "{\"workOrderId\":" + workOrderId
+                  + ",\"customerId\":" + customerId
+                  + ",\"totalAmount\":\"" + view.totalAmount().toPlainString()
+                  + "\",\"currency\":\"" + view.currency() + "\"}");
+        }
+      }
+      return view;
+    });
   }
 
   public static final ErrorDefinition QUOTE_APPROVAL_REQUIRED = new ErrorDefinition(
@@ -227,38 +233,28 @@ public class WorkOrderBillingDispatchService {
       }
     }
     LocalDateTime now = toUtc(clock.instant());
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      boolean committed = false;
-      try {
-        WorkOrderBillingDispatchMapper mapper = session.getMapper(WorkOrderBillingDispatchMapper.class);
-        if (mapper.findChargeByWorkOrder(tenantId, workOrderId) == null) {
-          throw new BusinessException(NOT_FOUND);
-        }
-        if (mapper.confirmChargeQuote(tenantId, workOrderId, expectedVersion, now) != 1) {
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-        }
-        WorkOrderChargeEntity updated = mapper.findChargeByWorkOrder(tenantId, workOrderId);
-        ChargeView view = toChargeView(updated);
-        enqueueEventIfConfigured(
-            session,
-            tenantId,
-            "WorkOrderCharge",
-            Long.toString(view.id()),
-            view.version(),
-            "operations.work_order.bill_requested.v1",
-            "{\"workOrderId\":" + workOrderId
-                + ",\"totalAmount\":\"" + view.totalAmount().toPlainString()
-                + "\",\"currency\":\"" + view.currency()
-                + "\",\"payerType\":\"" + view.payerType() + "\"}");
-        session.commit();
-        committed = true;
-        return view;
-      } finally {
-        if (!committed) {
-          session.rollback();
-        }
+    return inLocalTransaction((mapper, conn) -> {
+      if (mapper.findChargeByWorkOrder(tenantId, workOrderId) == null) {
+        throw new BusinessException(NOT_FOUND);
       }
-    }
+      if (mapper.confirmChargeQuote(tenantId, workOrderId, expectedVersion, now) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      WorkOrderChargeEntity updated = mapper.findChargeByWorkOrder(tenantId, workOrderId);
+      ChargeView view = toChargeView(updated);
+      enqueueEventIfConfigured(
+          conn,
+          tenantId,
+          "WorkOrderCharge",
+          Long.toString(view.id()),
+          view.version(),
+          "operations.work_order.bill_requested.v1",
+          "{\"workOrderId\":" + workOrderId
+              + ",\"totalAmount\":\"" + view.totalAmount().toPlainString()
+              + "\",\"currency\":\"" + view.currency()
+              + "\",\"payerType\":\"" + view.payerType() + "\"}");
+      return view;
+    });
   }
 
   public ChargeView rejectQuote(long tenantId, long workOrderId, int expectedVersion, String reason) {
@@ -468,69 +464,115 @@ public class WorkOrderBillingDispatchService {
       int expectedVersion,
       String afterFileIds) {
     LocalDateTime now = toUtc(clock.instant());
+    return inLocalTransaction((mapper, conn) -> {
+      if (mapper.findDispatchById(tenantId, dispatchId) == null) {
+        throw new BusinessException(NOT_FOUND);
+      }
+      if (mapper.completeDispatch(tenantId, dispatchId, expectedVersion, trimOrNull(afterFileIds), now) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      DispatchView updated = toDispatchView(mapper.findDispatchById(tenantId, dispatchId));
+      boolean externalSettlementRequired =
+          "VENDOR_COMPANY".equals(updated.assigneeType())
+              || "EXTERNAL_FREELANCER".equals(updated.assigneeType());
+      if (externalSettlementRequired) {
+        enqueueEventIfConfigured(
+            conn,
+            tenantId,
+            "WorkOrderDispatch",
+            Long.toString(updated.id()),
+            updated.version(),
+            "operations.work_order.ap_payable_requested.v1",
+            "{\"workOrderId\":" + updated.workOrderId()
+                + ",\"dispatchId\":" + updated.id()
+                + ",\"assigneeType\":\"" + updated.assigneeType()
+                + "\",\"assigneeId\":" + (updated.assigneeId() == null ? "null" : updated.assigneeId())
+                + ",\"supplierId\":" + (updated.supplierId() == null ? "null" : updated.supplierId()) + "}");
+      }
+      Long customerId = resolveCustomerIdBestEffort(mapper, tenantId, updated.workOrderId());
+      if (customerId != null && customerId > 0) {
+        enqueueEventIfConfigured(
+            conn,
+            tenantId,
+            "WorkOrder",
+            Long.toString(updated.workOrderId()),
+            updated.version(),
+            "operations.work_order.completed.v1",
+            "{\"workOrderId\":" + updated.workOrderId()
+                + ",\"dispatchId\":" + updated.id()
+                + ",\"customerId\":" + customerId + "}");
+      }
+      return new CompleteDispatchResult(updated, externalSettlementRequired);
+    });
+  }
+
+  @FunctionalInterface
+  private interface TxWork<T> {
+    T run(WorkOrderBillingDispatchMapper mapper, Connection conn) throws SQLException;
+  }
+
+  private <T> T inLocalTransaction(TxWork<T> work) {
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      Connection conn = session.getConnection();
+      boolean prevAutoCommit = conn.getAutoCommit();
+      if (prevAutoCommit) {
+        conn.setAutoCommit(false);
+      }
       boolean committed = false;
       try {
         WorkOrderBillingDispatchMapper mapper = session.getMapper(WorkOrderBillingDispatchMapper.class);
-        if (mapper.findDispatchById(tenantId, dispatchId) == null) {
-          throw new BusinessException(NOT_FOUND);
-        }
-        if (mapper.completeDispatch(tenantId, dispatchId, expectedVersion, trimOrNull(afterFileIds), now) != 1) {
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-        }
-        DispatchView updated = toDispatchView(mapper.findDispatchById(tenantId, dispatchId));
-        boolean externalSettlementRequired =
-            "VENDOR_COMPANY".equals(updated.assigneeType())
-                || "EXTERNAL_FREELANCER".equals(updated.assigneeType());
-        if (externalSettlementRequired) {
-          enqueueEventIfConfigured(
-              session,
-              tenantId,
-              "WorkOrderDispatch",
-              Long.toString(updated.id()),
-              updated.version(),
-              "operations.work_order.ap_payable_requested.v1",
-              "{\"workOrderId\":" + updated.workOrderId()
-                  + ",\"dispatchId\":" + updated.id()
-                  + ",\"assigneeType\":\"" + updated.assigneeType()
-                  + "\",\"assigneeId\":" + (updated.assigneeId() == null ? "null" : updated.assigneeId())
-                  + ",\"supplierId\":" + (updated.supplierId() == null ? "null" : updated.supplierId()) + "}");
-        }
-        session.commit();
+        T out = work.run(mapper, conn);
+        session.flushStatements();
+        conn.commit();
         committed = true;
-        return new CompleteDispatchResult(updated, externalSettlementRequired);
+        return out;
+      } catch (SQLException ex) {
+        throw new IllegalStateException("WorkOrderBillingDispatch transaction failed", ex);
       } finally {
         if (!committed) {
-          session.rollback();
+          try {
+            conn.rollback();
+          } catch (SQLException ignored) {
+          }
+        }
+        if (prevAutoCommit) {
+          try {
+            conn.setAutoCommit(true);
+          } catch (SQLException ignored) {
+          }
         }
       }
+    } catch (SQLException ex) {
+      throw new IllegalStateException("Failed to open transaction", ex);
     }
   }
 
   private void enqueueEventIfConfigured(
-      SqlSession session,
+      Connection conn,
       long tenantId,
       String aggregateType,
       String aggregateId,
       long aggregateVersion,
       String eventType,
-      String dataJson) {
+      String dataJson) throws SQLException {
     if (outboxStore == null || internalContextProvider == null) {
       return;
     }
-    try {
-      String eventId = "evt-" + idGenerator.getAsLong();
-      String payload = "{\"eventId\":\"" + eventId
-          + "\",\"eventType\":\"" + eventType
-          + "\",\"eventVersion\":\"1.0\",\"tenantId\":" + tenantId
-          + ",\"data\":" + dataJson + "}";
-      OutboxEvent evt = new OutboxEvent(
-          idGenerator.getAsLong(), tenantId, eventId, aggregateType,
-          aggregateId, aggregateVersion, eventType, "1.0", payload);
-      outboxStore.enqueue(session.getConnection(), internalContextProvider.context(), "alop-operations", evt);
-    } catch (SQLException ex) {
-      throw new IllegalStateException("Failed to enqueue outbox event " + eventType, ex);
-    }
+    String eventId = "evt-" + idGenerator.getAsLong();
+    String payload = "{\"eventId\":\"" + eventId
+        + "\",\"eventType\":\"" + eventType
+        + "\",\"eventVersion\":\"1.0\""
+        + ",\"aggregateType\":\"" + aggregateType + "\""
+        + ",\"aggregateId\":\"" + aggregateId + "\""
+        + ",\"aggregateVersion\":" + aggregateVersion
+        + ",\"tenantId\":\"" + tenantId + "\""
+        + ",\"traceId\":\"" + eventId + "\""
+        + ",\"occurredAt\":\"" + clock.instant() + "\""
+        + ",\"data\":" + dataJson + "}";
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, aggregateType,
+        aggregateId, aggregateVersion, eventType, "1.0", payload);
+    outboxStore.enqueue(conn, internalContextProvider.context(), "alop-operations", evt);
   }
 
   private static String normalizeEnum(String raw, Set<String> allowed, String field) {
@@ -604,6 +646,15 @@ public class WorkOrderBillingDispatchService {
         r.getWarrantyDays() == null ? 0 : r.getWarrantyDays(),
         r.getVersion() == null ? 0 : r.getVersion(),
         r.getUpdatedAt());
+  }
+
+  private static Long resolveCustomerIdBestEffort(
+      WorkOrderBillingDispatchMapper mapper, long tenantId, long workOrderId) {
+    try {
+      return mapper.findWorkOrderCustomerId(tenantId, workOrderId);
+    } catch (RuntimeException ignored) {
+      return null;
+    }
   }
 
   private static LocalDateTime toUtc(Instant instant) {

@@ -4,6 +4,7 @@ import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.notification.application.service.NotificationDispatchService;
 import cc.ivera.alop.notification.application.service.NotificationManagementService;
 import java.time.Clock;
+import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.annotation.Value;
@@ -22,8 +23,8 @@ public class NotificationServiceConfiguration {
 
   @Bean
   NotificationDispatchService notificationDispatchService(
-      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator ids) {
-    return new NotificationDispatchService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
+      DataSource dataSource, SnowflakeIdGenerator ids) {
+    return new NotificationDispatchService(dataSource, ids::nextId, Clock.systemUTC());
   }
 
   @Bean
