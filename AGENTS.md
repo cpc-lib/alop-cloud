@@ -24,7 +24,7 @@
 ## 仓内强制工程与安全规范
 
 - **租户与鉴权**：`TenantContext` 仅来自 `DownstreamTenantJwtFilter`（默认覆盖 `/api/`）或已验签 Bearer Token，严禁回退信任 `X-Tenant-Id` / `X-User-Id` 等客户端请求头。
-- **内部服务区（`/internal/**`）**：由 `InternalZoneGuardFilter` 守护，默认不启用；按服务设置 `alop.security.internal.enabled=true` 后必须至少配置 `token`（≥32 字符、禁止 `CHANGE_ME`）或 `require-mtls=true` + `allowed-caller-identities`，否则启动即失败。启用后强制唯一正整数 `X-Tenant-Id`，缺失/畸形返回 `403 INTERNAL_TENANT_REQUIRED`，并把 `X-Internal-Token` 从下游请求中剥离。
+- **内部服务区（`/internal/**`）**：由 `InternalZoneGuardFilter` 守护，默认不启用；按服务设置 `alop.security.internal.enabled=true` 后必须至少配置 `token`（≥32 字符、禁止 `CHANGE_ME`）或 `require-mtls=true` + `allowed-caller-identities`，否则启动即失败。`alop.security.internal.token` 未配置时自动复用 `alop.internal.auth-token`（与各内部客户端共用一个秘钥）。启用后强制唯一正整数 `X-Tenant-Id`，缺失/畸形返回 `403 INTERNAL_TENANT_REQUIRED`，并把 `X-Internal-Token` 从下游请求中剥离。`alop-operations` / `alop-crm` 的 `application.yml` 已内置开关，通过 `ALOP_INTERNAL_ZONE_ENABLED=true` + `ALOP_INTERNAL_AUTH_TOKEN` 开启（默认关闭）。
 - **内部调用失败语义**：内部 HTTP 客户端仅在 `404` 返回空；`401/403` 抛 `INTERNAL_AUTH_FAILED`，传输/协议错误抛 `DEPENDENCY_UNAVAILABLE`，不得把鉴权失败伪装成「对象不存在」。
 - **公开路径与回调**：`public-paths` 必须是无通配符的精确路径（由 `*ApplicationYamlPolicyTest` 守护）；外部回调必须校验原始报文 HMAC-SHA256 `X-Callback-Signature`（fail-closed `503`/`403`），严禁信任请求体 `signatureValid`。
 - **同租户归属隔离**：`/api/app/v1/**` 涉及客户/收件人归属的查询与写入统一按 `actor.userId()` 过滤，忽略请求体 `customerId`。

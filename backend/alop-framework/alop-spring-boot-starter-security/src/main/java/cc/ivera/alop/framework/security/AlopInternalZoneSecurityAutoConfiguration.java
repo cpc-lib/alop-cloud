@@ -23,12 +23,6 @@ public class AlopInternalZoneSecurityAutoConfiguration {
   static final String INTERNAL_TOKEN_PROPERTY = "alop.internal.auth-token";
 
   @Bean
-  @ConditionalOnMissingBean(InternalZoneSecurityProperties.class)
-  InternalZoneSecurityProperties internalZoneSecurityProperties() {
-    return new InternalZoneSecurityProperties();
-  }
-
-  @Bean
   @ConditionalOnMissingBean(InternalZoneGuardFilter.class)
   InternalZoneGuardFilter internalZoneGuardFilter(
       InternalZoneSecurityProperties properties, Environment environment) {
