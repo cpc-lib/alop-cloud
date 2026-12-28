@@ -34,6 +34,17 @@ alop:
   messaging:
     internal:
       service-name: alop-invoice
+  invoice:
+    nuonuo:
+      endpoint: ${ALOP_INVOICE_NUONUO_ENDPOINT:https://sdk.nuonuo.com/open/v1/services}
+      app-key: ${ALOP_INVOICE_NUONUO_APP_KEY:}
+      app-secret: ${ALOP_INVOICE_NUONUO_APP_SECRET:}
+      access-token: ${ALOP_INVOICE_NUONUO_ACCESS_TOKEN:}
+      callback-secret: ${ALOP_INVOICE_NUONUO_CALLBACK_SECRET:}
+      allowed-pdf-hosts: ${ALOP_INVOICE_NUONUO_ALLOWED_PDF_HOSTS:}
+      allow-http-test-hosts: ${ALOP_INVOICE_NUONUO_ALLOW_HTTP_TEST_HOSTS:false}
+      fallback-local-pdf: ${ALOP_INVOICE_NUONUO_FALLBACK_LOCAL_PDF:true}
+      pdf-fetch-timeout: ${ALOP_INVOICE_NUONUO_PDF_FETCH_TIMEOUT:8s}
   security:
     downstream:
       jwk-set-uri: ${ALOP_JWT_JWK_SET_URI:}

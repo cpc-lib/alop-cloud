@@ -23,6 +23,13 @@ public class InvoiceRowEntity {
   private Long customerId;
   private String title;
   private String applicationNo;
+  private String providerSerialNo;
+  private String pdfUrl;
+  private String ofdUrl;
+  private String xmlUrl;
+  private String imgUrls;
+  private String urlSource;
+  private LocalDateTime fileSyncedAt;
 
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
@@ -60,4 +67,18 @@ public class InvoiceRowEntity {
   public void setTitle(String title) { this.title = title; }
   public String getApplicationNo() { return applicationNo; }
   public void setApplicationNo(String applicationNo) { this.applicationNo = applicationNo; }
+  public String getProviderSerialNo() { return providerSerialNo; }
+  public void setProviderSerialNo(String providerSerialNo) { this.providerSerialNo = providerSerialNo; }
+  public String getPdfUrl() { return pdfUrl; }
+  public void setPdfUrl(String pdfUrl) { this.pdfUrl = pdfUrl; }
+  public String getOfdUrl() { return ofdUrl; }
+  public void setOfdUrl(String ofdUrl) { this.ofdUrl = ofdUrl; }
+  public String getXmlUrl() { return xmlUrl; }
+  public void setXmlUrl(String xmlUrl) { this.xmlUrl = xmlUrl; }
+  public String getImgUrls() { return imgUrls; }
+  public void setImgUrls(String imgUrls) { this.imgUrls = imgUrls; }
+  public String getUrlSource() { return urlSource; }
+  public void setUrlSource(String urlSource) { this.urlSource = urlSource; }
+  public LocalDateTime getFileSyncedAt() { return fileSyncedAt; }
+  public void setFileSyncedAt(LocalDateTime fileSyncedAt) { this.fileSyncedAt = fileSyncedAt; }
 }

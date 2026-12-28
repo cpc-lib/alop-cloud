@@ -12,13 +12,20 @@ import cc.ivera.alop.framework.datascope.DataScopeContextHolder;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.framework.outbox.OutboxEvent;
+import cc.ivera.alop.invoice.domain.providerconfig.TenantInvoiceProviderConfig;
+import cc.ivera.alop.invoice.infrastructure.integration.nuonuo.NuonuoPdfFetcher;
+import cc.ivera.alop.invoice.infrastructure.integration.nuonuo.NuonuoPdfUrlValidator;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryInstructionRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationItemRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceItemRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceProviderFileRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.RedFlushApplicationRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.TenantInvoiceProviderConfigRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.mapper.InvoiceMapper;
+import cc.ivera.alop.invoice.interfaces.rest.InvoiceCallbackV1Controller;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +34,7 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -34,6 +42,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 import javax.sql.DataSource;
@@ -42,13 +51,16 @@ import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
  * Lock-free, optimistic-CAS MyBatis-Plus + XML Invoice service (INV-001: application -> blue invoice -> red-flush,
- * plus PDF rendering and transactional Outbox event publishing).
+ * official Nuonuo PDF/OFD/XML URL sync & proxy download, and transactional Outbox event publishing).
  */
 public class InvoiceService {
 
   public static final String EVENT_APPLICATION_SUBMITTED = "invoice.application.submitted.v1";
   public static final String EVENT_INVOICE_ISSUED = "invoice.invoice.issued.v1";
   public static final String EVENT_INVOICE_RED_FLUSHED = "invoice.invoice.red_flushed.v1";
+
+  public static final String PDF_SOURCE_NUONUO = "NUONUO_OFFICIAL";
+  public static final String PDF_SOURCE_LOCAL = "LOCAL_RENDERED";
 
   private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
@@ -57,11 +69,19 @@ public class InvoiceService {
   private final JdbcOutboxStore outboxStore;
   private final InternalEventContext.Provider internalContextProvider;
 
+  private volatile InvoiceProviderQueryPort providerQueryPort = InvoiceProviderQueryPort.unknownOnly();
+  private volatile NuonuoPdfFetcher nuonuoPdfFetcher =
+      new NuonuoPdfFetcher(new NuonuoPdfUrlValidator(), Duration.ofSeconds(6));
+  private volatile boolean fallbackLocalPdf = true;
+
   public static final ErrorDefinition INVOICE_NOT_FOUND =
       new ErrorDefinition("INVOICE_RESOURCE_NOT_FOUND", 404, false, "Invoice resource not found");
 
   public static final ErrorDefinition APPLICATION_NOT_ISSUABLE =
       new ErrorDefinition("INVOICE_APPLICATION_NOT_ISSUABLE", 409, false, "Invoice application is not in SUBMITTED/APPROVED status");
+
+  public static final ErrorDefinition NUONUO_PDF_UNAVAILABLE =
+      new ErrorDefinition("NUONUO_PDF_UNAVAILABLE", 502, true, "Official Nuonuo PDF URL is unavailable or expired");
 
   public record EmailRecipientCmd(String type, String email, String displayName) {}
 
@@ -69,7 +89,24 @@ public class InvoiceService {
 
   public record SubmitApplicationResult(long applicationId, String status, int version) {}
 
-  public record InvoicePdfDocument(String filename, byte[] content) {}
+  public record InvoicePdfDocument(String filename, byte[] content, String source, String officialPdfUrl) {
+    public InvoicePdfDocument(String filename, byte[] content) {
+      this(filename, content, PDF_SOURCE_LOCAL, null);
+    }
+  }
+
+  public record InvoiceFileLinksView(
+      long invoiceId,
+      String invoiceNo,
+      String provider,
+      String providerSerialNo,
+      String pdfUrl,
+      String ofdUrl,
+      String xmlUrl,
+      String imgUrls,
+      String proxyPdfPath,
+      String urlSource,
+      LocalDateTime syncedAt) {}
 
   public record InvoiceApplicationSummary(
       long id, String applicationNo, long customerId, String invoiceType, String title,
@@ -78,7 +115,8 @@ public class InvoiceService {
   public record InvoiceSummary(
       long id, String invoiceNo, long applicationId, String applicationNo, Long customerId,
       String title, String provider, String invoiceType, String blueOrRed,
-      BigDecimal amount, BigDecimal taxAmount, String status, LocalDateTime issuedAt, int version) {}
+      BigDecimal amount, BigDecimal taxAmount, String status, LocalDateTime issuedAt, int version,
+      String providerSerialNo, String pdfUrl, String ofdUrl, String xmlUrl, LocalDateTime fileSyncedAt) {}
 
   public record IssuedBlueInvoiceResult(
       long invoiceId, String invoiceNo, long applicationId, String invoiceType,
@@ -139,6 +177,213 @@ public class InvoiceService {
     this.auditLogWriter = auditLogWriter;
     this.outboxStore = outboxStore;
     this.internalContextProvider = internalContextProvider;
+  }
+
+  public void configureNuonuoIntegration(
+      InvoiceProviderQueryPort providerQueryPort,
+      NuonuoPdfFetcher nuonuoPdfFetcher,
+      boolean fallbackLocalPdf) {
+    if (providerQueryPort != null) {
+      this.providerQueryPort = providerQueryPort;
+    }
+    if (nuonuoPdfFetcher != null) {
+      this.nuonuoPdfFetcher = nuonuoPdfFetcher;
+    }
+    this.fallbackLocalPdf = fallbackLocalPdf;
+  }
+
+  public Optional<TenantInvoiceProviderConfig> findActiveNuonuoConfig(long tenantId) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      TenantInvoiceProviderConfigRowEntity r = session.getMapper(InvoiceMapper.class)
+          .findActiveProviderConfig(tenantId, TenantInvoiceProviderConfig.PROVIDER_NUONUO);
+      if (r == null) {
+        return Optional.empty();
+      }
+      return Optional.of(new TenantInvoiceProviderConfig(
+          r.getId(),
+          r.getTenantId(),
+          r.getProviderCode(),
+          r.getAuthMode(),
+          r.getSalerTaxNum(),
+          r.getSalerName(),
+          r.getAppKey(),
+          r.getCredentialRef(),
+          r.getTokenRef(),
+          r.getCallbackSecretRef(),
+          r.getDefaultClerk(),
+          r.getStatus(),
+          toInstant(r.getEffectiveFrom()),
+          toInstant(r.getEffectiveTo())));
+    } catch (RuntimeException ex) {
+      return Optional.empty();
+    }
+  }
+
+  public Optional<InvoiceCallbackV1Controller.InvoiceCallbackBinding> lookupNuonuoCallbackBinding(String orderNo) {
+    if (orderNo == null || orderNo.isBlank()) {
+      return Optional.empty();
+    }
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
+      InvoiceApplicationRowEntity app = mapper.findApplicationByOrderNo(orderNo.trim());
+      if (app == null || app.getTenantId() == null) {
+        return Optional.empty();
+      }
+      long tenantId = app.getTenantId();
+      TenantInvoiceProviderConfigRowEntity cfg =
+          mapper.findActiveProviderConfig(tenantId, TenantInvoiceProviderConfig.PROVIDER_NUONUO);
+      if (cfg != null) {
+        return Optional.of(new InvoiceCallbackV1Controller.InvoiceCallbackBinding(
+            tenantId, cfg.getAuthMode(), cfg.getSalerTaxNum(), cfg.getCallbackSecretRef()));
+      }
+      return Optional.of(new InvoiceCallbackV1Controller.InvoiceCallbackBinding(
+          tenantId, TenantInvoiceProviderConfig.AUTH_ISV_OAUTH, null, null));
+    } catch (RuntimeException ex) {
+      return Optional.empty();
+    }
+  }
+
+  public InvoiceCallbackV1Controller.CallbackResult handleVerifiedNuonuoCallback(
+      InvoiceCallbackV1Controller.InvoiceCallbackBinding binding, JsonNode payload) {
+    String orderNo = payload.path("orderNo").asText("").trim();
+    String serialNo = firstNonBlank(payload, "serialNo", "invoiceSerialNum");
+    String pdfUrl = firstNonBlank(payload, "pdfUrl", "c_url", "invoicePdfUrl");
+    String ofdUrl = firstNonBlank(payload, "ofdUrl", "invoiceOfdUrl");
+    String xmlUrl = firstNonBlank(payload, "xmlUrl", "invoiceXmlUrl");
+    String imgUrls = firstNonBlank(payload, "imgUrls", "pictureUrl");
+    try {
+      syncNuonuoFileUrlsByCallback(binding.tenantId(), orderNo, serialNo, pdfUrl, ofdUrl, xmlUrl, imgUrls);
+      return new InvoiceCallbackV1Controller.CallbackResult("200", "accepted", binding.tenantId(), "SYNCED");
+    } catch (SQLException | RuntimeException ex) {
+      return new InvoiceCallbackV1Controller.CallbackResult("200", "accepted_pending_sync", binding.tenantId(), "ACCEPTED");
+    }
+  }
+
+  public boolean syncNuonuoFileUrlsByCallback(
+      long tenantId, String orderNo, String serialNo,
+      String pdfUrl, String ofdUrl, String xmlUrl, String imgUrls) throws SQLException {
+    NuonuoPdfUrlValidator validator = nuonuoPdfFetcher.validator();
+    String cleanPdf = validator.sanitizeOrNull(pdfUrl);
+    String cleanOfd = validator.sanitizeOrNull(ofdUrl);
+    String cleanXml = validator.sanitizeOrNull(xmlUrl);
+    String cleanImg = sanitizeImgUrls(validator, imgUrls);
+    if (cleanPdf == null && cleanOfd == null && cleanXml == null && cleanImg == null) {
+      return false;
+    }
+    LocalDateTime nowUtc = toUtc(clock.instant());
+    return inLocalTransaction((mapper, conn) -> {
+      InvoiceRowEntity inv = mapper.findInvoiceByOrderNoOrSerial(tenantId, orderNo, serialNo);
+      if (inv == null) {
+        return false;
+      }
+      upsertProviderFileTx(
+          mapper, tenantId, inv.getId(), TenantInvoiceProviderConfig.PROVIDER_NUONUO,
+          serialNo != null ? serialNo : inv.getProviderInvoiceId(),
+          cleanPdf, cleanOfd, cleanXml, cleanImg, "CALLBACK", nowUtc);
+      return true;
+    });
+  }
+
+  public InvoiceFileLinksView getInvoiceDownloadLinksForAdmin(long tenantId, long invoiceId) throws SQLException {
+    InvoiceRowEntity row;
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      row = session.getMapper(InvoiceMapper.class).findInvoiceById(tenantId, invoiceId);
+    }
+    if (row == null) {
+      throw new BusinessException(INVOICE_NOT_FOUND);
+    }
+    row = refreshNuonuoUrlsIfMissingBestEffort(tenantId, row);
+    return toFileLinksView(row, "/api/admin/v1/invoices/" + row.getId() + "/pdf");
+  }
+
+  public InvoiceFileLinksView getInvoiceDownloadLinksForCustomer(
+      long tenantId, long customerId, long invoiceId) throws SQLException {
+    InvoiceRowEntity row;
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      row = session.getMapper(InvoiceMapper.class).findCustomerInvoiceById(tenantId, invoiceId, customerId);
+    }
+    if (row == null) {
+      throw new BusinessException(INVOICE_NOT_FOUND);
+    }
+    row = refreshNuonuoUrlsIfMissingBestEffort(tenantId, row);
+    return toFileLinksView(row, "/api/app/v1/invoices/" + row.getId() + "/pdf");
+  }
+
+  public InvoiceFileLinksView syncNuonuoFileUrls(
+      long tenantId,
+      long invoiceId,
+      String overrideSerialNo,
+      String overridePdfUrl,
+      String overrideOfdUrl,
+      String overrideXmlUrl,
+      String overrideImgUrls) throws SQLException {
+    InvoiceRowEntity existing;
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      existing = session.getMapper(InvoiceMapper.class).findInvoiceById(tenantId, invoiceId);
+    }
+    if (existing == null) {
+      throw new BusinessException(INVOICE_NOT_FOUND);
+    }
+
+    NuonuoPdfUrlValidator validator = nuonuoPdfFetcher.validator();
+    boolean hasManualOverride = hasText(overridePdfUrl) || hasText(overrideOfdUrl)
+        || hasText(overrideXmlUrl) || hasText(overrideImgUrls);
+
+    String resolvedSerial = hasText(overrideSerialNo)
+        ? overrideSerialNo.trim()
+        : firstNonBlankString(existing.getProviderSerialNo(), existing.getProviderInvoiceId());
+    String resolvedPdf;
+    String resolvedOfd;
+    String resolvedXml;
+    String resolvedImg;
+    String source;
+
+    if (hasManualOverride) {
+      resolvedPdf = hasText(overridePdfUrl) ? validator.requireAllowed(overridePdfUrl, "pdfUrl") : null;
+      resolvedOfd = hasText(overrideOfdUrl) ? validator.requireAllowed(overrideOfdUrl, "ofdUrl") : null;
+      resolvedXml = hasText(overrideXmlUrl) ? validator.requireAllowed(overrideXmlUrl, "xmlUrl") : null;
+      resolvedImg = hasText(overrideImgUrls) ? sanitizeImgUrls(validator, overrideImgUrls) : null;
+      source = "SYNC_OVERRIDE";
+    } else {
+      if (!hasText(resolvedSerial)) {
+        throw new BusinessException(NUONUO_PDF_UNAVAILABLE);
+      }
+      InvoiceProviderQueryPort.InvoiceQueryOutcome outcome =
+          providerQueryPort.queryInvoiceIssue(tenantId, resolvedSerial);
+      if (outcome == null || (!hasText(outcome.pdfUrl()) && !hasText(outcome.ofdUrl()) && !hasText(outcome.xmlUrl()))) {
+        throw new BusinessException(NUONUO_PDF_UNAVAILABLE);
+      }
+      resolvedPdf = validator.sanitizeOrNull(outcome.pdfUrl());
+      resolvedOfd = validator.sanitizeOrNull(outcome.ofdUrl());
+      resolvedXml = validator.sanitizeOrNull(outcome.xmlUrl());
+      resolvedImg = sanitizeImgUrls(validator, outcome.imgUrls());
+      if (resolvedPdf == null && resolvedOfd == null && resolvedXml == null) {
+        throw new BusinessException(NUONUO_PDF_UNAVAILABLE);
+      }
+      if (hasText(outcome.providerInvoiceId())) {
+        resolvedSerial = outcome.providerInvoiceId().trim();
+      }
+      source = "QUERY_API";
+    }
+
+    LocalDateTime nowUtc = toUtc(clock.instant());
+    String finalSerial = resolvedSerial;
+    String finalPdf = resolvedPdf;
+    String finalOfd = resolvedOfd;
+    String finalXml = resolvedXml;
+    String finalImg = resolvedImg;
+    String finalSource = source;
+    inLocalTransaction((mapper, conn) -> {
+      upsertProviderFileTx(
+          mapper, tenantId, invoiceId, TenantInvoiceProviderConfig.PROVIDER_NUONUO,
+          finalSerial, finalPdf, finalOfd, finalXml, finalImg, finalSource, nowUtc);
+      return null;
+    });
+
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      InvoiceRowEntity refreshed = session.getMapper(InvoiceMapper.class).findInvoiceById(tenantId, invoiceId);
+      return toFileLinksView(refreshed, "/api/admin/v1/invoices/" + invoiceId + "/pdf");
+    }
   }
 
   public long createApplication(
@@ -229,59 +474,185 @@ public class InvoiceService {
   }
 
   public InvoicePdfDocument renderInvoicePdfForAdmin(long tenantId, long invoiceId) {
+    InvoiceRowEntity row;
+    List<InvoicePdfGenerator.PdfLineItem> pdfItems;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
-      InvoiceRowEntity row = mapper.findInvoiceById(tenantId, invoiceId);
+      row = mapper.findInvoiceById(tenantId, invoiceId);
       if (row == null) {
         throw new BusinessException(INVOICE_NOT_FOUND);
       }
-      return buildPdfDocument(mapper, tenantId, row);
+      pdfItems = loadPdfItemsBestEffort(mapper, tenantId, invoiceId);
     }
+    return resolvePdfDocument(tenantId, row, pdfItems);
   }
 
   public InvoicePdfDocument renderInvoicePdfForCustomer(long tenantId, long customerId, long invoiceId) {
+    InvoiceRowEntity row;
+    List<InvoicePdfGenerator.PdfLineItem> pdfItems;
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       InvoiceMapper mapper = session.getMapper(InvoiceMapper.class);
-      InvoiceRowEntity row = mapper.findCustomerInvoiceById(tenantId, invoiceId, customerId);
+      row = mapper.findCustomerInvoiceById(tenantId, invoiceId, customerId);
       if (row == null) {
         throw new BusinessException(INVOICE_NOT_FOUND);
       }
-      return buildPdfDocument(mapper, tenantId, row);
+      pdfItems = loadPdfItemsBestEffort(mapper, tenantId, invoiceId);
+    }
+    return resolvePdfDocument(tenantId, row, pdfItems);
+  }
+
+  private InvoicePdfDocument resolvePdfDocument(
+      long tenantId, InvoiceRowEntity row, List<InvoicePdfGenerator.PdfLineItem> pdfItems) {
+    String filename = safePdfFilename(row);
+    InvoiceRowEntity current = refreshNuonuoUrlsIfMissingBestEffort(tenantId, row);
+    String officialUrl = current.getPdfUrl();
+
+    if (hasText(officialUrl)) {
+      NuonuoPdfFetcher.FetchResult fetched = nuonuoPdfFetcher.fetchPdf(officialUrl);
+      if (fetched.isOk()) {
+        return new InvoicePdfDocument(filename, fetched.content(), PDF_SOURCE_NUONUO, officialUrl);
+      }
+      // Nuonuo pdfUrl may expire: auto-refresh once via nuonuo.OpeMplatform.queryInvoiceResult and retry.
+      if (fetched.status() == NuonuoPdfFetcher.FetchOutcomeStatus.EXPIRED_OR_NOT_FOUND) {
+        String refreshedUrl = forceRefreshNuonuoUrlBestEffort(tenantId, current);
+        if (hasText(refreshedUrl) && !refreshedUrl.equals(officialUrl)) {
+          NuonuoPdfFetcher.FetchResult retried = nuonuoPdfFetcher.fetchPdf(refreshedUrl);
+          if (retried.isOk()) {
+            return new InvoicePdfDocument(filename, retried.content(), PDF_SOURCE_NUONUO, refreshedUrl);
+          }
+        }
+      }
+    }
+
+    if (!fallbackLocalPdf) {
+      throw new BusinessException(NUONUO_PDF_UNAVAILABLE);
+    }
+    InvoicePdfGenerator.InvoicePdfData data = new InvoicePdfGenerator.InvoicePdfData(
+        current.getId(),
+        current.getInvoiceNo(),
+        current.getApplicationNo(),
+        current.getCustomerId(),
+        current.getTitle(),
+        current.getInvoiceType(),
+        current.getBlueOrRed(),
+        current.getStatus(),
+        current.getProvider(),
+        current.getAmount(),
+        current.getTaxAmount(),
+        current.getIssuedAt(),
+        pdfItems);
+    return new InvoicePdfDocument(filename, InvoicePdfGenerator.generate(data), PDF_SOURCE_LOCAL, officialUrl);
+  }
+
+  private InvoiceRowEntity refreshNuonuoUrlsIfMissingBestEffort(long tenantId, InvoiceRowEntity row) {
+    if (hasText(row.getPdfUrl())) {
+      return row;
+    }
+    String refreshedUrl = forceRefreshNuonuoUrlBestEffort(tenantId, row);
+    if (hasText(refreshedUrl)) {
+      try (SqlSession session = sqlSessionFactory.openSession(true)) {
+        InvoiceRowEntity updated = session.getMapper(InvoiceMapper.class).findInvoiceById(tenantId, row.getId());
+        if (updated != null) {
+          return updated;
+        }
+      } catch (RuntimeException ignored) {
+      }
+    }
+    return row;
+  }
+
+  private String forceRefreshNuonuoUrlBestEffort(long tenantId, InvoiceRowEntity row) {
+    String serialNo = firstNonBlankString(row.getProviderSerialNo(), row.getProviderInvoiceId());
+    if (!hasText(serialNo)) {
+      return null;
+    }
+    try {
+      InvoiceProviderQueryPort.InvoiceQueryOutcome outcome =
+          providerQueryPort.queryInvoiceIssue(tenantId, serialNo.trim());
+      if (outcome == null) {
+        return null;
+      }
+      NuonuoPdfUrlValidator validator = nuonuoPdfFetcher.validator();
+      String cleanPdf = validator.sanitizeOrNull(outcome.pdfUrl());
+      String cleanOfd = validator.sanitizeOrNull(outcome.ofdUrl());
+      String cleanXml = validator.sanitizeOrNull(outcome.xmlUrl());
+      String cleanImg = sanitizeImgUrls(validator, outcome.imgUrls());
+      if (cleanPdf == null && cleanOfd == null && cleanXml == null) {
+        return null;
+      }
+      LocalDateTime nowUtc = toUtc(clock.instant());
+      inLocalTransaction((mapper, conn) -> {
+        upsertProviderFileTx(
+            mapper, tenantId, row.getId(), TenantInvoiceProviderConfig.PROVIDER_NUONUO,
+            hasText(outcome.providerInvoiceId()) ? outcome.providerInvoiceId().trim() : serialNo.trim(),
+            cleanPdf, cleanOfd, cleanXml, cleanImg, "QUERY_API", nowUtc);
+        return null;
+      });
+      return cleanPdf;
+    } catch (SQLException | RuntimeException ignored) {
+      return null;
     }
   }
 
-  private static InvoicePdfDocument buildPdfDocument(InvoiceMapper mapper, long tenantId, InvoiceRowEntity row) {
-    List<InvoicePdfGenerator.PdfLineItem> pdfItems = List.of();
+  private void upsertProviderFileTx(
+      InvoiceMapper mapper,
+      long tenantId,
+      long invoiceId,
+      String provider,
+      String serialNo,
+      String pdfUrl,
+      String ofdUrl,
+      String xmlUrl,
+      String imgUrls,
+      String urlSource,
+      LocalDateTime syncedAt) {
+    InvoiceProviderFileRowEntity existing = mapper.findProviderFileByInvoiceId(tenantId, invoiceId);
+    if (existing == null) {
+      mapper.insertProviderFile(
+          idGenerator.getAsLong(), tenantId, invoiceId, provider, serialNo,
+          pdfUrl, ofdUrl, xmlUrl, imgUrls, urlSource, syncedAt);
+    } else {
+      mapper.updateProviderFile(
+          tenantId, invoiceId, provider, serialNo,
+          pdfUrl, ofdUrl, xmlUrl, imgUrls, urlSource, syncedAt);
+    }
+  }
+
+  private static List<InvoicePdfGenerator.PdfLineItem> loadPdfItemsBestEffort(
+      InvoiceMapper mapper, long tenantId, long invoiceId) {
     try {
-      List<InvoiceItemRowEntity> rows = mapper.listInvoiceItems(tenantId, row.getId());
+      List<InvoiceItemRowEntity> rows = mapper.listInvoiceItems(tenantId, invoiceId);
       if (rows != null && !rows.isEmpty()) {
-        pdfItems = rows.stream()
+        return rows.stream()
             .map(i -> new InvoicePdfGenerator.PdfLineItem(
                 i.getItemName(), i.getTaxRate(), i.getAmount(), i.getTaxAmount()))
             .toList();
       }
     } catch (RuntimeException ignored) {
-      pdfItems = List.of();
     }
-    InvoicePdfGenerator.InvoicePdfData data = new InvoicePdfGenerator.InvoicePdfData(
-        row.getId(),
-        row.getInvoiceNo(),
-        row.getApplicationNo(),
-        row.getCustomerId(),
-        row.getTitle(),
-        row.getInvoiceType(),
-        row.getBlueOrRed(),
-        row.getStatus(),
-        row.getProvider(),
-        row.getAmount(),
-        row.getTaxAmount(),
-        row.getIssuedAt(),
-        pdfItems);
-    byte[] bytes = InvoicePdfGenerator.generate(data);
+    return List.of();
+  }
+
+  private static String safePdfFilename(InvoiceRowEntity row) {
     String safeName = (row.getInvoiceNo() == null || row.getInvoiceNo().isBlank())
         ? ("invoice-" + row.getId())
         : row.getInvoiceNo().replaceAll("[^A-Za-z0-9._-]", "_");
-    return new InvoicePdfDocument(safeName + ".pdf", bytes);
+    return safeName + ".pdf";
+  }
+
+  private static InvoiceFileLinksView toFileLinksView(InvoiceRowEntity r, String proxyPdfPath) {
+    return new InvoiceFileLinksView(
+        r.getId(),
+        r.getInvoiceNo(),
+        r.getProvider(),
+        firstNonBlankString(r.getProviderSerialNo(), r.getProviderInvoiceId()),
+        r.getPdfUrl(),
+        r.getOfdUrl(),
+        r.getXmlUrl(),
+        r.getImgUrls(),
+        proxyPdfPath,
+        r.getUrlSource(),
+        r.getFileSyncedAt());
   }
 
   public IssuedBlueInvoiceResult issueBlueInvoiceFromApplication(
@@ -305,7 +676,7 @@ public class InvoiceService {
       String resolvedInvoiceNo = (invoiceNo != null && !invoiceNo.isBlank())
           ? invoiceNo.trim() : "INV-" + now.toEpochMilli();
       String resolvedProvider = (provider != null && !provider.isBlank())
-          ? provider.trim().toUpperCase(Locale.ROOT) : "MOCK_NUONUO";
+          ? provider.trim().toUpperCase(Locale.ROOT) : "NUONUO";
       BigDecimal amount = app.getRequestedAmount() == null
           ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
           : app.getRequestedAmount().setScale(2, RoundingMode.HALF_UP);
@@ -534,7 +905,7 @@ public class InvoiceService {
     }
   }
 
-  /** Reconciles {@code UNKNOWN} invoice issue applications outside DB TX; never fabricates {@code ISSUED}. */
+  /** Reconciles {@code UNKNOWN} invoice issue applications outside DB TX; persists official Nuonuo PDF/OFD/XML URLs. */
   public int reconcileUnknownInvoices(InvoiceProviderQueryPort port, int batchSize) throws SQLException {
     Objects.requireNonNull(port, "port must not be null");
     int limit = Math.max(1, Math.min(batchSize, 200));
@@ -545,6 +916,7 @@ public class InvoiceService {
     int resolved = 0;
     Instant now = clock.instant();
     LocalDateTime nowUtc = toUtc(now);
+    NuonuoPdfUrlValidator validator = nuonuoPdfFetcher.validator();
     for (InvoiceApplicationRowEntity r : rows) {
       long tenantId = r.getTenantId();
       long appId = r.getId();
@@ -574,6 +946,16 @@ public class InvoiceService {
           BigDecimal taxAmt = outcome.taxAmount() != null ? outcome.taxAmount() : BigDecimal.ZERO;
           String provider = (outcome.provider() == null || outcome.provider().isBlank()) ? "UNKNOWN" : outcome.provider().trim();
           mapper.insertBlueInvoice(invoiceId, tenantId, outcome.invoiceNo().trim(), appId, provider, invoiceType, amt, taxAmt, null, nowUtc);
+          String cleanPdf = validator.sanitizeOrNull(outcome.pdfUrl());
+          String cleanOfd = validator.sanitizeOrNull(outcome.ofdUrl());
+          String cleanXml = validator.sanitizeOrNull(outcome.xmlUrl());
+          String cleanImg = sanitizeImgUrls(validator, outcome.imgUrls());
+          if (cleanPdf != null || cleanOfd != null || cleanXml != null) {
+            upsertProviderFileTx(
+                mapper, tenantId, invoiceId, provider,
+                hasText(outcome.providerInvoiceId()) ? outcome.providerInvoiceId().trim() : reqNo,
+                cleanPdf, cleanOfd, cleanXml, cleanImg, "RECONCILE_QUERY", nowUtc);
+          }
           if (auditLogWriter != null) {
             auditLogWriter.append(conn, AuditLogEntry.simple(
                 tenantId, 0L, "INVOICE", invoiceId, "INVOICE_ISSUED_RECONCILED",
@@ -653,7 +1035,8 @@ public class InvoiceService {
 
   public record CustomerInvoiceSummary(
       long id, String invoiceNo, long applicationId, String invoiceType,
-      String blueOrRed, BigDecimal amount, BigDecimal taxAmount, String status, LocalDateTime issuedAt) {}
+      String blueOrRed, BigDecimal amount, BigDecimal taxAmount, String status, LocalDateTime issuedAt,
+      String pdfUrl, String ofdUrl, String xmlUrl) {}
 
   public List<CustomerInvoiceSummary> listCustomerInvoices(long tenantId, long customerId) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
@@ -667,7 +1050,10 @@ public class InvoiceService {
               r.getAmount(),
               r.getTaxAmount(),
               r.getStatus(),
-              r.getIssuedAt()))
+              r.getIssuedAt(),
+              r.getPdfUrl(),
+              r.getOfdUrl(),
+              r.getXmlUrl()))
           .toList();
     }
   }
@@ -790,7 +1176,48 @@ public class InvoiceService {
         r.getTaxAmount() == null ? BigDecimal.ZERO : r.getTaxAmount(),
         r.getStatus(),
         r.getIssuedAt(),
-        r.getVersion() == null ? 0 : r.getVersion());
+        r.getVersion() == null ? 0 : r.getVersion(),
+        firstNonBlankString(r.getProviderSerialNo(), r.getProviderInvoiceId()),
+        r.getPdfUrl(),
+        r.getOfdUrl(),
+        r.getXmlUrl(),
+        r.getFileSyncedAt());
+  }
+
+  private static String sanitizeImgUrls(NuonuoPdfUrlValidator validator, String raw) {
+    if (!hasText(raw)) {
+      return null;
+    }
+    String joined = java.util.Arrays.stream(raw.split(","))
+        .map(String::trim)
+        .filter(validator::isAllowed)
+        .collect(Collectors.joining(","));
+    return joined.isEmpty() ? null : joined;
+  }
+
+  private static String firstNonBlank(JsonNode node, String... fields) {
+    for (String f : fields) {
+      if (node.hasNonNull(f)) {
+        String v = node.path(f).asText("").trim();
+        if (!v.isEmpty()) {
+          return v;
+        }
+      }
+    }
+    return null;
+  }
+
+  private static String firstNonBlankString(String... vals) {
+    for (String v : vals) {
+      if (hasText(v)) {
+        return v.trim();
+      }
+    }
+    return null;
+  }
+
+  private static boolean hasText(String s) {
+    return s != null && !s.isBlank();
   }
 
   private record ScopeFilter(String mode, Long userId) {}

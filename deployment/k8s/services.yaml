@@ -1625,6 +1625,34 @@ spec:
               name: alop-runtime-secrets
               key: ALOP_INVOICE_PROVIDER_API_KEY
               optional: true
+        - name: ALOP_INVOICE_NUONUO_ENDPOINT
+          value: https://sdk.nuonuo.com/open/v1/services
+        - name: ALOP_INVOICE_NUONUO_FALLBACK_LOCAL_PDF
+          value: 'false'
+        - name: ALOP_INVOICE_NUONUO_APP_KEY
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INVOICE_NUONUO_APP_KEY
+              optional: true
+        - name: ALOP_INVOICE_NUONUO_APP_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INVOICE_NUONUO_APP_SECRET
+              optional: true
+        - name: ALOP_INVOICE_NUONUO_ACCESS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INVOICE_NUONUO_ACCESS_TOKEN
+              optional: true
+        - name: ALOP_INVOICE_NUONUO_CALLBACK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INVOICE_NUONUO_CALLBACK_SECRET
+              optional: true
         - name: ALOP_MTLS_STORE_PASSWORD
           valueFrom:
             secretKeyRef:

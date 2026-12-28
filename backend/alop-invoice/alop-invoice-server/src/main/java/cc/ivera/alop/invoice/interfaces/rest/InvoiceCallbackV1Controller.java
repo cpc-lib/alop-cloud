@@ -1,5 +1,6 @@
 package cc.ivera.alop.invoice.interfaces.rest;
 
+import cc.ivera.alop.invoice.application.service.InvoiceService;
 import cc.ivera.alop.invoice.infrastructure.integration.nuonuo.NuonuoCallbackKeyResolver;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -11,7 +12,9 @@ import java.util.Objects;
 import java.util.Optional;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -73,10 +76,17 @@ public class InvoiceCallbackV1Controller {
   private final String platformCallbackSecret;
   private final CallbackHandler handler;
 
-  @Autowired(required = false)
-  public InvoiceCallbackV1Controller() {
-    this(orderNo -> Optional.empty(), NuonuoCallbackKeyResolver.noop(), "",
-        (binding, payload) -> CallbackResult.accepted());
+  @Autowired
+  public InvoiceCallbackV1Controller(
+      ObjectProvider<InvoiceService> invoiceServiceProvider,
+      ObjectProvider<NuonuoCallbackKeyResolver> keyResolverProvider,
+      @Value("${alop.invoice.nuonuo.callback-secret:}") String platformCallbackSecret) {
+    InvoiceService svc = invoiceServiceProvider.getIfAvailable();
+    this.bindingLookup = svc != null ? svc::lookupNuonuoCallbackBinding : orderNo -> Optional.empty();
+    NuonuoCallbackKeyResolver resolver = keyResolverProvider.getIfAvailable();
+    this.keyResolver = resolver != null ? resolver : NuonuoCallbackKeyResolver.noop();
+    this.platformCallbackSecret = platformCallbackSecret == null ? "" : platformCallbackSecret.trim();
+    this.handler = svc != null ? svc::handleVerifiedNuonuoCallback : (binding, payload) -> CallbackResult.accepted();
   }
 
   public InvoiceCallbackV1Controller(

@@ -5,7 +5,28 @@
 
 ---
 
-## 0.0 2026-12-28 最新交付（电子发票 PDF 下载 + 发票开具/红冲异步通知与额度联动 + 维修账单/应付回写工单 + 全仓 85 模块 1002 单测 & 12 类中间件 IT 回归）
+## 0.0 2026-12-28 最新交付（对接诺诺开放平台官方 PDF/OFD/XML 发票版式地址 + SSRF 防护代理下载与过期自动刷新）
+
+- **数据库扩展与持久化（不改冻结 `spec/alop-v7.0/`，强类型零 `Map`）**：
+  - 新增扩展 DDL [V101__invoice_nuonuo_file_urls.sql](../../backend/alop-invoice/alop-invoice-server/src/main/resources/db/extensions/V101__invoice_nuonuo_file_urls.sql)（建表 `invoice_provider_file`，持久化诺诺官方 `pdf_url` / `ofd_url` / `xml_url` / `img_urls`、`provider_serial_no`、`url_source`、`synced_at` 与乐观 `version`），并同步至 [start_local_stack.py](../../scripts/start_local_stack.py) 与 [seed_demo_data.py](../../scripts/seed_demo_data.py)（演示票 `992001` 绑定官方版式地址）。
+  - 新增强类型实体 [InvoiceProviderFileRowEntity.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/infrastructure/persistence/entity/InvoiceProviderFileRowEntity.java) / [TenantInvoiceProviderConfigRowEntity.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/infrastructure/persistence/entity/TenantInvoiceProviderConfigRowEntity.java)，升级 [InvoiceMapper.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/infrastructure/persistence/mapper/InvoiceMapper.java) 与 [InvoiceMapper.xml](../../backend/alop-invoice/alop-invoice-server/src/main/resources/mapper/InvoiceMapper.xml) 关联查询与幂等 upsert。
+- **诺诺开放平台官方 PDF/OFD/XML 接入、SSRF 白名单校验与过期自动刷新（`alop-invoice`）**：
+  - [NuonuoInvoiceProviderAdapter.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/infrastructure/integration/nuonuo/NuonuoInvoiceProviderAdapter.java) 完整解析诺诺官方 `nuonuo.OpeMplatform.queryInvoiceResult` 响应字段 `pdfUrl`（兼容 `c_url` / `invoicePdfUrl`）、`ofdUrl`、`xmlUrl`、`imgUrls` 与 `serialNo`。
+  - 新增 [NuonuoPdfUrlValidator.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/infrastructure/integration/nuonuo/NuonuoPdfUrlValidator.java)（仅放行官方 HTTPS 域名 `*.nuonuo.com` / `*.nuonuocs.cn` / `*.jss.com.cn` / `*.kailingteck.com` 及运维白名单，严格拦截内网元数据/非白名单/带 `userInfo` 等 SSRF URL）与纯 JDK [NuonuoPdfFetcher.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/infrastructure/integration/nuonuo/NuonuoPdfFetcher.java)（逐跳校验最多 3 次重定向、10 MiB 上限与 `%PDF-` 魔数校验）。
+  - [InvoiceService.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/application/service/InvoiceService.java)、[InvoiceV1Controller.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/interfaces/rest/InvoiceV1Controller.java)、[AppInvoiceV1Controller.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/interfaces/rest/AppInvoiceV1Controller.java) 与 [InvoiceCallbackV1Controller.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/interfaces/rest/InvoiceCallbackV1Controller.java) 全面打通：
+    - 管理端新增 `GET /api/admin/v1/invoices/{invoiceId}/download-url` 与 `POST /api/admin/v1/invoices/{invoiceId}/sync-nuonuo-files`（支持直接调诺诺 `queryInvoiceResult` 拉取或绑定校验后的官方地址）。
+    - C 端新增 `GET /api/app/v1/invoices/{invoiceId}/download-url`（严格 `actor.userId()` 归属校验，他客返回 `404`）。
+    - 管理端与 C 端 `/pdf` 接口优先代理拉取诺诺官方 `pdfUrl` 字节流（返回 `X-Invoice-Pdf-Source: NUONUO_OFFICIAL` 与 `X-Nuonuo-Pdf-Url`），若官方临时链接过期（`401/403/404/410`）自动调用 `queryInvoiceResult` 刷新一次并重试；生产 K8s 配置 `ALOP_INVOICE_NUONUO_FALLBACK_LOCAL_PDF=false`（不可用时 fail-closed `502 NUONUO_PDF_UNAVAILABLE`），本地离线演示环境默认允许兜底本地 PDF。
+    - 诺诺 Webhook 回调 `/api/callback/v1/invoices/nuonuo` 验签与税号核验通过后自动持久化官方 `pdfUrl/ofdUrl/xmlUrl`；`reconcileUnknownInvoices` 补账同时落库官方地址。
+- **管理端、用户端与部署清单同步**：
+  - 管理端 [InvoiceTaxConsole.tsx](../../alop-admin-web/src/features/invoice/InvoiceTaxConsole.tsx) & [finance.ts](../../alop-admin-web/src/api/finance.ts) 新增「诺诺官方版式」列（`诺诺官方 PDF` 标签 + `PDF / OFD / XML` 一键复制链接）、「同步诺诺」弹窗与全列无横向滚动条排版优化。
+  - 小程序端 [list.vue](../../alop-miniapp/src/pages/invoice/list.vue) & [invoice.ts](../../alop-miniapp/src/api/invoice.ts) 展示「诺诺官方原件 · PDF/OFD/XML」来源徽章并新增「复制诺诺官方链接」按钮（实时走 `/download-url`）。
+  - 同步 [docker-compose.local.yml](../../deployment/docker-compose/docker-compose.local.yml)、[services.yaml](../../deployment/k8s/services.yaml)、[secrets.example.yaml](../../deployment/k8s/secrets.example.yaml) 与 [external-secrets.example.yaml](../../deployment/k8s/external-secrets.example.yaml)（全量 `CHANGE_ME` 占位，`secrets` vs `ESO` 100% 键一致，`kubectl apply --dry-run=client` 通过）。
+- **验证**：`alop-invoice-server` **29/29 单测全绿**（含 [NuonuoMultiTenantInvoiceTest.java](../../backend/alop-invoice/alop-invoice-server/src/test/java/cc/ivera/alop/invoice/NuonuoMultiTenantInvoiceTest.java) SSRF 拦截、官方字节代理、410 过期自动刷新、`502` fail-closed 与 Webhook 落库）；`alop-admin-web` 与 `alop-miniapp`（H5 + 微信小程序）构建全绿；[verify_closed_loops.py](../../scripts/verify_closed_loops.py) 升级至 **`40/40 PASSED, 0 FAILED`**；浏览器实测 `5174` 与 `5173`（含 `已开具电子发票台账` 1440px 零横向滚动条、同步弹窗与 `/download-url` / `/pdf` 200 下载），`0` JS 报错；`SPEC_EXIT=0`、零相对导入、零无类型 `Map`。
+
+---
+
+## 0.0a 2026-12-28 交付（电子发票 PDF 下载 + 发票开具/红冲异步通知与额度联动 + 维修账单/应付回写工单 + 全仓 85 模块 1002 单测 & 12 类中间件 IT 回归）
 
 - **电子发票 PDF 下载全栈闭环（`alop-invoice` + `alop-admin-web` + `alop-miniapp`，零新 DDL、零外部字体依赖）**：
   - 新增纯 Java PDF 1.4 电子发票渲染引擎 [InvoicePdfGenerator.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/application/service/InvoicePdfGenerator.java)（标准 Type0 中文字体 `STSong-Light` + `UniGB-UCS2-H`、红双框与全国统一发票监制章、购销双方栏、价税分离明细表、红冲作废水印与 SHA-256 防伪校验码），并新增单测 [InvoicePdfGeneratorTest.java](../../backend/alop-invoice/alop-invoice-server/src/test/java/cc/ivera/alop/invoice/application/service/InvoicePdfGeneratorTest.java)。

@@ -189,6 +189,7 @@ def generate_init_sql() -> None:
         flyway / "invoice" / "V1__init.sql",
         flyway / "invoice" / "V2__invoice_email_delivery.sql",
         ROOT / "backend" / "alop-invoice" / "alop-invoice-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__tenant_invoice_provider_config.sql",
+        ROOT / "backend" / "alop-invoice" / "alop-invoice-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__invoice_nuonuo_file_urls.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     workflow_sql = read_sqls([

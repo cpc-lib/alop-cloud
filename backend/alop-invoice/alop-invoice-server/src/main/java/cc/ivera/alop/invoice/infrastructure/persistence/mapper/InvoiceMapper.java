@@ -5,8 +5,10 @@ import cc.ivera.alop.invoice.infrastructure.persistence.entity.DeliveryRecipient
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationItemRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceItemRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceProviderFileRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceRowEntity;
 import cc.ivera.alop.invoice.infrastructure.persistence.entity.RedFlushApplicationRowEntity;
+import cc.ivera.alop.invoice.infrastructure.persistence.entity.TenantInvoiceProviderConfigRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -94,6 +96,47 @@ public interface InvoiceMapper {
   List<InvoiceApplicationItemRowEntity> listApplicationItems(
       @Param("tenantId") long tenantId,
       @Param("applicationId") long applicationId);
+
+  InvoiceProviderFileRowEntity findProviderFileByInvoiceId(
+      @Param("tenantId") long tenantId,
+      @Param("invoiceId") long invoiceId);
+
+  int insertProviderFile(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("invoiceId") long invoiceId,
+      @Param("provider") String provider,
+      @Param("providerSerialNo") String providerSerialNo,
+      @Param("pdfUrl") String pdfUrl,
+      @Param("ofdUrl") String ofdUrl,
+      @Param("xmlUrl") String xmlUrl,
+      @Param("imgUrls") String imgUrls,
+      @Param("urlSource") String urlSource,
+      @Param("syncedAt") LocalDateTime syncedAt);
+
+  int updateProviderFile(
+      @Param("tenantId") long tenantId,
+      @Param("invoiceId") long invoiceId,
+      @Param("provider") String provider,
+      @Param("providerSerialNo") String providerSerialNo,
+      @Param("pdfUrl") String pdfUrl,
+      @Param("ofdUrl") String ofdUrl,
+      @Param("xmlUrl") String xmlUrl,
+      @Param("imgUrls") String imgUrls,
+      @Param("urlSource") String urlSource,
+      @Param("syncedAt") LocalDateTime syncedAt);
+
+  InvoiceRowEntity findInvoiceByOrderNoOrSerial(
+      @Param("tenantId") long tenantId,
+      @Param("orderNo") String orderNo,
+      @Param("serialNo") String serialNo);
+
+  TenantInvoiceProviderConfigRowEntity findActiveProviderConfig(
+      @Param("tenantId") long tenantId,
+      @Param("providerCode") String providerCode);
+
+  InvoiceApplicationRowEntity findApplicationByOrderNo(
+      @Param("orderNo") String orderNo);
 
   int redFlushInvoiceCas(
       @Param("tenantId") long tenantId,

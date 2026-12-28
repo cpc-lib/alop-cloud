@@ -67,6 +67,25 @@ export interface InvoiceAdminItem {
   status: string;
   issuedAt: string | null;
   version: number;
+  providerSerialNo?: string | null;
+  pdfUrl?: string | null;
+  ofdUrl?: string | null;
+  xmlUrl?: string | null;
+  fileSyncedAt?: string | null;
+}
+
+export interface InvoiceFileLinksView {
+  invoiceId: number;
+  invoiceNo: string;
+  provider: string;
+  providerSerialNo: string | null;
+  pdfUrl: string | null;
+  ofdUrl: string | null;
+  xmlUrl: string | null;
+  imgUrls: string | null;
+  proxyPdfPath: string;
+  urlSource: string | null;
+  syncedAt: string | null;
 }
 
 export interface IssuedBlueInvoiceAdminResult {
@@ -117,6 +136,24 @@ export const invoiceTaxApi = {
       `/api/admin/v1/invoices/${invoiceId}/pdf`,
       `${(invoiceNo || `invoice-${invoiceId}`).replace(/[^A-Za-z0-9._-]/g, '_')}.pdf`
     ),
+  getDownloadUrl: (invoiceId: number | string) =>
+    apiRequest<InvoiceFileLinksView>(`/api/admin/v1/invoices/${invoiceId}/download-url`, {
+      method: 'GET',
+    }),
+  syncNuonuoFiles: (
+    invoiceId: number | string,
+    payload?: {
+      providerSerialNo?: string;
+      pdfUrl?: string;
+      ofdUrl?: string;
+      xmlUrl?: string;
+      imgUrls?: string;
+    }
+  ) =>
+    apiRequest<InvoiceFileLinksView>(`/api/admin/v1/invoices/${invoiceId}/sync-nuonuo-files`, {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
   listTaxRules: () => apiRequest('/api/admin/v1/tax/rules', { method: 'GET' }),
   createTaxRule: (payload: Record<string, unknown>) =>
     apiRequest('/api/admin/v1/tax/rules', { method: 'POST', body: JSON.stringify(payload) }),

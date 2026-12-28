@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import {
   downloadInvoicePdf,
+  getInvoiceDownloadUrl,
   listInvoices,
   listMyInvoiceApplications,
   type CustomerInvoiceApplicationItem
@@ -66,12 +67,33 @@ async function handleDownloadPdf(inv: any) {
   if (!inv?.invoiceId || downloadingId.value) return
   downloadingId.value = inv.invoiceId
   try {
-    await downloadInvoicePdf(inv.invoiceId, inv.invoiceNo)
-    uni.showToast({ title: '电子发票 PDF 已开始下载', icon: 'success' })
+    const meta = await downloadInvoicePdf(inv.invoiceId, inv.invoiceNo)
+    const msg = meta.source === 'NUONUO_OFFICIAL'
+      ? '诺诺官方电子发票 PDF 已下载'
+      : '电子发票 PDF 已开始下载'
+    uni.showToast({ title: msg, icon: 'success' })
   } catch (err: any) {
     uni.showToast({ title: err?.message || '下载 PDF 失败', icon: 'none' })
   } finally {
     downloadingId.value = null
+  }
+}
+
+async function handleCopyNuonuoLink(inv: any) {
+  if (!inv?.invoiceId) return
+  try {
+    const links = await getInvoiceDownloadUrl(inv.invoiceId)
+    const targetUrl = links?.pdfUrl || inv.pdfUrl
+    if (!targetUrl) {
+      uni.showToast({ title: '暂未同步诺诺官方 PDF 地址', icon: 'none' })
+      return
+    }
+    uni.setClipboardData({
+      data: targetUrl,
+      success: () => uni.showToast({ title: '已复制诺诺官方 PDF 地址', icon: 'success' })
+    })
+  } catch (err: any) {
+    uni.showToast({ title: err?.message || '获取诺诺地址失败', icon: 'none' })
   }
 }
 
@@ -137,14 +159,28 @@ onShow(() => {
               </text>
             </text>
           </view>
+          <view class="m-kv-row">
+            <text class="m-kv-label">版式来源</text>
+            <text v-if="inv.pdfUrl" class="inv-source-official">
+              诺诺官方原件{{ inv.ofdUrl ? ' · PDF/OFD' : ' · PDF' }}{{ inv.xmlUrl ? '/XML' : '' }}
+            </text>
+            <text v-else class="m-kv-val">平台电子版式</text>
+          </view>
         </view>
         <view class="inv-card-actions">
+          <button
+            v-if="inv.pdfUrl"
+            class="inv-link-btn"
+            @click="handleCopyNuonuoLink(inv)"
+          >
+            复制诺诺官方链接
+          </button>
           <button
             class="inv-pdf-btn"
             :disabled="downloadingId === inv.invoiceId"
             @click="handleDownloadPdf(inv)"
           >
-            {{ downloadingId === inv.invoiceId ? '正在生成 PDF...' : '下载电子发票 PDF' }}
+            {{ downloadingId === inv.invoiceId ? '正在获取 PDF...' : '下载电子发票 PDF' }}
           </button>
         </view>
       </view>
@@ -219,6 +255,29 @@ onShow(() => {
   border-top: 1px dashed var(--m-border, #ecefed);
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 14rpx;
+  flex-wrap: wrap;
+}
+.inv-source-official {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: var(--m-accent, #0e6f64);
+  background: var(--m-accent-soft, #e9f4f2);
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+}
+.inv-link-btn {
+  margin: 0;
+  padding: 0 22rpx;
+  height: 68rpx;
+  line-height: 68rpx;
+  border-radius: 14rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: var(--m-ink-secondary, #33413d);
+  background: var(--m-surface-muted, #f4f6f5);
+  border: 1px solid var(--m-border, #dde3e0);
 }
 .inv-pdf-btn {
   margin: 0;

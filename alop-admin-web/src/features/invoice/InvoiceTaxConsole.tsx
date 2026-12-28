@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { App as AntApp, Empty, Popconfirm, Select, Table, Tag } from 'antd';
+import { App as AntApp, Empty, Modal, Popconfirm, Select, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
   Calculator,
   CheckCircle,
+  CloudArrowDown,
   DownloadSimple,
   FileText,
   Info,
   Invoice,
+  LinkSimple,
   Plus,
   Prohibit,
   Stamp,
@@ -114,6 +116,12 @@ export const InvoiceTaxConsole: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<OperationResult | null>(null);
 
+  const [syncTarget, setSyncTarget] = useState<InvoiceAdminItem | null>(null);
+  const [syncSerialNo, setSyncSerialNo] = useState('');
+  const [syncPdfUrl, setSyncPdfUrl] = useState('');
+  const [syncOfdUrl, setSyncOfdUrl] = useState('');
+  const [syncXmlUrl, setSyncXmlUrl] = useState('');
+
   const run = async (title: string, fn: () => Promise<unknown>) => {
     setBusy(true);
     try {
@@ -215,6 +223,49 @@ export const InvoiceTaxConsole: React.FC = () => {
     await run(`下载电子发票 PDF (${row.invoiceNo})`, () =>
       invoiceTaxApi.downloadInvoicePdf(row.id, row.invoiceNo)
     );
+  };
+
+  const openSyncModal = (row: InvoiceAdminItem) => {
+    setSyncTarget(row);
+    setSyncSerialNo(row.providerSerialNo ?? '');
+    setSyncPdfUrl(row.pdfUrl ?? '');
+    setSyncOfdUrl(row.ofdUrl ?? '');
+    setSyncXmlUrl(row.xmlUrl ?? '');
+  };
+
+  const handleSyncNuonuo = async (mode: 'api' | 'manual') => {
+    if (!syncTarget) return;
+    const payload =
+      mode === 'api'
+        ? { providerSerialNo: syncSerialNo.trim() || undefined }
+        : {
+            providerSerialNo: syncSerialNo.trim() || undefined,
+            pdfUrl: syncPdfUrl.trim() || undefined,
+            ofdUrl: syncOfdUrl.trim() || undefined,
+            xmlUrl: syncXmlUrl.trim() || undefined,
+          };
+    const res = await run(
+      mode === 'api'
+        ? `从诺诺接口同步版式 (${syncTarget.invoiceNo})`
+        : `绑定诺诺官方版式地址 (${syncTarget.invoiceNo})`,
+      async () => {
+        const updated = await invoiceTaxApi.syncNuonuoFiles(syncTarget.id, payload);
+        await loadInvoicesSilent();
+        return updated;
+      }
+    );
+    if (res) {
+      setSyncTarget(null);
+    }
+  };
+
+  const handleCopyUrl = async (label: string, url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      message.success(`已复制诺诺官方 ${label} 地址`);
+    } catch {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
   };
 
   const handleLoadRules = async () => {
@@ -322,7 +373,7 @@ export const InvoiceTaxConsole: React.FC = () => {
       title: '发票号码',
       dataIndex: 'invoiceNo',
       key: 'invoiceNo',
-      width: 175,
+      width: 155,
       render: (val: string, r) => (
         <div style={{ whiteSpace: 'nowrap' }}>
           <div className="alop-mono" style={{ fontWeight: 600 }}>{val}</div>
@@ -335,7 +386,7 @@ export const InvoiceTaxConsole: React.FC = () => {
     {
       title: '抬头 / 票种',
       key: 'title',
-      width: 195,
+      width: 155,
       render: (_, r) => (
         <div style={{ whiteSpace: 'nowrap' }}>
           <div style={{ fontWeight: 600 }}>{r.title || `客户 #${r.customerId ?? '-'}`}</div>
@@ -348,7 +399,7 @@ export const InvoiceTaxConsole: React.FC = () => {
     {
       title: '价税合计 / 税额',
       key: 'amount',
-      width: 130,
+      width: 118,
       align: 'right',
       render: (_, r) => (
         <div style={{ whiteSpace: 'nowrap' }}>
@@ -360,28 +411,90 @@ export const InvoiceTaxConsole: React.FC = () => {
       ),
     },
     {
-      title: '状态',
+      title: '状态 / 开具时间',
       dataIndex: 'status',
       key: 'status',
-      width: 86,
-      render: (val: string) => {
+      width: 128,
+      render: (val: string, r) => {
         const meta = INVOICE_STATUS_META[val] ?? { label: val, color: 'default' };
-        return <Tag color={meta.color} style={{ marginInlineEnd: 0, whiteSpace: 'nowrap' }}>{meta.label}</Tag>;
+        return (
+          <div style={{ whiteSpace: 'nowrap', display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <div>
+              <Tag color={meta.color} style={{ marginInlineEnd: 0, whiteSpace: 'nowrap' }}>{meta.label}</Tag>
+            </div>
+            <span className="alop-mono" style={{ fontSize: 11, color: 'var(--alop-ink-muted)' }}>
+              {formatDateTime(r.issuedAt)}
+            </span>
+          </div>
+        );
       },
     },
     {
-      title: '开具时间',
-      dataIndex: 'issuedAt',
-      key: 'issuedAt',
-      width: 140,
-      render: (val?: string | null) => (
-        <span className="alop-mono" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{formatDateTime(val)}</span>
+      title: '诺诺官方版式',
+      key: 'nuonuoFiles',
+      width: 138,
+      render: (_, r) => (
+        <div style={{ whiteSpace: 'nowrap', display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <div>
+            {r.pdfUrl ? (
+              <Tag color="green" style={{ marginInlineEnd: 0, whiteSpace: 'nowrap' }}>诺诺官方 PDF</Tag>
+            ) : (
+              <Tag color="default" style={{ marginInlineEnd: 0, whiteSpace: 'nowrap' }}>待同步诺诺</Tag>
+            )}
+          </div>
+          {(r.pdfUrl || r.ofdUrl || r.xmlUrl) && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              {r.pdfUrl && (
+                <a
+                  href={r.pdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void handleCopyUrl('PDF', r.pdfUrl!);
+                  }}
+                  title={r.pdfUrl}
+                >
+                  PDF
+                </a>
+              )}
+              {r.ofdUrl && (
+                <a
+                  href={r.ofdUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void handleCopyUrl('OFD', r.ofdUrl!);
+                  }}
+                  title={r.ofdUrl}
+                >
+                  OFD
+                </a>
+              )}
+              {r.xmlUrl && (
+                <a
+                  href={r.xmlUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void handleCopyUrl('XML', r.xmlUrl!);
+                  }}
+                  title={r.xmlUrl}
+                >
+                  XML
+                </a>
+              )}
+            </div>
+          )}
+        </div>
       ),
     },
     {
       title: '操作',
       key: 'action',
-      width: 158,
+      width: 210,
       align: 'right',
       render: (_, r) => (
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
@@ -395,6 +508,17 @@ export const InvoiceTaxConsole: React.FC = () => {
             >
               <DownloadSimple size={13} aria-hidden="true" />
               <span>PDF</span>
+            </button>
+          </PermissionGuard>
+          <PermissionGuard code="invoice:apply">
+            <button
+              type="button"
+              style={{ padding: '4px 9px', fontSize: 12, whiteSpace: 'nowrap' }}
+              disabled={busy}
+              onClick={() => openSyncModal(r)}
+            >
+              <CloudArrowDown size={13} aria-hidden="true" />
+              <span>同步诺诺</span>
             </button>
           </PermissionGuard>
           {r.status === 'ISSUED' && r.blueOrRed === 'BLUE' ? (
@@ -481,7 +605,7 @@ export const InvoiceTaxConsole: React.FC = () => {
       <div className="alop-callout alop-callout-info">
         <Info size={16} aria-hidden="true" />
         <span>
-          <strong>开票合规闭环：</strong>租客在小程序勾选已核销款项提交申请后即进入下方待办队列；财务一键开具蓝票后自动写入审计日志并在租客端实时展示，已开蓝票支持 CAS 乐观锁红冲。
+          <strong>诺诺开放平台官方版式闭环：</strong>租客在小程序勾选已核销款项提交申请后即进入下方待办队列；开具蓝票并同步诺诺官方 <code className="alop-mono">pdfUrl / ofdUrl / xmlUrl</code> 后，管理端与租客端下载均经服务端 SSRF 白名单代理回源（过期自动调用 <code className="alop-mono">queryInvoiceResult</code> 刷新），已开蓝票支持 CAS 乐观锁红冲。
         </span>
       </div>
 
@@ -782,6 +906,88 @@ export const InvoiceTaxConsole: React.FC = () => {
           }}
         />
       </div>
+
+      <Modal
+        open={syncTarget !== null}
+        title={syncTarget ? `同步诺诺官方版式地址 · ${syncTarget.invoiceNo}` : '同步诺诺官方版式地址'}
+        onCancel={() => setSyncTarget(null)}
+        footer={null}
+        width={560}
+      >
+        <div className="alop-form-stack" style={{ marginTop: 8 }}>
+          <div className="alop-callout alop-callout-info" style={{ fontSize: 12 }}>
+            <LinkSimple size={15} aria-hidden="true" />
+            <span>
+              仅允许绑定诺诺开放平台官方 HTTPS 域名（<code className="alop-mono">*.nuonuo.com</code> / <code className="alop-mono">*.nuonuocs.cn</code> / <code className="alop-mono">*.jss.com.cn</code> / <code className="alop-mono">*.kailingteck.com</code>），服务端强制拦截非法 SSRF 地址。
+            </span>
+          </div>
+
+          <div className="alop-inline-field">
+            <label htmlFor="nn-serial">诺诺流水号（serialNo / invoiceSerialNum）</label>
+            <input
+              id="nn-serial"
+              value={syncSerialNo}
+              onChange={(e) => setSyncSerialNo(e.target.value)}
+              placeholder="例如 NUO-DEMO-001（调用诺诺 queryInvoiceResult 必填）"
+            />
+          </div>
+
+          <div className="alop-inline-field">
+            <label htmlFor="nn-pdf">官方 PDF 地址（pdfUrl，留空则直接调诺诺接口查询）</label>
+            <input
+              id="nn-pdf"
+              value={syncPdfUrl}
+              onChange={(e) => setSyncPdfUrl(e.target.value)}
+              placeholder="https://inv.jss.com.cn/fp/..."
+            />
+          </div>
+
+          <div className="alop-form-row-2">
+            <div className="alop-inline-field">
+              <label htmlFor="nn-ofd">官方 OFD 地址（可选）</label>
+              <input
+                id="nn-ofd"
+                value={syncOfdUrl}
+                onChange={(e) => setSyncOfdUrl(e.target.value)}
+                placeholder="https://inv.jss.com.cn/fp/....ofd"
+              />
+            </div>
+            <div className="alop-inline-field">
+              <label htmlFor="nn-xml">官方 XML 地址（可选）</label>
+              <input
+                id="nn-xml"
+                value={syncXmlUrl}
+                onChange={(e) => setSyncXmlUrl(e.target.value)}
+                placeholder="https://inv.jss.com.cn/fp/....xml"
+              />
+            </div>
+          </div>
+
+          <div className="alop-btn-row" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
+            <button type="button" onClick={() => setSyncTarget(null)} disabled={busy}>
+              取消
+            </button>
+            <button
+              type="button"
+              className="alop-action-info"
+              disabled={busy}
+              onClick={() => void handleSyncNuonuo('api')}
+            >
+              <CloudArrowDown size={14} aria-hidden="true" />
+              <span>从诺诺接口拉取</span>
+            </button>
+            <button
+              type="button"
+              className="alop-action-primary"
+              disabled={busy || (!syncPdfUrl.trim() && !syncOfdUrl.trim() && !syncXmlUrl.trim())}
+              onClick={() => void handleSyncNuonuo('manual')}
+            >
+              <CheckCircle size={14} aria-hidden="true" />
+              <span>保存官方地址</span>
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       <PayloadInspector result={result} />
     </section>

@@ -56,7 +56,8 @@ public class AppInvoiceV1Controller {
       BigDecimal requestedAmount, String status, LocalDateTime submittedAt) {}
   public record CustomerInvoiceItem(
       long invoiceId, String invoiceNo, long applicationId, String invoiceType,
-      String blueOrRed, BigDecimal amount, BigDecimal taxAmount, String status) {}
+      String blueOrRed, BigDecimal amount, BigDecimal taxAmount, String status,
+      String pdfUrl, String ofdUrl, String xmlUrl) {}
 
   @PostMapping("/applications")
   public ResponseEntity<ApiEnvelope<ApplicationCreatedResponse>> applyInvoice(
@@ -136,12 +137,34 @@ public class AppInvoiceV1Controller {
               r.blueOrRed(),
               r.amount(),
               r.taxAmount(),
-              r.status()))
+              r.status(),
+              r.pdfUrl(),
+              r.ofdUrl(),
+              r.xmlUrl()))
           .toList();
       return ResponseEntity.ok(ApiEnvelope.ok(items, tid));
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ApiEnvelope.error("INVOICE_UNAVAILABLE", "App invoice list unavailable", tid));
+    }
+  }
+
+  @GetMapping("/{invoiceId}/download-url")
+  public ResponseEntity<ApiEnvelope<InvoiceService.InvoiceFileLinksView>> getMyInvoiceDownloadUrl(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("invoiceId") long invoiceId,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    try {
+      InvoiceService.InvoiceFileLinksView links =
+          invoiceService.getInvoiceDownloadLinksForCustomer(actor.tenantId(), actor.userId(), invoiceId);
+      return ResponseEntity.ok(ApiEnvelope.ok(links, tid));
+    } catch (BusinessException ex) {
+      return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
+          .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
+    } catch (SQLException | RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("INVOICE_UNAVAILABLE", "App invoice download url unavailable", tid));
     }
   }
 
@@ -156,6 +179,12 @@ public class AppInvoiceV1Controller {
       headers.setContentType(MediaType.APPLICATION_PDF);
       headers.setContentDisposition(ContentDisposition.attachment().filename(doc.filename()).build());
       headers.setCacheControl("no-store");
+      if (doc.source() != null) {
+        headers.set("X-Invoice-Pdf-Source", doc.source());
+      }
+      if (doc.officialPdfUrl() != null && !doc.officialPdfUrl().isBlank()) {
+        headers.set("X-Nuonuo-Pdf-Url", doc.officialPdfUrl());
+      }
       return new ResponseEntity<>(doc.content(), headers, HttpStatus.OK);
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus())).build();

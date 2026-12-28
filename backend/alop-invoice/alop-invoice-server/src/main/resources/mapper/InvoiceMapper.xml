@@ -9,6 +9,7 @@
     <result column="invoice_no" property="invoiceNo"/>
     <result column="application_id" property="applicationId"/>
     <result column="provider" property="provider"/>
+    <result column="provider_invoice_id" property="providerInvoiceId"/>
     <result column="invoice_type" property="invoiceType"/>
     <result column="blue_or_red" property="blueOrRed"/>
     <result column="amount" property="amount"/>
@@ -19,6 +20,46 @@
     <result column="customer_id" property="customerId"/>
     <result column="title" property="title"/>
     <result column="application_no" property="applicationNo"/>
+    <result column="provider_serial_no" property="providerSerialNo"/>
+    <result column="pdf_url" property="pdfUrl"/>
+    <result column="ofd_url" property="ofdUrl"/>
+    <result column="xml_url" property="xmlUrl"/>
+    <result column="img_urls" property="imgUrls"/>
+    <result column="url_source" property="urlSource"/>
+    <result column="file_synced_at" property="fileSyncedAt"/>
+  </resultMap>
+
+  <resultMap id="InvoiceProviderFileRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceProviderFileRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="invoice_id" property="invoiceId"/>
+    <result column="provider" property="provider"/>
+    <result column="provider_serial_no" property="providerSerialNo"/>
+    <result column="pdf_url" property="pdfUrl"/>
+    <result column="ofd_url" property="ofdUrl"/>
+    <result column="xml_url" property="xmlUrl"/>
+    <result column="img_urls" property="imgUrls"/>
+    <result column="url_source" property="urlSource"/>
+    <result column="synced_at" property="syncedAt"/>
+    <result column="expires_at" property="expiresAt"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="TenantInvoiceProviderConfigRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.TenantInvoiceProviderConfigRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="provider_code" property="providerCode"/>
+    <result column="auth_mode" property="authMode"/>
+    <result column="saler_tax_num" property="salerTaxNum"/>
+    <result column="saler_name" property="salerName"/>
+    <result column="app_key" property="appKey"/>
+    <result column="credential_ref" property="credentialRef"/>
+    <result column="token_ref" property="tokenRef"/>
+    <result column="callback_secret_ref" property="callbackSecretRef"/>
+    <result column="default_clerk" property="defaultClerk"/>
+    <result column="status" property="status"/>
+    <result column="effective_from" property="effectiveFrom"/>
+    <result column="effective_to" property="effectiveTo"/>
   </resultMap>
 
   <resultMap id="InvoiceApplicationRowMap" type="cc.ivera.alop.invoice.infrastructure.persistence.entity.InvoiceApplicationRowEntity">
@@ -156,11 +197,13 @@
   </select>
 
   <select id="listInvoices" resultMap="InvoiceRowMap">
-    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.invoice_type, i.blue_or_red,
+    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.provider_invoice_id, i.invoice_type, i.blue_or_red,
            i.amount, i.tax_amount, i.status, i.issued_at, i.version,
-           a.customer_id, a.title, a.application_no
+           a.customer_id, a.title, a.application_no,
+           f.provider_serial_no, f.pdf_url, f.ofd_url, f.xml_url, f.img_urls, f.url_source, f.synced_at AS file_synced_at
     FROM invoice i
     LEFT JOIN invoice_application a ON a.id = i.application_id AND a.tenant_id = i.tenant_id
+    LEFT JOIN invoice_provider_file f ON f.invoice_id = i.id AND f.tenant_id = i.tenant_id
     WHERE i.tenant_id = #{tenantId}
     <if test="status != null and status != ''">
       AND i.status = #{status}
@@ -170,20 +213,24 @@
   </select>
 
   <select id="findInvoiceById" resultMap="InvoiceRowMap">
-    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.invoice_type, i.blue_or_red,
+    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.provider_invoice_id, i.invoice_type, i.blue_or_red,
            i.amount, i.tax_amount, i.status, i.issued_at, i.version,
-           a.customer_id, a.title, a.application_no
+           a.customer_id, a.title, a.application_no,
+           f.provider_serial_no, f.pdf_url, f.ofd_url, f.xml_url, f.img_urls, f.url_source, f.synced_at AS file_synced_at
     FROM invoice i
     LEFT JOIN invoice_application a ON a.id = i.application_id AND a.tenant_id = i.tenant_id
+    LEFT JOIN invoice_provider_file f ON f.invoice_id = i.id AND f.tenant_id = i.tenant_id
     WHERE i.tenant_id = #{tenantId} AND i.id = #{invoiceId}
   </select>
 
   <select id="findCustomerInvoiceById" resultMap="InvoiceRowMap">
-    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.invoice_type, i.blue_or_red,
+    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.provider_invoice_id, i.invoice_type, i.blue_or_red,
            i.amount, i.tax_amount, i.status, i.issued_at, i.version,
-           a.customer_id, a.title, a.application_no
+           a.customer_id, a.title, a.application_no,
+           f.provider_serial_no, f.pdf_url, f.ofd_url, f.xml_url, f.img_urls, f.url_source, f.synced_at AS file_synced_at
     FROM invoice i
     JOIN invoice_application a ON a.id = i.application_id AND a.tenant_id = i.tenant_id
+    LEFT JOIN invoice_provider_file f ON f.invoice_id = i.id AND f.tenant_id = i.tenant_id
     WHERE i.tenant_id = #{tenantId} AND i.id = #{invoiceId} AND a.customer_id = #{customerId}
   </select>
 
@@ -199,6 +246,70 @@
     FROM invoice_application_item
     WHERE tenant_id = #{tenantId} AND application_id = #{applicationId}
     ORDER BY id ASC
+  </select>
+
+  <select id="findProviderFileByInvoiceId" resultMap="InvoiceProviderFileRowMap">
+    SELECT id, tenant_id, invoice_id, provider, provider_serial_no,
+           pdf_url, ofd_url, xml_url, img_urls, url_source, synced_at, expires_at, version
+    FROM invoice_provider_file
+    WHERE tenant_id = #{tenantId} AND invoice_id = #{invoiceId}
+  </select>
+
+  <insert id="insertProviderFile">
+    INSERT INTO invoice_provider_file (
+      id, tenant_id, invoice_id, provider, provider_serial_no,
+      pdf_url, ofd_url, xml_url, img_urls, url_source, synced_at, version
+    ) VALUES (
+      #{id}, #{tenantId}, #{invoiceId}, #{provider}, #{providerSerialNo},
+      #{pdfUrl}, #{ofdUrl}, #{xmlUrl}, #{imgUrls}, #{urlSource}, #{syncedAt}, 0
+    )
+  </insert>
+
+  <update id="updateProviderFile">
+    UPDATE invoice_provider_file
+    SET provider = #{provider},
+        provider_serial_no = COALESCE(#{providerSerialNo}, provider_serial_no),
+        pdf_url = COALESCE(#{pdfUrl}, pdf_url),
+        ofd_url = COALESCE(#{ofdUrl}, ofd_url),
+        xml_url = COALESCE(#{xmlUrl}, xml_url),
+        img_urls = COALESCE(#{imgUrls}, img_urls),
+        url_source = #{urlSource},
+        synced_at = #{syncedAt},
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND invoice_id = #{invoiceId}
+  </update>
+
+  <select id="findInvoiceByOrderNoOrSerial" resultMap="InvoiceRowMap">
+    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.provider_invoice_id, i.invoice_type, i.blue_or_red,
+           i.amount, i.tax_amount, i.status, i.issued_at, i.version,
+           a.customer_id, a.title, a.application_no
+    FROM invoice i
+    LEFT JOIN invoice_application a ON a.id = i.application_id AND a.tenant_id = i.tenant_id
+    WHERE i.tenant_id = #{tenantId}
+      AND (
+        (#{orderNo} IS NOT NULL AND #{orderNo} != '' AND a.application_no = #{orderNo})
+        OR (#{serialNo} IS NOT NULL AND #{serialNo} != '' AND (i.provider_invoice_id = #{serialNo} OR a.provider_request_no = #{serialNo}))
+      )
+    ORDER BY i.id DESC
+    LIMIT 1
+  </select>
+
+  <select id="findActiveProviderConfig" resultMap="TenantInvoiceProviderConfigRowMap">
+    SELECT id, tenant_id, provider_code, auth_mode, saler_tax_num, saler_name, app_key,
+           credential_ref, token_ref, callback_secret_ref, default_clerk, status, effective_from, effective_to
+    FROM tenant_invoice_provider_config
+    WHERE tenant_id = #{tenantId} AND provider_code = #{providerCode} AND status = 'ACTIVE'
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <select id="findApplicationByOrderNo" resultMap="InvoiceApplicationRowMap">
+    SELECT id, tenant_id, application_no, customer_id, invoice_type, title,
+           requested_amount, provider_request_no, status, submitted_at, version
+    FROM invoice_application
+    WHERE application_no = #{orderNo}
+    ORDER BY id DESC
+    LIMIT 1
   </select>
 
   <update id="redFlushInvoiceCas">
@@ -350,11 +461,13 @@
   </update>
 
   <select id="listCustomerInvoices" resultMap="InvoiceRowMap">
-    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.invoice_type, i.blue_or_red,
+    SELECT i.id, i.invoice_no, i.application_id, i.provider, i.provider_invoice_id, i.invoice_type, i.blue_or_red,
            i.amount, i.tax_amount, i.status, i.issued_at, i.version,
-           a.customer_id, a.title, a.application_no
+           a.customer_id, a.title, a.application_no,
+           f.provider_serial_no, f.pdf_url, f.ofd_url, f.xml_url, f.img_urls, f.url_source, f.synced_at AS file_synced_at
     FROM invoice i
     JOIN invoice_application a ON a.id = i.application_id AND a.tenant_id = i.tenant_id
+    LEFT JOIN invoice_provider_file f ON f.invoice_id = i.id AND f.tenant_id = i.tenant_id
     WHERE i.tenant_id = #{tenantId} AND a.customer_id = #{customerId}
     ORDER BY i.id DESC
     LIMIT 50

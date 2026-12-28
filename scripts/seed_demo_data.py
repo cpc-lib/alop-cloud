@@ -587,9 +587,19 @@ INSERT IGNORE INTO invoice
    invoice_type, blue_or_red, amount, tax_amount, status, issued_at,
    pdf_file_id, ofd_file_id, version, created_at, updated_at, created_by, updated_by)
 VALUES
-  (992001, 100, 'INV-2026-DEMO-01', 991001, 'MOCK_NUONUO', 'NUO-DEMO-001',
+  (992001, 100, 'INV-2026-DEMO-01', 991001, 'NUONUO', 'NUO-DEMO-001',
    'VAT_NORMAL_E', 'BLUE', 6000.00, 339.62, 'ISSUED', NOW(3),
    NULL, NULL, 1, NOW(3), NOW(3), 1001, 1001);
+
+INSERT IGNORE INTO invoice_provider_file
+  (id, tenant_id, invoice_id, provider, provider_serial_no,
+   pdf_url, ofd_url, xml_url, img_urls, url_source, synced_at, expires_at, version)
+VALUES
+  (992101, 100, 992001, 'NUONUO', 'NUO-DEMO-001',
+   'https://inv.jss.com.cn/fp/INV-2026-DEMO-01.pdf',
+   'https://inv.jss.com.cn/fp/INV-2026-DEMO-01.ofd',
+   'https://inv.jss.com.cn/fp/INV-2026-DEMO-01.xml',
+   NULL, 'QUERY_API', NOW(3), NULL, 0);
 
 -- =====================================================================
 -- 13. alop_workflow: pending approval tasks for Admin approval center

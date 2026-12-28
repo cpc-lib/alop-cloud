@@ -78,15 +78,22 @@ def req(
 
 
 def req_raw(method: str, url: str, token: str | None = None, tenant_id: str = "100") -> tuple[int, str, bytes]:
+    code, hdrs, body = req_raw_with_headers(method, url, token=token, tenant_id=tenant_id)
+    return code, hdrs.get("Content-Type", ""), body
+
+
+def req_raw_with_headers(
+    method: str, url: str, token: str | None = None, tenant_id: str = "100"
+) -> tuple[int, dict[str, str], bytes]:
     headers = {"X-Tenant-Id": tenant_id}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     r = urllib.request.Request(url, headers=headers, method=method)
     try:
         with urllib.request.urlopen(r, timeout=15) as resp:
-            return resp.status, resp.headers.get("Content-Type", ""), resp.read()
+            return resp.status, dict(resp.headers.items()), resp.read()
     except urllib.error.HTTPError as e:
-        return e.code, e.headers.get("Content-Type", ""), e.read()
+        return e.code, dict(e.headers.items()), e.read()
 
 
 def mysql_exec(db: str, sql: str) -> str:
@@ -845,20 +852,62 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
             f"issue={c_iss}/{inv_no}, tax={inv_tax}, dup={c_iss_dup}, myInv={my_inv_hit}, admInv={adm_inv_hit}",
         )
 
-        # 2b. Invoice PDF download (Admin 200, C-portal owner 200 %PDF-1.4..%%EOF, IDOR other customer 404)
-        c_pdf_adm, ct_adm, b_adm = req_raw("GET", f"{GW}/api/admin/v1/invoices/{inv_id}/pdf", token=alice_tok)
-        c_pdf_app, ct_app, b_app = req_raw("GET", f"{GW}/api/app/v1/invoices/{inv_id}/pdf", token=alice_tok)
-        c_pdf_idor, _, _ = req_raw("GET", f"{GW}/api/app/v1/invoices/{inv_id}/pdf", token=manager_tok)
+        # 2a. Official Nuonuo PDF/OFD/XML URL sync (SSRF 400 block -> valid Nuonuo HTTPS 200 -> download-url IDOR 404)
+        expected_nn_pdf = f"https://inv.jss.com.cn/fp/e2e-{inv_id}.pdf"
+        expected_nn_ofd = f"https://inv.jss.com.cn/fp/e2e-{inv_id}.ofd"
+        expected_nn_xml = f"https://inv.jss.com.cn/fp/e2e-{inv_id}.xml"
+        c_ssrf, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/invoices/{inv_id}/sync-nuonuo-files",
+            {"pdfUrl": "http://169.254.169.254/latest/meta-data"},
+            token=alice_tok,
+        )
+        c_sync, r_sync = req(
+            "POST",
+            f"{GW}/api/admin/v1/invoices/{inv_id}/sync-nuonuo-files",
+            {
+                "providerSerialNo": f"NN-E2E-{inv_id}",
+                "pdfUrl": expected_nn_pdf,
+                "ofdUrl": expected_nn_ofd,
+                "xmlUrl": expected_nn_xml,
+            },
+            token=alice_tok,
+        )
+        c_dl_adm, r_dl_adm = req("GET", f"{GW}/api/admin/v1/invoices/{inv_id}/download-url", token=alice_tok)
+        c_dl_app, r_dl_app = req("GET", f"{GW}/api/app/v1/invoices/{inv_id}/download-url", token=alice_tok)
+        c_dl_idor, _ = req("GET", f"{GW}/api/app/v1/invoices/{inv_id}/download-url", token=manager_tok)
+        ok_nuonuo = (
+            c_ssrf == 400
+            and c_sync == 200 and (r_sync.get("data") or {}).get("pdfUrl") == expected_nn_pdf
+            and c_dl_adm == 200 and (r_dl_adm.get("data") or {}).get("ofdUrl") == expected_nn_ofd
+            and c_dl_app == 200 and (r_dl_app.get("data") or {}).get("xmlUrl") == expected_nn_xml
+            and c_dl_idor == 404
+        )
+        record(
+            loop,
+            "Nuonuo official PDF/OFD/XML sync (SSRF 400, valid 200, download-url IDOR 404)",
+            ok_nuonuo,
+            f"ssrf={c_ssrf}, sync={c_sync}, admUrl={c_dl_adm}, appUrl={c_dl_app}, idor={c_dl_idor}",
+        )
+
+        # 2b. Invoice PDF download (Admin 200, C-portal owner 200 %PDF-1.4 + X-Nuonuo-Pdf-Url, IDOR other customer 404)
+        c_pdf_adm, h_adm, b_adm = req_raw_with_headers("GET", f"{GW}/api/admin/v1/invoices/{inv_id}/pdf", token=alice_tok)
+        c_pdf_app, h_app, b_app = req_raw_with_headers("GET", f"{GW}/api/app/v1/invoices/{inv_id}/pdf", token=alice_tok)
+        c_pdf_idor, _, _ = req_raw_with_headers("GET", f"{GW}/api/app/v1/invoices/{inv_id}/pdf", token=manager_tok)
+        ct_adm = h_adm.get("Content-Type", "")
+        ct_app = h_app.get("Content-Type", "")
+        hdr_nn_url = h_app.get("X-Nuonuo-Pdf-Url", "")
         ok_pdf = (
             c_pdf_adm == 200 and "application/pdf" in ct_adm and b_adm.startswith(b"%PDF-1.4")
             and c_pdf_app == 200 and "application/pdf" in ct_app and b_app.startswith(b"%PDF-1.4") and b_app.strip().endswith(b"%%EOF")
+            and hdr_nn_url == expected_nn_pdf
             and c_pdf_idor == 404
         )
         record(
             loop,
-            "Invoice PDF download (Admin 200, C-portal 200 %PDF-1.4, IDOR 404)",
+            "Invoice PDF download (Admin 200, C-portal 200 %PDF-1.4 + X-Nuonuo-Pdf-Url, IDOR 404)",
             ok_pdf,
-            f"admin={c_pdf_adm}({len(b_adm)}B), app={c_pdf_app}({len(b_app)}B), idor={c_pdf_idor}",
+            f"admin={c_pdf_adm}({len(b_adm)}B), app={c_pdf_app}({len(b_app)}B), nnHdr={hdr_nn_url}, idor={c_pdf_idor}",
         )
 
         # 2c. Invoice issued Outbox -> RabbitMQ -> Notification unread red dot + Finance quota COMMITTED (4460.00 remaining)
@@ -933,6 +982,7 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
                 f"DELETE FROM mq_outbox WHERE aggregate_id = '{inv_id}' OR payload LIKE '%\"invoiceId\":{inv_id}%';"
                 f"DELETE FROM audit_log WHERE business_type = 'INVOICE' AND business_id = {inv_id};"
                 f"DELETE FROM invoice_relation WHERE source_invoice_id = {inv_id};"
+                f"DELETE FROM invoice_provider_file WHERE invoice_id = {inv_id};"
                 f"DELETE FROM invoice_item WHERE invoice_id = {inv_id};"
                 f"DELETE FROM invoice WHERE id = {inv_id};",
             )

@@ -153,19 +153,38 @@ public class NuonuoInvoiceProviderAdapter implements InvoiceProviderQueryPort {
         if (requireInvoiceNo && invoiceNo.isEmpty()) {
           return InvoiceQueryOutcome.unknown();
         }
-        BigDecimal amt = item.hasNonNull("exTaxAmount") ? new BigDecimal(item.path("exTaxAmount").asText()) : null;
+        BigDecimal amt = item.hasNonNull("orderAmount")
+            ? new BigDecimal(item.path("orderAmount").asText())
+            : (item.hasNonNull("exTaxAmount") ? new BigDecimal(item.path("exTaxAmount").asText()) : null);
         BigDecimal tax = item.hasNonNull("taxAmount") ? new BigDecimal(item.path("taxAmount").asText()) : null;
+        String pdfUrl = firstNonBlank(item, "pdfUrl", "c_url", "invoicePdfUrl");
+        String ofdUrl = firstNonBlank(item, "ofdUrl", "invoiceOfdUrl");
+        String xmlUrl = firstNonBlank(item, "xmlUrl", "invoiceXmlUrl");
+        String imgUrls = firstNonBlank(item, "imgUrls", "pictureUrl");
+        String serialNo = firstNonBlank(item, "serialNo", "invoiceSerialNum");
         String mappedStatus = requireInvoiceNo ? "ISSUED" : "SUCCEEDED";
         return new InvoiceQueryOutcome(
             mappedStatus, invoiceNo.isEmpty() ? null : invoiceNo,
             TenantInvoiceProviderConfig.PROVIDER_NUONUO,
-            item.path("serialNo").asText(null), amt, tax);
+            serialNo, amt, tax, pdfUrl, ofdUrl, xmlUrl, imgUrls);
       }
       return new InvoiceQueryOutcome("FAILED", null, TenantInvoiceProviderConfig.PROVIDER_NUONUO,
-          item.path("serialNo").asText(null), null, null);
+          firstNonBlank(item, "serialNo", "invoiceSerialNum"), null, null);
     } catch (Exception ex) {
       return InvoiceQueryOutcome.unknown();
     }
+  }
+
+  private static String firstNonBlank(JsonNode node, String... fieldNames) {
+    for (String f : fieldNames) {
+      if (node.hasNonNull(f)) {
+        String v = node.path(f).asText("").trim();
+        if (!v.isEmpty()) {
+          return v;
+        }
+      }
+    }
+    return null;
   }
 
   private HttpResponse<String> invokeService(long tenantId, String method, String rawBody)

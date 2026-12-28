@@ -50,6 +50,9 @@ public class InvoiceV1Controller {
   public record IssueBlueInvoiceReq(
       Integer version, String invoiceNo, String provider, BigDecimal taxRate) {}
 
+  public record SyncNuonuoFilesReq(
+      String providerSerialNo, String pdfUrl, String ofdUrl, String xmlUrl, String imgUrls) {}
+
   public record EmailDeliveryReq(
       List<InvoiceService.EmailRecipientCmd> recipients, Boolean attachPdf, Boolean attachOfd,
       String templateCode, Long parentInstructionId) {}
@@ -127,6 +130,31 @@ public class InvoiceV1Controller {
   }
 
   @RequirePermission("invoice:apply")
+  @GetMapping("/invoices/{invoiceId}/download-url")
+  public ResponseEntity<ApiEnvelope<InvoiceService.InvoiceFileLinksView>> getInvoiceDownloadUrl(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("invoiceId") long invoiceId,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.getInvoiceDownloadLinksForAdmin(actor.tenantId(), invoiceId));
+  }
+
+  @RequirePermission("invoice:apply")
+  @PostMapping("/invoices/{invoiceId}/sync-nuonuo-files")
+  public ResponseEntity<ApiEnvelope<InvoiceService.InvoiceFileLinksView>> syncNuonuoFiles(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("invoiceId") long invoiceId,
+      @RequestBody(required = false) SyncNuonuoFilesReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String serial = req != null ? req.providerSerialNo() : null;
+    String pdfUrl = req != null ? req.pdfUrl() : null;
+    String ofdUrl = req != null ? req.ofdUrl() : null;
+    String xmlUrl = req != null ? req.xmlUrl() : null;
+    String imgUrls = req != null ? req.imgUrls() : null;
+    return execute(traceId, () -> service.syncNuonuoFileUrls(
+        actor.tenantId(), invoiceId, serial, pdfUrl, ofdUrl, xmlUrl, imgUrls));
+  }
+
+  @RequirePermission("invoice:apply")
   @GetMapping(value = "/invoices/{invoiceId}/pdf", produces = MediaType.APPLICATION_PDF_VALUE)
   public ResponseEntity<byte[]> downloadInvoicePdf(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -137,6 +165,12 @@ public class InvoiceV1Controller {
       headers.setContentType(MediaType.APPLICATION_PDF);
       headers.setContentDisposition(ContentDisposition.attachment().filename(doc.filename()).build());
       headers.setCacheControl("no-store");
+      if (doc.source() != null) {
+        headers.set("X-Invoice-Pdf-Source", doc.source());
+      }
+      if (doc.officialPdfUrl() != null && !doc.officialPdfUrl().isBlank()) {
+        headers.set("X-Nuonuo-Pdf-Url", doc.officialPdfUrl());
+      }
       return new ResponseEntity<>(doc.content(), headers, HttpStatus.OK);
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus())).build();

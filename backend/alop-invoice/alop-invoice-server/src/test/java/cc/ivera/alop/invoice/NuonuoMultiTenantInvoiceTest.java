@@ -1,25 +1,39 @@
 package cc.ivera.alop.invoice;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.invoice.application.service.InvoiceProviderQueryPort;
+import cc.ivera.alop.invoice.application.service.InvoiceService;
 import cc.ivera.alop.invoice.domain.providerconfig.TenantInvoiceProviderConfig;
 import cc.ivera.alop.invoice.infrastructure.integration.nuonuo.NuonuoCallbackKeyResolver;
 import cc.ivera.alop.invoice.infrastructure.integration.nuonuo.NuonuoInvoiceProviderAdapter;
+import cc.ivera.alop.invoice.infrastructure.integration.nuonuo.NuonuoPdfFetcher;
+import cc.ivera.alop.invoice.infrastructure.integration.nuonuo.NuonuoPdfUrlValidator;
 import cc.ivera.alop.invoice.infrastructure.integration.nuonuo.NuonuoSignUtil;
 import cc.ivera.alop.invoice.interfaces.rest.InvoiceCallbackV1Controller;
 import cc.ivera.alop.invoice.interfaces.rest.InvoiceCallbackV1Controller.InvoiceCallbackBinding;
 import com.sun.net.httpserver.HttpServer;
 import java.io.OutputStream;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -109,7 +123,7 @@ class NuonuoMultiTenantInvoiceTest {
       seenSign.set(ex.getRequestHeaders().getFirst("X-Nuonuo-Sign"));
       seenToken.set(ex.getRequestHeaders().getFirst("accessToken"));
       byte[] resp = """
-          {"code":"E0000","result":[{"serialNo":"SER-1","status":"2","elecInvoiceNumber":"263100009999","exTaxAmount":"100.00","taxAmount":"6.00"}]}
+          {"code":"E0000","result":[{"serialNo":"SER-1","status":"2","elecInvoiceNumber":"263100009999","exTaxAmount":"100.00","taxAmount":"6.00","pdfUrl":"https://inv.jss.com.cn/fp/263100009999.pdf","ofdUrl":"https://inv.jss.com.cn/fp/263100009999.ofd","xmlUrl":"https://inv.jss.com.cn/fp/263100009999.xml","imgUrls":"https://nnfp.jss.com.cn/img/1.png"}]}
           """.getBytes(StandardCharsets.UTF_8);
       ex.sendResponseHeaders(200, resp.length);
       try (OutputStream os = ex.getResponseBody()) {
@@ -134,6 +148,10 @@ class NuonuoMultiTenantInvoiceTest {
       InvoiceProviderQueryPort.InvoiceQueryOutcome out = adapter.queryInvoiceIssue(100L, "SER-1");
       assertEquals("ISSUED", out.status());
       assertEquals("263100009999", out.invoiceNo());
+      assertEquals("https://inv.jss.com.cn/fp/263100009999.pdf", out.pdfUrl());
+      assertEquals("https://inv.jss.com.cn/fp/263100009999.ofd", out.ofdUrl());
+      assertEquals("https://inv.jss.com.cn/fp/263100009999.xml", out.xmlUrl());
+      assertEquals("https://nnfp.jss.com.cn/img/1.png", out.imgUrls());
       assertEquals("91310000AAA", seenTax.get());
       assertEquals(NuonuoInvoiceProviderAdapter.METHOD_QUERY_RESULT, seenMethod.get());
       assertEquals("tok-t100", seenToken.get());
@@ -143,6 +161,123 @@ class NuonuoMultiTenantInvoiceTest {
       assertEquals("UNKNOWN", adapter.queryInvoiceIssue(999L, "SER-X").status());
     } finally {
       server.stop(0);
+    }
+  }
+
+  @Test
+  void enforcesStrictOfficialNuonuoDomainAllowlistForSsrfProtection() {
+    NuonuoPdfUrlValidator validator = new NuonuoPdfUrlValidator();
+    assertTrue(validator.isAllowed("https://inv.jss.com.cn/fp/demo.pdf"));
+    assertTrue(validator.isAllowed("https://nnfp.jss.com.cn/group1/M00/demo.pdf"));
+    assertTrue(validator.isAllowed("https://cdn.nuonuo.com/elec/demo.ofd"));
+    assertTrue(validator.isAllowed("https://sandbox.nuonuocs.cn/fp/demo.xml"));
+    assertTrue(validator.isAllowed("https://fp.kailingteck.com/demo.pdf"));
+
+    assertFalse(validator.isAllowed("http://inv.jss.com.cn/fp/demo.pdf"));
+    assertFalse(validator.isAllowed("http://169.254.169.254/latest/meta-data/"));
+    assertFalse(validator.isAllowed("https://evil.example.com/inv.jss.com.cn.pdf"));
+    assertFalse(validator.isAllowed("https://user:pass@inv.jss.com.cn/fp/demo.pdf"));
+    assertFalse(validator.isAllowed("file:///etc/passwd"));
+    assertThrows(IllegalArgumentException.class,
+        () -> validator.requireAllowed("https://attacker.test/fake.pdf", "pdfUrl"));
+  }
+
+  @Test
+  void proxiesOfficialNuonuoPdfAutoRefreshesExpiredUrlAndHandlesCallbackSync() throws Exception {
+    byte[] officialPdfV1 = "%PDF-1.4\n%NUONUO-OFFICIAL-V1\n%%EOF\n".getBytes(StandardCharsets.ISO_8859_1);
+    byte[] officialPdfV2 = "%PDF-1.4\n%NUONUO-OFFICIAL-REFRESHED-V2\n%%EOF\n".getBytes(StandardCharsets.ISO_8859_1);
+    AtomicInteger refreshCalls = new AtomicInteger(0);
+    HttpServer pdfServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    pdfServer.createContext("/fp/v1.pdf", ex -> {
+      ex.getResponseHeaders().set("Content-Type", "application/pdf");
+      ex.sendResponseHeaders(200, officialPdfV1.length);
+      try (OutputStream os = ex.getResponseBody()) {
+        os.write(officialPdfV1);
+      }
+    });
+    pdfServer.createContext("/fp/expired.pdf", ex -> ex.sendResponseHeaders(410, -1));
+    pdfServer.createContext("/fp/v2.pdf", ex -> {
+      ex.getResponseHeaders().set("Content-Type", "application/pdf");
+      ex.sendResponseHeaders(200, officialPdfV2.length);
+      try (OutputStream os = ex.getResponseBody()) {
+        os.write(officialPdfV2);
+      }
+    });
+    pdfServer.createContext("/fp/broken.pdf", ex -> ex.sendResponseHeaders(500, -1));
+    pdfServer.start();
+
+    try {
+      String base = "http://127.0.0.1:" + pdfServer.getAddress().getPort();
+      JdbcDataSource ds = new JdbcDataSource();
+      ds.setURL("jdbc:h2:mem:nuonuo_pdf_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+      try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+        st.execute("CREATE TABLE invoice_application (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, application_no VARCHAR(64) NOT NULL, customer_id BIGINT NOT NULL, invoice_type VARCHAR(32) NOT NULL, title VARCHAR(256) NOT NULL, requested_amount DECIMAL(18,2) NOT NULL, status VARCHAR(32) NOT NULL, submitted_by BIGINT NULL, submitted_at TIMESTAMP NULL, provider_request_no VARCHAR(128) NULL, version INT NOT NULL DEFAULT 0)");
+        st.execute("CREATE TABLE invoice_application_item (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, application_id BIGINT NOT NULL, allocation_id BIGINT NOT NULL, requested_amount DECIMAL(18,2) NOT NULL)");
+        st.execute("CREATE TABLE invoice (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, invoice_no VARCHAR(128) NOT NULL, application_id BIGINT NOT NULL, provider VARCHAR(32) NOT NULL, provider_invoice_id VARCHAR(128) NULL, invoice_type VARCHAR(32) NOT NULL, blue_or_red VARCHAR(8) NOT NULL, amount DECIMAL(18,2) NOT NULL, tax_amount DECIMAL(18,2) NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL, issued_at TIMESTAMP NULL, pdf_file_id BIGINT NULL, ofd_file_id BIGINT NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL, created_by BIGINT NULL, updated_by BIGINT NULL)");
+        st.execute("CREATE TABLE invoice_item (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, invoice_id BIGINT NOT NULL, item_name VARCHAR(256) NOT NULL, tax_rate DECIMAL(20,8) NULL, amount DECIMAL(18,2) NOT NULL, tax_amount DECIMAL(18,2) NOT NULL)");
+        st.execute("CREATE TABLE invoice_provider_file (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, invoice_id BIGINT NOT NULL, provider VARCHAR(32) NOT NULL, provider_serial_no VARCHAR(128) NULL, pdf_url VARCHAR(1024) NULL, ofd_url VARCHAR(1024) NULL, xml_url VARCHAR(1024) NULL, img_urls VARCHAR(2048) NULL, url_source VARCHAR(32) NOT NULL DEFAULT 'QUERY_API', synced_at TIMESTAMP NOT NULL, expires_at TIMESTAMP NULL, version INT NOT NULL DEFAULT 0)");
+        st.execute("CREATE TABLE tenant_invoice_provider_config (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, provider_code VARCHAR(32) NOT NULL, auth_mode VARCHAR(32) NOT NULL, saler_tax_num VARCHAR(32) NOT NULL, saler_name VARCHAR(256) NOT NULL, app_key VARCHAR(128) NULL, credential_ref VARCHAR(256) NULL, token_ref VARCHAR(256) NULL, callback_secret_ref VARCHAR(256) NULL, default_clerk VARCHAR(64) NULL, status VARCHAR(32) NOT NULL, effective_from TIMESTAMP NOT NULL, effective_to TIMESTAMP NULL)");
+        st.execute("INSERT INTO invoice_application VALUES (10, 100, 'ORDER-NN-01', 1001, 'VAT_NORMAL_E', '星辰科技', 6000.00, 'ISSUED', 1001, CURRENT_TIMESTAMP, 'SER-NN-01', 1)");
+        st.execute("INSERT INTO invoice VALUES (20, 100, 'INV-NN-01', 10, 'NUONUO', 'SER-NN-01', 'VAT_NORMAL_E', 'BLUE', 6000.00, 339.62, 'ISSUED', CURRENT_TIMESTAMP, NULL, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1001, 1001)");
+        st.execute("INSERT INTO tenant_invoice_provider_config VALUES (1, 100, 'NUONUO', 'ISV_OAUTH', '91310000AAA', '云杉资管', NULL, 'secret://platform/nuonuo-app-secret', 'secret://platform/nuonuo-access-token', NULL, '开票员', 'ACTIVE', CURRENT_TIMESTAMP, NULL)");
+      }
+
+      NuonuoPdfUrlValidator testValidator = new NuonuoPdfUrlValidator("127.0.0.1", true);
+      NuonuoPdfFetcher fetcher = new NuonuoPdfFetcher(testValidator, Duration.ofSeconds(3));
+      InvoiceProviderQueryPort refreshPort = new InvoiceProviderQueryPort() {
+        @Override
+        public InvoiceQueryOutcome queryInvoiceIssue(long tenantId, String providerRequestNo) {
+          refreshCalls.incrementAndGet();
+          return new InvoiceQueryOutcome(
+              "ISSUED", "INV-NN-01", "NUONUO", "SER-NN-01",
+              new BigDecimal("6000.00"), new BigDecimal("339.62"),
+              base + "/fp/v2.pdf", base + "/fp/v2.ofd", base + "/fp/v2.xml", null);
+        }
+
+        @Override
+        public InvoiceQueryOutcome queryRedFlush(long tenantId, String providerRequestNo) {
+          return InvoiceQueryOutcome.unknown();
+        }
+      };
+
+      InvoiceService service = new InvoiceService(ds, new AtomicLong(500L)::incrementAndGet, Clock.systemUTC());
+      service.configureNuonuoIntegration(refreshPort, fetcher, false);
+
+      // 1. Verified Nuonuo webhook callback persists official pdfUrl/ofdUrl/xmlUrl into invoice_provider_file
+      InvoiceCallbackV1Controller cbController = new InvoiceCallbackV1Controller(
+          service::lookupNuonuoCallbackBinding,
+          NuonuoCallbackKeyResolver.noop(),
+          "plat-cb-secret",
+          service::handleVerifiedNuonuoCallback);
+      String cbBody = "{\"orderNo\":\"ORDER-NN-01\",\"salerTaxNum\":\"91310000AAA\",\"serialNo\":\"SER-NN-01\","
+          + "\"pdfUrl\":\"" + base + "/fp/v1.pdf\",\"ofdUrl\":\"" + base + "/fp/v1.ofd\",\"xmlUrl\":\"" + base + "/fp/v1.xml\"}";
+      String cbSig = InvoiceCallbackV1Controller.hmacSha256Hex("plat-cb-secret", cbBody);
+      ResponseEntity<InvoiceCallbackV1Controller.CallbackResult> cbResp = cbController.nuonuoCallback(cbSig, cbBody);
+      assertEquals(HttpStatus.OK, cbResp.getStatusCode());
+      assertEquals("SYNCED", cbResp.getBody().status());
+
+      // 2. Customer PDF download streams exact Nuonuo official PDF bytes
+      InvoiceService.InvoicePdfDocument doc1 = service.renderInvoicePdfForCustomer(100L, 1001L, 20L);
+      assertEquals(InvoiceService.PDF_SOURCE_NUONUO, doc1.source());
+      assertEquals(base + "/fp/v1.pdf", doc1.officialPdfUrl());
+      assertArrayEquals(officialPdfV1, doc1.content());
+
+      // 3. Expired Nuonuo URL (410) auto-refreshes once via queryInvoiceResult and returns fresh official PDF
+      service.syncNuonuoFileUrls(100L, 20L, "SER-NN-01", base + "/fp/expired.pdf", null, null, null);
+      InvoiceService.InvoicePdfDocument doc2 = service.renderInvoicePdfForCustomer(100L, 1001L, 20L);
+      assertEquals(1, refreshCalls.get());
+      assertEquals(InvoiceService.PDF_SOURCE_NUONUO, doc2.source());
+      assertEquals(base + "/fp/v2.pdf", doc2.officialPdfUrl());
+      assertArrayEquals(officialPdfV2, doc2.content());
+
+      // 4. Upstream 500 with fallbackLocalPdf=false fails closed with 502 NUONUO_PDF_UNAVAILABLE
+      service.syncNuonuoFileUrls(100L, 20L, "SER-NN-01", base + "/fp/broken.pdf", null, null, null);
+      BusinessException ex = assertThrows(BusinessException.class,
+          () -> service.renderInvoicePdfForCustomer(100L, 1001L, 20L));
+      assertEquals(502, ex.error().httpStatus());
+      assertEquals("NUONUO_PDF_UNAVAILABLE", ex.error().code());
+    } finally {
+      pdfServer.stop(0);
     }
   }
 }

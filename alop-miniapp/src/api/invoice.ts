@@ -29,8 +29,28 @@ export interface CustomerInvoiceApplicationItem {
   submittedAt: string | null
 }
 
+export interface InvoiceFileLinksView {
+  invoiceId: number
+  invoiceNo: string
+  provider: string
+  providerSerialNo: string | null
+  pdfUrl: string | null
+  ofdUrl: string | null
+  xmlUrl: string | null
+  imgUrls: string | null
+  proxyPdfPath: string
+  urlSource: string | null
+  syncedAt: string | null
+}
+
 export const listInvoices = () =>
   request<any>({ url: '/api/app/v1/invoices/me', method: 'GET' })
+
+export const getInvoiceDownloadUrl = (invoiceId: number | string) =>
+  request<InvoiceFileLinksView>({
+    url: `/api/app/v1/invoices/${invoiceId}/download-url`,
+    method: 'GET'
+  })
 
 export const listMyInvoiceApplications = () =>
   request<CustomerInvoiceApplicationItem[]>({
@@ -47,7 +67,10 @@ export const listInvoiceableAllocations = () =>
 export const applyInvoice = (data: Record<string, any>) =>
   request<any>({ url: '/api/app/v1/invoices/applications', method: 'POST', data })
 
-export async function downloadInvoicePdf(invoiceId: number | string, invoiceNo?: string): Promise<void> {
+export async function downloadInvoicePdf(
+  invoiceId: number | string,
+  invoiceNo?: string
+): Promise<{ source: string | null; officialPdfUrl: string | null }> {
   const url = `${API_BASE_URL}/api/app/v1/invoices/${invoiceId}/pdf`
   const token = getToken()
   const tenantId = uni.getStorageSync('alop_tenant_id')
@@ -62,6 +85,8 @@ export async function downloadInvoicePdf(invoiceId: number | string, invoiceNo?:
   if (!resp.ok) {
     throw new Error(`下载发票 PDF 失败 (HTTP ${resp.status})`)
   }
+  const source = resp.headers.get('X-Invoice-Pdf-Source')
+  const officialPdfUrl = resp.headers.get('X-Nuonuo-Pdf-Url')
   const blob = await resp.blob()
   const objectUrl = URL.createObjectURL(blob)
   const link = document.createElement('a')
@@ -71,11 +96,11 @@ export async function downloadInvoicePdf(invoiceId: number | string, invoiceNo?:
   link.click()
   link.remove()
   setTimeout(() => URL.revokeObjectURL(objectUrl), 2000)
-  return
+  return { source, officialPdfUrl }
   // #endif
 
   // #ifndef H5
-  await new Promise<void>((resolve, reject) => {
+  return await new Promise<{ source: string | null; officialPdfUrl: string | null }>((resolve, reject) => {
     uni.downloadFile({
       url,
       header: headers,
@@ -88,7 +113,7 @@ export async function downloadInvoicePdf(invoiceId: number | string, invoiceNo?:
           filePath: res.tempFilePath,
           fileType: 'pdf',
           showMenu: true,
-          success: () => resolve(),
+          success: () => resolve({ source: null, officialPdfUrl: null }),
           fail: (e) => reject(new Error(e?.errMsg || '打开 PDF 失败'))
         })
       },
