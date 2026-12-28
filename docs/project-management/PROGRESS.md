@@ -5,7 +5,19 @@
 
 ---
 
-## 0.0 2026-12-28 最新交付（用户端「安全收银台」续租押金补差在线支付 → 财务自动入账与应收核销闭环）
+## 0.0 2026-12-28 最新交付（C 端房屋交接与水电抄表自动闭环 + 用户端枚举全量中文化）
+
+- **C 端合同交接单与水电抄表明细接口（`alop-agreement`，强类型零 `Map` + IDOR 隔离）**：
+  - [AppAgreementV1Controller.java](../../backend/alop-agreement/alop-agreement-server/src/main/java/cc/ivera/alop/agreement/interfaces/rest/AppAgreementV1Controller.java) 新增 `GET /api/app/v1/agreements/{agreementId}/handovers`（返回合同下全部入驻/退租交接单、嵌套 `handover_item` 抄表/损耗明细及费用合计）与 `GET /api/app/v1/handovers/{handoverId}/items`，严格校验 `customerId == actor.userId()`（同租户非本人返回 `404`），复用既有网关 `/api/app/v1/agreements/**` 与 `/api/app/v1/handovers/**` 路由。
+  - [AppAgreementV1ControllerTest.java](../../backend/alop-agreement/alop-agreement-server/src/test/java/cc/ivera/alop/agreement/interfaces/rest/AppAgreementV1ControllerTest.java) 补充本人 `200` 与他客 IDOR `404` 覆盖（`alop-agreement-server` **70/70 PASS**）。
+- **用户端「查验交接单」自动加载与全站中文化打磨（`alop-miniapp`）**：
+  - [handover/detail.vue](../../alop-miniapp/src/pages/handover/detail.vue) & [agreement.ts](../../alop-miniapp/src/api/agreement.ts)：从「合同详情」点击「查验交接单」携带 `?agreementId=` 进入时自动加载全部交接单与水/电/燃气抄表读数（`before → after`、单项金额与合计），隐藏手动查单输入框；无 `agreementId` 时保留手工按 ID 查询能力。
+  - [agreement/list.vue](../../alop-miniapp/src/pages/agreement/list.vue)、[agreement/detail.vue](../../alop-miniapp/src/pages/agreement/detail.vue)、[bill/list.vue](../../alop-miniapp/src/pages/bill/list.vue)、[bill/detail.vue](../../alop-miniapp/src/pages/bill/detail.vue)、[wallet/index.vue](../../alop-miniapp/src/pages/wallet/index.vue)：全面清除残余英文枚举直出（`RENEWAL`/`LEASE`/`UNPAID`/`TERMINATING`/`EXPIRING`/`BANK_FALLBACK` 等）、裁剪合同列表 `T00:00:00` 时间戳为 `YYYY-MM-DD`，并在账单跳转收银台时透传 `subject=账单支付 - {billNo}`。
+- **验证**：`14/14` Maven Reactor `BUILD SUCCESS`（`alop-agreement-server` **70/70 PASS**）；`alop-miniapp` `build:h5` 与 `build:mp-weixin` 均通过（`MINIAPP_EXIT=0`）；[verify_closed_loops.py](../../scripts/verify_closed_loops.py) 升级至 **`25/25 PASSED, 0 FAILED`**（新增 C 端 `988003` 交接单本人 `200`/`1` 份/`3` 项抄表与 `manager` IDOR `404` 断言）；浏览器实测 `5174` 合同列表与 `HO-OUT-988003-01` 交接单自动加载（水 `120.5→138.5 ¥81.00`、电 `1420→1620 ¥170.00`、燃气 `50→60 ¥32.00`，合计 `¥283.00`），`0` JS 报错；`SPEC_EXIT=0`、零相对导入、零无类型 `Map`。
+
+---
+
+## 0.0a 2026-12-28 交付（用户端「安全收银台」续租押金补差在线支付 → 财务自动入账与应收核销闭环）
 
 - **异步支付回执自动入账与应收核销（`alop-finance`）**：
   - [PaymentSucceededConsumer.java](../../backend/alop-finance/alop-finance-server/src/main/java/cc/ivera/alop/finance/interfaces/mq/PaymentSucceededConsumer.java) 在坚守 V7.0 资金红线（先落 `collection_record` + 发 `finance.collection.created.v1`）基础上，解析 `payment.payment.succeeded.v1` 既有的 `data.businessRelations`：命中 `businessType = DEPOSIT_TOP_UP` 且校验同客户后，在**同一 Inbox 事务**内幂等（`PAY-TOPUP-{txId}-{agreementId}`）为 `security_deposit_account` 入账 `TOP_UP_RECEIPT`（足额自动 `TOP_UP_REQUIRED` → `HELD`），并同步以 `Collection → Allocation → Receivable` 核销对应的 `AR-DEP-TOPUP-{agreementId}` 补差应收单。

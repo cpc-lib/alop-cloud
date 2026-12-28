@@ -12,6 +12,12 @@ export const signAgreement = (id: string | number, data: Record<string, any>) =>
 export const getHandover = (handoverId: string | number) =>
   request<any>({ url: `/api/app/v1/handovers/${handoverId}`, method: 'GET' })
 
+export const listHandoverItems = (handoverId: string | number) =>
+  request<{ items: any[] }>({ url: `/api/app/v1/handovers/${handoverId}/items`, method: 'GET' })
+
+export const listAgreementHandovers = (agreementId: string | number) =>
+  request<{ items: any[] }>({ url: `/api/app/v1/agreements/${agreementId}/handovers`, method: 'GET' })
+
 export const getRenewalOverview = (agreementId: string | number) =>
   request<any>({ url: `/api/app/v1/agreements/${agreementId}/renewal`, method: 'GET' })
 

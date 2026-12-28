@@ -5,14 +5,29 @@ import { listAgreements } from '@/api/agreement'
 
 const STATUS_LABEL: Record<string, string> = {
   DRAFT: '草稿待审',
+  SUBMITTED: '审批中',
   APPROVING: '审批中',
   PENDING_APPROVAL: '待审批',
+  APPROVED: '已通过待签署',
+  WAITING_SIGNATURE: '待签署',
   SIGNED: '已签署',
   EFFECTIVE: '生效履约中',
   ACTIVE: '生效履约中',
+  EXPIRING: '即将到期',
+  TERMINATING: '退租结算中',
   EXPIRED: '已到期',
   TERMINATED: '已解约',
   CLOSED: '已结清关闭'
+}
+
+const TYPE_LABEL: Record<string, string> = {
+  LEASE: '标准租赁合同',
+  RENEWAL: '续租合同',
+  SALE: '房屋买卖合同'
+}
+
+function fmtDate(v?: string | null) {
+  return v ? String(v).slice(0, 10) : '-'
 }
 
 const items = ref<any[]>([])
@@ -66,7 +81,7 @@ onShow(() => {
       <view class="m-kv-list">
         <view class="m-kv-row">
           <text class="m-kv-label">合同类型</text>
-          <text class="m-kv-val">{{ a.agreementType === 'LEASE' ? '租赁合同' : a.agreementType }}</text>
+          <text class="m-kv-val">{{ TYPE_LABEL[a.agreementType] || a.agreementType }}</text>
         </view>
         <view class="m-kv-row">
           <text class="m-kv-label">合同总额</text>
@@ -74,7 +89,7 @@ onShow(() => {
         </view>
         <view class="m-kv-row">
           <text class="m-kv-label">租期起止</text>
-          <text class="m-kv-val">{{ a.startTime }} ~ {{ a.endTime }}</text>
+          <text class="m-kv-val">{{ fmtDate(a.startTime) }} 至 {{ fmtDate(a.endTime) }}</text>
         </view>
       </view>
     </view>

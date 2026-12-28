@@ -36,6 +36,14 @@ const payeeAccount = ref('')
 const payeeBankName = ref('')
 const submittingRefund = ref(false)
 
+const WITHDRAW_CHANNEL_LABEL: Record<string, string> = {
+  WECHAT_REFUND: '微信原路退回',
+  ALIPAY_REFUND: '支付宝原路退回',
+  WECHAT_TRANSFER: '微信商家转账',
+  ALIPAY_TRANSFER: '支付宝转账',
+  BANK_FALLBACK: '银行代付'
+}
+
 const WITHDRAW_STATUS_LABEL: Record<string, string> = {
   FROZEN: '额度已冻结',
   PENDING_REVIEW: '待财务复核',
@@ -103,11 +111,10 @@ async function loadWallet() {
 }
 
 function goPay(b?: any) {
-  if (b) {
-    uni.navigateTo({ url: `/pages/payment/cashier?billId=${b.billId}&amount=${b.payableAmount}` })
-  } else if (unpaidBills.value.length > 0) {
-    const first = unpaidBills.value[0]
-    uni.navigateTo({ url: `/pages/payment/cashier?billId=${first.billId}&amount=${first.payableAmount}` })
+  const target = b || unpaidBills.value[0]
+  if (target) {
+    const sub = target.billNo ? `&subject=${encodeURIComponent(`账单支付 - ${target.billNo}`)}` : ''
+    uni.navigateTo({ url: `/pages/payment/cashier?billId=${target.billId}&amount=${target.payableAmount}${sub}` })
   } else {
     uni.navigateTo({ url: '/pages/bill/list' })
   }
@@ -346,7 +353,7 @@ onShow(() => {
             <view>
               <text class="m-amount" style="font-size: 32rpx">¥{{ Number(w.amount).toFixed(2) }}</text>
               <text class="m-meta" style="display: block">
-                {{ w.channel }} {{ w.payeeAccountMasked ? `· ${w.payeeAccountMasked}` : '' }}
+                {{ WITHDRAW_CHANNEL_LABEL[w.channel] || w.channel }} {{ w.payeeAccountMasked ? `· ${w.payeeAccountMasked}` : '' }}
               </text>
             </view>
             <button

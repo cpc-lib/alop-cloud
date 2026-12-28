@@ -4,7 +4,9 @@ import { onLoad } from '@dcloudio/uni-app'
 import { getBill } from '@/api/billing'
 
 const STATUS_LABEL: Record<string, string> = {
+  DRAFT: '待出账',
   ISSUED: '待支付',
+  UNPAID: '待支付',
   PARTIALLY_PAID: '部分已付',
   OVERDUE: '已逾期',
   PAID: '已支付',
@@ -26,7 +28,8 @@ async function loadDetail(id: string) {
 
 function goPay() {
   const amt = detail.value?.payableAmount ?? ''
-  uni.navigateTo({ url: `/pages/payment/cashier?billId=${billId.value}&amount=${amt}` })
+  const sub = detail.value?.billNo ? `&subject=${encodeURIComponent(`账单支付 - ${detail.value.billNo}`)}` : ''
+  uni.navigateTo({ url: `/pages/payment/cashier?billId=${billId.value}&amount=${amt}${sub}` })
 }
 
 onLoad((query) => {

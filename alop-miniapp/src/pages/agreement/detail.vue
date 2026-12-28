@@ -235,7 +235,7 @@ onLoad((query) => {
       <view class="info-grid">
         <view class="info-cell">
           <text class="info-key">合同类型</text>
-          <text class="info-val">{{ detail.agreementType }} (v{{ detail.version ?? 0 }})</text>
+          <text class="info-val">{{ detail.agreementType === 'RENEWAL' ? '续租合同' : detail.agreementType === 'LEASE' ? '标准租赁合同' : detail.agreementType }} (v{{ detail.version ?? 0 }})</text>
         </view>
         <view class="info-cell">
           <text class="info-key">合同总额</text>

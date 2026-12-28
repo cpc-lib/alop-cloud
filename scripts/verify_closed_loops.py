@@ -202,7 +202,7 @@ def run_loop_2_billing_rules(alice_tok: str, cashier_tok: str) -> None:
         record(loop, "Water tiered / TOU elec / negative delta guard", ok_u, f"water={ws.get('data', {}).get('totalAmount')}, tou={es.get('data', {}).get('totalAmount')}, neg={cn}/{ng.get('code')}")
 
 
-def run_loop_3_agreement_prelisting_mq(alice_tok: str) -> None:
+def run_loop_3_agreement_prelisting_mq(alice_tok: str, manager_tok: str) -> None:
     loop = "L3-Agr&MQ"
     _, ags = req("GET", f"{GW}/api/admin/v1/agreements?limit=30", token=alice_tok)
     items = ags.get("data", {}).get("items", [])
@@ -212,6 +212,17 @@ def run_loop_3_agreement_prelisting_mq(alice_tok: str) -> None:
         "Renewal draft previousAgreementId linkage",
         ren is not None and ren.get("previousAgreementId") == 988003 and ren.get("agreementType") == "RENEWAL",
         f"found={bool(ren)}, prevId={ren.get('previousAgreementId') if ren else None}, status={ren.get('status') if ren else None}",
+    )
+
+    ch_own, rh_own = req("GET", f"{GW}/api/app/v1/agreements/988003/handovers", token=alice_tok)
+    ch_idor, _ = req("GET", f"{GW}/api/app/v1/agreements/988003/handovers", token=manager_tok)
+    ho_list = rh_own.get("data", {}).get("items", []) if ch_own == 200 else []
+    ho_items_cnt = sum(len(h.get("items", [])) for h in ho_list)
+    record(
+        loop,
+        "C-portal agreement handovers & meter items (IDOR 404)",
+        ch_own == 200 and len(ho_list) >= 1 and ho_items_cnt >= 2 and ch_idor == 404,
+        f"owner={ch_own}(handovers={len(ho_list)}, meterItems={ho_items_cnt}), otherUser={ch_idor}",
     )
 
     # Synthetic agreement expiring in 45 days to test publish -> ES/Asset badge -> cancel -> ES/Asset clear
@@ -459,7 +470,7 @@ def main() -> int:
 
     run_loop_1_security_datascope_catalog(alice_tok, manager_tok)
     run_loop_2_billing_rules(alice_tok, cashier_tok)
-    run_loop_3_agreement_prelisting_mq(alice_tok)
+    run_loop_3_agreement_prelisting_mq(alice_tok, manager_tok)
     run_loop_4_deposit_carryover(alice_tok, manager_tok)
     run_loop_5_tax_callback_health(alice_tok, not args.skip_docker_health)
 

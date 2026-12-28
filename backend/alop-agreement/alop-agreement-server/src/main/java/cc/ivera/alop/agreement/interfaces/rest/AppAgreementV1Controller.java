@@ -65,6 +65,12 @@ public class AppAgreementV1Controller {
   public record AppHandoverItem(
       long handoverId, String handoverNo, long agreementId, String handoverType,
       String status, Long signedFileId) {}
+  public record AppHandoverWithItems(
+      long handoverId, String handoverNo, long agreementId, String handoverType,
+      String status, Long signedFileId, Instant plannedAt, Instant completedAt,
+      BigDecimal totalAmount, List<AgreementRenewalAndHandoverService.HandoverItemView> items) {}
+  public record AppHandoverListResponse(List<AppHandoverWithItems> items) {}
+  public record AppHandoverItemListResponse(List<AgreementRenewalAndHandoverService.HandoverItemView> items) {}
 
   @GetMapping("/agreements/me")
   public ResponseEntity<ApiEnvelope<List<AppAgreementItem>>> listMyAgreements(
@@ -168,6 +174,66 @@ public class AppAgreementV1Controller {
     } catch (RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App handover query unavailable", tid));
+    }
+  }
+
+  @GetMapping("/handovers/{handoverId}/items")
+  public ResponseEntity<ApiEnvelope<AppHandoverItemListResponse>> listMyHandoverItems(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("handoverId") long handoverId,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    try {
+      AgreementLifecycleService.CustomerHandoverSummary h =
+          lifecycleService.findCustomerHandover(actor.tenantId(), handoverId, actor.userId());
+      if (h == null) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(ApiEnvelope.error("HANDOVER_NOT_FOUND", "Handover not found", tid));
+      }
+      if (renewalService == null) {
+        return ResponseEntity.ok(ApiEnvelope.ok(new AppHandoverItemListResponse(List.of()), tid));
+      }
+      return ResponseEntity.ok(ApiEnvelope.ok(
+          new AppHandoverItemListResponse(renewalService.listHandoverItems(actor.tenantId(), handoverId)), tid));
+    } catch (RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App handover items unavailable", tid));
+    }
+  }
+
+  @GetMapping("/agreements/{agreementId}/handovers")
+  public ResponseEntity<ApiEnvelope<AppHandoverListResponse>> listMyAgreementHandovers(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("agreementId") long agreementId,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    try {
+      AgreementLifecycleService.AgreementRecord rec = lifecycleService.findAgreement(actor.tenantId(), agreementId)
+          .orElse(null);
+      if (rec == null || rec.customerId() != actor.userId()) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(ApiEnvelope.error("AGREEMENT_NOT_FOUND", "Agreement not found", tid));
+      }
+      if (renewalService == null) {
+        return ResponseEntity.ok(ApiEnvelope.ok(new AppHandoverListResponse(List.of()), tid));
+      }
+      List<AppHandoverWithItems> out = renewalService.listHandoversByAgreement(actor.tenantId(), agreementId)
+          .stream()
+          .map(ho -> {
+            List<AgreementRenewalAndHandoverService.HandoverItemView> items =
+                renewalService.listHandoverItems(actor.tenantId(), ho.id());
+            BigDecimal sum = items.stream()
+                .map(i -> i.amount() == null ? BigDecimal.ZERO : i.amount())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+            return new AppHandoverWithItems(
+                ho.id(), ho.handoverNo(), ho.agreementId(), ho.handoverType(),
+                ho.status(), ho.signedFileId(), ho.plannedAt(), ho.completedAt(), sum, items);
+          })
+          .toList();
+      return ResponseEntity.ok(ApiEnvelope.ok(new AppHandoverListResponse(out), tid));
+    } catch (SQLException | RuntimeException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("AGREEMENT_UNAVAILABLE", "App agreement handovers unavailable", tid));
     }
   }
 

@@ -31,7 +31,8 @@ function goDetail(id: number) {
 }
 
 function goPay(b: any) {
-  uni.navigateTo({ url: `/pages/payment/cashier?billId=${b.billId}&amount=${b.payableAmount}` })
+  const sub = b?.billNo ? `&subject=${encodeURIComponent(`账单支付 - ${b.billNo}`)}` : ''
+  uni.navigateTo({ url: `/pages/payment/cashier?billId=${b.billId}&amount=${b.payableAmount}${sub}` })
 }
 
 onShow(() => {
