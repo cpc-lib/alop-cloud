@@ -5,7 +5,16 @@
 
 ---
 
-## 0.0 2026-12-28 最新交付（维修账单自动签发与 AP 应付反向回写 + 管理端/小程序一键跳转账单收银台缴费全闭环）
+## 0.0 2026-12-28 发版前全量总回归复检（覆盖 `de3ede69 → bb85065d → d2f6bf1b` 连续 8 笔主干提交）
+
+- **全仓 85 模块 Maven 单元测试与打包**（`mvn -f backend/pom.xml clean package "-Dmaven.compiler.useIncrementalCompilation=false" -B`）：**`BUILD SUCCESS`（`85/85` 模块、`1005/1005 PASS, 0 FAIL, 0 ERROR, 0 SKIP`，耗时 `02:27`，`22/22` 可执行 Fat JAR 完整生成）**。
+- **真实 MySQL 8.4 + RabbitMQ 3.13 + Redis 7 中间件集成测试**（`python scripts/verify_rabbit_mysql_docker.py`）：**`12/12` IT 类、`47/47 PASS, 0 FAIL, 0 ERROR, 0 SKIP`**（耗时 `1m10s`，含 `InvoiceQuotaConcurrencyIT` / `FinanceAllocationConcurrencyIT` / `PaymentCallbackConcurrencyIT` / `ReservationConcurrencyIT` / `BusinessClosureSagaIT` 等全量并发与 Saga 校验，一次性容器清理零残留）。
+- **实时 30 容器 7 大业务闭环回归**（[verify_closed_loops.py](../../scripts/verify_closed_loops.py)）：**`40/40 PASSED, 0 FAILED`**（`30/30` 容器健康，完整覆盖安全/DataScope、租金水电规则、续租预挂网、押金结转与可开票核销、税务/Webhook、报修工单自动签发 `BILL-WO-*` & `AP-WO-*` 反向回写与 C 端收银台下单、电子发票诺诺官方 PDF 代理/同步预占 `409` 防重复/红冲释放与异步红点通知）。
+- **发版合规门禁**：`git diff --exit-code -- spec/alop-v7.0/` 退出码 `0`、双端相对导入 `0`、`kubectl apply --dry-run=client` 退出码 `0`、`secrets.example.yaml` vs `external-secrets.example.yaml` `33/33` 键 100% 对齐。
+
+---
+
+## 0.0a 2026-12-28 交付（维修账单自动签发与 AP 应付反向回写 + 管理端/小程序一键跳转账单收银台缴费全闭环）
 
 - **后端维修账单自动签发、应收联动与回写强化（`alop-billing` + `alop-ap` + `alop-operations`，零新 DDL、零无类型 `Map`）**：
   - [WorkOrderBillRequestedConsumer.java](../../backend/alop-billing/alop-billing-server/src/main/java/cc/ivera/alop/billing/interfaces/mq/WorkOrderBillRequestedConsumer.java) 在生成 `BILL-WO-{workOrderId}`（`REPAIR`）同事务自动执行 `issueBill` 签发为 `ISSUED`（待支付态），同步写入 Outbox 事件 `billing.work_order_bill.created.v1`（供 `alop-operations` [WorkOrderBillingBackwriteConsumer.java](../../backend/alop-operations/alop-operations-server/src/main/java/cc/ivera/alop/operations/interfaces/mq/WorkOrderBillingBackwriteConsumer.java) 幂等回写 `work_order_charge.bill_id`）及 `billing.bill.issued.v1`（关联合同时自动触发 `alop-finance` 创建 `REPAIR` 应收与 `alop-notification` 出账提醒）；同步升级 [WorkOrderBillRequestedConsumerTest.java](../../backend/alop-billing/alop-billing-server/src/test/java/cc/ivera/alop/billing/interfaces/mq/WorkOrderBillRequestedConsumerTest.java)。
