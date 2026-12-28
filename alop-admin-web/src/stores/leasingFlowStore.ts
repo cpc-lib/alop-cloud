@@ -15,6 +15,10 @@ export interface LeasingFlowState {
   agreementId: string;
   agreementNo: string;
   agreementStatus: '' | 'DRAFT' | 'APPROVING' | 'SIGNED' | 'EFFECTIVE' | 'EXPIRED' | 'TERMINATED' | 'CLOSED';
+  focusBillId: string;
+  focusBillAmount: string;
+  focusBillLabel: string;
+  focusApPayableId: string;
   setAssetDraft: (assetId: string, assetCode: string) => void;
   setAssetActive: (assetId: string) => void;
   setResourceUnit: (resourceUnitId: string, resourceCode: string) => void;
@@ -30,6 +34,9 @@ export interface LeasingFlowState {
     agreementNo: string,
     status: 'DRAFT' | 'APPROVING' | 'SIGNED' | 'EFFECTIVE' | 'EXPIRED' | 'TERMINATED' | 'CLOSED'
   ) => void;
+  setBillingJump: (billId: string, amount: string, label: string) => void;
+  setApPayableJump: (payableId: string, label?: string) => void;
+  clearJumpTargets: () => void;
   resetFlow: () => void;
 }
 
@@ -48,6 +55,10 @@ const INITIAL_STATE = {
   agreementId: '',
   agreementNo: '',
   agreementStatus: '' as const,
+  focusBillId: '',
+  focusBillAmount: '',
+  focusBillLabel: '',
+  focusApPayableId: '',
 };
 
 export const useLeasingFlowStore = create<LeasingFlowState>((set) => ({
@@ -69,5 +80,11 @@ export const useLeasingFlowStore = create<LeasingFlowState>((set) => ({
       agreementNo: agreementNo || s.agreementNo,
       agreementStatus,
     })),
+  setBillingJump: (focusBillId, focusBillAmount, focusBillLabel) =>
+    set({ focusBillId, focusBillAmount, focusBillLabel }),
+  setApPayableJump: (focusApPayableId, label) =>
+    set((s) => ({ focusApPayableId, focusBillLabel: label ?? s.focusBillLabel })),
+  clearJumpTargets: () =>
+    set({ focusBillId: '', focusBillAmount: '', focusBillLabel: '', focusApPayableId: '' }),
   resetFlow: () => set(INITIAL_STATE),
 }));

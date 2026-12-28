@@ -5,7 +5,21 @@
 
 ---
 
-## 0.0 2026-12-28 最新交付（电子发票开具/红冲异步通知 + 同步额度防重复开票门禁 + 小程序 TabBar 站内信红点全闭环）
+## 0.0 2026-12-28 最新交付（维修账单自动签发与 AP 应付反向回写 + 管理端/小程序一键跳转账单收银台缴费全闭环）
+
+- **后端维修账单自动签发、应收联动与回写强化（`alop-billing` + `alop-ap` + `alop-operations`，零新 DDL、零无类型 `Map`）**：
+  - [WorkOrderBillRequestedConsumer.java](../../backend/alop-billing/alop-billing-server/src/main/java/cc/ivera/alop/billing/interfaces/mq/WorkOrderBillRequestedConsumer.java) 在生成 `BILL-WO-{workOrderId}`（`REPAIR`）同事务自动执行 `issueBill` 签发为 `ISSUED`（待支付态），同步写入 Outbox 事件 `billing.work_order_bill.created.v1`（供 `alop-operations` [WorkOrderBillingBackwriteConsumer.java](../../backend/alop-operations/alop-operations-server/src/main/java/cc/ivera/alop/operations/interfaces/mq/WorkOrderBillingBackwriteConsumer.java) 幂等回写 `work_order_charge.bill_id`）及 `billing.bill.issued.v1`（关联合同时自动触发 `alop-finance` 创建 `REPAIR` 应收与 `alop-notification` 出账提醒）；同步升级 [WorkOrderBillRequestedConsumerTest.java](../../backend/alop-billing/alop-billing-server/src/test/java/cc/ivera/alop/billing/interfaces/mq/WorkOrderBillRequestedConsumerTest.java)。
+  - [seed_demo_data.py](../../scripts/seed_demo_data.py) 对齐演示工单 `985001`（`bill_id=982002` + `ap_payable_id=987101`）与 `985003`（`ap_payable_id=987103`），开箱即展示双回写跳转闭环。
+- **管理端一键跨模块跳转（`alop-admin-web`）**：
+  - [leasingFlowStore.ts](../../alop-admin-web/src/stores/leasingFlowStore.ts) 扩展 `focusBillId` / `focusBillAmount` / `focusBillLabel` / `focusApPayableId` 跨页定位状态，经 [App.tsx](../../alop-admin-web/src/App.tsx) 与 [OperationsConsole.tsx](../../alop-admin-web/src/features/operations/OperationsConsole.tsx) 透传至 [WorkOrderBillingDispatchPanel.tsx](../../alop-admin-web/src/features/operations/WorkOrderBillingDispatchPanel.tsx)。
+  - 工单面板新增「回写单据一键跳转」快捷栏，点击 **「账单 #xxx · 核销台账」**直达 [FinanceConsole.tsx](../../alop-admin-web/src/features/finance/FinanceConsole.tsx) 自动填单、点击 **「一键收银台收款 ¥xxx」**直达 [PaymentRefundConsole.tsx](../../alop-admin-web/src/features/payment/PaymentRefundConsole.tsx) 自动带入 `PAY-BILL-xxx` 与金额、点击 **「AP 应付单 #xxx」**直达 [ApOwnerConsole.tsx](../../alop-admin-web/src/features/ap/ApOwnerConsole.tsx) 并新增「应付单据台账（AP Payable）」表格高亮标记 `工单回写`。
+- **用户端工单详情一键跳转账单收银台缴费（`alop-miniapp`）**：
+  - [workorder/detail.vue](../../alop-miniapp/src/pages/workorder/detail.vue) 在租客点击「同意报价并去支付」后短轮询等待异步 `billId` 回写再跳转收银台；将「关联维修账单」升级为可点击链接 `账单 #xxx · 查看账单 ›`（直达 `/pages/bill/detail`），操作区并排提供「一键跳转账单收银台缴费 ¥xxx」与「查看账单」按钮；同步修复 [cashier.vue](../../alop-miniapp/src/pages/payment/cashier.vue) 对 `workOrderId` 兜底参数的解析。
+- **验证**：`alop-billing-server`、`alop-ap-server`、`alop-operations-server`（20 模块 Reactor）全部单测通过；`alop-admin-web` 与 `alop-miniapp`（H5 + 微信小程序）构建全绿；[verify_closed_loops.py](../../scripts/verify_closed_loops.py) **`40/40 PASSED, 0 FAILED`**（端到端实测 `BILL-WO-*` `ISSUED` 签发、`bill_id` & `ap_payable_id` 双向回写、`GET /api/app/v1/bills/{billId}` `200/ISSUED` 与 `POST /api/app/v1/payments` `200/PAY-*`）；双端浏览器实测 `5174` 工单 `#985001` 一键跳转收银台自动带入 `#982002 / ¥300.00` 及 `5173` 管理端工单面板一键跳转 AP 应付台账（`工单回写` 高亮）与支付收银台（`PAY-BILL-982002 / 300`），`0` JS 报错；`SPEC_EXIT=0`、双端零相对导入、受改域零无类型 `Map`。
+
+---
+
+## 0.0a 2026-12-28 交付（电子发票开具/红冲异步通知 + 同步额度防重复开票门禁 + 小程序 TabBar 站内信红点全闭环）
 
 - **同步防重复开票门禁与 Outbox 完整闭环（`alop-invoice` ↔ `alop-finance` ↔ `alop-notification`，零新 DDL、强类型零 `Map`）**：
   - `alop-invoice` 新增 [InvoiceQuotaReservationPort.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/application/service/InvoiceQuotaReservationPort.java) 与纯 JDK 适配器 [HttpFinanceInvoiceQuotaAdapter.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/infrastructure/integration/HttpFinanceInvoiceQuotaAdapter.java)（在 [InvoiceServiceConfiguration.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/infrastructure/config/InvoiceServiceConfiguration.java) 注入 `ALOP_FINANCE_INTERNAL_BASE_URL` 与 `ALOP_INTERNAL_AUTH_TOKEN`），在提交开票申请时同步调用 `POST /internal/v1/invoice-quota/reserve` 预占 `invoice_quota_reservation`（`RESERVED`），同一核销单超额或重复申请实时 fail-closed 返回 **`409 INVOICE_QUOTA_EXCEEDED`**（本地事务失败自动补偿调用 `/internal/v1/invoice-quota/release`）。

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { App as AntApp, Empty, Table, Tabs, Tag } from 'antd';
+import React, { useEffect, useState } from 'react';
+import { Alert, App as AntApp, Empty, Table, Tabs, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
@@ -12,19 +12,38 @@ import { apOwnerApi } from '@/api/finance';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
+import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
 
 interface GenericRow {
   id?: number | string;
+  supplierId?: number | string;
   supplierNo?: string;
   supplierName?: string;
   supplierType?: string;
   payableNo?: string;
+  sourceType?: string;
+  sourceId?: number | string;
+  payableAmount?: number;
   amount?: number;
+  dueDate?: string;
   ownerNo?: string;
   ownerName?: string;
   ownerType?: string;
   status?: string;
 }
+
+const AP_SOURCE_LABEL: Record<string, string> = {
+  WORK_ORDER_DISPATCH: '维修派单结算',
+  SERVICE_CONTRACT: '服务外包合同',
+  SALES_COMMISSION: '渠道佣金结算',
+};
+
+const AP_STATUS_META: Record<string, { label: string; color: string }> = {
+  OPEN: { label: '待审核结算', color: 'processing' },
+  APPROVED: { label: '已审核待付', color: 'cyan' },
+  PAID: { label: '已结清打款', color: 'green' },
+  CLOSED: { label: '已关闭', color: 'default' },
+};
 
 function asArray(data: unknown): GenericRow[] {
   if (Array.isArray(data)) return data as GenericRow[];
@@ -36,6 +55,7 @@ function asArray(data: unknown): GenericRow[] {
 
 export const ApOwnerConsole: React.FC = () => {
   const { message } = AntApp.useApp();
+  const { focusApPayableId, focusBillLabel } = useLeasingFlowStore();
   const [supplierName, setSupplierName] = useState('BuildCare Engineering Ltd');
   const [supplierType, setSupplierType] = useState('MAINTENANCE');
   const [ownerName, setOwnerName] = useState('Park Property Holdings');
@@ -57,6 +77,18 @@ export const ApOwnerConsole: React.FC = () => {
   const [owners, setOwners] = useState<GenericRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<OperationResult | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.allSettled([apOwnerApi.listPayables(), apOwnerApi.listSuppliers()]).then(([pRes, sRes]) => {
+      if (cancelled) return;
+      if (pRes.status === 'fulfilled' && pRes.value) setPayables(asArray(pRes.value));
+      if (sRes.status === 'fulfilled' && sRes.value) setSuppliers(asArray(sRes.value));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [focusApPayableId]);
 
   const run = async (title: string, fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -92,6 +124,65 @@ export const ApOwnerConsole: React.FC = () => {
     { title: '状态', dataIndex: 'status', key: 'status', render: (v) => <Tag color="green">{v || 'ACTIVE'}</Tag> },
   ];
 
+  const payableCols: ColumnsType<GenericRow> = [
+    {
+      title: '应付单号',
+      key: 'payableNo',
+      width: 195,
+      render: (_, r) => {
+        const matched = focusApPayableId && String(r.id) === String(focusApPayableId);
+        return (
+          <div style={{ whiteSpace: 'nowrap' }}>
+            <div className="alop-mono" style={{ fontWeight: 600 }}>
+              {r.payableNo || `#${r.id}`}
+              {matched && <Tag color="purple" style={{ marginLeft: 6 }}>工单回写</Tag>}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>ID #{r.id ?? '-'}</div>
+          </div>
+        );
+      },
+    },
+    {
+      title: '来源类型',
+      key: 'sourceType',
+      width: 150,
+      render: (_, r) => (
+        <span style={{ whiteSpace: 'nowrap' }}>
+          {AP_SOURCE_LABEL[r.sourceType || ''] || r.sourceType || '-'}
+          {r.sourceId ? ` #${r.sourceId}` : ''}
+        </span>
+      ),
+    },
+    {
+      title: '应付金额',
+      key: 'payableAmount',
+      width: 115,
+      align: 'right',
+      render: (_, r) => (
+        <span className="alop-mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+          ¥{Number(r.payableAmount ?? r.amount ?? 0).toFixed(2)}
+        </span>
+      ),
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      width: 105,
+      render: (v?: string) => {
+        const meta = AP_STATUS_META[v || 'OPEN'] || { label: v || '待处理', color: 'default' };
+        return <Tag color={meta.color} style={{ marginInlineEnd: 0, whiteSpace: 'nowrap' }}>{meta.label}</Tag>;
+      },
+    },
+    {
+      title: '到期日',
+      dataIndex: 'dueDate',
+      key: 'dueDate',
+      width: 110,
+      render: (v?: string) => <span className="alop-mono" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{v || '-'}</span>,
+    },
+  ];
+
   const ownerCols: ColumnsType<GenericRow> = [
     { title: '业主 ID', dataIndex: 'id', key: 'id', width: 90, render: (v) => <span className="alop-mono">#{v ?? '-'}</span> },
     { title: '业主编码', dataIndex: 'ownerNo', key: 'ownerNo', render: (v) => <span className="alop-mono">{v || '-'}</span> },
@@ -107,6 +198,14 @@ export const ApOwnerConsole: React.FC = () => {
         code="AP & Owner Settlement"
         description="管理物业维修供应商档案、应付单据与托管业主周期收益结算批次审批。"
       />
+
+      {focusApPayableId && (
+        <Alert
+          type="info"
+          showIcon
+          message={`已从${focusBillLabel || '维修工单'}回写联动定位至 AP 应付单 #${focusApPayableId}，下方应付单据台账已高亮标记。`}
+        />
+      )}
 
       <div className="alop-metrics-bar">
         <div className="alop-metric-cell">
@@ -211,6 +310,21 @@ export const ApOwnerConsole: React.FC = () => {
                         <span>查询应付单据</span>
                       </button>
                     </PermissionGuard>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>应付单据台账（AP Payable · 含维修工单回写）</div>
+                    <Table<GenericRow>
+                      size="middle"
+                      rowKey={(r, i) => String(r.id ?? r.payableNo ?? i)}
+                      columns={payableCols}
+                      dataSource={payables}
+                      scroll={{ x: 'max-content' }}
+                      pagination={{ pageSize: 6, hideOnSinglePage: true }}
+                      locale={{
+                        emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无应付单据" />,
+                      }}
+                    />
                   </div>
 
                   <Table<GenericRow>

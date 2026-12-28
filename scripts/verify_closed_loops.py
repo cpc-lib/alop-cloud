@@ -661,8 +661,8 @@ def run_loop_6_repair_quote_and_verify(alice_tok: str, manager_tok: str) -> None
             time.sleep(1)
         record(
             loop,
-            "Quote confirm -> Outbox -> RabbitMQ -> alop-billing REPAIR bill",
-            bill_row == f"BILL-WO-{wo_id}|DRAFT|220.00|REPAIR",
+            "Quote confirm -> Outbox -> RabbitMQ -> alop-billing REPAIR ISSUED bill",
+            bill_row == f"BILL-WO-{wo_id}|ISSUED|220.00|REPAIR",
             f"billRow={bill_row or 'MISSING'}",
         )
 
@@ -722,12 +722,41 @@ def run_loop_6_repair_quote_and_verify(alice_tok: str, manager_tok: str) -> None
         c_sum_bw, r_sum_bw = req("GET", f"{GW}/api/app/v1/work-orders/{wo_id}/billing-summary", token=alice_tok)
         bw_parts = bw_row.split("|") if bw_row else ["0", "0"]
         c_bill_id = (r_sum_bw.get("data") or {}).get("charge", {}).get("billId")
+        # Verify one-click C-portal bill detail + cashier checkout against the back-written BILL-WO-* billId
+        c_bd, r_bd = req("GET", f"{GW}/api/app/v1/bills/{c_bill_id}", token=alice_tok) if c_bill_id else (0, {})
+        c_pay, r_pay = (
+            req(
+                "POST",
+                f"{GW}/api/app/v1/payments",
+                {
+                    "targets": [{"businessType": "BILL", "businessId": c_bill_id, "expectedAmount": 220.00}],
+                    "paymentMethod": "WECHAT_MINIAPP",
+                    "expectedTotalAmount": 220.00,
+                    "subject": f"维修账单-BILL-WO-{wo_id}",
+                    "returnUrl": "/pages/payment/result",
+                },
+                token=alice_tok,
+                headers={"Idempotency-Key": f"E2E-WO-BILL-{wo_id}"},
+            )
+            if c_bill_id
+            else (0, {})
+        )
+        wo_pay_no = (r_pay.get("data") or {}).get("paymentNo")
         record(
             loop,
-            "Billing & AP Outbox -> RabbitMQ -> work_order_charge bill_id & ap_payable_id back-write",
-            len(bw_parts) == 2 and bw_parts[0] != "0" and bw_parts[1] != "0" and c_sum_bw == 200 and str(c_bill_id) == bw_parts[0],
-            f"dbBillId={bw_parts[0]}, dbApPayableId={bw_parts[1]}, cPortalBillId={c_bill_id}",
+            "Billing & AP Outbox -> RabbitMQ -> work_order_charge back-write + C-portal bill & cashier checkout",
+            len(bw_parts) == 2 and bw_parts[0] != "0" and bw_parts[1] != "0"
+            and c_sum_bw == 200 and str(c_bill_id) == bw_parts[0]
+            and c_bd == 200 and (r_bd.get("data") or {}).get("status") == "ISSUED"
+            and c_pay == 200 and bool(wo_pay_no),
+            f"dbBillId={bw_parts[0]}, dbApPayableId={bw_parts[1]}, billDetail={c_bd}/{(r_bd.get('data') or {}).get('status')}, cashierPay={c_pay}/{wo_pay_no}",
         )
+        if wo_pay_no:
+            mysql_exec(
+                "alop_payment",
+                f"DELETE FROM payment_business_relation WHERE payment_order_id IN (SELECT id FROM payment_order WHERE tenant_id = 100 AND payment_no = '{wo_pay_no}');"
+                f"DELETE FROM payment_order WHERE tenant_id = 100 AND payment_no = '{wo_pay_no}';",
+            )
 
         # 3. Verify & rate: blocked 409 while OPEN, succeeds after COMPLETED -> CLOSED, duplicate 409, IDOR 404
         c_v_early, r_v_early = req("POST", f"{GW}/api/app/v1/work-orders/{wo_id}/verify-and-rate", {"rating": 5, "comment": "too early"}, token=alice_tok)

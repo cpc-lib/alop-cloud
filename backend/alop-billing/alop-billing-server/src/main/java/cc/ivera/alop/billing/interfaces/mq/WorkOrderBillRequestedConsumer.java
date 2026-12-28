@@ -33,14 +33,18 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
 
 /**
  * Idempotent RabbitMQ consumer translating {@code operations.work_order.bill_requested.v1}
- * events into {@code DRAFT} repair {@code bill} + {@code bill_item} ({@code charge_type='REPAIR'})
- * inside a single JDBC transaction guarded by {@link JdbcInboxDeduplicator} and {@code uk_bill},
- * and optionally emitting {@code billing.work_order_bill.created.v1} via Outbox for back-write.
+ * events into immediately {@code ISSUED} repair {@code bill} + {@code bill_item}
+ * ({@code charge_type='REPAIR'}) inside a single JDBC transaction guarded by
+ * {@link JdbcInboxDeduplicator} and {@code uk_bill}, emitting
+ * {@code billing.work_order_bill.created.v1} (for {@code alop-operations} back-write) and
+ * {@code billing.bill.issued.v1} (when linked to an agreement, for {@code alop-finance}
+ * receivable creation and {@code alop-notification} alert).
  */
 public class WorkOrderBillRequestedConsumer {
 
   public static final String EVENT_TYPE = "operations.work_order.bill_requested.v1";
   public static final String CREATED_EVENT_TYPE = "billing.work_order_bill.created.v1";
+  public static final String BILL_ISSUED_EVENT_TYPE = "billing.bill.issued.v1";
   public static final String CONSUMER_GROUP = "alop-billing.work-order-bill-requested";
 
   private static final Logger log = LoggerFactory.getLogger(WorkOrderBillRequestedConsumer.class);
@@ -194,6 +198,7 @@ public class WorkOrderBillRequestedConsumer {
                     idGenerator.getAsLong(), tenantId, billId, "REPAIR",
                     "维修工单费用 (" + workOrderNo + ")",
                     BigDecimal.ONE, amount, amount, BigDecimal.ZERO, amount, 0L, traceJson);
+                mapper.issueBill(tenantId, billId, 0, periodStart);
                 if (outboxStore != null) {
                   String outEventId = "evt-" + idGenerator.getAsLong();
                   String outPayload = "{\"eventId\":\"" + outEventId
@@ -201,7 +206,7 @@ public class WorkOrderBillRequestedConsumer {
                       + "\",\"eventVersion\":\"1.0\""
                       + ",\"aggregateType\":\"Bill\""
                       + ",\"aggregateId\":\"" + billId + "\""
-                      + ",\"aggregateVersion\":0"
+                      + ",\"aggregateVersion\":1"
                       + ",\"tenantId\":\"" + tenantId + "\""
                       + ",\"traceId\":\"" + outEventId + "\""
                       + ",\"occurredAt\":\"" + now + "\""
@@ -212,8 +217,33 @@ public class WorkOrderBillRequestedConsumer {
                       + ",\"amount\":\"" + amount.toPlainString() + "\"}}";
                   OutboxEvent evt = new OutboxEvent(
                       idGenerator.getAsLong(), tenantId, outEventId, "Bill",
-                      Long.toString(billId), 0L, CREATED_EVENT_TYPE, "1.0", outPayload);
+                      Long.toString(billId), 1L, CREATED_EVENT_TYPE, "1.0", outPayload);
                   outboxStore.enqueue(txConn, internalContextProvider.context(), "alop-billing", evt);
+
+                  if (agreementId > 0) {
+                    String issuedEventId = "evt-" + idGenerator.getAsLong();
+                    String issuedPayload = "{\"eventId\":\"" + issuedEventId
+                        + "\",\"eventType\":\"" + BILL_ISSUED_EVENT_TYPE
+                        + "\",\"eventVersion\":\"1.0\""
+                        + ",\"aggregateType\":\"Bill\""
+                        + ",\"aggregateId\":\"" + billId + "\""
+                        + ",\"aggregateVersion\":1"
+                        + ",\"tenantId\":\"" + tenantId + "\""
+                        + ",\"traceId\":\"" + issuedEventId + "\""
+                        + ",\"occurredAt\":\"" + now + "\""
+                        + ",\"data\":{\"billId\":" + billId
+                        + ",\"billNo\":\"" + escapeJson(billNo) + "\""
+                        + ",\"agreementId\":" + agreementId
+                        + ",\"customerId\":" + customerId
+                        + ",\"chargeType\":\"REPAIR\""
+                        + ",\"dueDate\":\"" + dueDate + "\""
+                        + ",\"payableAmount\":\"" + amount.toPlainString() + "\""
+                        + ",\"currency\":\"CNY\"}}";
+                    OutboxEvent issuedEvt = new OutboxEvent(
+                        idGenerator.getAsLong(), tenantId, issuedEventId, "Bill",
+                        Long.toString(billId), 1L, BILL_ISSUED_EVENT_TYPE, "1.0", issuedPayload);
+                    outboxStore.enqueue(txConn, internalContextProvider.context(), "alop-billing", issuedEvt);
+                  }
                 }
               } finally {
                 session.clearCache();

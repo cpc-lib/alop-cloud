@@ -379,7 +379,7 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   {resolvedTab === 'notification' && <NotificationTenantConsole />}
                   {resolvedTab === 'org' && <OrganizationConsole />}
                   {resolvedTab === 'rbac' && <RbacConsole />}
-                  {resolvedTab === 'ops' && <OperationsConsole />}
+                  {resolvedTab === 'ops' && <OperationsConsole onNavigateTab={setTab} />}
                   {resolvedTab === 'integration-file' && <IntegrationFileConsole />}
                 </Suspense>
               </LazyChunkErrorBoundary>

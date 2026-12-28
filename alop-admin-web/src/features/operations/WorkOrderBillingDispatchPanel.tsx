@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, App as AntApp, Button, Input, Select, Space, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { ArrowsClockwise, CheckCircle, HandCoins, MapPin, PaperPlaneTilt } from '@phosphor-icons/react';
+import { ArrowsClockwise, ArrowSquareOut, CheckCircle, CreditCard, HandCoins, MapPin, PaperPlaneTilt, Receipt } from '@phosphor-icons/react';
 import { getWorkflowInstance, startWorkflowInstance, type WorkflowInstanceView } from '@/api/approval';
 import { workOrderBillingDispatchApi, type WorkOrderCharge, type WorkOrderPoolItem } from '@/api/operations';
+import type { TabKey } from '@/config/navigation';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
+import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
 
 const ASSIGNEE_TYPE_LABEL: Record<string, string> = {
   EXTERNAL_FREELANCER: '外部接单师傅',
@@ -35,8 +37,13 @@ const DEMO_WORK_ORDERS = [
   { id: '985003', label: '#985003 空调保养（已完工）' },
 ];
 
-export const WorkOrderBillingDispatchPanel: React.FC = () => {
+interface WorkOrderBillingDispatchPanelProps {
+  onNavigateTab?: (tab: TabKey) => void;
+}
+
+export const WorkOrderBillingDispatchPanel: React.FC<WorkOrderBillingDispatchPanelProps> = ({ onNavigateTab }) => {
   const { message } = AntApp.useApp();
+  const { setBillingJump, setApPayableJump } = useLeasingFlowStore();
   const [workOrderId, setWorkOrderId] = useState('985001');
   const [chargeMode, setChargeMode] = useState<'FREE' | 'PAID'>('PAID');
   const [payerType, setPayerType] = useState<'TENANT' | 'OWNER' | 'PLATFORM'>('TENANT');
@@ -307,6 +314,72 @@ export const WorkOrderBillingDispatchPanel: React.FC = () => {
               showIcon
               message="租客已拒绝此前报价，请核对下方原因并调整报价后重新保存。"
             />
+          )}
+          {(currentCharge?.billId || currentCharge?.apPayableId) && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 8,
+                padding: '8px 10px',
+                borderRadius: 8,
+                background: 'var(--alop-surface-subtle, rgba(15, 118, 110, 0.06))',
+                border: '1px solid var(--alop-border)',
+              }}
+            >
+              <span style={{ fontSize: 12, fontWeight: 600 }}>回写单据一键跳转：</span>
+              <Space size={6} wrap>
+                {currentCharge.billId && (
+                  <>
+                    <Button
+                      size="small"
+                      type="primary"
+                      ghost
+                      icon={<Receipt size={13} />}
+                      onClick={() => {
+                        setBillingJump(
+                          String(currentCharge.billId),
+                          String(currentCharge.totalAmount ?? 0),
+                          `维修工单 #${workOrderId}`,
+                        );
+                        onNavigateTab?.('finance');
+                      }}
+                    >
+                      账单 #{currentCharge.billId} · 核销台账
+                    </Button>
+                    <Button
+                      size="small"
+                      type="primary"
+                      icon={<CreditCard size={13} />}
+                      onClick={() => {
+                        setBillingJump(
+                          String(currentCharge.billId),
+                          String(currentCharge.totalAmount ?? 0),
+                          `维修工单 #${workOrderId}`,
+                        );
+                        onNavigateTab?.('payment');
+                      }}
+                    >
+                      一键收银台收款 ¥{Number(currentCharge.totalAmount ?? 0).toFixed(2)}
+                    </Button>
+                  </>
+                )}
+                {currentCharge.apPayableId && (
+                  <Button
+                    size="small"
+                    icon={<ArrowSquareOut size={13} />}
+                    onClick={() => {
+                      setApPayableJump(String(currentCharge.apPayableId), `维修工单 #${workOrderId}`);
+                      onNavigateTab?.('ap');
+                    }}
+                  >
+                    AP 应付单 #{currentCharge.apPayableId}
+                  </Button>
+                )}
+              </Space>
+            </div>
           )}
           <Space wrap>
             <Input

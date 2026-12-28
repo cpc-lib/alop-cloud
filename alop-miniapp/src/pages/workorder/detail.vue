@@ -161,9 +161,28 @@ const handleConfirmAndPay = async () => {
   if (!charge.value || !currentId.value || confirming.value) return
   confirming.value = true
   try {
-    const updated = await confirmWorkOrderQuote(currentId.value, charge.value.version)
+    let updated = await confirmWorkOrderQuote(currentId.value, charge.value.version)
     charge.value = updated
-    uni.showToast({ title: '报价已确认，正在前往支付', icon: 'none' })
+    // Poll briefly for async RabbitMQ back-write of BILL-WO-* -> work_order_charge.bill_id
+    if (!updated.billId) {
+      for (let i = 0; i < 6; i++) {
+        await new Promise((r) => setTimeout(r, 500))
+        try {
+          const fresh = await getWorkOrderBillingSummary(currentId.value)
+          if (fresh?.charge?.billId) {
+            updated = fresh.charge
+            charge.value = updated
+            break
+          }
+        } catch {
+          // ignore transient poll error
+        }
+      }
+    }
+    uni.showToast({
+      title: updated.billId ? `已关联维修账单 #${updated.billId}，前往收银台` : '报价已确认，正在前往支付',
+      icon: 'none',
+    })
     const query = updated.billId
       ? `businessType=BILL&billId=${updated.billId}&businessId=${updated.billId}&amount=${updated.totalAmount}&subject=${encodeURIComponent(`维修账单-${detail.value?.workOrderNo || currentId.value}`)}`
       : `workOrderId=${currentId.value}&amount=${updated.totalAmount}&subject=${encodeURIComponent(`维修工单-${detail.value?.workOrderNo || currentId.value}`)}`
@@ -173,6 +192,11 @@ const handleConfirmAndPay = async () => {
   } finally {
     confirming.value = false
   }
+}
+
+const goToBillDetail = () => {
+  if (!charge.value?.billId) return
+  uni.navigateTo({ url: `/pages/bill/detail?id=${charge.value.billId}` })
 }
 
 const handleRejectQuote = async () => {
@@ -299,9 +323,9 @@ onLoad(async (query) => {
             <text class="m-kv-label">人工费</text>
             <text class="m-kv-val">{{ formatYuan(charge.laborFee) }}</text>
           </view>
-          <view v-if="charge.billId" class="m-kv-row">
+          <view v-if="charge.billId" class="m-kv-row" @tap="goToBillDetail">
             <text class="m-kv-label">关联维修账单</text>
-            <text class="m-kv-val">账单 #{{ charge.billId }}</text>
+            <text class="wo-bill-link">账单 #{{ charge.billId }} · 查看账单 ›</text>
           </view>
           <view class="m-kv-row wo-total-row">
             <text class="m-kv-label">应付合计</text>
@@ -353,13 +377,21 @@ onLoad(async (query) => {
             </button>
           </view>
 
-          <button
-            v-if="canGoPay"
-            class="wo-cta-btn"
-            @tap="goToPay"
-          >
-            {{ charge.billId ? `立即前往账单收银台缴费 ${formatYuan(charge.totalAmount)}` : `去支付 ${formatYuan(charge.totalAmount)}` }}
-          </button>
+          <view v-if="canGoPay" class="wo-action-row">
+            <button
+              class="wo-cta-btn wo-action-primary"
+              @tap="goToPay"
+            >
+              {{ charge.billId ? `一键跳转账单收银台缴费 ${formatYuan(charge.totalAmount)}` : `去支付 ${formatYuan(charge.totalAmount)}` }}
+            </button>
+            <button
+              v-if="charge.billId"
+              class="wo-bill-btn"
+              @tap="goToBillDetail"
+            >
+              查看账单
+            </button>
+          </view>
         </view>
         <view v-else class="wo-muted">工程师上门检测后将确认是否产生费用，暂无需付款。</view>
       </view>
@@ -581,6 +613,26 @@ onLoad(async (query) => {
 
 .wo-cta-btn[disabled] {
   opacity: 0.55;
+}
+
+.wo-bill-link {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: var(--m-accent, #0f766e);
+  white-space: nowrap;
+}
+
+.wo-bill-btn {
+  flex: 0.7;
+  background: #f0fdfa;
+  color: #0f766e;
+  border: 1rpx solid #99f6e4;
+  border-radius: 14rpx;
+  font-size: 25rpx;
+  font-weight: 600;
+  padding: 18rpx 14rpx;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
 .wo-reject-btn {

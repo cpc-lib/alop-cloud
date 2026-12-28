@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { App as AntApp, Space, Steps, Tabs, Tag } from 'antd';
+import { Alert, App as AntApp, Space, Steps, Tabs, Tag } from 'antd';
 import {
   ArrowsLeftRight,
   Calculator,
@@ -16,6 +16,7 @@ import { PayloadInspector, type OperationResult } from '@/components/PayloadInsp
 import { ReconciliationCenter } from '@/features/finance/ReconciliationCenter';
 import { RentUtilityRuleConsole } from '@/features/finance/RentUtilityRuleConsole';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
+import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
 
 const TAX_CATEGORIES = [
   { code: 'RENT_VAT', label: '租金增值税' },
@@ -25,7 +26,8 @@ const TAX_CATEGORIES = [
 
 export const FinanceConsole: React.FC = () => {
   const { message } = AntApp.useApp();
-  const [billId, setBillId] = useState('1001');
+  const { focusBillId, focusBillLabel } = useLeasingFlowStore();
+  const [billId, setBillId] = useState(() => focusBillId || '982002');
   const [billVersion, setBillVersion] = useState('0');
   const [collectionId, setCollectionId] = useState('2001');
   const [receivableId, setReceivableId] = useState('3001');
@@ -35,6 +37,12 @@ export const FinanceConsole: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<OperationResult | null>(null);
   const [scopedBillInfo, setScopedBillInfo] = useState<ScopedListResult<ScopedBillItem> | null>(null);
+
+  useEffect(() => {
+    if (focusBillId) {
+      setBillId(focusBillId);
+    }
+  }, [focusBillId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,6 +94,14 @@ export const FinanceConsole: React.FC = () => {
       />
 
       <DataScopeStrip label="当前账单数据权限域" data={scopedBillInfo} unit="张" />
+
+      {focusBillId && (
+        <Alert
+          type="info"
+          showIcon
+          message={`已从${focusBillLabel || '维修工单'}回写联动定位至账单 #${focusBillId}，下方「账单 ID」已自动填入。`}
+        />
+      )}
 
       <Tabs
         defaultActiveKey="billing"

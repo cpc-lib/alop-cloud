@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { App as AntApp, Descriptions, Tag } from 'antd';
+import React, { useEffect, useState } from 'react';
+import { Alert, App as AntApp, Descriptions, Tag } from 'antd';
 import {
   ArrowCounterClockwise,
   CreditCard,
@@ -13,6 +13,7 @@ import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
 import { WithdrawApprovalPanel } from '@/features/payment/WithdrawApprovalPanel';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
+import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
 
 const CHANNELS = [
   { code: 'WECHAT', label: '微信支付' },
@@ -28,14 +29,25 @@ const REFUND_REASONS = [
 
 export const PaymentRefundConsole: React.FC = () => {
   const { message } = AntApp.useApp();
-  const [paymentNo, setPaymentNo] = useState('PAY-202612-001');
-  const [customerId, setCustomerId] = useState('501');
-  const [amount, setAmount] = useState('1000');
+  const { focusBillId, focusBillAmount, focusBillLabel } = useLeasingFlowStore();
+  const [paymentNo, setPaymentNo] = useState(() =>
+    focusBillId ? `PAY-BILL-${focusBillId}` : 'PAY-202612-001',
+  );
+  const [customerId, setCustomerId] = useState(() => (focusBillId ? '1001' : '501'));
+  const [amount, setAmount] = useState(() => focusBillAmount || '1000');
   const [channel, setChannel] = useState('WECHAT');
   const [refundReason, setRefundReason] = useState('CUSTOMER_REQUEST');
   const [currentOrder, setCurrentOrder] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<OperationResult | null>(null);
+
+  useEffect(() => {
+    if (focusBillId) {
+      setPaymentNo(`PAY-BILL-${focusBillId}`);
+      setCustomerId('1001');
+      if (focusBillAmount) setAmount(focusBillAmount);
+    }
+  }, [focusBillId, focusBillAmount]);
 
   const run = async (title: string, fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -75,6 +87,14 @@ export const PaymentRefundConsole: React.FC = () => {
         code="Payment & Refund"
         description="基于 PaymentOrder → PaymentAttempt → PaymentTransaction 三层模型管理渠道收单、主动查单与原路退款。"
       />
+
+      {focusBillId && (
+        <Alert
+          type="info"
+          showIcon
+          message={`已从${focusBillLabel || '维修工单'}带入关联维修账单 #${focusBillId}（¥${Number(focusBillAmount || 0).toFixed(2)}），可直接核验并创建收款指令。`}
+        />
+      )}
 
       <div className="alop-callout alop-callout-warn">
         <ShieldWarning size={16} aria-hidden="true" />

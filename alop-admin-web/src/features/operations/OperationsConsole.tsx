@@ -9,6 +9,7 @@ import {
 import { operationsApi } from '@/api/operations';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
+import type { TabKey } from '@/config/navigation';
 import { WorkOrderBillingDispatchPanel } from '@/features/operations/WorkOrderBillingDispatchPanel';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 
@@ -36,7 +37,11 @@ const PRIORITIES = [
   { code: 'URGENT', label: '紧急', color: 'red' },
 ];
 
-export const OperationsConsole: React.FC = () => {
+interface OperationsConsoleProps {
+  onNavigateTab?: (tab: TabKey) => void;
+}
+
+export const OperationsConsole: React.FC<OperationsConsoleProps> = ({ onNavigateTab }) => {
   const { message } = AntApp.useApp();
   const [query, setQuery] = useState('');
   const [docType, setDocType] = useState('');
@@ -272,7 +277,7 @@ export const OperationsConsole: React.FC = () => {
         </div>
       </div>
 
-      <WorkOrderBillingDispatchPanel />
+      <WorkOrderBillingDispatchPanel onNavigateTab={onNavigateTab} />
 
       <PayloadInspector result={result} />
     </section>

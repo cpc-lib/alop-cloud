@@ -355,11 +355,11 @@ INSERT IGNORE INTO work_order_charge
    bill_id, ap_payable_id, user_confirmed_at, version, updated_at)
 VALUES
   (985101, 100, 985001, 'PAID', 'TENANT', '租客日常使用损耗（陶瓷阀芯+软管更换）',
-   120.00, 180.00, 300.00, 150.00, 'CNY', 'QUOTED', 982002, NULL, NULL, 0, NOW()),
+   120.00, 180.00, 300.00, 150.00, 'CNY', 'QUOTED', 982002, 987101, NULL, 0, NOW()),
   (985102, 100, 985002, 'FREE', 'PROPERTY', '建筑结构与质保期内免费维护',
    0.00, 0.00, 0.00, 80.00, 'CNY', 'NOT_REQUIRED', NULL, NULL, NOW(), 0, NOW()),
   (985103, 100, 985003, 'FREE', 'PROPERTY', '年度预防性保养计划',
-   0.00, 0.00, 0.00, 120.00, 'CNY', 'NOT_REQUIRED', NULL, NULL, NOW(), 0, NOW());
+   0.00, 0.00, 0.00, 120.00, 'CNY', 'NOT_REQUIRED', NULL, 987103, NOW(), 0, NOW());
 
 INSERT IGNORE INTO work_order_dispatch
   (id, tenant_id, work_order_id, dispatch_mode, assignee_type, assignee_id, supplier_id,

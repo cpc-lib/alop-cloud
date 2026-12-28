@@ -51,6 +51,9 @@ onLoad((query) => {
   } else if (query?.agreementId) {
     if (!query?.businessType) businessType.value = 'AGREEMENT'
     businessId.value = String(query.agreementId)
+  } else if (query?.workOrderId) {
+    businessType.value = 'BILL'
+    businessId.value = String(query.workOrderId)
   }
   if (query?.amount) amount.value = String(query.amount)
   if (query?.subject) {
