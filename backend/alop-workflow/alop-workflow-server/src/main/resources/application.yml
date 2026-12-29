@@ -1,6 +1,38 @@
 spring:
   application:
     name: alop-workflow
+  cloud:
+    nacos:
+      discovery:
+        enabled: ${SPRING_CLOUD_NACOS_DISCOVERY_ENABLED:false}
+        server-addr: ${ALOP_NACOS_SERVER_ADDR:nacos:8848}
+        namespace: ${ALOP_NACOS_NAMESPACE:public}
+        group: ${ALOP_NACOS_GROUP:ALOP_GROUP}
+      config:
+        enabled: false
+    sentinel:
+      enabled: ${ALOP_SENTINEL_ENABLED:false}
+      eager: false
+      transport:
+        dashboard: ${ALOP_SENTINEL_DASHBOARD:}
+        port: ${ALOP_SENTINEL_TRANSPORT_PORT:8719}
+      datasource:
+        flow:
+          nacos:
+            server-addr: ${ALOP_NACOS_SERVER_ADDR:nacos:8848}
+            namespace: ${ALOP_NACOS_NAMESPACE:public}
+            group-id: ${ALOP_SENTINEL_GROUP:ALOP_SENTINEL_GROUP}
+            data-id: ${spring.application.name}-flow-rules
+            data-type: json
+            rule-type: flow
+        degrade:
+          nacos:
+            server-addr: ${ALOP_NACOS_SERVER_ADDR:nacos:8848}
+            namespace: ${ALOP_NACOS_NAMESPACE:public}
+            group-id: ${ALOP_SENTINEL_GROUP:ALOP_SENTINEL_GROUP}
+            data-id: ${spring.application.name}-degrade-rules
+            data-type: json
+            rule-type: degrade
   threads:
     virtual:
       enabled: true
@@ -31,6 +63,10 @@ server:
     min-response-size: 1024
     mime-types: application/json,text/plain,text/html,text/css,application/javascript
 alop:
+  rpc:
+    enabled: ${ALOP_RPC_ENABLED:false}
+  sentinel:
+    enabled: ${ALOP_SENTINEL_ENABLED:false}
   internal:
     auth-token: ${ALOP_INTERNAL_AUTH_TOKEN:}
   saga:
@@ -64,3 +100,22 @@ management:
   metrics:
     tags:
       application: ${spring.application.name}
+dubbo:
+  enabled: ${ALOP_RPC_ENABLED:false}
+  application:
+    name: ${spring.application.name}
+    qos-enable: false
+    serialize-check-status: WARN
+  protocol:
+    name: tri
+    port: ${ALOP_DUBBO_PORT:20804}
+    prefer-serialization: fastjson2,hessian2
+  registry:
+    address: ${DUBBO_REGISTRY_ADDRESS:N/A}
+    register-mode: instance
+  consumer:
+    retries: 0
+    timeout: ${ALOP_DUBBO_TIMEOUT_MS:3000}
+    check: false
+  scan:
+    base-packages: cc.ivera.alop

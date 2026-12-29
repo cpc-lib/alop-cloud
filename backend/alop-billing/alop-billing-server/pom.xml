@@ -100,6 +100,16 @@
       <artifactId>alop-spring-boot-starter-observability</artifactId>
       <version>${revision}</version>
     </dependency>
+    <dependency>
+      <groupId>cc.ivera.alop</groupId>
+      <artifactId>alop-spring-boot-starter-sentinel</artifactId>
+      <version>${revision}</version>
+    </dependency>
+    <dependency>
+      <groupId>cc.ivera.alop</groupId>
+      <artifactId>alop-spring-boot-starter-rpc</artifactId>
+      <version>${revision}</version>
+    </dependency>
   </dependencies>
   <build>
     <plugins>
