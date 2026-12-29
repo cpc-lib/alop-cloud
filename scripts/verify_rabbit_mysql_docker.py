@@ -37,6 +37,8 @@ SCHEMA_MIGRATIONS = {
         FLYWAY_ROOT / "billing" / "V1__init.sql",
         FLYWAY_ROOT / "payment" / "V1__init.sql",
         FLYWAY_ROOT / "finance" / "V1__init.sql",
+        FLYWAY_ROOT / "finance" / "V2__refund_amount_reservation.sql",
+        ROOT / "backend" / "alop-finance" / "alop-finance-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__durable_saga_tables.sql",
         FLYWAY_ROOT / "integration" / "V1__init.sql",
     ],
     "alop_tenant_it": [
@@ -47,6 +49,8 @@ SCHEMA_MIGRATIONS = {
         FLYWAY_ROOT / "billing" / "V1__init.sql",
         FLYWAY_ROOT / "payment" / "V1__init.sql",
         FLYWAY_ROOT / "finance" / "V1__init.sql",
+        FLYWAY_ROOT / "finance" / "V2__refund_amount_reservation.sql",
+        ROOT / "backend" / "alop-finance" / "alop-finance-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__durable_saga_tables.sql",
         FLYWAY_ROOT / "integration" / "V1__init.sql",
     ],
     "alop_iam_it": [
@@ -71,6 +75,7 @@ INTEGRATION_TESTS = [
     "FinanceAllocationConcurrencyIT",
     "BusinessClosureSagaIT",
     "InvoiceQuotaConcurrencyIT",
+    "DurableSagaFaultInjectionIT",
 ]
 
 
@@ -261,6 +266,7 @@ def main() -> int:
             f"-Dalop.rabbit.password={rabbit_password}",
             "-Dalop.redis.host=127.0.0.1",
             f"-Dalop.redis.port={redis_port}",
+            "-Dmaven.compiler.useIncrementalCompilation=false",
             "test", "-B",
         ]
         print("[MAVEN] Running integration tests:", ", ".join(INTEGRATION_TESTS), flush=True)
