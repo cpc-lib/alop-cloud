@@ -108,7 +108,9 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4064, 'payment:refund:apply', 'Apply Payment Refunds', 'payment'),
   (4065, 'payment:query-provider', 'Query Payment Provider', 'payment'),
   (4066, 'finance:manual-collection', 'Manual Collection & Allocation', 'finance'),
-  (4067, 'finance:receivable:view', 'View Finance Receivables', 'finance');
+  (4067, 'finance:receivable:view', 'View Finance Receivables', 'finance'),
+  (4068, 'ap:payment-request:create', 'Create AP Payment Requests', 'ap'),
+  (4069, 'owner:settlement:view', 'View Owner Settlement Batches', 'owner');
 
 INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4015), (3001, 4016), (3001, 4017), (3001, 4018), (3001, 4019),
@@ -118,11 +120,11 @@ INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4050), (3001, 4051), (3001, 4052), (3001, 4053),
   (3001, 4054), (3001, 4055), (3001, 4056), (3001, 4057),
   (3001, 4058), (3001, 4059), (3001, 4060), (3001, 4061),
-  (3001, 4062), (3001, 4063), (3001, 4064), (3001, 4065), (3001, 4066), (3001, 4067),
+  (3001, 4062), (3001, 4063), (3001, 4064), (3001, 4065), (3001, 4066), (3001, 4067), (3001, 4068), (3001, 4069),
   (3011, 4058), (3011, 4059), (3011, 4060), (3011, 4061),
   (3011, 4062), (3011, 4063), (3011, 4064), (3011, 4065), (3011, 4066), (3011, 4067),
   (3012, 4008), (3012, 4055), (3012, 4058), (3012, 4059), (3012, 4060), (3012, 4061),
-  (3012, 4062), (3012, 4064), (3012, 4065), (3012, 4067),
+  (3012, 4062), (3012, 4064), (3012, 4065), (3012, 4067), (3012, 4068), (3012, 4069),
   (3013, 4058);
 
 INSERT IGNORE INTO tenant_user_membership (id, tenant_id, user_id, employee_no, display_name, status, version) VALUES

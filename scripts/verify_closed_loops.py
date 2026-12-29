@@ -13,6 +13,9 @@ Verifies the 5 core end-to-end loops against a running local Compose stack
   Loop 8: Saga fault injection, Reconciliation Center discrepancy API/Prometheus & live docker kill lease-takeover drill
   Loop 9: Strong-token /internal/** zone guard & Payment -> HMAC callback -> Collection -> Refund -> Invoice sandbox
   Loop 10: Nacos ALOP_GROUP registry, mTLS secure=true metadata, Sentinel dynamic 429 push & Dubbo 3 Triple ports
+  Loop 11: Owner Settlement (alop-owner-settlement -> RabbitMQ -> alop-ap -> Dubbo 3 -> alop-payment -> RabbitMQ -> AP PAID & Owner Batch SETTLED)
+  Loop 12: Sales / Presale (Permit -> Escrow -> CAS Subscription -> Contract -> MQ Billing/AP/Asset -> 5-Gate Title Transfer -> C-Portal & SoD Cancellation)
+  Loop 13: AP Supplier Batched Payout & Full Receipt Back-Write (Strong-Token Internal AP -> Multi-Payable Batch -> Dubbo 3 -> SoD Bank Receipt -> Batch PAID & payout_order)
 
 Usage:
   python scripts/verify_closed_loops.py
@@ -41,6 +44,7 @@ ES = "http://127.0.0.1:49200"
 FINANCE_DIRECT = "http://127.0.0.1:48112"
 PAYMENT_DIRECT = "http://127.0.0.1:48111"
 ORG_DIRECT = "http://127.0.0.1:48102"
+AP_DIRECT = "http://127.0.0.1:48114"
 MYSQL_CONTAINER = "alop-local-e2e-mysql-1"
 FINANCE_CONTAINER = "alop-local-e2e-alop-finance-1"
 MYSQL_USER = "root"
@@ -1821,6 +1825,887 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(
     )
 
 
+def run_loop_11_owner_settlement(alice_tok: str, auditor_tok: str) -> None:
+    loop = "L11-OwnerSettlement"
+    ts = int(time.time())
+    owner_id = None
+    batch_id = None
+    os_payable_id = None
+    pr_id = None
+    wd_id = None
+    try:
+        # 1. Create Property Owner + Settlement Batch (DRAFT) + CAS Approve -> Outbox -> RabbitMQ -> alop-ap Payable
+        c_own, r_own = req(
+            "POST",
+            f"{GW}/api/admin/v1/property-owners",
+            {
+                "ownerNo": f"OWN-E2E-{ts}",
+                "ownerType": "CORPORATE",
+                "ownerName": f"阳光托管业主集团-{ts}",
+                "taxNo": "91310000MA1E2E001X",
+            },
+            token=alice_tok,
+        )
+        owner_id = r_own.get("data", {}).get("id")
+        c_bat, r_bat = req(
+            "POST",
+            f"{GW}/api/admin/v1/owner-settlements",
+            {
+                "batchNo": f"OSB-E2E-{ts}",
+                "ownerId": owner_id,
+                "periodStart": "2026-12-01",
+                "periodEnd": "2026-12-31",
+                "grossAmount": 15000.00,
+                "deductionAmount": 3000.00,
+                "currency": "CNY",
+            },
+            token=alice_tok,
+        )
+        batch_id = r_bat.get("data", {}).get("id")
+        c_stale, _ = req("POST", f"{GW}/api/admin/v1/owner-settlements/{batch_id}/approve?version=99", token=alice_tok)
+        c_app, r_app = req("POST", f"{GW}/api/admin/v1/owner-settlements/{batch_id}/approve?version=0", token=alice_tok)
+
+        os_payable = None
+        for _ in range(15):
+            c_p, r_p = req("GET", f"{GW}/api/admin/v1/payables?supplierId={owner_id}", token=alice_tok)
+            if c_p == 200:
+                items = r_p.get("data", {}).get("items", [])
+                os_payable = next((p for p in items if p.get("payableNo") == f"AP-OSB-{batch_id}"), None)
+                if os_payable is not None:
+                    os_payable_id = os_payable.get("id")
+                    break
+            time.sleep(1)
+
+        ok_step1 = (
+            c_own == 200
+            and owner_id is not None
+            and c_bat == 200
+            and batch_id is not None
+            and float(r_bat.get("data", {}).get("payableAmount", 0)) == 12000.0
+            and c_stale == 409
+            and c_app == 200
+            and r_app.get("data", {}).get("status") == "APPROVED"
+            and os_payable is not None
+            and os_payable.get("sourceType") == "OWNER_SETTLEMENT"
+            and float(os_payable.get("payableAmount", 0)) == 12000.0
+            and os_payable.get("status") == "OPEN"
+        )
+        record(
+            loop,
+            "Owner batch CAS approve -> Outbox -> RabbitMQ -> alop-ap OWNER_SETTLEMENT payable",
+            ok_step1,
+            f"owner={owner_id}, batch={batch_id}, stale={c_stale}, app={c_app}, apPayable={os_payable_id}/{os_payable.get('payableNo') if os_payable else None}",
+        )
+
+        if os_payable_id is None:
+            record(loop, "AP payment request -> Dubbo 3 withdraw bridge (PENDING_REVIEW) -> fail-closed 503 revert", False, "skipped: missing os_payable_id")
+            record(loop, "SoD 403 self / 200 auditor bank receipt -> RabbitMQ -> AP PAID & payout_order -> Owner Batch SETTLED", False, "skipped: missing os_payable_id")
+            return
+
+        # 2. AP Payment Request -> Dubbo 3 Triple Withdraw Bridge (PENDING_REVIEW) -> Fail-closed 503 dispatch revert
+        c_pr, r_pr = req(
+            "POST",
+            f"{GW}/api/admin/v1/payment-requests",
+            {
+                "currency": "CNY",
+                "items": [{"payableId": os_payable_id, "amount": 12000.00}],
+                "reason": "E2E Owner Settlement Payout",
+            },
+            token=alice_tok,
+        )
+        pr_id = (r_pr.get("data") or {}).get("id")
+        c_br, r_br = req(
+            "POST",
+            f"{GW}/api/admin/v1/ap/payment-requests/{pr_id}/create-withdraw",
+            {
+                "applicantUserId": 1001,
+                "sourceType": "OWNER_SETTLEMENT",
+                "channel": "BANK_FALLBACK",
+                "merchantMode": "TENANT_DIRECT",
+                "credentialRef": "secret://tenant/100/bank",
+                "amount": 12000.00,
+                "currency": "CNY",
+                "payeeName": "阳光托管业主集团",
+                "payeeAccount": "6222020200007788",
+                "payeeBankName": "中国工商银行",
+            },
+            token=alice_tok,
+        )
+        c_wl, r_wl = req("GET", f"{GW}/api/admin/v1/withdraws?status=PENDING_REVIEW&limit=50", token=auditor_tok)
+        wd = next((w for w in r_wl.get("data", {}).get("items", []) if w.get("withdrawNo") == f"AP-WD-{pr_id}"), None)
+        wd_id = wd.get("id") if wd else None
+        wd_ver = wd.get("version", 0) if wd else 0
+
+        c_disp, r_disp = req(
+            "POST",
+            f"{GW}/api/admin/v1/withdraws/{wd_id}/dispatch",
+            {"version": wd_ver, "rawPayeeAccount": "6222020200007788"},
+            token=auditor_tok,
+        )
+        c_wl2, r_wl2 = req("GET", f"{GW}/api/admin/v1/withdraws?status=PENDING_REVIEW&limit=50", token=auditor_tok)
+        wd_after_503 = next((w for w in r_wl2.get("data", {}).get("items", []) if w.get("id") == wd_id), None)
+        wd_ver2 = wd_after_503.get("version", wd_ver) if wd_after_503 else wd_ver
+
+        ok_step2 = (
+            c_pr == 200
+            and pr_id is not None
+            and c_br == 200
+            and wd is not None
+            and wd.get("payeeAccountMasked") == "****7788"
+            and c_disp == 503
+            and r_disp.get("code") == "BANK_FALLBACK_NOT_CONFIGURED"
+            and wd_after_503 is not None
+            and wd_after_503.get("status") == "PENDING_REVIEW"
+        )
+        record(
+            loop,
+            "AP payment request -> Dubbo 3 withdraw bridge (PENDING_REVIEW) -> fail-closed 503 revert",
+            ok_step2,
+            f"pr={pr_id}, bridge={c_br}, wd={wd_id}(mask={wd.get('payeeAccountMasked') if wd else None}), disp={c_disp}/{r_disp.get('code')}, reverted={wd_after_503.get('status') if wd_after_503 else None}",
+        )
+
+        # 3. SoD Dual-Review Bank Receipt Confirm -> RabbitMQ -> AP PAID + payout_order -> Owner Batch SETTLED
+        bank_rcp = f"BANK-RCP-OSB-{batch_id}"
+        c_self, r_self = req(
+            "POST",
+            f"{GW}/api/admin/v1/withdraws/{wd_id}/confirm-bank-receipt",
+            {"version": wd_ver2, "bankReceiptNo": bank_rcp, "remark": "self-approval must fail"},
+            token=alice_tok,
+        )
+        c_conf, r_conf = req(
+            "POST",
+            f"{GW}/api/admin/v1/withdraws/{wd_id}/confirm-bank-receipt",
+            {"version": wd_ver2, "bankReceiptNo": bank_rcp, "remark": "auditor verified corporate transfer slip"},
+            token=auditor_tok,
+        )
+
+        pr_exec = False
+        payable_paid = False
+        payout_row = ""
+        batch_settled = False
+        for _ in range(18):
+            c_prs, r_prs = req("GET", f"{GW}/api/admin/v1/payment-requests?status=EXECUTED", token=alice_tok)
+            if c_prs == 200:
+                pr_exec = any(x.get("id") == pr_id for x in r_prs.get("data", {}).get("items", []))
+            c_ps, r_ps = req("GET", f"{GW}/api/admin/v1/payables?supplierId={owner_id}", token=alice_tok)
+            if c_ps == 200:
+                p_row = next((p for p in r_ps.get("data", {}).get("items", []) if p.get("id") == os_payable_id), None)
+                payable_paid = (
+                    p_row is not None
+                    and p_row.get("status") == "PAID"
+                    and float(p_row.get("outstandingAmount", -1)) == 0.0
+                )
+            payout_row = mysql_query(
+                "alop_ap",
+                f"SELECT CONCAT(payout_no,'|',provider_request_no,'|',status,'|',amount) "
+                f"FROM payout_order WHERE tenant_id = 100 AND payout_no = 'AP-WD-{pr_id}' LIMIT 1;",
+            )
+            c_bs, r_bs = req("GET", f"{GW}/api/admin/v1/owner-settlements?ownerId={owner_id}", token=alice_tok)
+            if c_bs == 200:
+                b_row = next((b for b in r_bs.get("data", {}).get("items", []) if b.get("id") == batch_id), None)
+                batch_settled = b_row is not None and b_row.get("status") == "SETTLED"
+            if pr_exec and payable_paid and payout_row and batch_settled:
+                break
+            time.sleep(1)
+
+        ok_step3 = (
+            c_self == 403
+            and r_self.get("code") == "WITHDRAW_SELF_APPROVAL_FORBIDDEN"
+            and c_conf == 200
+            and r_conf.get("data", {}).get("status") == "SUCCEEDED"
+            and r_conf.get("data", {}).get("providerBillNo") == bank_rcp
+            and pr_exec
+            and payable_paid
+            and payout_row == f"AP-WD-{pr_id}|{bank_rcp}|SUCCEEDED|12000.00"
+            and batch_settled
+        )
+        record(
+            loop,
+            "SoD 403 self / 200 auditor bank receipt -> RabbitMQ -> AP PAID & payout_order -> Owner Batch SETTLED",
+            ok_step3,
+            f"self={c_self}/{r_self.get('code')}, conf={c_conf}, prExec={pr_exec}, apPaid={payable_paid}, payoutRow={payout_row}, batchSettled={batch_settled}",
+        )
+    finally:
+        if wd_id is not None:
+            mysql_exec("alop_payment", f"DELETE FROM withdraw_order WHERE tenant_id = 100 AND id = {wd_id};")
+        if pr_id is not None:
+            mysql_exec("alop_ap", f"DELETE FROM payout_order WHERE tenant_id = 100 AND request_id = {pr_id};")
+            mysql_exec("alop_ap", f"DELETE FROM payment_request_item WHERE tenant_id = 100 AND payment_request_id = {pr_id};")
+            mysql_exec("alop_ap", f"DELETE FROM payment_request WHERE tenant_id = 100 AND id = {pr_id};")
+        if os_payable_id is not None:
+            mysql_exec("alop_ap", f"DELETE FROM payable WHERE tenant_id = 100 AND id = {os_payable_id};")
+        if batch_id is not None:
+            mysql_exec("alop_owner_settlement", f"DELETE FROM owner_settlement_batch WHERE tenant_id = 100 AND id = {batch_id};")
+        if owner_id is not None:
+            mysql_exec("alop_owner_settlement", f"DELETE FROM property_owner WHERE tenant_id = 100 AND id = {owner_id};")
+
+
+def run_loop_12_sales_presale(alice_tok: str, manager_tok: str, tenant_user_tok: str) -> None:
+    loop = "L12-SalesPresale"
+    ts = int(time.time())
+    unit_a = 999121
+    unit_b = 999122
+    permit_id = None
+    escrow_id = None
+    sub_id = None
+    contract_id = None
+    contract_no = None
+    broker_sup_id = None
+    comm_id = None
+    cancel_id = None
+    milestone_ids: list[int] = []
+    try:
+        # Prepare two dedicated sellable resource units in alop_asset
+        mysql_exec(
+            "alop_asset",
+            f"DELETE FROM resource_unit WHERE tenant_id = 100 AND id IN ({unit_a}, {unit_b}); "
+            f"INSERT INTO resource_unit "
+            f"(id, tenant_id, asset_id, space_id, resource_code, resource_name, resource_type, area, capacity, "
+            f" rentable, sellable, physical_status, sale_status, version, deleted, created_at, updated_at) VALUES "
+            f"({unit_a}, 100, 101, NULL, 'SALE-U1-{ts % 10000}', '预售 E2E 住宅 101', 'APARTMENT_UNIT', 90.00, 4, 0, 1, 'AVAILABLE', 'FOR_SALE', 0, 0, NOW(3), NOW(3)), "
+            f"({unit_b}, 100, 101, NULL, 'SALE-P1-{ts % 10000}', '预售 E2E 车位 P01', 'PARKING_SPACE', 10.00, 1, 0, 1, 'AVAILABLE', 'FOR_SALE', 0, 0, NOW(3), NOW(3));",
+        )
+        mysql_exec(
+            "alop_agreement",
+            f"DELETE FROM sale_inventory_guard WHERE tenant_id = 100 AND resource_unit_id IN ({unit_a}, {unit_b});",
+        )
+
+        # 1. Presale Permit + Escrow Account + Multi-Unit CAS Subscription + Concurrent Double-Lock 409
+        c_pm, r_pm = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/permits",
+            {
+                "assetId": 101,
+                "permitNo": f"YS-E2E-{ts}",
+                "authority": "SH-HOUSING",
+                "approvedArea": 10000.00,
+                "approvedUnits": 100,
+                "validFrom": "2026-01-01T00:00:00Z",
+            },
+            token=alice_tok,
+        )
+        permit_id = r_pm.get("data", {}).get("id")
+        c_es, r_es = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/escrow-accounts",
+            {
+                "assetId": 101,
+                "permitId": permit_id,
+                "bankCode": "ICBC",
+                "bankName": "工商银行预售资金监管专户",
+                "accountCiphertext": "VAULT_REF::e2e-presale-escrow-cipher",
+                "accountMasked": f"****{ts % 10000:04d}",
+                "accountType": "ESCROW_KEY",
+                "capAmount": 50000000.00,
+            },
+            token=alice_tok,
+        )
+        escrow_id = r_es.get("data", {}).get("id")
+        sub_body = {
+            "permitId": permit_id,
+            "assetId": 101,
+            "customerId": 1006,
+            "deliveryMode": "VACANT_DELIVERY",
+            "agreedTotalPrice": 2000000.00,
+            "depositAmount": 100000.00,
+            "depositRule": "CONVERTIBLE",
+            "expireAt": "2027-12-31T23:59:59Z",
+            "items": [
+                {"resourceUnitId": unit_a, "estimatedArea": 90.00, "listUnitPrice": 20000.00, "agreedAmount": 1800000.00},
+                {"resourceUnitId": unit_b, "estimatedArea": 10.00, "listUnitPrice": 20000.00, "agreedAmount": 200000.00},
+            ],
+        }
+        c_sub, r_sub = req("POST", f"{GW}/api/admin/v1/sales/subscriptions", sub_body, token=alice_tok)
+        sub_id = r_sub.get("data", {}).get("id")
+        c_dup, r_dup = req("POST", f"{GW}/api/admin/v1/sales/subscriptions", sub_body, token=alice_tok)
+        ok_s1 = (
+            c_pm == 200 and permit_id is not None
+            and c_es == 200 and escrow_id is not None
+            and c_sub == 200 and r_sub.get("data", {}).get("status") == "DEPOSIT_PENDING"
+            and c_dup == 409 and r_dup.get("code") == "SALE_UNIT_ALREADY_RESERVED"
+        )
+        record(
+            loop,
+            "Presale permit + escrow + multi-unit CAS subscription + double-lock 409",
+            ok_s1,
+            f"permit={permit_id}, escrow={escrow_id}, sub={sub_id}, dup={c_dup}/{r_dup.get('code')}",
+        )
+
+        # 2. Confirm Deposit -> Sign Contract -> Outbox -> RabbitMQ -> alop-billing SBILL-* (source_type=SALE)
+        sign_body = {
+            "subscriptionId": sub_id,
+            "escrowAccountId": escrow_id,
+            "paymentMethod": "MORTGAGE",
+            "downPaymentRatio": 0.30,
+            "landCostDeduction": 800000.00,
+            "plannedDeliveryDate": "2027-12-31",
+        }
+        c_early_sign, r_early_sign = req("POST", f"{GW}/api/admin/v1/sales/contracts/sign", sign_body, token=alice_tok)
+        c_dep, r_dep = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/subscriptions/{sub_id}/confirm-deposit",
+            {"paidAmount": 100000.00, "version": 0},
+            token=alice_tok,
+        )
+        c_sign, r_sign = req("POST", f"{GW}/api/admin/v1/sales/contracts/sign", sign_body, token=alice_tok)
+        contract_id = r_sign.get("data", {}).get("id")
+        contract_no = r_sign.get("data", {}).get("contractNo")
+
+        c_ms, r_ms = req("GET", f"{GW}/api/admin/v1/sales/contracts/{contract_id}/milestones", token=alice_tok)
+        ms_items = r_ms.get("data", {}).get("items", []) if c_ms == 200 else []
+        milestone_ids = [int(m["id"]) for m in ms_items if m.get("id") is not None]
+
+        sale_bill_cnt = 0
+        for _ in range(12):
+            cnt_s = mysql_query(
+                "alop_billing",
+                f"SELECT COUNT(*) FROM bill WHERE tenant_id = 100 AND agreement_id = {contract_id} "
+                f"AND source_type = 'SALE' AND escrow_account_id = {escrow_id};",
+            )
+            sale_bill_cnt = int(cnt_s or "0")
+            if sale_bill_cnt >= 2:
+                break
+            time.sleep(1)
+
+        ok_s2 = (
+            c_early_sign == 409
+            and c_dep == 200 and r_dep.get("data", {}).get("status") == "ACTIVE"
+            and c_sign == 200 and contract_id is not None and r_sign.get("data", {}).get("status") == "SIGNED"
+            and len(ms_items) >= 3
+            and sale_bill_cnt >= 2
+        )
+        record(
+            loop,
+            "Deposit gate 409 -> confirm -> sign sale contract -> MQ -> alop-billing SBILL-* (SALE)",
+            ok_s2,
+            f"earlySign={c_early_sign}, dep={c_dep}, contract={contract_id}/{contract_no}, milestones={len(ms_items)}, saleBills={sale_bill_cnt}",
+        )
+
+        # 3. UNKNOWN-Safe Online Filing (UNKNOWN -> FILED) + 3% Tiered Area Settlement -> Supplement Bill via MQ
+        c_fil, r_fil = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/contracts/{contract_id}/filing",
+            {"provider": "SH_HOUSING", "timeoutUnknown": True},
+            token=alice_tok,
+        )
+        filing_id = r_fil.get("data", {}).get("id")
+        c_fc, r_fc = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/filings/{filing_id}/confirm",
+            {"version": 0, "status": "FILED", "govFilingNo": f"GOV-E2E-{contract_id}"},
+            token=alice_tok,
+        )
+        c_area, r_area = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/contracts/{contract_id}/area-settlements",
+            {"measuredArea": 105.00, "rule": "TIERED_3PCT", "excessRefundMultiplier": 2},
+            token=alice_tok,
+        )
+        ad = r_area.get("data", {})
+        area_bill_cnt = 0
+        for _ in range(12):
+            cnt_s = mysql_query(
+                "alop_billing",
+                f"SELECT COUNT(*) FROM bill WHERE tenant_id = 100 AND agreement_id = {contract_id} "
+                f"AND source_type = 'SALE' AND payable_amount = 60000.00;",
+            )
+            area_bill_cnt = int(cnt_s or "0")
+            if area_bill_cnt >= 1:
+                break
+            time.sleep(1)
+
+        ok_s3 = (
+            c_fil == 200 and r_fil.get("data", {}).get("status") == "UNKNOWN"
+            and c_fc == 200 and r_fc.get("data", {}).get("status") == "FILED"
+            and c_area == 200
+            and float(ad.get("diffArea", 0)) == 5.0
+            and float(ad.get("buyerPayableDiff", 0)) == 60000.0
+            and float(ad.get("developerAbsorbedAmount", 0)) == 40000.0
+            and ad.get("buyerCanCancel") is True
+            and area_bill_cnt >= 1
+        )
+        record(
+            loop,
+            "UNKNOWN-safe filing -> FILED + 3% tiered area settlement (60k buyer / 40k dev) -> MQ supplement bill",
+            ok_s3,
+            f"filing={filing_id}({r_fil.get('data',{}).get('status')}->{r_fc.get('data',{}).get('status')}), diff={ad.get('diffArea')}, buyer={ad.get('buyerPayableDiff')}, dev={ad.get('developerAbsorbedAmount')}, areaBills={area_bill_cnt}",
+        )
+
+        # 4. Sale Commission Accrue -> Eligible -> Outbox -> RabbitMQ -> alop-ap AP-COM-* Payable
+        c_bsup, r_bsup = req(
+            "POST",
+            f"{GW}/api/admin/v1/suppliers",
+            {
+                "supplierNo": f"BRK-E2E-{ts}",
+                "supplierName": f"渠道分销代理-{ts}",
+                "supplierType": "BROKER",
+                "taxNo": "91310000MA1BRK001X",
+                "bankName": "招商银行",
+                "bankAccountToken": "tok_broker_e2e",
+            },
+            token=alice_tok,
+        )
+        broker_sup_id = r_bsup.get("data", {}).get("id")
+        c_com, r_com = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/contracts/{contract_id}/commissions",
+            {
+                "channelType": "AGENCY",
+                "supplierId": broker_sup_id,
+                "baseAmount": 2000000.00,
+                "rate": 0.015,
+                "triggerStage": "FILED",
+                "initialStatus": "ACCRUED",
+            },
+            token=alice_tok,
+        )
+        comm_id = r_com.get("data", {}).get("id")
+        c_el, r_el = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/commissions/{comm_id}/eligible",
+            {"version": 0},
+            token=alice_tok,
+        )
+        com_payable = None
+        for _ in range(15):
+            c_cp, r_cp = req("GET", f"{GW}/api/admin/v1/payables?supplierId={broker_sup_id}", token=alice_tok)
+            if c_cp == 200:
+                com_payable = next(
+                    (p for p in r_cp.get("data", {}).get("items", []) if p.get("payableNo") == f"AP-COM-{comm_id}"),
+                    None,
+                )
+                if com_payable is not None:
+                    break
+            time.sleep(1)
+
+        ok_s4 = (
+            c_bsup == 200 and broker_sup_id is not None
+            and c_com == 200 and comm_id is not None and float(r_com.get("data", {}).get("grossCommission", 0)) == 30000.0
+            and c_el == 200 and r_el.get("data", {}).get("status") == "ELIGIBLE"
+            and com_payable is not None
+            and com_payable.get("sourceType") == "SALE_COMMISSION"
+            and float(com_payable.get("payableAmount", 0)) == 30000.0
+        )
+        record(
+            loop,
+            "Sale commission accrue -> eligible -> Outbox -> RabbitMQ -> alop-ap AP-COM-* payable",
+            ok_s4,
+            f"comm={comm_id}(30000), eligible={c_el}, apPayable={com_payable.get('payableNo') if com_payable else None}/{com_payable.get('payableAmount') if com_payable else None}",
+        )
+
+        # 5. 5-Gate Title Transfer (409 early -> settle milestones + mortgage DISBURSED -> 200) -> RabbitMQ -> alop-asset SOLD
+        c_tt_early, r_tt_early = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/contracts/{contract_id}/title-transfer",
+            {"deedTaxCleared": True, "maintenanceFundCleared": True, "certNo": f"CERT-E2E-{contract_id}"},
+            token=alice_tok,
+        )
+        c_ms2, r_ms2 = req("GET", f"{GW}/api/admin/v1/sales/contracts/{contract_id}/milestones", token=alice_tok)
+        all_ms = r_ms2.get("data", {}).get("items", []) if c_ms2 == 200 else []
+        milestone_ids = [int(m["id"]) for m in all_ms if m.get("id") is not None]
+        settle_ok = True
+        for m in all_ms:
+            if m.get("status") != "SETTLED":
+                rem = float(m.get("plannedAmount", 0)) - float(m.get("paidAmount", 0))
+                cs, _ = req(
+                    "POST",
+                    f"{GW}/api/admin/v1/sales/milestones/{m['id']}/settle",
+                    {"paidAmount": rem, "version": m.get("version", 0)},
+                    token=alice_tok,
+                )
+                if cs != 200:
+                    settle_ok = False
+        c_mtg, r_mtg = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/contracts/{contract_id}/mortgages",
+            {
+                "bankCode": "ICBC",
+                "bankName": "工商银行个人按揭中心",
+                "loanAmount": 1400000.00,
+                "termMonths": 360,
+                "escrowAccountId": escrow_id,
+                "status": "DISBURSED",
+            },
+            token=alice_tok,
+        )
+        c_tt, r_tt = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/contracts/{contract_id}/title-transfer",
+            {"deedTaxCleared": True, "maintenanceFundCleared": True, "certNo": f"CERT-E2E-{contract_id}"},
+            token=alice_tok,
+        )
+
+        sold_cnt = 0
+        sold_evt_cnt = 0
+        for _ in range(15):
+            sold_s = mysql_query(
+                "alop_asset",
+                f"SELECT COUNT(*) FROM resource_unit WHERE tenant_id = 100 AND id IN ({unit_a}, {unit_b}) AND sale_status = 'SOLD';",
+            )
+            sold_cnt = int(sold_s or "0")
+            evt_s = mysql_query(
+                "alop_asset",
+                f"SELECT COUNT(*) FROM mq_outbox WHERE tenant_id = 100 AND event_type = 'asset.resource.sold.v1' "
+                f"AND payload LIKE '%{contract_no}%';",
+            )
+            sold_evt_cnt = int(evt_s or "0")
+            if sold_cnt == 2 and sold_evt_cnt >= 2:
+                break
+            time.sleep(1)
+
+        ok_s5 = (
+            c_tt_early == 409
+            and settle_ok
+            and c_mtg == 200
+            and c_tt == 200
+            and sold_cnt == 2
+            and sold_evt_cnt >= 2
+        )
+        record(
+            loop,
+            "5-Gate title transfer (409 -> settle+mortgage -> 200) -> RabbitMQ -> alop-asset SOLD & asset.resource.sold.v1",
+            ok_s5,
+            f"early={c_tt_early}/{r_tt_early.get('code')}, settleOk={settle_ok}, mtg={c_mtg}, transfer={c_tt}, assetSold={sold_cnt}/2, outboxSold={sold_evt_cnt}",
+        )
+
+        # 6. C-Portal Buyer Progress (IDOR isolated) + SoD Cancellation Dual-Review (403 Self / 200 Manager)
+        c_prog_buyer, r_prog_buyer = req("GET", f"{GW}/api/app/v1/sales/progress", token=tenant_user_tok)
+        buyer_items = r_prog_buyer.get("data", []) if c_prog_buyer == 200 and isinstance(r_prog_buyer.get("data"), list) else []
+        buyer_entry = next((p for p in buyer_items if p.get("contractNo") == contract_no), None)
+
+        c_prog_other, r_prog_other = req("GET", f"{GW}/api/app/v1/sales/progress", token=manager_tok)
+        other_items = r_prog_other.get("data", []) if c_prog_other == 200 and isinstance(r_prog_other.get("data"), list) else []
+        idor_leak = any(p.get("contractNo") == contract_no for p in other_items)
+
+        c_can, r_can = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/cancellations",
+            {
+                "sourceType": "SUBSCRIPTION",
+                "sourceId": sub_id,
+                "reasonCode": "BUYER_MUTUAL_TERMINATION",
+                "refundableAmount": 50000.00,
+                "forfeitedDeposit": 50000.00,
+                "penaltyAmount": 0.00,
+            },
+            token=alice_tok,
+        )
+        cancel_id = r_can.get("data", {}).get("id")
+        c_can_self, r_can_self = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/cancellations/{cancel_id}/approve",
+            {"version": 0},
+            token=alice_tok,
+        )
+        c_can_mgr, r_can_mgr = req(
+            "POST",
+            f"{GW}/api/admin/v1/sales/cancellations/{cancel_id}/approve",
+            {"version": 0},
+            token=manager_tok,
+        )
+        ok_s6 = (
+            c_prog_buyer == 200
+            and buyer_entry is not None
+            and buyer_entry.get("status") == "TITLE_TRANSFERRED"
+            and buyer_entry.get("filingStatus") == "FILED"
+            and buyer_entry.get("areaSettlementStatus") == "SETTLED"
+            and buyer_entry.get("escrowStatus") == "ACTIVE"
+            and c_prog_other == 200
+            and not idor_leak
+            and c_can == 200 and cancel_id is not None
+            and c_can_self == 403
+            and c_can_mgr == 200 and r_can_mgr.get("data", {}).get("status") == "APPROVED"
+        )
+        record(
+            loop,
+            "C-portal buyer sale progress (IDOR isolated) + SoD cancellation review (403 self / 200 manager)",
+            ok_s6,
+            f"buyer={buyer_entry.get('status') if buyer_entry else None}/{buyer_entry.get('filingStatus') if buyer_entry else None}, leak={idor_leak}, cancelSelf={c_can_self}, cancelMgr={c_can_mgr}",
+        )
+    finally:
+        mysql_exec("alop_asset", f"DELETE FROM resource_unit WHERE tenant_id = 100 AND id IN ({unit_a}, {unit_b});")
+        if contract_id is not None:
+            mysql_exec(
+                "alop_billing",
+                f"DELETE FROM bill_item WHERE tenant_id = 100 AND bill_id IN (SELECT id FROM bill WHERE tenant_id = 100 AND agreement_id = {contract_id} AND source_type = 'SALE'); "
+                f"DELETE FROM bill WHERE tenant_id = 100 AND agreement_id = {contract_id} AND source_type = 'SALE';",
+            )
+            mysql_exec(
+                "alop_agreement",
+                f"DELETE FROM sale_title_transfer WHERE tenant_id = 100 AND contract_id = {contract_id}; "
+                f"DELETE FROM sale_mortgage_application WHERE tenant_id = 100 AND contract_id = {contract_id}; "
+                f"DELETE FROM sale_area_settlement WHERE tenant_id = 100 AND contract_id = {contract_id}; "
+                f"DELETE FROM sale_online_filing WHERE tenant_id = 100 AND contract_id = {contract_id}; "
+                f"DELETE FROM sale_commission_record WHERE tenant_id = 100 AND contract_id = {contract_id}; "
+                f"DELETE FROM sale_contract_snapshot WHERE tenant_id = 100 AND contract_id = {contract_id}; "
+                f"DELETE FROM sale_payment_milestone WHERE tenant_id = 100 AND contract_id = {contract_id}; "
+                f"DELETE FROM sale_contract_item WHERE tenant_id = 100 AND contract_id = {contract_id}; "
+                f"DELETE FROM sale_contract WHERE tenant_id = 100 AND id = {contract_id};",
+            )
+        if cancel_id is not None:
+            mysql_exec("alop_agreement", f"DELETE FROM sale_cancellation WHERE tenant_id = 100 AND id = {cancel_id};")
+        if sub_id is not None:
+            mysql_exec(
+                "alop_agreement",
+                f"DELETE FROM sale_subscription_item WHERE tenant_id = 100 AND subscription_id = {sub_id}; "
+                f"DELETE FROM sale_subscription WHERE tenant_id = 100 AND id = {sub_id};",
+            )
+        mysql_exec("alop_agreement", f"DELETE FROM sale_inventory_guard WHERE tenant_id = 100 AND resource_unit_id IN ({unit_a}, {unit_b});")
+        if escrow_id is not None:
+            mysql_exec("alop_agreement", f"DELETE FROM sale_escrow_account WHERE tenant_id = 100 AND id = {escrow_id};")
+        if permit_id is not None:
+            mysql_exec("alop_agreement", f"DELETE FROM sale_project_permit WHERE tenant_id = 100 AND id = {permit_id};")
+        if comm_id is not None:
+            mysql_exec("alop_ap", f"DELETE FROM payable WHERE tenant_id = 100 AND payable_no = 'AP-COM-{comm_id}';")
+        if broker_sup_id is not None:
+            mysql_exec("alop_ap", f"DELETE FROM supplier WHERE tenant_id = 100 AND id = {broker_sup_id};")
+
+
+def run_loop_13_ap_batch_payout(alice_tok: str, auditor_tok: str, internal_token: str) -> None:
+    loop = "L13-ApBatchPayout"
+    ts = int(time.time())
+    tok = internal_token or "alop-local-dev-internal-token"
+    sup_a = None
+    sup_b = None
+    p1 = None
+    p2 = None
+    p3 = None
+    pr_id = None
+    wd_id = None
+    try:
+        # 1. Create Suppliers A & B + Strong-token internal payables + Cross-supplier guard (400) + Batched PR (¥6200)
+        c_sa, r_sa = req(
+            "POST",
+            f"{GW}/api/admin/v1/suppliers",
+            {
+                "supplierNo": f"SUP-BA-{ts}",
+                "supplierName": f"华东维保工程总包-{ts}",
+                "supplierType": "MAINTENANCE",
+                "taxNo": "91310000MA1SUPA01X",
+                "bankName": "中国银行",
+                "bankAccountToken": "tok_sup_batch_a",
+            },
+            token=alice_tok,
+        )
+        sup_a = r_sa.get("data", {}).get("id")
+        c_sb, r_sb = req(
+            "POST",
+            f"{GW}/api/admin/v1/suppliers",
+            {
+                "supplierNo": f"SUP-BB-{ts}",
+                "supplierName": f"绿城保洁外包-{ts}",
+                "supplierType": "CLEANING",
+                "taxNo": "91310000MA1SUPB01X",
+                "bankName": "建设银行",
+                "bankAccountToken": "tok_sup_batch_b",
+            },
+            token=alice_tok,
+        )
+        sup_b = r_sb.get("data", {}).get("id")
+
+        c_notok, _ = req(
+            "POST",
+            f"{AP_DIRECT}/internal/ap/v1/operations/payables",
+            {
+                "tenantId": 100,
+                "payableNo": f"AP-DENY-{ts}",
+                "supplierId": sup_a,
+                "sourceType": "SERVICE_CONTRACT",
+                "sourceId": ts,
+                "currency": "CNY",
+                "originalAmount": 100.00,
+                "dueDate": "2027-01-31",
+            },
+        )
+        hdr = {"X-Internal-Token": tok}
+        c_p1, r_p1 = req(
+            "POST",
+            f"{AP_DIRECT}/internal/ap/v1/operations/payables",
+            {
+                "tenantId": 100,
+                "payableNo": f"AP-BATCH-1-{ts}",
+                "supplierId": sup_a,
+                "sourceType": "SERVICE_CONTRACT",
+                "sourceId": ts * 10 + 1,
+                "currency": "CNY",
+                "originalAmount": 3500.00,
+                "dueDate": "2027-01-31",
+            },
+            headers=hdr,
+        )
+        p1 = r_p1.get("payableId")
+        c_p2, r_p2 = req(
+            "POST",
+            f"{AP_DIRECT}/internal/ap/v1/operations/payables",
+            {
+                "tenantId": 100,
+                "payableNo": f"AP-BATCH-2-{ts}",
+                "supplierId": sup_a,
+                "sourceType": "SERVICE_CONTRACT",
+                "sourceId": ts * 10 + 2,
+                "currency": "CNY",
+                "originalAmount": 2700.00,
+                "dueDate": "2027-01-31",
+            },
+            headers=hdr,
+        )
+        p2 = r_p2.get("payableId")
+        c_p3, r_p3 = req(
+            "POST",
+            f"{AP_DIRECT}/internal/ap/v1/operations/payables",
+            {
+                "tenantId": 100,
+                "payableNo": f"AP-BATCH-3-{ts}",
+                "supplierId": sup_b,
+                "sourceType": "SERVICE_CONTRACT",
+                "sourceId": ts * 10 + 3,
+                "currency": "CNY",
+                "originalAmount": 500.00,
+                "dueDate": "2027-01-31",
+            },
+            headers=hdr,
+        )
+        p3 = r_p3.get("payableId")
+
+        c_mix, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/payment-requests",
+            {
+                "currency": "CNY",
+                "items": [{"payableId": p1, "amount": 3500.00}, {"payableId": p3, "amount": 500.00}],
+                "reason": "mixed supplier must fail",
+            },
+            token=alice_tok,
+        )
+        c_pr, r_pr = req(
+            "POST",
+            f"{GW}/api/admin/v1/payment-requests",
+            {
+                "currency": "CNY",
+                "items": [{"payableId": p1, "amount": 3500.00}, {"payableId": p2, "amount": 2700.00}],
+                "reason": "E2E Batched Supplier Settlement",
+            },
+            token=alice_tok,
+        )
+        pr_id = r_pr.get("data", {}).get("id")
+        ok_b1 = (
+            c_sa == 200 and sup_a is not None
+            and c_sb == 200 and sup_b is not None
+            and c_notok == 403
+            and c_p1 == 201 and p1 is not None
+            and c_p2 == 201 and p2 is not None
+            and c_p3 == 201 and p3 is not None
+            and c_mix == 400
+            and c_pr == 200 and pr_id is not None
+            and float(r_pr.get("data", {}).get("requestedAmount", 0)) == 6200.0
+        )
+        record(
+            loop,
+            "Strong-token AP internal payables (403/201) + cross-supplier 400 + batched payment request (¥6200)",
+            ok_b1,
+            f"noTok={c_notok}, p1={p1}, p2={p2}, mix={c_mix}, batchPr={pr_id}(6200.00)",
+        )
+
+        # 2. Dubbo 3 Triple Withdraw Bridge -> SoD 403 Self / 200 Auditor Bank Receipt -> Batch PAID & payout_order Receipt
+        c_br, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/ap/payment-requests/{pr_id}/create-withdraw",
+            {
+                "applicantUserId": 1001,
+                "sourceType": "TECHNICIAN_COMMISSION",
+                "channel": "BANK_FALLBACK",
+                "merchantMode": "TENANT_DIRECT",
+                "credentialRef": "secret://tenant/100/bank",
+                "amount": 6200.00,
+                "currency": "CNY",
+                "payeeName": "华东维保工程总包",
+                "payeeAccount": "6222020200009911",
+                "payeeBankName": "中国银行",
+            },
+            token=alice_tok,
+        )
+        c_wl, r_wl = req("GET", f"{GW}/api/admin/v1/withdraws?status=PENDING_REVIEW&limit=50", token=auditor_tok)
+        wd = next((w for w in r_wl.get("data", {}).get("items", []) if w.get("withdrawNo") == f"AP-WD-{pr_id}"), None)
+        wd_id = wd.get("id") if wd else None
+        wd_ver = wd.get("version", 0) if wd else 0
+
+        bank_rcp = f"BANK-RCP-BATCH-{pr_id}"
+        c_self, r_self = req(
+            "POST",
+            f"{GW}/api/admin/v1/withdraws/{wd_id}/confirm-bank-receipt",
+            {"version": wd_ver, "bankReceiptNo": bank_rcp, "remark": "self"},
+            token=alice_tok,
+        )
+        c_conf, r_conf = req(
+            "POST",
+            f"{GW}/api/admin/v1/withdraws/{wd_id}/confirm-bank-receipt",
+            {"version": wd_ver, "bankReceiptNo": bank_rcp, "remark": "batch transfer slip confirmed"},
+            token=auditor_tok,
+        )
+
+        pr_exec = False
+        both_paid = False
+        payout_row = ""
+        audit_cnt = 0
+        for _ in range(15):
+            c_prs, r_prs = req("GET", f"{GW}/api/admin/v1/payment-requests?status=EXECUTED", token=alice_tok)
+            if c_prs == 200:
+                pr_exec = any(x.get("id") == pr_id for x in r_prs.get("data", {}).get("items", []))
+            c_ps, r_ps = req("GET", f"{GW}/api/admin/v1/payables?supplierId={sup_a}", token=alice_tok)
+            if c_ps == 200:
+                by_id = {p.get("id"): p for p in r_ps.get("data", {}).get("items", [])}
+                row1 = by_id.get(p1)
+                row2 = by_id.get(p2)
+                both_paid = (
+                    row1 is not None and row1.get("status") == "PAID" and float(row1.get("outstandingAmount", -1)) == 0.0
+                    and row2 is not None and row2.get("status") == "PAID" and float(row2.get("outstandingAmount", -1)) == 0.0
+                )
+            payout_row = mysql_query(
+                "alop_ap",
+                f"SELECT CONCAT(payout_no,'|',provider_request_no,'|',status,'|',amount) "
+                f"FROM payout_order WHERE tenant_id = 100 AND payout_no = 'AP-WD-{pr_id}' LIMIT 1;",
+            )
+            audit_s = mysql_query(
+                "alop_ap",
+                f"SELECT COUNT(*) FROM audit_log WHERE tenant_id = 100 AND business_type = 'AP_PAYMENT_REQUEST' "
+                f"AND business_id = {pr_id} AND action = 'WITHDRAW_RECEIPT_SETTLED';",
+            )
+            audit_cnt = int(audit_s or "0")
+            if pr_exec and both_paid and payout_row and audit_cnt >= 1:
+                break
+            time.sleep(1)
+
+        ok_b2 = (
+            c_br == 200
+            and wd is not None and wd.get("payeeAccountMasked") == "****9911"
+            and c_self == 403 and r_self.get("code") == "WITHDRAW_SELF_APPROVAL_FORBIDDEN"
+            and c_conf == 200 and r_conf.get("data", {}).get("status") == "SUCCEEDED"
+            and pr_exec
+            and both_paid
+            and payout_row == f"AP-WD-{pr_id}|{bank_rcp}|SUCCEEDED|6200.00"
+            and audit_cnt >= 1
+        )
+        record(
+            loop,
+            "Dubbo 3 withdraw bridge -> SoD 403/200 bank receipt -> RabbitMQ -> batch BOTH payables PAID & payout_order receipt",
+            ok_b2,
+            f"bridge={c_br}, self={c_self}, conf={c_conf}, prExec={pr_exec}, bothPaid={both_paid}, payoutRow={payout_row}, audit={audit_cnt}",
+        )
+    finally:
+        if wd_id is not None:
+            mysql_exec("alop_payment", f"DELETE FROM withdraw_order WHERE tenant_id = 100 AND id = {wd_id};")
+        if pr_id is not None:
+            mysql_exec("alop_ap", f"DELETE FROM payout_order WHERE tenant_id = 100 AND request_id = {pr_id};")
+            mysql_exec("alop_ap", f"DELETE FROM payment_request_item WHERE tenant_id = 100 AND payment_request_id = {pr_id};")
+            mysql_exec("alop_ap", f"DELETE FROM payment_request WHERE tenant_id = 100 AND id = {pr_id};")
+        for pid in (p1, p2, p3):
+            if pid is not None:
+                mysql_exec("alop_ap", f"DELETE FROM payable WHERE tenant_id = 100 AND id = {pid};")
+        for sid in (sup_a, sup_b):
+            if sid is not None:
+                mysql_exec("alop_ap", f"DELETE FROM supplier WHERE tenant_id = 100 AND id = {sid};")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-docker-health", action="store_true")
@@ -1834,7 +2719,9 @@ def main() -> int:
 
     alice_tok = login("alice")
     cashier_tok = login("cashier")
+    auditor_tok = login("auditor")
     manager_tok = login("manager")
+    tenant_user_tok = login("tenant_user")
 
     run_loop_1_security_datascope_catalog(alice_tok, manager_tok)
     run_loop_2_billing_rules(alice_tok, cashier_tok)
@@ -1850,6 +2737,9 @@ def main() -> int:
         )
     if args.nacos_url:
         run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok, manager_tok, args.nacos_url, args.nacos_namespace)
+    run_loop_11_owner_settlement(alice_tok, auditor_tok)
+    run_loop_12_sales_presale(alice_tok, manager_tok, tenant_user_tok)
+    run_loop_13_ap_batch_payout(alice_tok, auditor_tok, args.internal_token)
 
     passed = sum(1 for r in RESULTS if r.passed)
     failed = len(RESULTS) - passed
