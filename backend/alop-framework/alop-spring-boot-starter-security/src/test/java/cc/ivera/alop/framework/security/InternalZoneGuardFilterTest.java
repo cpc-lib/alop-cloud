@@ -112,6 +112,72 @@ class InternalZoneGuardFilterTest {
   }
 
   @Test
+  void exemptExactPathAllowsMissingTenantButStillRequiresCredentials() throws Exception {
+    InternalZoneSecurityProperties p = tokenProperties();
+    p.setTenantHeaderExemptPaths(Set.of("/internal/iam/v1/platform/authorize"));
+    InternalZoneGuardFilter filter = new InternalZoneGuardFilter(p);
+
+    // Exempt path + valid token + no tenant header -> allowed (platform-level endpoint)
+    MockHttpServletRequest ok =
+        new MockHttpServletRequest("POST", "/internal/iam/v1/platform/authorize");
+    ok.addHeader(InternalTokenVerifier.HEADER_NAME, TOKEN);
+    MockHttpServletResponse r1 = new MockHttpServletResponse();
+    filter.doFilter(ok, r1, new MockFilterChain());
+    assertEquals(200, r1.getStatus());
+
+    // Exemption must never relax token authentication: missing token still rejected
+    MockHttpServletRequest noToken =
+        new MockHttpServletRequest("POST", "/internal/iam/v1/platform/authorize");
+    MockHttpServletResponse r2 = new MockHttpServletResponse();
+    filter.doFilter(noToken, r2, new MockFilterChain());
+    assertEquals(403, r2.getStatus());
+    assertTrue(r2.getContentAsString().contains("INTERNAL_TOKEN_REQUIRED"));
+
+    // A non-exempt path still requires the tenant header
+    MockHttpServletRequest other =
+        new MockHttpServletRequest("POST", "/internal/iam/v1/membership/verify");
+    other.addHeader(InternalTokenVerifier.HEADER_NAME, TOKEN);
+    MockHttpServletResponse r3 = new MockHttpServletResponse();
+    filter.doFilter(other, r3, new MockFilterChain());
+    assertEquals(403, r3.getStatus());
+    assertTrue(r3.getContentAsString().contains("INTERNAL_TENANT_REQUIRED"));
+  }
+
+  @Test
+  void exemptPrefixCoversDynamicSubPathsButNotSiblings() throws Exception {
+    InternalZoneSecurityProperties p = tokenProperties();
+    p.setTenantHeaderExemptPaths(Set.of("/internal/tenant/v1/support-sessions"));
+    p.setTenantHeaderExemptPathPrefixes(
+        Set.of("/internal/tenant/v1/support-sessions/"));
+    InternalZoneGuardFilter filter = new InternalZoneGuardFilter(p);
+
+    // Exact collection path without tenant -> allowed
+    MockHttpServletRequest collection =
+        new MockHttpServletRequest("POST", "/internal/tenant/v1/support-sessions");
+    collection.addHeader(InternalTokenVerifier.HEADER_NAME, TOKEN);
+    MockHttpServletResponse r1 = new MockHttpServletResponse();
+    filter.doFilter(collection, r1, new MockFilterChain());
+    assertEquals(200, r1.getStatus());
+
+    // Dynamic revoke sub-path covered by the trailing-slash prefix
+    MockHttpServletRequest dynamic =
+        new MockHttpServletRequest("POST", "/internal/tenant/v1/support-sessions/998/revoke");
+    dynamic.addHeader(InternalTokenVerifier.HEADER_NAME, TOKEN);
+    MockHttpServletResponse r2 = new MockHttpServletResponse();
+    filter.doFilter(dynamic, r2, new MockFilterChain());
+    assertEquals(200, r2.getStatus());
+
+    // Sibling path sharing a string prefix must NOT be covered
+    MockHttpServletRequest sibling =
+        new MockHttpServletRequest("POST", "/internal/tenant/v1/support-sessions-evil");
+    sibling.addHeader(InternalTokenVerifier.HEADER_NAME, TOKEN);
+    MockHttpServletResponse r3 = new MockHttpServletResponse();
+    filter.doFilter(sibling, r3, new MockFilterChain());
+    assertEquals(403, r3.getStatus());
+    assertTrue(r3.getContentAsString().contains("INTERNAL_TENANT_REQUIRED"));
+  }
+
+  @Test
   void rejectsNonCanonicalInternalPaths() throws Exception {
     InternalZoneGuardFilter filter = new InternalZoneGuardFilter(tokenProperties());
     MockHttpServletRequest request = new MockHttpServletRequest("GET", "/internal/../api/v1/secrets");
@@ -206,7 +272,27 @@ class InternalZoneGuardFilterTest {
     mtlsNoAllowlist.setRequireMtls(true);
     assertThrows(IllegalArgumentException.class, mtlsNoAllowlist::validate);
 
+    InternalZoneSecurityProperties exemptOutsideZone = tokenProperties();
+    exemptOutsideZone.setTenantHeaderExemptPaths(Set.of("/api/v1/platform/authorize"));
+    assertThrows(IllegalArgumentException.class, exemptOutsideZone::validate);
+
+    InternalZoneSecurityProperties exemptWildcard = tokenProperties();
+    exemptWildcard.setTenantHeaderExemptPaths(Set.of("/internal/tenant/*"));
+    assertThrows(IllegalArgumentException.class, exemptWildcard::validate);
+
+    InternalZoneSecurityProperties exemptPrefixWithoutSlash = tokenProperties();
+    exemptPrefixWithoutSlash.setTenantHeaderExemptPathPrefixes(
+        Set.of("/internal/tenant/v1/support-sessions"));
+    assertThrows(IllegalArgumentException.class, exemptPrefixWithoutSlash::validate);
+
+    InternalZoneSecurityProperties exemptBlank = tokenProperties();
+    exemptBlank.setTenantHeaderExemptPaths(Set.of("  "));
+    assertThrows(IllegalArgumentException.class, exemptBlank::validate);
+
     InternalZoneSecurityProperties valid = tokenProperties();
+    valid.setTenantHeaderExemptPaths(Set.of("/internal/iam/v1/platform/authorize"));
+    valid.setTenantHeaderExemptPathPrefixes(
+        Set.of("/internal/tenant/v1/support-sessions/"));
     valid.validate();
   }
 

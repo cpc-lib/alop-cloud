@@ -40,6 +40,8 @@ public class InternalZoneGuardFilter extends OncePerRequestFilter implements Ord
   private final InternalTokenVerifier tokenVerifier;
   private final boolean requireMtls;
   private final Set<String> allowedCallerIdentities;
+  private final Set<String> tenantHeaderExemptPaths;
+  private final Set<String> tenantHeaderExemptPathPrefixes;
 
   public InternalZoneGuardFilter(InternalZoneSecurityProperties properties) {
     Objects.requireNonNull(properties, "properties must not be null");
@@ -49,6 +51,9 @@ public class InternalZoneGuardFilter extends OncePerRequestFilter implements Ord
     this.tokenVerifier = new InternalTokenVerifier(properties.getToken());
     this.requireMtls = properties.isRequireMtls();
     this.allowedCallerIdentities = Set.copyOf(properties.getAllowedCallerIdentities());
+    this.tenantHeaderExemptPaths = Set.copyOf(properties.getTenantHeaderExemptPaths());
+    this.tenantHeaderExemptPathPrefixes =
+        Set.copyOf(properties.getTenantHeaderExemptPathPrefixes());
   }
 
   @Override
@@ -88,13 +93,27 @@ public class InternalZoneGuardFilter extends OncePerRequestFilter implements Ord
           "MTLS_CALLER_FORBIDDEN", "Verified mTLS caller identity is not authorized");
       return;
     }
-    String tenantRaw = request.getHeader(DownstreamTenantJwtFilter.TENANT_ID_HEADER);
-    if (!isSinglePositiveId(tenantRaw)) {
-      writeError(response, request, HttpServletResponse.SC_FORBIDDEN,
-          "INTERNAL_TENANT_REQUIRED", "Exactly one positive X-Tenant-Id is required");
-      return;
+    if (!isTenantHeaderExempt(rawUri)) {
+      String tenantRaw = request.getHeader(DownstreamTenantJwtFilter.TENANT_ID_HEADER);
+      if (!isSinglePositiveId(tenantRaw)) {
+        writeError(response, request, HttpServletResponse.SC_FORBIDDEN,
+            "INTERNAL_TENANT_REQUIRED", "Exactly one positive X-Tenant-Id is required");
+        return;
+      }
     }
     filterChain.doFilter(new InternalHeaderStrippingWrapper(request), response);
+  }
+
+  private boolean isTenantHeaderExempt(String rawUri) {
+    if (tenantHeaderExemptPaths.contains(rawUri)) {
+      return true;
+    }
+    for (String prefix : tenantHeaderExemptPathPrefixes) {
+      if (rawUri.startsWith(prefix)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private boolean isInternalPath(String rawUri) {

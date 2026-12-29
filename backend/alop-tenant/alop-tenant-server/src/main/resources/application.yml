@@ -33,6 +33,13 @@ alop:
   security:
     internal:
       enabled: ${ALOP_INTERNAL_ZONE_ENABLED:false}
+      # 跨租户目录批量查询与平台客服会话（租户位于报文体）按设计无单一 X-Tenant-Id；
+      # 豁免仅限租户头，X-Internal-Token/mTLS 仍强制；前缀必须以 '/' 结尾
+      tenant-header-exempt-paths:
+        - /internal/tenant/v1/directory/batch-query
+        - /internal/tenant/v1/support-sessions
+      tenant-header-exempt-path-prefixes:
+        - /internal/tenant/v1/support-sessions/
     mtls:
       enforce-caller-allowlist: ${ALOP_MTLS_ENFORCE_CALLER_ALLOWLIST:false}
     iam:

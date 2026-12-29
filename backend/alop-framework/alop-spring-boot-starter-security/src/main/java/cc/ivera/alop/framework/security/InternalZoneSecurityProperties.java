@@ -23,6 +23,20 @@ public class InternalZoneSecurityProperties {
   private boolean requireMtls = false;
   private Set<String> allowedCallerIdentities = new LinkedHashSet<>();
 
+  /**
+   * Exact canonical paths that are authenticated (token/mTLS as configured) but do not carry a
+   * single tenant header by design, e.g. platform-level authorize endpoints. Exemption never
+   * relaxes credential checks.
+   */
+  private Set<String> tenantHeaderExemptPaths = new LinkedHashSet<>();
+
+  /**
+   * Canonical prefixes covering dynamic sub-paths, e.g. {@code /internal/tenant/v1/support-sessions/}
+   * for {@code /internal/tenant/v1/support-sessions/{id}/revoke}. Prefixes must end with {@code /}
+   * so they cannot match sibling paths sharing a string prefix.
+   */
+  private Set<String> tenantHeaderExemptPathPrefixes = new LinkedHashSet<>();
+
   public boolean isEnabled() {
     return enabled;
   }
@@ -68,6 +82,24 @@ public class InternalZoneSecurityProperties {
     return token != null && !token.isBlank();
   }
 
+  public Set<String> getTenantHeaderExemptPaths() {
+    return tenantHeaderExemptPaths;
+  }
+
+  public void setTenantHeaderExemptPaths(Set<String> tenantHeaderExemptPaths) {
+    this.tenantHeaderExemptPaths = tenantHeaderExemptPaths != null
+        ? new LinkedHashSet<>(tenantHeaderExemptPaths) : new LinkedHashSet<>();
+  }
+
+  public Set<String> getTenantHeaderExemptPathPrefixes() {
+    return tenantHeaderExemptPathPrefixes;
+  }
+
+  public void setTenantHeaderExemptPathPrefixes(Set<String> tenantHeaderExemptPathPrefixes) {
+    this.tenantHeaderExemptPathPrefixes = tenantHeaderExemptPathPrefixes != null
+        ? new LinkedHashSet<>(tenantHeaderExemptPathPrefixes) : new LinkedHashSet<>();
+  }
+
   /**
    * Validates the internal zone configuration.
    *
@@ -106,6 +138,30 @@ public class InternalZoneSecurityProperties {
     if (enabled && !hasToken() && !requireMtls) {
       throw new IllegalArgumentException(
           "alop.security.internal is enabled but neither token nor require-mtls is configured");
+    }
+    for (String exemptPath : tenantHeaderExemptPaths) {
+      validateExemptEntry(exemptPath, false, pathPrefix);
+    }
+    for (String exemptPrefix : tenantHeaderExemptPathPrefixes) {
+      validateExemptEntry(exemptPrefix, true, pathPrefix);
+    }
+  }
+
+  private static void validateExemptEntry(String entry, boolean prefix, String pathPrefix) {
+    if (entry == null || entry.isBlank()) {
+      throw new IllegalArgumentException(
+          "alop.security.internal tenant-header exemption entries must not be blank");
+    }
+    String value = entry.trim();
+    if (!value.startsWith(pathPrefix) || value.contains("*") || value.contains("?")
+        || value.contains("..") || value.contains("\\") || value.contains("%")
+        || value.contains("//")) {
+      throw new IllegalArgumentException(
+          "tenant-header exemption must be a canonical path under " + pathPrefix);
+    }
+    if (prefix && !value.endsWith("/")) {
+      throw new IllegalArgumentException(
+          "tenant-header exempt path prefix must end with '/' to avoid sibling-prefix matches");
     }
   }
 }

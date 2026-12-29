@@ -19,6 +19,7 @@ import reactor.core.publisher.Mono;
 public final class TenantAdmissionClient implements GatewayTenantAdmissionAuthority {
     static final String VERIFY_PATH = "/internal/tenant/v1/admission/verify";
     static final String SELECTED_TENANT_HEADER = "X-Selected-Tenant-Id";
+    static final String TENANT_HEADER = "X-Tenant-Id";
     static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
 
     private final WebClient webClient;
@@ -59,6 +60,8 @@ public final class TenantAdmissionClient implements GatewayTenantAdmissionAuthor
                 return webClient.post()
                         .uri(VERIFY_PATH)
                         .header(SELECTED_TENANT_HEADER, Long.toString(selectedTenantId))
+                        // InternalZoneGuardFilter requires a single positive X-Tenant-Id.
+                        .header(TENANT_HEADER, Long.toString(selectedTenantId))
                         .headers(headers -> {
                             if (!internalToken.isEmpty()) {
                                 headers.set(INTERNAL_TOKEN_HEADER, internalToken);

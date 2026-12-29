@@ -21,6 +21,7 @@ import reactor.core.publisher.Mono;
 public final class IamMembershipAuthorityClient implements GatewayMembershipAuthority {
     static final String VERIFY_PATH = "/internal/iam/v1/membership/verify";
     static final String SELECTED_TENANT_HEADER = "X-Selected-Tenant-Id";
+    static final String TENANT_HEADER = "X-Tenant-Id";
     static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
 
     private final WebClient webClient;
@@ -81,6 +82,9 @@ public final class IamMembershipAuthorityClient implements GatewayMembershipAuth
                         .headers(headers -> {
                             headers.setBearerAuth(jwt.getTokenValue());
                             headers.set(SELECTED_TENANT_HEADER, Long.toString(selectedTenantId));
+                            // InternalZoneGuardFilter requires a single positive X-Tenant-Id;
+                            // the selected tenant is already verified against the JWT claim above.
+                            headers.set(TENANT_HEADER, Long.toString(selectedTenantId));
                             if (!internalToken.isEmpty()) {
                                 headers.set(INTERNAL_TOKEN_HEADER, internalToken);
                             }

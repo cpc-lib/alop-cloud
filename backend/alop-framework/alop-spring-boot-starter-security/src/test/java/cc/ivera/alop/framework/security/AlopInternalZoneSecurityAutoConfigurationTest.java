@@ -57,6 +57,24 @@ class AlopInternalZoneSecurityAutoConfigurationTest {
   }
 
   @Test
+  void exemptionListsBindFromKebabCaseProperties() {
+    runner.withPropertyValues(
+            "alop.security.internal.enabled=true",
+            "alop.internal.auth-token=" + TOKEN,
+            "alop.security.internal.tenant-header-exempt-paths[0]=/internal/iam/v1/platform/authorize",
+            "alop.security.internal.tenant-header-exempt-path-prefixes[0]=/internal/tenant/v1/support-sessions/")
+        .run(context -> {
+          assertNull(context.getStartupFailure());
+          InternalZoneSecurityProperties props =
+              context.getBean(InternalZoneSecurityProperties.class);
+          assertTrue(props.getTenantHeaderExemptPaths()
+              .contains("/internal/iam/v1/platform/authorize"));
+          assertTrue(props.getTenantHeaderExemptPathPrefixes()
+              .contains("/internal/tenant/v1/support-sessions/"));
+        });
+  }
+
+  @Test
   void requireMtlsWithoutAllowlistFailsFast() {
     runner.withPropertyValues(
             "alop.security.internal.enabled=true",

@@ -33,6 +33,9 @@ alop:
   security:
     internal:
       enabled: ${ALOP_INTERNAL_ZONE_ENABLED:false}
+      # 平台级端点按设计无单一租户上下文；豁免仅限 X-Tenant-Id，X-Internal-Token/mTLS 仍强制
+      tenant-header-exempt-paths:
+        - /internal/iam/v1/platform/authorize
     mtls:
       enforce-caller-allowlist: ${ALOP_MTLS_ENFORCE_CALLER_ALLOWLIST:false}
     jwt:
