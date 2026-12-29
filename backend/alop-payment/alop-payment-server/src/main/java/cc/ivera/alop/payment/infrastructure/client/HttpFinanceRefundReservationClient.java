@@ -51,7 +51,7 @@ public final class HttpFinanceRefundReservationClient implements FinanceRefundRe
         + ",\"amount\":\"" + refundAmount.amount().toPlainString()
         + "\",\"currency\":\"" + refundAmount.currency()
         + "\",\"refundRequestId\":\"" + escape(refundRequestId) + "\"}";
-    String response = post("/internal/v1/finance/refund-reservations", body);
+    String response = post(tenantId, "/internal/v1/finance/refund-reservations", body);
     return response == null || response.isBlank() ? refundRequestId : response.trim();
   }
 
@@ -60,7 +60,7 @@ public final class HttpFinanceRefundReservationClient implements FinanceRefundRe
     String body = "{\"tenantId\":" + tenantId
         + ",\"reservationId\":\"" + escape(reservationId)
         + "\",\"refundNo\":\"" + escape(refundNo) + "\"}";
-    post("/internal/v1/finance/refund-reservations/confirm", body);
+    post(tenantId, "/internal/v1/finance/refund-reservations/confirm", body);
   }
 
   @Override
@@ -68,14 +68,15 @@ public final class HttpFinanceRefundReservationClient implements FinanceRefundRe
     String body = "{\"tenantId\":" + tenantId
         + ",\"reservationId\":\"" + escape(reservationId)
         + "\",\"reason\":\"" + escape(reason) + "\"}";
-    post("/internal/v1/finance/refund-reservations/release", body);
+    post(tenantId, "/internal/v1/finance/refund-reservations/release", body);
   }
 
-  private String post(String path, String jsonBody) {
+  private String post(long tenantId, String path, String jsonBody) {
     try {
       HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + path))
           .timeout(Duration.ofSeconds(5))
-          .header("Content-Type", "application/json");
+          .header("Content-Type", "application/json")
+          .header("X-Tenant-Id", Long.toString(tenantId));
       if (!internalToken.isEmpty()) {
         builder.header(INTERNAL_TOKEN_HEADER, internalToken);
       }

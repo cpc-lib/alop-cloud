@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.cert.X509Certificate;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -34,9 +35,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class InternalZoneGuardFilter extends OncePerRequestFilter implements Ordered {
 
   private static final int ORDER = Ordered.HIGHEST_PRECEDENCE + 10;
+  private static final ThreadLocal<String> VERIFIED_TOKEN = new ThreadLocal<>();
 
   private final boolean enabled;
   private final String pathPrefix;
+  private final String configuredToken;
   private final InternalTokenVerifier tokenVerifier;
   private final boolean requireMtls;
   private final Set<String> allowedCallerIdentities;
@@ -48,12 +51,32 @@ public class InternalZoneGuardFilter extends OncePerRequestFilter implements Ord
     properties.validate();
     this.enabled = properties.isEnabled();
     this.pathPrefix = properties.getPathPrefix();
-    this.tokenVerifier = new InternalTokenVerifier(properties.getToken());
+    this.configuredToken = properties.getToken() == null ? "" : properties.getToken().trim();
+    this.tokenVerifier = new InternalTokenVerifier(this.configuredToken);
     this.requireMtls = properties.isRequireMtls();
     this.allowedCallerIdentities = Set.copyOf(properties.getAllowedCallerIdentities());
     this.tenantHeaderExemptPaths = Set.copyOf(properties.getTenantHeaderExemptPaths());
     this.tenantHeaderExemptPathPrefixes =
         Set.copyOf(properties.getTenantHeaderExemptPathPrefixes());
+  }
+
+  /**
+   * Returns {@code true} only when the current request thread was already authenticated by an
+   * enabled {@link InternalZoneGuardFilter} against the exact {@code expectedToken} (constant-time).
+   * Allows downstream {@link InternalTokenVerifier} checks to interoperate after
+   * {@link InternalHeaderStrippingWrapper} strips the raw {@code X-Internal-Token} header.
+   */
+  static boolean isCurrentRequestVerifiedFor(String expectedToken) {
+    if (expectedToken == null || expectedToken.isEmpty()) {
+      return false;
+    }
+    String verified = VERIFIED_TOKEN.get();
+    if (verified == null || verified.isEmpty()) {
+      return false;
+    }
+    return MessageDigest.isEqual(
+        expectedToken.getBytes(StandardCharsets.UTF_8),
+        verified.getBytes(StandardCharsets.UTF_8));
   }
 
   @Override
@@ -66,7 +89,7 @@ public class InternalZoneGuardFilter extends OncePerRequestFilter implements Ord
       HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
       throws ServletException, IOException {
     if (!enabled) {
-      filterChain.doFilter(new InternalHeaderStrippingWrapper(request), response);
+      filterChain.doFilter(request, response);
       return;
     }
     String rawUri = request.getRequestURI();
@@ -101,7 +124,14 @@ public class InternalZoneGuardFilter extends OncePerRequestFilter implements Ord
         return;
       }
     }
-    filterChain.doFilter(new InternalHeaderStrippingWrapper(request), response);
+    try {
+      if (tokenVerifier.isConfigured()) {
+        VERIFIED_TOKEN.set(configuredToken);
+      }
+      filterChain.doFilter(new InternalHeaderStrippingWrapper(request), response);
+    } finally {
+      VERIFIED_TOKEN.remove();
+    }
   }
 
   private boolean isTenantHeaderExempt(String rawUri) {

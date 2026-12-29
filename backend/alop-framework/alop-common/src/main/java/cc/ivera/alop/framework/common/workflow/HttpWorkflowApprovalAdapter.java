@@ -68,6 +68,7 @@ public class HttpWorkflowApprovalAdapter implements WorkflowApprovalPort {
         .uri(URI.create(baseUrl + "/internal/workflow/v1/instances"))
         .timeout(Duration.ofSeconds(5))
         .header("Content-Type", "application/json")
+        .header("X-Tenant-Id", Long.toString(req.tenantId()))
         .header(INTERNAL_TOKEN_HEADER, internalToken)
         .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
         .build();
@@ -96,6 +97,7 @@ public class HttpWorkflowApprovalAdapter implements WorkflowApprovalPort {
     HttpRequest httpReq = HttpRequest.newBuilder()
         .uri(URI.create(baseUrl + "/internal/workflow/v1/instances?" + qs))
         .timeout(Duration.ofSeconds(5))
+        .header("X-Tenant-Id", Long.toString(tenantId))
         .header(INTERNAL_TOKEN_HEADER, internalToken)
         .GET()
         .build();

@@ -31,7 +31,9 @@ public final class InternalTokenVerifier {
       return Result.NOT_CONFIGURED;
     }
     if (presentedToken == null || presentedToken.isBlank()) {
-      return Result.DENIED;
+      return InternalZoneGuardFilter.isCurrentRequestVerifiedFor(expectedToken)
+          ? Result.ALLOWED
+          : Result.DENIED;
     }
     boolean ok = MessageDigest.isEqual(
         expectedToken.getBytes(StandardCharsets.UTF_8),

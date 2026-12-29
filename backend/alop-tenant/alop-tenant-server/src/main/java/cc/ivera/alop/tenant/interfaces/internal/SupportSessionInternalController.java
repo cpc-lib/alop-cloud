@@ -1,8 +1,7 @@
 package cc.ivera.alop.tenant.interfaces.internal;
 
+import cc.ivera.alop.framework.security.InternalTokenVerifier;
 import cc.ivera.alop.tenant.infrastructure.persistence.repository.JdbcSupportSessionRepository;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
@@ -28,7 +27,7 @@ public class SupportSessionInternalController {
   public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
 
   private final JdbcSupportSessionRepository repository;
-  private final String internalAuthToken;
+  private final InternalTokenVerifier tokenVerifier;
   private final Clock clock;
 
   @Autowired
@@ -41,7 +40,7 @@ public class SupportSessionInternalController {
   SupportSessionInternalController(
       JdbcSupportSessionRepository repository, String internalAuthToken, Clock clock) {
     this.repository = Objects.requireNonNull(repository, "repository must not be null");
-    this.internalAuthToken = internalAuthToken == null ? "" : internalAuthToken.trim();
+    this.tokenVerifier = new InternalTokenVerifier(internalAuthToken);
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
   }
 
@@ -128,13 +127,12 @@ public class SupportSessionInternalController {
 
   private <T> ResponseEntity<T> checkToken(
       String token, java.util.function.BiFunction<String, String, T> errorFactory) {
-    if (internalAuthToken.isEmpty()) {
+    InternalTokenVerifier.Result auth = tokenVerifier.verify(token);
+    if (auth == InternalTokenVerifier.Result.NOT_CONFIGURED) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(errorFactory.apply("INTERNAL_AUTH_NOT_CONFIGURED", "Internal auth token is not configured"));
     }
-    if (token == null || !MessageDigest.isEqual(
-        internalAuthToken.getBytes(StandardCharsets.UTF_8),
-        token.trim().getBytes(StandardCharsets.UTF_8))) {
+    if (auth == InternalTokenVerifier.Result.DENIED) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(errorFactory.apply("INTERNAL_ACCESS_DENIED", "Invalid internal auth token"));
     }

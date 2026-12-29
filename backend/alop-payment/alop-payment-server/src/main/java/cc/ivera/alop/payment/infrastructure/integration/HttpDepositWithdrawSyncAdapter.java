@@ -62,6 +62,7 @@ public class HttpDepositWithdrawSyncAdapter implements DepositWithdrawSyncPort {
             URI.create(financeBaseUrl + "/internal/v1/security-deposits/withdraw-status"))
         .timeout(Duration.ofSeconds(8))
         .header("Content-Type", "application/json")
+        .header("X-Tenant-Id", Long.toString(req.tenantId()))
         .header(InternalTokenVerifier.HEADER_NAME, internalAuthToken)
         .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
         .build();

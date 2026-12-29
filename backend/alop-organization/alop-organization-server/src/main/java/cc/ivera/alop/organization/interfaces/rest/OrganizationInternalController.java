@@ -1,9 +1,8 @@
 package cc.ivera.alop.organization.interfaces.rest;
 
+import cc.ivera.alop.framework.security.InternalTokenVerifier;
 import cc.ivera.alop.organization.application.service.OrganizationDataScopeService;
 import cc.ivera.alop.organization.domain.policy.DataScopeType;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.List;
@@ -30,7 +29,7 @@ public class OrganizationInternalController {
   public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
 
   private final OrganizationDataScopeService service;
-  private final String internalAuthToken;
+  private final InternalTokenVerifier tokenVerifier;
   private final Clock clock;
 
   @Autowired
@@ -43,7 +42,7 @@ public class OrganizationInternalController {
   OrganizationInternalController(
       OrganizationDataScopeService service, String internalAuthToken, Clock clock) {
     this.service = Objects.requireNonNull(service, "service must not be null");
-    this.internalAuthToken = internalAuthToken == null ? "" : internalAuthToken.trim();
+    this.tokenVerifier = new InternalTokenVerifier(internalAuthToken);
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
   }
 
@@ -60,14 +59,13 @@ public class OrganizationInternalController {
   public ResponseEntity<ResolveDataScopeResponse> resolveDataScope(
       @RequestHeader(value = INTERNAL_TOKEN_HEADER, required = false) String token,
       @RequestBody(required = false) ResolveDataScopeRequest req) {
-    if (internalAuthToken.isEmpty()) {
+    InternalTokenVerifier.Result auth = tokenVerifier.verify(token);
+    if (auth == InternalTokenVerifier.Result.NOT_CONFIGURED) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ResolveDataScopeResponse.error("INTERNAL_AUTH_NOT_CONFIGURED",
               "Internal auth token is not configured"));
     }
-    if (token == null || !MessageDigest.isEqual(
-        internalAuthToken.getBytes(StandardCharsets.UTF_8),
-        token.trim().getBytes(StandardCharsets.UTF_8))) {
+    if (auth == InternalTokenVerifier.Result.DENIED) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(ResolveDataScopeResponse.error("INTERNAL_ACCESS_DENIED", "Invalid internal auth token"));
     }

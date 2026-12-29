@@ -52,6 +52,7 @@ public class HttpFinanceCloseReadinessAdapter implements FinanceCloseReadinessPo
         financeBaseUrl + "/internal/finance/v1/agreements/" + agreementId + "/close-readiness?tenantId=" + tenantId);
     HttpRequest req = HttpRequest.newBuilder(uri)
         .timeout(Duration.ofSeconds(5))
+        .header("X-Tenant-Id", Long.toString(tenantId))
         .header(InternalTokenVerifier.HEADER_NAME, internalAuthToken)
         .GET()
         .build();

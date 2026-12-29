@@ -61,6 +61,7 @@ public final class CompositeTenantTerminationReadinessChecker implements TenantT
       }
       HttpRequest request = HttpRequest.newBuilder(uri)
           .timeout(requestTimeout)
+          .header("X-Tenant-Id", Long.toString(tenantId))
           .header(INTERNAL_TOKEN_HEADER, internalAuthToken)
           .header("Accept", "application/json")
           .GET()

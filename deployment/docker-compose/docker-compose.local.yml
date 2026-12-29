@@ -105,6 +105,8 @@ services:
       SPRING_RABBITMQ_PORT: "5672"
       ALOP_IAM_BASE_URL: https://alop-iam:48101
       ALOP_IAM_CLIENT_SSL_BUNDLE: tenant-client
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       ALOP_TENANT_WORKER_ID: "1"
       ALOP_TENANT_PROVISIONING_ROUTE_TYPE: SHARED_SCHEMA
       ALOP_TENANT_PROVISIONING_DATASOURCE_KEY: ds-primary
@@ -174,6 +176,8 @@ services:
       ALOP_TENANT_CLIENT_SSL_BUNDLE: iam-client
       ALOP_TENANT_DIRECTORY_TIMEOUT: 2s
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: iam-client
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       ALOP_IAM_WORKER_ID: "2"
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
@@ -234,7 +238,8 @@ services:
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: asset-client
       ALOP_APP_PUBLIC_CATALOG_TENANT_ID: "${ALOP_LOCAL_PUBLIC_CATALOG_TENANT_ID:-100}"
       ALOP_ORGANIZATION_BASE_URL: http://alop-organization:48102
-      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
           "asset-client":{
@@ -283,7 +288,8 @@ services:
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: reservation-client
       ALOP_ASSET_BASE_URL: http://alop-asset:48105
-      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-}
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
           "reservation-client":{
@@ -332,7 +338,8 @@ services:
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: crm-client
       ALOP_ORGANIZATION_BASE_URL: http://alop-organization:48102
-      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
           "crm-client":{
@@ -387,7 +394,8 @@ services:
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: billing-client
       ALOP_ORGANIZATION_BASE_URL: http://alop-organization:48102
-      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
           "billing-client":{
@@ -413,6 +421,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
       alop-iam:
         condition: service_healthy
     volumes:
@@ -431,12 +441,18 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_payment?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      ALOP_OUTBOX_RELAY_ENABLED: "true"
+      ALOP_SAGA_RECOVERY_ENABLED: "${ALOP_LOCAL_SAGA_RECOVERY_ENABLED:-false}"
+      ALOP_SAGA_RECOVERY_POLL_DELAY_MS: "${ALOP_LOCAL_SAGA_RECOVERY_POLL_DELAY_MS:-30000}"
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: payment-client
       ALOP_FINANCE_INTERNAL_BASE_URL: http://alop-finance:48112
-      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       ALOP_PAYMENT_CALLBACK_SECRET: ${ALOP_LOCAL_PAYMENT_CALLBACK_SECRET:-}
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
@@ -487,8 +503,13 @@ services:
       SPRING_RABBITMQ_PORT: "5672"
       ALOP_FINANCE_CONSUMER_ENABLED: "true"
       ALOP_OUTBOX_RELAY_ENABLED: "true"
+      ALOP_SAGA_RECOVERY_ENABLED: "${ALOP_LOCAL_SAGA_RECOVERY_ENABLED:-false}"
+      ALOP_SAGA_RECOVERY_POLL_DELAY_MS: "${ALOP_LOCAL_SAGA_RECOVERY_POLL_DELAY_MS:-30000}"
+      ALOP_SAGA_RECOVERY_LEASE_SECONDS: "${ALOP_LOCAL_SAGA_RECOVERY_LEASE_SECONDS:-60}"
+      ALOP_OBSERVABILITY_DB_GAUGES_DELAY_MS: "${ALOP_LOCAL_DB_GAUGES_DELAY_MS:-30000}"
       ALOP_PAYMENT_INTERNAL_BASE_URL: http://alop-payment:48111
-      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
@@ -543,7 +564,8 @@ services:
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: operations-client
       ALOP_WORKFLOW_INTERNAL_BASE_URL: http://alop-workflow:48104
-      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       ALOP_OPERATIONS_QUOTE_APPROVAL_GATE_ENABLED: "true"
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: "5672"
@@ -603,7 +625,8 @@ services:
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: ap-client
       ALOP_PAYMENT_INTERNAL_BASE_URL: http://alop-payment:48111
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-}"
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
           "ap-client":{
@@ -653,6 +676,8 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: owner-settlement-client
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
           "owner-settlement-client":{
@@ -702,6 +727,8 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: notification-client
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       ALOP_NOTIFICATION_CALLBACK_SECRET: ${ALOP_LOCAL_NOTIFICATION_CALLBACK_SECRET:-}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: "5672"
@@ -755,7 +782,8 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: workflow-client
-      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"workflow-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
       ALOP_TRACING_ENABLED: "true"
       ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
@@ -801,6 +829,8 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: infra-client
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       ALOP_AMAP_WEB_SERVICE_KEY: ${ALOP_AMAP_WEB_SERVICE_KEY:-}
       ALOP_AMAP_MONTHLY_QUOTA: ${ALOP_AMAP_MONTHLY_QUOTA:-5000}
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"infra-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
@@ -844,7 +874,8 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: org-client
-      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"org-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
       ALOP_TRACING_ENABLED: "true"
       ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
@@ -887,7 +918,8 @@ services:
       ALOP_OUTBOX_RELAY_ENABLED: "true"
       ALOP_AGREEMENT_FINANCE_CLOSE_GATE_ENABLED: "true"
       ALOP_FINANCE_INTERNAL_BASE_URL: http://alop-finance:48112
-      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
@@ -934,8 +966,11 @@ services:
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: "5672"
       ALOP_OUTBOX_RELAY_ENABLED: "true"
+      ALOP_SAGA_RECOVERY_ENABLED: "${ALOP_LOCAL_SAGA_RECOVERY_ENABLED:-false}"
+      ALOP_SAGA_RECOVERY_POLL_DELAY_MS: "${ALOP_LOCAL_SAGA_RECOVERY_POLL_DELAY_MS:-30000}"
       ALOP_FINANCE_INTERNAL_BASE_URL: http://alop-finance:48112
-      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       ALOP_INVOICE_NUONUO_ENDPOINT: ${ALOP_INVOICE_NUONUO_ENDPOINT:-https://sdk.nuonuo.com/open/v1/services}
       ALOP_INVOICE_NUONUO_APP_KEY: ${ALOP_INVOICE_NUONUO_APP_KEY:-}
       ALOP_INVOICE_NUONUO_APP_SECRET: ${ALOP_INVOICE_NUONUO_APP_SECRET:-}
@@ -987,6 +1022,8 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: tax-client
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"tax-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
       ALOP_TRACING_ENABLED: "true"
       ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
@@ -1033,6 +1070,8 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: file-client
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"file-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
       ALOP_TRACING_ENABLED: "true"
       ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
@@ -1074,6 +1113,8 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: integration-client
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"integration-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
       ALOP_TRACING_ENABLED: "true"
       ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
@@ -1148,6 +1189,7 @@ services:
       ALOP_TENANT_BASE_URL: https://alop-tenant:48100
       ALOP_TENANT_CLIENT_SSL_BUNDLE: tenant-client
       ALOP_TENANT_VERIFY_TIMEOUT: 2s
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
           "iam-client":{
@@ -1210,6 +1252,8 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: search-client
+      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
+      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
       SPRING_APPLICATION_JSON: >-
         {"spring":{"ssl":{"bundle":{"jks":{
           "search-client":{

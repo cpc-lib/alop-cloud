@@ -2,8 +2,7 @@ package cc.ivera.alop.asset.interfaces.rest;
 
 import cc.ivera.alop.asset.application.service.AssetHierarchyService;
 import cc.ivera.alop.framework.common.error.BusinessException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+import cc.ivera.alop.framework.security.InternalTokenVerifier;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Objects;
@@ -29,14 +28,14 @@ public class AssetInternalController {
   public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
 
   private final AssetHierarchyService hierarchyService;
-  private final String internalAuthToken;
+  private final InternalTokenVerifier tokenVerifier;
 
   @Autowired
   public AssetInternalController(
       AssetHierarchyService hierarchyService,
       @Value("${alop.internal.auth-token:}") String internalAuthToken) {
     this.hierarchyService = Objects.requireNonNull(hierarchyService, "hierarchyService must not be null");
-    this.internalAuthToken = internalAuthToken == null ? "" : internalAuthToken.trim();
+    this.tokenVerifier = new InternalTokenVerifier(internalAuthToken);
   }
 
   public record VerifyReservationRequest(
@@ -58,14 +57,13 @@ public class AssetInternalController {
   public ResponseEntity<VerifyItemsResponse<AssetHierarchyService.SaleVerifyItemView>> verifySaleItems(
       @RequestHeader(value = INTERNAL_TOKEN_HEADER, required = false) String token,
       @RequestBody(required = false) VerifySaleRequest req) {
-    if (internalAuthToken.isEmpty()) {
+    InternalTokenVerifier.Result auth = tokenVerifier.verify(token);
+    if (auth == InternalTokenVerifier.Result.NOT_CONFIGURED) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(VerifyItemsResponse.error("INTERNAL_AUTH_NOT_CONFIGURED",
               "Internal auth token is not configured"));
     }
-    if (token == null || !MessageDigest.isEqual(
-        internalAuthToken.getBytes(StandardCharsets.UTF_8),
-        token.trim().getBytes(StandardCharsets.UTF_8))) {
+    if (auth == InternalTokenVerifier.Result.DENIED) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(VerifyItemsResponse.error("INTERNAL_ACCESS_DENIED", "Invalid internal auth token"));
     }
@@ -90,14 +88,13 @@ public class AssetInternalController {
   public ResponseEntity<VerifyItemsResponse<AssetHierarchyService.VerifiedReservationItem>> verifyReservationItems(
       @RequestHeader(value = INTERNAL_TOKEN_HEADER, required = false) String token,
       @RequestBody(required = false) VerifyReservationRequest req) {
-    if (internalAuthToken.isEmpty()) {
+    InternalTokenVerifier.Result auth = tokenVerifier.verify(token);
+    if (auth == InternalTokenVerifier.Result.NOT_CONFIGURED) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(VerifyItemsResponse.error("INTERNAL_AUTH_NOT_CONFIGURED",
               "Internal auth token is not configured"));
     }
-    if (token == null || !MessageDigest.isEqual(
-        internalAuthToken.getBytes(StandardCharsets.UTF_8),
-        token.trim().getBytes(StandardCharsets.UTF_8))) {
+    if (auth == InternalTokenVerifier.Result.DENIED) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(VerifyItemsResponse.error("INTERNAL_ACCESS_DENIED", "Invalid internal auth token"));
     }

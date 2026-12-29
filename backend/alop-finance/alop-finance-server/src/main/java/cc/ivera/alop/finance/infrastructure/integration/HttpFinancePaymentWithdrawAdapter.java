@@ -75,6 +75,7 @@ public class HttpFinancePaymentWithdrawAdapter implements FinancePaymentWithdraw
             URI.create(paymentBaseUrl + "/internal/payment/v1/withdraws"))
         .timeout(Duration.ofSeconds(10))
         .header("Content-Type", "application/json")
+        .header("X-Tenant-Id", Long.toString(req.tenantId()))
         .header(InternalTokenVerifier.HEADER_NAME, internalAuthToken)
         .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
         .build();

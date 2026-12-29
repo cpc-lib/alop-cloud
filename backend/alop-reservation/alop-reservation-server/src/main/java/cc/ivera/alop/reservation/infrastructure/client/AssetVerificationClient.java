@@ -77,6 +77,7 @@ public interface AssetVerificationClient {
         HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(endpointUrl))
             .timeout(Duration.ofMillis(2000))
             .header("Content-Type", "application/json")
+            .header("X-Tenant-Id", Long.toString(tenantId))
             .header("X-Internal-Token", internalAuthToken)
             .POST(HttpRequest.BodyPublishers.ofString(body));
         TraceHeaderPropagator.injectCurrentTrace(reqBuilder);

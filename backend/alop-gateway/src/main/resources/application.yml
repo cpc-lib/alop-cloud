@@ -130,6 +130,8 @@ management:
     tags:
       application: ${spring.application.name}
 alop:
+  internal:
+    auth-token: ${ALOP_INTERNAL_AUTH_TOKEN:}
   security:
     jwt:
       jwk-set-uri: ${ALOP_GATEWAY_JWK_SET_URI:}

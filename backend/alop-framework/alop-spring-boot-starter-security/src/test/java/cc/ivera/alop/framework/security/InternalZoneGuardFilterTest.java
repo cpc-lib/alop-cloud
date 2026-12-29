@@ -103,6 +103,61 @@ class InternalZoneGuardFilterTest {
   }
 
   @Test
+  void downstreamInternalTokenVerifierAcceptsStrippedRequestOnlyForMatchingTokenAndClearsAfterFilter()
+      throws Exception {
+    InternalZoneGuardFilter filter = new InternalZoneGuardFilter(tokenProperties());
+
+    MockHttpServletRequest request = new MockHttpServletRequest("POST", "/internal/v1/invoice-quota/reserve");
+    request.addHeader(InternalTokenVerifier.HEADER_NAME, TOKEN);
+    request.addHeader(DownstreamTenantJwtFilter.TENANT_ID_HEADER, "100");
+    InternalTokenVerifier matchingVerifier = new InternalTokenVerifier(TOKEN);
+    InternalTokenVerifier mismatchVerifier = new InternalTokenVerifier("f".repeat(32));
+    AtomicReference<InternalTokenVerifier.Result> matchingResult = new AtomicReference<>();
+    AtomicReference<InternalTokenVerifier.Result> mismatchResult = new AtomicReference<>();
+    AtomicReference<String> seenHeader = new AtomicReference<>("unset");
+    MockHttpServletResponse response = new MockHttpServletResponse();
+
+    filter.doFilter(request, response, (req, res) -> {
+      jakarta.servlet.http.HttpServletRequest http = (jakarta.servlet.http.HttpServletRequest) req;
+      String header = http.getHeader(InternalTokenVerifier.HEADER_NAME);
+      seenHeader.set(header);
+      matchingResult.set(matchingVerifier.verify(header));
+      mismatchResult.set(mismatchVerifier.verify(header));
+    });
+
+    assertEquals(200, response.getStatus());
+    assertNull(seenHeader.get(), "raw X-Internal-Token header must remain stripped");
+    assertEquals(InternalTokenVerifier.Result.ALLOWED, matchingResult.get());
+    assertEquals(InternalTokenVerifier.Result.DENIED, mismatchResult.get());
+    // ThreadLocal verified context must be cleaned up immediately after filter exit
+    assertEquals(InternalTokenVerifier.Result.DENIED, matchingVerifier.verify(null));
+  }
+
+  @Test
+  void disabledFilterPassesThroughRawHeaderWithoutSettingVerifiedContext() throws Exception {
+    InternalZoneSecurityProperties p = new InternalZoneSecurityProperties();
+    p.setEnabled(false);
+    p.setToken(TOKEN);
+    InternalZoneGuardFilter filter = new InternalZoneGuardFilter(p);
+
+    MockHttpServletRequest request = new MockHttpServletRequest("POST", "/internal/v1/invoice-quota/reserve");
+    request.addHeader(InternalTokenVerifier.HEADER_NAME, TOKEN);
+    AtomicReference<String> seenHeader = new AtomicReference<>();
+    AtomicReference<InternalTokenVerifier.Result> nullVerifyResult = new AtomicReference<>();
+    MockHttpServletResponse response = new MockHttpServletResponse();
+
+    filter.doFilter(request, response, (req, res) -> {
+      jakarta.servlet.http.HttpServletRequest http = (jakarta.servlet.http.HttpServletRequest) req;
+      seenHeader.set(http.getHeader(InternalTokenVerifier.HEADER_NAME));
+      nullVerifyResult.set(new InternalTokenVerifier(TOKEN).verify(null));
+    });
+
+    assertEquals(200, response.getStatus());
+    assertEquals(TOKEN, seenHeader.get());
+    assertEquals(InternalTokenVerifier.Result.DENIED, nullVerifyResult.get());
+  }
+
+  @Test
   void nonInternalPathsBypassTokenRequirement() throws Exception {
     InternalZoneGuardFilter filter = new InternalZoneGuardFilter(tokenProperties());
     MockHttpServletResponse response = new MockHttpServletResponse();

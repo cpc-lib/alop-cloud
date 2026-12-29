@@ -33,6 +33,7 @@ public final class HttpTenantAdmissionClient implements TenantAdmissionClient {
         try {
             RestClient.RequestHeadersSpec<?> spec = restClient.get()
                     .uri(ADMISSION_PATH, tenantId)
+                    .header("X-Tenant-Id", Long.toString(tenantId))
                     .accept(MediaType.APPLICATION_JSON);
             if (!internalToken.isEmpty()) {
                 spec = spec.header(InternalTokenVerifier.HEADER_NAME, internalToken);

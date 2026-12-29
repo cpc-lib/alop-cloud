@@ -53,6 +53,7 @@ public final class HttpOrganizationDataScopeResolver implements DataScopeTargetR
       HttpRequest req = HttpRequest.newBuilder(URI.create(endpointUrl))
           .timeout(Duration.ofMillis(1000))
           .header("Content-Type", "application/json")
+          .header("X-Tenant-Id", Long.toString(context.tenantId()))
           .header("X-Internal-Token", internalAuthToken)
           .POST(HttpRequest.BodyPublishers.ofString(body))
           .build();
