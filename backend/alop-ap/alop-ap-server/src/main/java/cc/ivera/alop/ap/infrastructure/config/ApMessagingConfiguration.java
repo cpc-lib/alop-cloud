@@ -1,6 +1,9 @@
 package cc.ivera.alop.ap.infrastructure.config;
 
+import cc.ivera.alop.ap.application.service.ApPayableService;
+import cc.ivera.alop.ap.interfaces.mq.OwnerSettlementBatchApprovedConsumer;
 import cc.ivera.alop.ap.interfaces.mq.SaleCommissionEligibleConsumer;
+import cc.ivera.alop.ap.interfaces.mq.WithdrawSucceededConsumer;
 import cc.ivera.alop.ap.interfaces.mq.WorkOrderApPayableConsumer;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
@@ -73,11 +76,6 @@ public class ApMessagingConfiguration {
   }
 
   @Bean
-  JdbcOutboxStore apOutboxStore() {
-    return new JdbcOutboxStore();
-  }
-
-  @Bean
   WorkOrderApPayableConsumer workOrderApPayableConsumer(
       DataSource dataSource,
       InternalEventContext.Provider internalContextProvider,
@@ -91,5 +89,56 @@ public class ApMessagingConfiguration {
         ids::nextId,
         Clock.systemUTC(),
         outboxStoreProvider.getIfAvailable());
+  }
+
+  @Bean("ownerSettlementApprovedQueue")
+  Queue ownerSettlementApprovedQueue(
+      @Value("${alop.ap.consumer.owner-settlement-approved-queue:alop-ap.owner-settlement-approved}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding ownerSettlementApprovedBinding(
+      @Qualifier("ownerSettlementApprovedQueue") Queue ownerSettlementApprovedQueue,
+      @Qualifier("apEventsExchange") TopicExchange apEventsExchange) {
+    return BindingBuilder.bind(ownerSettlementApprovedQueue)
+        .to(apEventsExchange)
+        .with(OwnerSettlementBatchApprovedConsumer.EVENT_TYPE);
+  }
+
+  @Bean
+  OwnerSettlementBatchApprovedConsumer ownerSettlementBatchApprovedConsumer(
+      DataSource dataSource,
+      InternalEventContext.Provider internalContextProvider,
+      @Value("${alop.ap.worker-id:15}") long workerId) {
+    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+    return new OwnerSettlementBatchApprovedConsumer(
+        dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, ids::nextId, Clock.systemUTC());
+  }
+
+  @Bean("withdrawSucceededQueue")
+  Queue withdrawSucceededQueue(
+      @Value("${alop.ap.consumer.withdraw-succeeded-queue:alop-ap.withdraw-succeeded}") String queueName) {
+    return new Queue(queueName, true);
+  }
+
+  @Bean
+  Binding withdrawSucceededBinding(
+      @Qualifier("withdrawSucceededQueue") Queue withdrawSucceededQueue,
+      @Qualifier("apEventsExchange") TopicExchange apEventsExchange) {
+    return BindingBuilder.bind(withdrawSucceededQueue)
+        .to(apEventsExchange)
+        .with(WithdrawSucceededConsumer.EVENT_TYPE);
+  }
+
+  @Bean
+  WithdrawSucceededConsumer withdrawSucceededConsumer(
+      DataSource dataSource,
+      InternalEventContext.Provider internalContextProvider,
+      ApPayableService apPayableService,
+      @Value("${alop.ap.worker-id:15}") long workerId) {
+    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+    return new WithdrawSucceededConsumer(
+        dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, apPayableService);
   }
 }

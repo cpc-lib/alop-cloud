@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.payment.infrastructure.payout.AlipayUniTransferAdapter;
 import cc.ivera.alop.payment.infrastructure.payout.BankFallbackPayoutAdapter;
 import cc.ivera.alop.payment.infrastructure.payout.PayoutChannelPort;
@@ -171,5 +173,60 @@ class WithdrawOrderServiceTest {
     service.approveAndDispatch(100L, aliBatch.id(), aliBatch.version(), 9001L, "wang@example.com");
     assertEquals(1, service.reconcileUnknownWithdrawsBatch(10));
     assertEquals(0, service.reconcileUnknownWithdrawsBatch(10));
+  }
+
+  @Test
+  void confirmBankReceiptEnforcesSodAndEnqueuesWithdrawSucceededOutbox() throws Exception {
+    JdbcDataSource ds = createDs();
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+      st.execute("CREATE ALIAS IF NOT EXISTS UTC_TIMESTAMP AS 'java.sql.Timestamp utcTs(int scale) { return new java.sql.Timestamp(System.currentTimeMillis()); }'");
+      st.execute("CREATE TABLE mq_outbox ("
+          + "id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, event_id VARCHAR(64) NOT NULL, "
+          + "aggregate_type VARCHAR(64) NOT NULL, aggregate_id VARCHAR(64) NOT NULL, "
+          + "aggregate_version BIGINT NOT NULL, event_type VARCHAR(128) NOT NULL, "
+          + "event_version VARCHAR(16) NOT NULL, payload CLOB NOT NULL, "
+          + "status VARCHAR(32) NOT NULL, retry_count INT NOT NULL DEFAULT 0, "
+          + "next_retry_at TIMESTAMP NULL, claim_token VARCHAR(64) NULL, "
+          + "claimed_at TIMESTAMP NULL, lease_until TIMESTAMP NULL, last_error VARCHAR(1024) NULL, "
+          + "created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NULL)");
+    }
+    SqlSessionFactory factory = MybatisSqlSessionFactoryHelper.build(
+        ds, List.of(WithdrawOrderMapper.class), List.of("mapper/WithdrawOrderMapper.xml"));
+    Clock clock = Clock.fixed(Instant.parse("2026-12-29T12:00:00Z"), ZoneOffset.UTC);
+    WithdrawOrderService service = new WithdrawOrderService(
+        factory, new AtomicLong(2000L)::incrementAndGet, clock, List.of(new BankFallbackPayoutAdapter()));
+    java.lang.reflect.Method m = InternalEventContext.class.getDeclaredMethod("provider", String.class);
+    m.setAccessible(true);
+    InternalEventContext.Provider provider = (InternalEventContext.Provider) m.invoke(null, "alop-payment");
+    service.setOutboxSupport(new JdbcOutboxStore(), provider);
+
+    WithdrawOrderService.WithdrawOrderView order = service.createWithdrawRequest(
+        100L, 1001L,
+        new WithdrawOrderService.CreateWithdrawCmd(
+            "AP-WD-991", "OWNER_SETTLEMENT", 991L, "BANK_FALLBACK",
+            "TENANT_DIRECT", "secret://t100/bank", new BigDecimal("12000.00"), "CNY",
+            "阳光业主", "6222020200008888", "中国工商银行", null));
+    assertEquals("PENDING_REVIEW", order.status());
+
+    // Self-approval blocked by SoD (403)
+    BusinessException sod = assertThrows(BusinessException.class, () ->
+        service.confirmBankReceipt(100L, order.id(), order.version(), 1001L, "BANK-RCP-001", "self"));
+    assertEquals(403, sod.error().httpStatus());
+
+    // Distinct reviewer confirms with bank receipt -> SUCCEEDED + mq_outbox event
+    WithdrawOrderService.WithdrawOrderView settled =
+        service.confirmBankReceipt(100L, order.id(), order.version(), 1003L, "BANK-RCP-001", "verified slip");
+    assertEquals("SUCCEEDED", settled.status());
+    assertEquals("BANK-RCP-001", settled.providerBillNo());
+    assertEquals(1003L, settled.reviewedBy());
+
+    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement();
+         var rs = st.executeQuery("SELECT event_type, payload FROM mq_outbox WHERE tenant_id = 100")) {
+      assertTrue(rs.next());
+      assertEquals("payment.withdraw.succeeded.v1", rs.getString(1));
+      assertTrue(rs.getString(2).contains("\"sourceType\":\"OWNER_SETTLEMENT\""));
+      assertTrue(rs.getString(2).contains("\"sourceId\":991"));
+      assertTrue(rs.getString(2).contains("\"providerBillNo\":\"BANK-RCP-001\""));
+    }
   }
 }

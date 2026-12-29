@@ -3,12 +3,16 @@ package cc.ivera.alop.payment.application.service;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
+import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.common.workflow.WorkflowApprovalPort;
+import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
+import cc.ivera.alop.framework.outbox.OutboxEvent;
 import cc.ivera.alop.payment.infrastructure.payout.PayoutChannelPort;
 import cc.ivera.alop.payment.infrastructure.persistence.entity.WithdrawOrderEntity;
 import cc.ivera.alop.payment.infrastructure.persistence.mapper.WithdrawOrderMapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -20,6 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.LongSupplier;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -57,6 +62,8 @@ public class WithdrawOrderService {
   private static final Set<String> CHANNELS = Set.of(
       "WECHAT_REFUND", "ALIPAY_REFUND", "WECHAT_TRANSFER", "ALIPAY_TRANSFER", "BANK_FALLBACK");
 
+  public static final String WITHDRAW_SUCCEEDED_EVENT = "payment.withdraw.succeeded.v1";
+
   private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
@@ -64,9 +71,17 @@ public class WithdrawOrderService {
   private WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
   private BigDecimal dualApprovalThreshold = DUAL_REVIEW_THRESHOLD;
   private volatile DepositWithdrawSyncPort depositWithdrawSyncPort;
+  private volatile JdbcOutboxStore outboxStore;
+  private volatile InternalEventContext.Provider internalContextProvider;
 
   public void setDepositWithdrawSyncPort(DepositWithdrawSyncPort depositWithdrawSyncPort) {
     this.depositWithdrawSyncPort = depositWithdrawSyncPort;
+  }
+
+  public void setOutboxSupport(
+      JdbcOutboxStore outboxStore, InternalEventContext.Provider internalContextProvider) {
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
   }
 
   public void setWorkflowApprovalGate(WorkflowApprovalPort port, BigDecimal threshold) {
@@ -292,10 +307,57 @@ public class WithdrawOrderService {
     }
 
     String outcome = normalizeOutcome(result.outcome());
-    LocalDateTime finishedAt = ("SUCCEEDED".equals(outcome) || "FAILED".equals(outcome)) ? toUtc(clock.instant()) : null;
+    Instant doneInstant = clock.instant();
+    LocalDateTime finishedAt = ("SUCCEEDED".equals(outcome) || "FAILED".equals(outcome)) ? toUtc(doneInstant) : null;
     transition(
         tenantId, withdrawId, expectedVersion + 1, outcome,
-        result.providerBillNo(), result.failReason(), null, null, finishedAt, toUtc(clock.instant()));
+        result.providerBillNo(), result.failReason(), null, null, finishedAt, toUtc(doneInstant),
+        order, reviewerId, doneInstant);
+    WithdrawOrderView updated = getOrderOrThrow(tenantId, withdrawId);
+    notifyFinanceIfDepositRefund(tenantId, updated, reviewerId);
+    return updated;
+  }
+
+  /**
+   * Completes a {@code FROZEN} or {@code PENDING_REVIEW} withdraw order with a verified offline bank
+   * transfer receipt (used for {@code BANK_FALLBACK} corporate transfers when bank-direct integration
+   * is not configured). Enforces SoD dual-review (applicant cannot confirm their own dual-review order),
+   * forbids bypassing {@code UNKNOWN}, and atomically enqueues {@code payment.withdraw.succeeded.v1}
+   * into {@code mq_outbox} for AP / Owner Settlement back-write.
+   */
+  public WithdrawOrderView confirmBankReceipt(
+      long tenantId,
+      long withdrawId,
+      int expectedVersion,
+      long reviewerId,
+      String bankReceiptNo,
+      String remark) {
+    if (bankReceiptNo == null || bankReceiptNo.isBlank()) {
+      throw new IllegalArgumentException("bankReceiptNo is required");
+    }
+    String cleanReceiptNo = bankReceiptNo.trim();
+    if (cleanReceiptNo.length() > 128) {
+      throw new IllegalArgumentException("bankReceiptNo must not exceed 128 characters");
+    }
+    WithdrawOrderView order = getOrderOrThrow(tenantId, withdrawId);
+    if ("UNKNOWN".equals(order.status())) {
+      throw new BusinessException(UNKNOWN_REQUIRES_QUERY);
+    }
+    if (!"FROZEN".equals(order.status()) && !"PENDING_REVIEW".equals(order.status())) {
+      throw new BusinessException(INVALID_STATE);
+    }
+    boolean requiresDualReview = "PENDING_REVIEW".equals(order.status())
+        || "BANK_FALLBACK".equals(order.channel())
+        || (order.amount() != null && order.amount().compareTo(dualApprovalThreshold) >= 0);
+    if (requiresDualReview && reviewerId == order.applicantUserId()) {
+      throw new BusinessException(WITHDRAW_SELF_APPROVAL_FORBIDDEN);
+    }
+    Instant nowInstant = clock.instant();
+    LocalDateTime now = toUtc(nowInstant);
+    transition(
+        tenantId, withdrawId, expectedVersion, "SUCCEEDED",
+        cleanReceiptNo, trimOrNull(remark), reviewerId, now, now, now,
+        order, reviewerId, nowInstant);
     WithdrawOrderView updated = getOrderOrThrow(tenantId, withdrawId);
     notifyFinanceIfDepositRefund(tenantId, updated, reviewerId);
     return updated;
@@ -319,11 +381,13 @@ public class WithdrawOrderService {
     if ("UNKNOWN".equals(outcome)) {
       return order;
     }
-    LocalDateTime now = toUtc(clock.instant());
+    Instant nowInstant = clock.instant();
+    LocalDateTime now = toUtc(nowInstant);
     LocalDateTime finishedAt = ("SUCCEEDED".equals(outcome) || "FAILED".equals(outcome)) ? now : null;
     transition(
         tenantId, withdrawId, expectedVersion, outcome,
-        result.providerBillNo(), result.failReason(), null, null, finishedAt, now);
+        result.providerBillNo(), result.failReason(), null, null, finishedAt, now,
+        order, order.reviewedBy(), nowInstant);
     WithdrawOrderView updated = getOrderOrThrow(tenantId, withdrawId);
     notifyFinanceIfDepositRefund(tenantId, updated, updated.reviewedBy());
     return updated;
@@ -368,8 +432,11 @@ public class WithdrawOrderService {
     if (!"WAIT_USER_CONFIRM".equals(order.status())) {
       throw new BusinessException(INVALID_STATE);
     }
-    LocalDateTime now = toUtc(clock.instant());
-    transition(tenantId, withdrawId, expectedVersion, "SUCCEEDED", null, null, null, null, now, now);
+    Instant nowInstant = clock.instant();
+    LocalDateTime now = toUtc(nowInstant);
+    transition(
+        tenantId, withdrawId, expectedVersion, "SUCCEEDED", null, null, null, null, now, now,
+        order, order.reviewedBy(), nowInstant);
     WithdrawOrderView updated = getOrderOrThrow(tenantId, withdrawId);
     notifyFinanceIfDepositRefund(tenantId, updated, updated.reviewedBy());
     return updated;
@@ -414,23 +481,117 @@ public class WithdrawOrderService {
       LocalDateTime reviewedAt,
       LocalDateTime finishedAt,
       LocalDateTime now) {
+    transition(tenantId, id, expectedVersion, targetStatus, providerBillNo, failReason,
+        reviewedBy, reviewedAt, finishedAt, now, null, reviewedBy, clock.instant());
+  }
+
+  private void transition(
+      long tenantId,
+      long id,
+      int expectedVersion,
+      String targetStatus,
+      String providerBillNo,
+      String failReason,
+      Long reviewedBy,
+      LocalDateTime reviewedAt,
+      LocalDateTime finishedAt,
+      LocalDateTime now,
+      WithdrawOrderView sourceOrder,
+      Long effectiveReviewerId,
+      Instant occurredAt) {
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      java.sql.Connection conn = session.getConnection();
+      boolean switchedAutoCommit = false;
       boolean committed = false;
       try {
+        if (conn.getAutoCommit()) {
+          conn.setAutoCommit(false);
+          switchedAutoCommit = true;
+        }
         int updated = session.getMapper(WithdrawOrderMapper.class).transitionStatus(
             tenantId, id, expectedVersion, targetStatus,
             providerBillNo, failReason, reviewedBy, reviewedAt, finishedAt, now);
         if (updated != 1) {
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
-        session.commit();
+        if ("SUCCEEDED".equals(targetStatus) && sourceOrder != null) {
+          enqueueWithdrawSucceededIfApBacked(
+              conn, tenantId, sourceOrder, expectedVersion + 1L, providerBillNo, effectiveReviewerId, occurredAt);
+        }
+        if (switchedAutoCommit) {
+          conn.commit();
+        } else {
+          session.commit();
+        }
         committed = true;
+      } catch (SQLException ex) {
+        throw new IllegalStateException("Failed to enqueue withdraw outbox event: " + ex.getMessage(), ex);
       } finally {
         if (!committed) {
-          session.rollback();
+          try {
+            if (switchedAutoCommit) {
+              conn.rollback();
+            } else {
+              session.rollback();
+            }
+          } catch (SQLException ignored) {
+          }
+        }
+        if (switchedAutoCommit) {
+          try {
+            conn.setAutoCommit(true);
+          } catch (SQLException ignored) {
+          }
         }
       }
     }
+  }
+
+  private void enqueueWithdrawSucceededIfApBacked(
+      java.sql.Connection conn,
+      long tenantId,
+      WithdrawOrderView order,
+      long aggregateVersion,
+      String providerBillNo,
+      Long reviewerId,
+      Instant occurredAt) throws SQLException {
+    JdbcOutboxStore store = this.outboxStore;
+    InternalEventContext.Provider ctxProvider = this.internalContextProvider;
+    if (store == null || ctxProvider == null) {
+      return;
+    }
+    if (!"TECHNICIAN_COMMISSION".equals(order.sourceType()) && !"OWNER_SETTLEMENT".equals(order.sourceType())) {
+      return;
+    }
+    String resolvedBillNo = providerBillNo != null && !providerBillNo.isBlank()
+        ? providerBillNo.trim()
+        : (order.providerBillNo() != null ? order.providerBillNo() : order.withdrawNo());
+    String eventId = "evt-" + UUID.randomUUID();
+    String amountStr = order.amount() == null ? "0.00" : order.amount().toPlainString();
+    String reviewerField = reviewerId == null ? "null" : Long.toString(reviewerId);
+    String payload = "{\"eventId\":\"" + eventId
+        + "\",\"eventType\":\"" + WITHDRAW_SUCCEEDED_EVENT + "\",\"eventVersion\":\"1.0\""
+        + ",\"aggregateType\":\"WithdrawOrder\",\"aggregateId\":\"" + order.id()
+        + "\",\"aggregateVersion\":" + aggregateVersion
+        + ",\"tenantId\":\"" + tenantId + "\",\"traceId\":\"" + eventId
+        + "\",\"occurredAt\":\"" + occurredAt
+        + "\",\"data\":{\"withdrawId\":" + order.id()
+        + ",\"withdrawNo\":\"" + escapeJson(order.withdrawNo())
+        + "\",\"sourceType\":\"" + escapeJson(order.sourceType())
+        + "\",\"sourceId\":" + order.sourceId()
+        + ",\"channel\":\"" + escapeJson(order.channel())
+        + "\",\"amount\":\"" + amountStr
+        + "\",\"currency\":\"" + escapeJson(order.currency())
+        + "\",\"providerBillNo\":\"" + escapeJson(resolvedBillNo)
+        + "\",\"reviewedBy\":" + reviewerField + "}}";
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, "WithdrawOrder",
+        Long.toString(order.id()), aggregateVersion, WITHDRAW_SUCCEEDED_EVENT, "1.0", payload);
+    store.enqueue(conn, ctxProvider.context(), "alop-payment", evt);
+  }
+
+  private static String escapeJson(String raw) {
+    return raw == null ? "" : raw.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
   private static String normalizeOutcome(String raw) {

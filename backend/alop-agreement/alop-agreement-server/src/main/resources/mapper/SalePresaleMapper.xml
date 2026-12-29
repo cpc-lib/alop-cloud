@@ -78,6 +78,22 @@
     <result column="gross_commission" property="grossCommission"/>
   </resultMap>
 
+  <resultMap id="SalePaymentMilestoneResultMap"
+             type="cc.ivera.alop.agreement.infrastructure.persistence.entity.SalePaymentMilestoneEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="contract_id" property="contractId"/>
+    <result column="milestone_seq" property="milestoneSeq"/>
+    <result column="milestone_type" property="milestoneType"/>
+    <result column="due_date" property="dueDate"/>
+    <result column="planned_amount" property="plannedAmount"/>
+    <result column="paid_amount" property="paidAmount"/>
+    <result column="escrow_required" property="escrowRequired"/>
+    <result column="escrow_account_id" property="escrowAccountId"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
   <insert id="insertPermit">
     INSERT INTO sale_project_permit (
       id, tenant_id, asset_id, permit_no, issuing_authority,
@@ -142,8 +158,8 @@
 
   <update id="confirmSubscriptionDepositPaid">
     UPDATE sale_subscription
-    SET deposit_paid_amount = deposit_paid_amount + #{paidAmount},
-        status = CASE WHEN deposit_paid_amount + #{paidAmount} &gt;= deposit_amount THEN 'ACTIVE' ELSE 'DEPOSIT_PENDING' END,
+    SET status = CASE WHEN deposit_paid_amount + #{paidAmount} &gt;= deposit_amount THEN 'ACTIVE' ELSE 'DEPOSIT_PENDING' END,
+        deposit_paid_amount = deposit_paid_amount + #{paidAmount},
         version = version + 1,
         updated_at = #{now}
     WHERE tenant_id = #{tenantId} AND id = #{subscriptionId}
@@ -298,6 +314,14 @@
     WHERE tenant_id = #{tenantId} AND contract_id = #{contractId}
   </select>
 
+  <select id="listPaymentMilestones" resultMap="SalePaymentMilestoneResultMap">
+    SELECT id, tenant_id, contract_id, milestone_seq, milestone_type,
+           due_date, planned_amount, paid_amount, escrow_required, escrow_account_id, status, version
+    FROM sale_payment_milestone
+    WHERE tenant_id = #{tenantId} AND contract_id = #{contractId}
+    ORDER BY milestone_seq ASC, id ASC
+  </select>
+
   <select id="countUnsettledMilestones" resultType="long">
     SELECT COUNT(1) FROM sale_payment_milestone
     WHERE tenant_id = #{tenantId} AND contract_id = #{contractId}
@@ -306,8 +330,8 @@
 
   <update id="markMilestoneSettled">
     UPDATE sale_payment_milestone
-    SET paid_amount = paid_amount + #{paidAmount},
-        status = CASE WHEN paid_amount + #{paidAmount} &gt;= planned_amount THEN 'SETTLED' ELSE 'PARTIAL' END,
+    SET status = CASE WHEN paid_amount + #{paidAmount} &gt;= planned_amount THEN 'SETTLED' ELSE 'PARTIAL' END,
+        paid_amount = paid_amount + #{paidAmount},
         version = version + 1
     WHERE tenant_id = #{tenantId} AND id = #{milestoneId} AND version = #{expectedVersion}
   </update>

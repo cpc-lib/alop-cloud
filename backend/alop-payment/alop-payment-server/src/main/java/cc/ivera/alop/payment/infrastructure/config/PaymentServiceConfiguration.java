@@ -68,6 +68,8 @@ public class PaymentServiceConfiguration {
   WithdrawOrderService withdrawOrderService(
       SqlSessionFactory sqlSessionFactory,
       SnowflakeIdGenerator ids,
+      JdbcOutboxStore outboxStore,
+      ObjectProvider<InternalEventContext.Provider> internalContextProvider,
       ObjectProvider<DepositWithdrawSyncPort> rpcDepositWithdrawSyncPortProvider,
       ObjectProvider<WorkflowApprovalPort> rpcWorkflowApprovalPortProvider,
       @Value("${alop.finance.internal-base-url:}") String financeBaseUrl,
@@ -85,6 +87,7 @@ public class PaymentServiceConfiguration {
             AlipayUniTransferAdapter.failClosed("ALIPAY_REFUND"),
             AlipayUniTransferAdapter.failClosed("ALIPAY_TRANSFER"),
             new BankFallbackPayoutAdapter()));
+    svc.setOutboxSupport(outboxStore, internalContextProvider.getIfAvailable());
     DepositWithdrawSyncPort rpcPort = rpcDepositWithdrawSyncPortProvider.getIfAvailable();
     svc.setDepositWithdrawSyncPort(
         rpcPort != null ? rpcPort : new HttpDepositWithdrawSyncAdapter(financeBaseUrl, internalAuthToken));

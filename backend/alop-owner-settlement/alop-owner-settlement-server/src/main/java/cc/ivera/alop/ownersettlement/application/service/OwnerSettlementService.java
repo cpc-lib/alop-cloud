@@ -2,19 +2,24 @@ package cc.ivera.alop.ownersettlement.application.service;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
+import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
+import cc.ivera.alop.framework.outbox.OutboxEvent;
 import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.OwnerSettlementBatchRowEntity;
 import cc.ivera.alop.ownersettlement.infrastructure.persistence.entity.PropertyOwnerRowEntity;
 import cc.ivera.alop.ownersettlement.infrastructure.persistence.mapper.OwnerSettlementMapper;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSession;
@@ -25,9 +30,19 @@ import org.apache.ibatis.session.SqlSessionFactory;
  */
 public class OwnerSettlementService {
 
+  public static final String STATEMENT_APPROVED_EVENT = "owner-settlement.statement.approved.v1";
+
   private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
+  private volatile JdbcOutboxStore outboxStore;
+  private volatile InternalEventContext.Provider internalContextProvider;
+
+  public void setOutboxSupport(
+      JdbcOutboxStore outboxStore, InternalEventContext.Provider internalContextProvider) {
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
+  }
 
   public record PropertyOwnerView(
       long id, long tenantId, String ownerNo, String ownerType, String ownerName,
@@ -65,13 +80,85 @@ public class OwnerSettlementService {
   }
 
   public void approveBatch(long tenantId, long batchId, int expectedVersion) throws SQLException {
-    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      if (session.getMapper(OwnerSettlementMapper.class)
-          .approveBatchCas(tenantId, batchId, expectedVersion, now) != 1) {
-        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+    Instant nowInstant = clock.instant();
+    LocalDateTime now = LocalDateTime.ofInstant(nowInstant, ZoneOffset.UTC);
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      java.sql.Connection conn = session.getConnection();
+      boolean switchedAutoCommit = false;
+      boolean committed = false;
+      try {
+        if (conn.getAutoCommit()) {
+          conn.setAutoCommit(false);
+          switchedAutoCommit = true;
+        }
+        OwnerSettlementMapper mapper = session.getMapper(OwnerSettlementMapper.class);
+        OwnerSettlementBatchRowEntity batch = mapper.findBatchById(tenantId, batchId);
+        if (mapper.approveBatchCas(tenantId, batchId, expectedVersion, now) != 1) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        JdbcOutboxStore store = this.outboxStore;
+        InternalEventContext.Provider ctxProvider = this.internalContextProvider;
+        if (store != null && ctxProvider != null && batch != null) {
+          String eventId = "evt-" + UUID.randomUUID();
+          BigDecimal payableAmt = batch.getPayableAmount() == null ? BigDecimal.ZERO : batch.getPayableAmount();
+          String currency = (batch.getCurrency() == null || batch.getCurrency().isBlank()) ? "CNY" : batch.getCurrency();
+          LocalDate dueDate = batch.getPeriodEnd() != null
+              ? batch.getPeriodEnd().plusDays(15)
+              : LocalDate.ofInstant(nowInstant, ZoneOffset.UTC).plusDays(15);
+          String payload = "{\"eventId\":\"" + eventId
+              + "\",\"eventType\":\"" + STATEMENT_APPROVED_EVENT + "\",\"eventVersion\":\"1.0\""
+              + ",\"aggregateType\":\"OwnerSettlementBatch\",\"aggregateId\":\"" + batchId
+              + "\",\"aggregateVersion\":" + (expectedVersion + 1L)
+              + ",\"tenantId\":" + tenantId
+              + ",\"traceId\":\"" + eventId
+              + "\",\"occurredAt\":\"" + nowInstant
+              + "\",\"data\":{\"settlementBatchId\":" + batchId
+              + ",\"ownerId\":" + batch.getOwnerId()
+              + ",\"payableAmount\":" + payableAmt.toPlainString()
+              + ",\"batchNo\":\"" + escapeJson(batch.getBatchNo())
+              + "\",\"currency\":\"" + escapeJson(currency)
+              + "\",\"dueDate\":\"" + dueDate + "\"}}";
+          OutboxEvent evt = new OutboxEvent(
+              idGenerator.getAsLong(), tenantId, eventId, "OwnerSettlementBatch",
+              Long.toString(batchId), expectedVersion + 1L, STATEMENT_APPROVED_EVENT, "1.0", payload);
+          store.enqueue(conn, ctxProvider.context(), "alop-owner-settlement", evt);
+        }
+        if (switchedAutoCommit) {
+          conn.commit();
+        } else {
+          session.commit();
+        }
+        committed = true;
+      } finally {
+        if (!committed) {
+          try {
+            if (switchedAutoCommit) {
+              conn.rollback();
+            } else {
+              session.rollback();
+            }
+          } catch (SQLException ignored) {
+          }
+        }
+        if (switchedAutoCommit) {
+          try {
+            conn.setAutoCommit(true);
+          } catch (SQLException ignored) {
+          }
+        }
       }
     }
+  }
+
+  public boolean markBatchSettled(long tenantId, long batchId) throws SQLException {
+    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(OwnerSettlementMapper.class).markBatchSettledCas(tenantId, batchId, now) == 1;
+    }
+  }
+
+  private static String escapeJson(String raw) {
+    return raw == null ? "" : raw.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
   public String findBatchStatus(long tenantId, long batchId) throws SQLException {

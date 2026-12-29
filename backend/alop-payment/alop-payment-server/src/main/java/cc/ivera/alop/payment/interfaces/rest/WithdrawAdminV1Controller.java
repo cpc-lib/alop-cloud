@@ -36,6 +36,8 @@ public class WithdrawAdminV1Controller {
 
   public record DispatchReq(int version, String rawPayeeAccount) {}
 
+  public record ConfirmBankReceiptReq(int version, String bankReceiptNo, String remark) {}
+
   public record ReconcileReq(int version) {}
 
   public record ItemsResponse<T>(List<T> items) {}
@@ -59,6 +61,17 @@ public class WithdrawAdminV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.approveAndDispatch(
         actor.tenantId(), withdrawId, req.version(), actor.userId(), req.rawPayeeAccount()));
+  }
+
+  @RequirePermission("payment:refund:approve")
+  @PostMapping("/{withdrawId}/confirm-bank-receipt")
+  public ResponseEntity<ApiEnvelope<WithdrawOrderService.WithdrawOrderView>> confirmBankReceipt(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("withdrawId") long withdrawId,
+      @RequestBody ConfirmBankReceiptReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.confirmBankReceipt(
+        actor.tenantId(), withdrawId, req.version(), actor.userId(), req.bankReceiptNo(), req.remark()));
   }
 
   @RequirePermission("payment:refund:approve")

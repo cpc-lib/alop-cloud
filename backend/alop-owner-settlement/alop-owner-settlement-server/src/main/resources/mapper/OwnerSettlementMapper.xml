@@ -51,6 +51,23 @@
       AND version = #{expectedVersion}
   </update>
 
+  <select id="findBatchById" resultMap="OwnerSettlementBatchRowMap">
+    SELECT id, tenant_id, batch_no, owner_id, period_start, period_end,
+           gross_eligible_amount, deduction_amount, payable_amount, currency, status, version
+    FROM owner_settlement_batch
+    WHERE tenant_id = #{tenantId} AND id = #{batchId}
+  </select>
+
+  <update id="markBatchSettledCas">
+    UPDATE owner_settlement_batch
+    SET status = 'SETTLED',
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{batchId}
+      AND status = 'APPROVED'
+  </update>
+
   <select id="findBatchStatus" resultType="java.lang.String">
     SELECT status FROM owner_settlement_batch WHERE tenant_id = #{tenantId} AND id = #{batchId}
   </select>

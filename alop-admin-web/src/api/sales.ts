@@ -87,6 +87,16 @@ export function createSaleSubscription(payload: {
   });
 }
 
+export function confirmSaleSubscriptionDeposit(
+  subscriptionId: number,
+  payload: { paidAmount: number; version: number }
+): Promise<{ id: number; status: string }> {
+  return apiRequest(`/api/admin/v1/sales/subscriptions/${subscriptionId}/confirm-deposit`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function signSaleContract(payload: {
   subscriptionId: number;
   escrowAccountId: number;

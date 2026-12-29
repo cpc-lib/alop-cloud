@@ -1956,6 +1956,10 @@ spec:
               key: SPRING_DATASOURCE_PASSWORD
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_owner_settlement?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
+        - name: ALOP_OUTBOX_RELAY_ENABLED
+          value: 'true'
+        - name: ALOP_OWNER_SETTLEMENT_CONSUMER_ENABLED
+          value: 'true'
         - name: ALOP_INTERNAL_AUTH_TOKEN
           valueFrom:
             secretKeyRef:

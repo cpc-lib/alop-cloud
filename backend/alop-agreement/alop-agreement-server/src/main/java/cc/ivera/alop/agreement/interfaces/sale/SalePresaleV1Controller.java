@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
@@ -68,6 +69,22 @@ public class SalePresaleV1Controller {
 
   public record CancelApproveReq(int version) {}
 
+  public record ConfirmDepositReq(BigDecimal paidAmount, int version) {}
+
+  public record SettleMilestoneReq(BigDecimal paidAmount, int version) {}
+
+  public record MortgageReq(
+      String bankCode, String bankName, BigDecimal loanAmount,
+      int termMonths, long escrowAccountId, String status) {}
+
+  public record AccrueCommissionReq(
+      String channelType, long supplierId, BigDecimal baseAmount,
+      BigDecimal rate, String triggerStage, String initialStatus) {}
+
+  public record CommissionEligibleReq(int version) {}
+
+  public record MilestoneListResponse(List<SalePresaleService.MilestoneView> items) {}
+
   public record IdResponse(long id) {}
   public record IdStatusResponse(long id, String status) {}
 
@@ -103,6 +120,78 @@ public class SalePresaleV1Controller {
         actor.tenantId(), req.permitId(), req.assetId(), req.customerId(), req.deliveryMode(),
         req.agreedTotalPrice(), req.depositAmount(), req.depositRule(), req.expireAt(),
         req.orgId(), req.teamId(), actor.userId(), req.items()));
+  }
+
+  @RequirePermission("agreement:create")
+  @PostMapping("/subscriptions/{subscriptionId}/confirm-deposit")
+  public ResponseEntity<ApiEnvelope<IdStatusResponse>> confirmSubscriptionDeposit(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("subscriptionId") long subscriptionId,
+      @RequestBody ConfirmDepositReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> {
+      service.confirmSubscriptionDepositPaid(actor.tenantId(), subscriptionId, req.paidAmount(), req.version());
+      return new IdStatusResponse(subscriptionId, "ACTIVE");
+    });
+  }
+
+  @RequirePermission("agreement:create")
+  @GetMapping("/contracts/{contractId}/milestones")
+  public ResponseEntity<ApiEnvelope<MilestoneListResponse>> listMilestones(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("contractId") long contractId,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> new MilestoneListResponse(service.listMilestones(actor.tenantId(), contractId)));
+  }
+
+  @RequirePermission("agreement:create")
+  @PostMapping("/milestones/{milestoneId}/settle")
+  public ResponseEntity<ApiEnvelope<IdStatusResponse>> settleMilestone(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("milestoneId") long milestoneId,
+      @RequestBody SettleMilestoneReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> {
+      service.markMilestoneSettled(actor.tenantId(), milestoneId, req.paidAmount(), req.version());
+      return new IdStatusResponse(milestoneId, "SETTLED");
+    });
+  }
+
+  @RequirePermission("agreement:create")
+  @PostMapping("/contracts/{contractId}/mortgages")
+  public ResponseEntity<ApiEnvelope<IdResponse>> recordMortgage(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("contractId") long contractId,
+      @RequestBody MortgageReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> new IdResponse(service.createAndUpdateMortgage(
+        actor.tenantId(), contractId, req.bankCode(), req.bankName(), req.loanAmount(),
+        req.termMonths(), req.escrowAccountId(), req.status())));
+  }
+
+  @RequirePermission("agreement:create")
+  @PostMapping("/contracts/{contractId}/commissions")
+  public ResponseEntity<ApiEnvelope<SalePresaleService.CommissionView>> accrueCommission(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("contractId") long contractId,
+      @RequestBody AccrueCommissionReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.accrueCommission(
+        actor.tenantId(), contractId, req.channelType(), req.supplierId(),
+        req.baseAmount(), req.rate(), req.triggerStage(), req.initialStatus()));
+  }
+
+  @RequirePermission("agreement:create")
+  @PostMapping("/commissions/{commissionId}/eligible")
+  public ResponseEntity<ApiEnvelope<IdStatusResponse>> markCommissionEligible(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("commissionId") long commissionId,
+      @RequestBody CommissionEligibleReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> {
+      service.markCommissionEligible(actor.tenantId(), commissionId, req.version(), actor.userId());
+      return new IdStatusResponse(commissionId, "ELIGIBLE");
+    });
   }
 
   @RequirePermission("agreement:create")

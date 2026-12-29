@@ -16,6 +16,7 @@ import {
   approveSaleCancellation,
   completeTitleTransfer,
   confirmOnlineFiling,
+  confirmSaleSubscriptionDeposit,
   createEscrowAccount,
   createSalePermit,
   createSaleSubscription,
@@ -239,6 +240,22 @@ export const SalesPresaleConsole: React.FC = () => {
               >
                 <CheckCircle size={15} aria-hidden="true" />
                 <span>3. 多单元认购</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy || !subscriptionId}
+                onClick={() =>
+                  run('确认认购定金到账', () =>
+                    confirmSaleSubscriptionDeposit(Number(subscriptionId), {
+                      paidAmount: 100000,
+                      version: 0,
+                    })
+                  )
+                }
+              >
+                <CheckCircle size={15} aria-hidden="true" />
+                <span>3.5 确认定金</span>
               </button>
 
               <button

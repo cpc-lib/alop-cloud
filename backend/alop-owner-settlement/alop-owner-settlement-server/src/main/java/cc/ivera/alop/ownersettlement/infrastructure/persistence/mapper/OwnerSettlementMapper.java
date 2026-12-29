@@ -30,6 +30,15 @@ public interface OwnerSettlementMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("updatedAt") LocalDateTime updatedAt);
 
+  OwnerSettlementBatchRowEntity findBatchById(
+      @Param("tenantId") long tenantId,
+      @Param("batchId") long batchId);
+
+  int markBatchSettledCas(
+      @Param("tenantId") long tenantId,
+      @Param("batchId") long batchId,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
   String findBatchStatus(@Param("tenantId") long tenantId, @Param("batchId") long batchId);
 
   List<PropertyOwnerRowEntity> listPropertyOwners(@Param("tenantId") long tenantId);

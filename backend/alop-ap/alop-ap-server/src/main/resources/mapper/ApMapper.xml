@@ -70,9 +70,9 @@
 
   <update id="recordPayoutCas">
     UPDATE payable
-    SET paid_amount = paid_amount + #{amount},
+    SET status = CASE WHEN outstanding_amount - #{amount} = 0 THEN 'PAID' ELSE 'PARTIAL' END,
+        paid_amount = paid_amount + #{amount},
         outstanding_amount = outstanding_amount - #{amount},
-        status = CASE WHEN outstanding_amount - #{amount} = 0 THEN 'PAID' ELSE 'PARTIAL' END,
         version = version + 1,
         updated_at = #{updatedAt}
     WHERE tenant_id = #{tenantId}
@@ -83,9 +83,9 @@
 
   <update id="recordPayoutWithoutVersion">
     UPDATE payable
-    SET paid_amount = paid_amount + #{amount},
+    SET status = CASE WHEN outstanding_amount - #{amount} = 0 THEN 'PAID' ELSE 'PARTIAL' END,
+        paid_amount = paid_amount + #{amount},
         outstanding_amount = outstanding_amount - #{amount},
-        status = CASE WHEN outstanding_amount - #{amount} = 0 THEN 'PAID' ELSE 'PARTIAL' END,
         version = version + 1,
         updated_at = #{updatedAt}
     WHERE tenant_id = #{tenantId}
@@ -192,6 +192,40 @@
       AND status = 'UNKNOWN'
       AND version = #{expectedVersion}
   </update>
+
+  <select id="findPayableById" resultMap="PayableRowMap">
+    SELECT id, tenant_id, payable_no, supplier_id, source_type, source_id, currency,
+           payable_amount, paid_amount, outstanding_amount, due_date, status, version
+    FROM payable
+    WHERE tenant_id = #{tenantId} AND id = #{payableId}
+  </select>
+
+  <select id="listPaymentRequests" resultMap="PaymentRequestRowMap">
+    SELECT id, tenant_id, request_no, supplier_id, currency, requested_amount, status, version
+    FROM payment_request
+    WHERE tenant_id = #{tenantId}
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+    LIMIT 100
+  </select>
+
+  <select id="existsPayoutOrderByNo" resultType="java.lang.Integer">
+    SELECT 1 FROM payout_order
+    WHERE tenant_id = #{tenantId} AND payout_no = #{payoutNo}
+    LIMIT 1
+  </select>
+
+  <insert id="insertPayoutOrderReceipt">
+    INSERT INTO payout_order (
+      id, tenant_id, payout_no, request_id, channel, provider_request_no, provider_status,
+      amount, currency, status, version, reservation_held, late_success, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{payoutNo}, #{requestId}, #{channel}, #{providerRequestNo}, 'SUCCEEDED',
+      #{amount}, #{currency}, 'SUCCEEDED', 0, 0, 0, #{now}, #{now}
+    )
+  </insert>
 
   <select id="countOpenPayables" resultType="long">
     SELECT COUNT(1) FROM payable

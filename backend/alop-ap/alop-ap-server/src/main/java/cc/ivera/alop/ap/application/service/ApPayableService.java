@@ -10,8 +10,12 @@ import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
+import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
+import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
+import cc.ivera.alop.framework.outbox.OutboxEvent;
 import java.math.BigDecimal;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
@@ -21,6 +25,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSession;
@@ -32,10 +37,20 @@ import org.apache.ibatis.session.SqlSessionFactory;
  */
 public class ApPayableService {
 
+  public static final String PAYOUT_COMPLETED_EVENT = "ap.payout.completed.v1";
+
   private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
   private final JdbcAuditLogWriter auditLogWriter;
+  private volatile JdbcOutboxStore outboxStore;
+  private volatile InternalEventContext.Provider internalContextProvider;
+
+  public void setOutboxSupport(
+      JdbcOutboxStore outboxStore, InternalEventContext.Provider internalContextProvider) {
+    this.outboxStore = outboxStore;
+    this.internalContextProvider = internalContextProvider;
+  }
 
   public static final ErrorDefinition AP_NOT_FOUND =
       new ErrorDefinition("AP_RESOURCE_NOT_FOUND", 404, false, "AP resource not found");
@@ -216,8 +231,15 @@ public class ApPayableService {
     Instant now = clock.instant();
     LocalDateTime nowUtc = toUtc(now);
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      Connection conn = session.getConnection();
+      boolean switchedAutoCommit = false;
+      boolean committed = false;
       ApMapper mapper = session.getMapper(ApMapper.class);
       try {
+        if (conn.getAutoCommit()) {
+          conn.setAutoCommit(false);
+          switchedAutoCommit = true;
+        }
         PaymentRequestRowEntity row = mapper.findPaymentRequest(tenantId, paymentRequestId);
         if (row == null) {
           throw new BusinessException(AP_NOT_FOUND);
@@ -229,44 +251,69 @@ public class ApPayableService {
         int version = row.getVersion() == null ? 0 : row.getVersion();
 
         if ("EXECUTED".equals(status)) {
-          session.rollback();
           return new PayoutOrderView(
               "PAYOUT-" + paymentRequestId, paymentRequestId, supplierId, currency, requestedAmount, "SUCCESS", now);
         }
         if (!"SUBMITTED".equals(status) && !"APPROVED".equals(status)) {
-          session.rollback();
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
         if (mapper.executePaymentRequestCas(tenantId, paymentRequestId, version, nowUtc) != 1) {
-          session.rollback();
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
         for (PaymentRequestItemRowEntity itemRow : mapper.listPaymentRequestItems(tenantId, paymentRequestId)) {
           long payableId = itemRow.getPayableId();
           BigDecimal amount = itemRow.getAmount() == null ? BigDecimal.ZERO : itemRow.getAmount();
-          Integer payableVersion = mapper.findPayableVersion(tenantId, payableId);
-          if (payableVersion == null) {
+          PayableRowEntity payableBefore = mapper.findPayableById(tenantId, payableId);
+          if (payableBefore == null) {
             throw new BusinessException(AP_NOT_FOUND);
           }
+          int payableVersion = payableBefore.getVersion() == null ? 0 : payableBefore.getVersion();
           if (mapper.recordPayoutCas(tenantId, payableId, payableVersion, amount, nowUtc) != 1) {
-            session.rollback();
             throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+          BigDecimal remaining = payableBefore.getOutstandingAmount() == null
+              ? BigDecimal.ZERO : payableBefore.getOutstandingAmount().subtract(amount);
+          if ("OWNER_SETTLEMENT".equals(payableBefore.getSourceType())
+              && remaining.compareTo(BigDecimal.ZERO) == 0) {
+            enqueuePayoutCompleted(
+                conn, tenantId, payableBefore.getSourceType(), payableBefore.getSourceId(),
+                payableId, paymentRequestId, "PAYOUT-" + paymentRequestId, "PAYOUT-" + paymentRequestId,
+                amount, currency, payableVersion + 1L, now);
           }
         }
         if (auditLogWriter != null) {
-          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
+          auditLogWriter.append(conn, AuditLogEntry.simple(
               tenantId, null, "AP_PAYMENT_REQUEST", paymentRequestId, "EXECUTE",
               "{\"status\":\"" + status + "\",\"version\":" + version + "}",
               "{\"status\":\"EXECUTED\",\"amount\":\"" + requestedAmount.toPlainString()
                   + "\",\"currency\":\"" + currency + "\",\"version\":" + (version + 1) + "}",
               "payment request executed", null, now));
         }
-        session.commit();
+        if (switchedAutoCommit) {
+          conn.commit();
+        } else {
+          session.commit();
+        }
+        committed = true;
         return new PayoutOrderView(
             "PAYOUT-" + paymentRequestId, paymentRequestId, supplierId, currency, requestedAmount, "SUCCESS", now);
-      } catch (SQLException | RuntimeException | Error ex) {
-        session.rollback();
-        throw ex;
+      } finally {
+        if (!committed) {
+          try {
+            if (switchedAutoCommit) {
+              conn.rollback();
+            } else {
+              session.rollback();
+            }
+          } catch (SQLException ignored) {
+          }
+        }
+        if (switchedAutoCommit) {
+          try {
+            conn.setAutoCommit(true);
+          } catch (SQLException ignored) {
+          }
+        }
       }
     }
   }
@@ -330,6 +377,165 @@ public class ApPayableService {
       }
     }
     return resolved;
+  }
+
+  public List<PaymentRequestView> listPaymentRequests(long tenantId, String status) throws SQLException {
+    String cleanStatus = (status != null && !status.isBlank()) ? status.trim().toUpperCase(Locale.ROOT) : null;
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(ApMapper.class).listPaymentRequests(tenantId, cleanStatus).stream()
+          .map(r -> new PaymentRequestView(
+              r.getId(), r.getTenantId(), r.getRequestNo(), r.getSupplierId(),
+              r.getCurrency(), r.getRequestedAmount(), r.getStatus(),
+              r.getVersion() == null ? 0 : r.getVersion()))
+          .toList();
+    }
+  }
+
+  /**
+   * Settles a {@code payment_request} and all its batched {@code payable} items inside the caller's
+   * transaction when {@code alop-payment} emits {@code payment.withdraw.succeeded.v1}.
+   * Records a {@code payout_order} receipt row and enqueues {@code ap.payout.completed.v1}
+   * for any fully settled {@code OWNER_SETTLEMENT} payable so {@code alop-owner-settlement}
+   * transitions {@code APPROVED -> SETTLED}.
+   */
+  public boolean settlePaymentRequestFromWithdraw(
+      Connection txConn,
+      long tenantId,
+      long paymentRequestId,
+      String withdrawNo,
+      String channel,
+      String providerBillNo,
+      BigDecimal settledAmount,
+      String currency) throws SQLException {
+    // Do NOT close txSession because DefaultSqlSession.close() closes the caller-owned txConn.
+    SqlSession txSession = sqlSessionFactory.openSession(txConn);
+    try {
+      return settlePaymentRequestFromWithdraw(
+          txConn, txSession.getMapper(ApMapper.class), tenantId, paymentRequestId,
+          withdrawNo, channel, providerBillNo, settledAmount, currency);
+    } finally {
+      txSession.clearCache();
+    }
+  }
+
+  public boolean settlePaymentRequestFromWithdraw(
+      Connection txConn,
+      ApMapper mapper,
+      long tenantId,
+      long paymentRequestId,
+      String withdrawNo,
+      String channel,
+      String providerBillNo,
+      BigDecimal settledAmount,
+      String currency) throws SQLException {
+    Objects.requireNonNull(txConn, "txConn must not be null");
+    Objects.requireNonNull(mapper, "mapper must not be null");
+    Instant now = clock.instant();
+    LocalDateTime nowUtc = toUtc(now);
+    PaymentRequestRowEntity req = mapper.findPaymentRequest(tenantId, paymentRequestId);
+    if (req == null) {
+      return false;
+    }
+    String currentStatus = req.getStatus();
+    int reqVersion = req.getVersion() == null ? 0 : req.getVersion();
+    if ("EXECUTED".equals(currentStatus)) {
+      return false;
+    }
+    if (!"SUBMITTED".equals(currentStatus) && !"APPROVED".equals(currentStatus)) {
+      return false;
+    }
+    if (mapper.executePaymentRequestCas(tenantId, paymentRequestId, reqVersion, nowUtc) != 1) {
+      throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+    }
+    String cleanWithdrawNo = (withdrawNo == null || withdrawNo.isBlank())
+        ? "AP-WD-" + paymentRequestId : withdrawNo.trim();
+    String cleanProviderNo = (providerBillNo == null || providerBillNo.isBlank())
+        ? cleanWithdrawNo : providerBillNo.trim();
+    String cleanChannel = (channel == null || channel.isBlank()) ? "BANK_FALLBACK" : channel.trim().toUpperCase(Locale.ROOT);
+    String cleanCurrency = (currency == null || currency.isBlank()) ? req.getCurrency() : currency.trim().toUpperCase(Locale.ROOT);
+    BigDecimal receiptAmt = settledAmount != null && settledAmount.compareTo(BigDecimal.ZERO) > 0
+        ? settledAmount : req.getRequestedAmount();
+
+    if (mapper.existsPayoutOrderByNo(tenantId, cleanWithdrawNo) == null) {
+      mapper.insertPayoutOrderReceipt(
+          idGenerator.getAsLong(), tenantId, cleanWithdrawNo, paymentRequestId,
+          cleanChannel, cleanProviderNo, receiptAmt, cleanCurrency, nowUtc);
+    }
+
+    for (PaymentRequestItemRowEntity itemRow : mapper.listPaymentRequestItems(tenantId, paymentRequestId)) {
+      long payableId = itemRow.getPayableId();
+      BigDecimal amount = itemRow.getAmount() == null ? BigDecimal.ZERO : itemRow.getAmount();
+      PayableRowEntity payableBefore = mapper.findPayableById(tenantId, payableId);
+      if (payableBefore == null) {
+        throw new BusinessException(AP_NOT_FOUND);
+      }
+      int payableVersion = payableBefore.getVersion() == null ? 0 : payableBefore.getVersion();
+      if (mapper.recordPayoutCas(tenantId, payableId, payableVersion, amount, nowUtc) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      BigDecimal remaining = payableBefore.getOutstandingAmount() == null
+          ? BigDecimal.ZERO : payableBefore.getOutstandingAmount().subtract(amount);
+      if ("OWNER_SETTLEMENT".equals(payableBefore.getSourceType())
+          && remaining.compareTo(BigDecimal.ZERO) == 0) {
+        enqueuePayoutCompleted(
+            txConn, tenantId, payableBefore.getSourceType(), payableBefore.getSourceId(),
+            payableId, paymentRequestId, cleanWithdrawNo, cleanProviderNo,
+            amount, cleanCurrency, payableVersion + 1L, now);
+      }
+    }
+    if (auditLogWriter != null) {
+      auditLogWriter.append(txConn, AuditLogEntry.simple(
+          tenantId, null, "AP_PAYMENT_REQUEST", paymentRequestId, "WITHDRAW_RECEIPT_SETTLED",
+          "{\"status\":\"" + currentStatus + "\",\"version\":" + reqVersion + "}",
+          "{\"status\":\"EXECUTED\",\"withdrawNo\":\"" + escapeJson(cleanWithdrawNo)
+              + "\",\"providerBillNo\":\"" + escapeJson(cleanProviderNo)
+              + "\",\"version\":" + (reqVersion + 1) + "}",
+          "settled via payment.withdraw.succeeded.v1 receipt", null, now));
+    }
+    return true;
+  }
+
+  private void enqueuePayoutCompleted(
+      Connection conn,
+      long tenantId,
+      String sourceType,
+      long sourceId,
+      long payableId,
+      long paymentRequestId,
+      String withdrawNo,
+      String providerBillNo,
+      BigDecimal amount,
+      String currency,
+      long aggregateVersion,
+      Instant occurredAt) throws SQLException {
+    JdbcOutboxStore store = this.outboxStore;
+    InternalEventContext.Provider ctxProvider = this.internalContextProvider;
+    if (store == null || ctxProvider == null) {
+      return;
+    }
+    String eventId = "evt-" + UUID.randomUUID();
+    String payload = "{\"eventId\":\"" + eventId
+        + "\",\"eventType\":\"" + PAYOUT_COMPLETED_EVENT + "\",\"eventVersion\":\"1.0\""
+        + ",\"aggregateType\":\"ApPayable\",\"aggregateId\":\"" + payableId
+        + "\",\"aggregateVersion\":" + aggregateVersion
+        + ",\"tenantId\":\"" + tenantId + "\",\"traceId\":\"" + eventId
+        + "\",\"occurredAt\":\"" + occurredAt
+        + "\",\"data\":{\"sourceType\":\"" + escapeJson(sourceType)
+        + "\",\"sourceId\":" + sourceId
+        + ",\"payableId\":" + payableId
+        + ",\"paymentRequestId\":" + paymentRequestId
+        + ",\"withdrawNo\":\"" + escapeJson(withdrawNo)
+        + "\",\"providerBillNo\":\"" + escapeJson(providerBillNo)
+        + "\",\"amount\":\"" + (amount == null ? "0.00" : amount.toPlainString())
+        + "\",\"currency\":\"" + escapeJson(currency) + "\"}}";
+    OutboxEvent evt = new OutboxEvent(
+        idGenerator.getAsLong(), tenantId, eventId, "ApPayable",
+        Long.toString(payableId), aggregateVersion, PAYOUT_COMPLETED_EVENT, "1.0", payload);
+    store.enqueue(conn, ctxProvider.context(), "alop-ap", evt);
+  }
+
+  private static String escapeJson(String raw) {
+    return raw == null ? "" : raw.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
   private static LocalDateTime toUtc(Instant instant) {

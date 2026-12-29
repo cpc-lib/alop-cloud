@@ -6,6 +6,7 @@ import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleContractEnt
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleInventoryGuardEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleMortgageApplicationEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleOnlineFilingEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SalePaymentMilestoneEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleSubscriptionEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleSubscriptionItemEntity;
 import java.math.BigDecimal;
@@ -214,6 +215,10 @@ public interface SalePresaleMapper {
       @Param("status") String status);
 
   int nextMilestoneSeq(
+      @Param("tenantId") long tenantId,
+      @Param("contractId") long contractId);
+
+  List<SalePaymentMilestoneEntity> listPaymentMilestones(
       @Param("tenantId") long tenantId,
       @Param("contractId") long contractId);
 

@@ -47,6 +47,7 @@ public class ApV1Controller {
 
   public record SupplierListResponse(List<ApPayableService.SupplierView> items) {}
   public record PayableListResponse(List<ApPayableService.PayableView> items) {}
+  public record PaymentRequestListResponse(List<ApPayableService.PaymentRequestView> items) {}
   public record PayableIdResponse(long payableId) {}
 
   @RequirePermission("ap:supplier:view")
@@ -76,6 +77,15 @@ public class ApV1Controller {
       @RequestParam(value = "status", required = false) String status,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> new PayableListResponse(service.listPayables(actor.tenantId(), supplierId, status)));
+  }
+
+  @RequirePermission("ap:payable:view")
+  @GetMapping("/payment-requests")
+  public ResponseEntity<ApiEnvelope<PaymentRequestListResponse>> listPaymentRequests(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "status", required = false) String status,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> new PaymentRequestListResponse(service.listPaymentRequests(actor.tenantId(), status)));
   }
 
   @RequirePermission("ap:payment-request:create")

@@ -7,6 +7,7 @@ import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleContractEnt
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleInventoryGuardEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleMortgageApplicationEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleOnlineFilingEntity;
+import cc.ivera.alop.agreement.infrastructure.persistence.entity.SalePaymentMilestoneEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleSubscriptionEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.entity.SaleSubscriptionItemEntity;
 import cc.ivera.alop.agreement.infrastructure.persistence.mapper.SalePresaleMapper;
@@ -108,6 +109,11 @@ public class SalePresaleService {
   public record CommissionView(
       long id, String commissionNo, long contractId, long beneficiarySupplierId,
       BigDecimal grossCommission, BigDecimal clawbackAmount, String triggerStage, String status) {}
+
+  public record MilestoneView(
+      long id, long contractId, int milestoneSeq, String milestoneType, LocalDate dueDate,
+      BigDecimal plannedAmount, BigDecimal paidAmount, boolean escrowRequired,
+      Long escrowAccountId, String status, int version) {}
 
   public record AppSaleProgressView(
       String contractNo,
@@ -419,6 +425,29 @@ public class SalePresaleService {
       return new AreaSettlementView(settleId, settleNo, calc.diffArea(), calc.buyerPayableDiff(),
           calc.developerAbsorbedAmount(), calc.buyerCanCancel(), "SETTLED");
     });
+  }
+
+  public List<MilestoneView> listMilestones(long tenantId, long contractId) throws SQLException {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      List<SalePaymentMilestoneEntity> rows =
+          session.getMapper(SalePresaleMapper.class).listPaymentMilestones(tenantId, contractId);
+      List<MilestoneView> views = new ArrayList<>(rows.size());
+      for (SalePaymentMilestoneEntity r : rows) {
+        views.add(new MilestoneView(
+            r.getId(),
+            r.getContractId(),
+            r.getMilestoneSeq() == null ? 0 : r.getMilestoneSeq(),
+            r.getMilestoneType(),
+            r.getDueDate(),
+            r.getPlannedAmount() == null ? BigDecimal.ZERO : r.getPlannedAmount(),
+            r.getPaidAmount() == null ? BigDecimal.ZERO : r.getPaidAmount(),
+            r.getEscrowRequired() != null && r.getEscrowRequired() == 1,
+            r.getEscrowAccountId(),
+            r.getStatus(),
+            r.getVersion() == null ? 0 : r.getVersion()));
+      }
+      return List.copyOf(views);
+    }
   }
 
   public void markMilestoneSettled(long tenantId, long milestoneId, BigDecimal paidAmount, int expectedVersion)
@@ -802,15 +831,38 @@ public class SalePresaleService {
 
   private <T> T inTx(TxAction<T> action) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      java.sql.Connection conn = session.getConnection();
+      boolean switchedAutoCommit = false;
       boolean committed = false;
       try {
+        if (conn.getAutoCommit()) {
+          conn.setAutoCommit(false);
+          switchedAutoCommit = true;
+        }
         T result = action.run(session, session.getMapper(SalePresaleMapper.class));
-        session.commit();
+        if (switchedAutoCommit) {
+          conn.commit();
+        } else {
+          session.commit();
+        }
         committed = true;
         return result;
       } finally {
         if (!committed) {
-          session.rollback();
+          try {
+            if (switchedAutoCommit) {
+              conn.rollback();
+            } else {
+              session.rollback();
+            }
+          } catch (SQLException ignored) {
+          }
+        }
+        if (switchedAutoCommit) {
+          try {
+            conn.setAutoCommit(true);
+          } catch (SQLException ignored) {
+          }
         }
       }
     }

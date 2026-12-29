@@ -108,6 +108,29 @@ public interface ApMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("updatedAt") LocalDateTime updatedAt);
 
+  PayableRowEntity findPayableById(
+      @Param("tenantId") long tenantId,
+      @Param("payableId") long payableId);
+
+  List<PaymentRequestRowEntity> listPaymentRequests(
+      @Param("tenantId") long tenantId,
+      @Param("status") String status);
+
+  Integer existsPayoutOrderByNo(
+      @Param("tenantId") long tenantId,
+      @Param("payoutNo") String payoutNo);
+
+  int insertPayoutOrderReceipt(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("payoutNo") String payoutNo,
+      @Param("requestId") long requestId,
+      @Param("channel") String channel,
+      @Param("providerRequestNo") String providerRequestNo,
+      @Param("amount") BigDecimal amount,
+      @Param("currency") String currency,
+      @Param("now") LocalDateTime now);
+
   long countOpenPayables(@Param("tenantId") long tenantId);
 
   long countOpenPaymentRequests(@Param("tenantId") long tenantId);
