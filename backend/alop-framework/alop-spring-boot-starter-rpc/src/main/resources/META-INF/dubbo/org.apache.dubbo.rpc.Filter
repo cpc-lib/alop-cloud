@@ -1,0 +1,2 @@
+alopConsumerAuth=cc.ivera.alop.framework.rpc.AlopDubboConsumerAuthFilter
+alopProviderAuth=cc.ivera.alop.framework.rpc.AlopDubboProviderAuthFilter

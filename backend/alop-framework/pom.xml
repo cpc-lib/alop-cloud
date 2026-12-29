@@ -28,6 +28,8 @@
     <module>alop-spring-boot-starter-audit</module>
     <module>alop-spring-boot-starter-job</module>
     <module>alop-spring-boot-starter-observability</module>
+    <module>alop-spring-boot-starter-sentinel</module>
+    <module>alop-spring-boot-starter-rpc</module>
     <module>alop-spring-boot-starter-file-client</module>
     <module>alop-spring-boot-starter-integration</module>
     <module>alop-test-support</module>

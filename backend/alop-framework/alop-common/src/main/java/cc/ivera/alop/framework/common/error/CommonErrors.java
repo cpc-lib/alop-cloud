@@ -26,6 +26,10 @@ public final class CommonErrors {
             new ErrorDefinition("INTERNAL_AUTH_FAILED", 503, false, "内部服务调用鉴权失败");
     public static final ErrorDefinition DEPENDENCY_UNAVAILABLE =
             new ErrorDefinition("DEPENDENCY_UNAVAILABLE", 503, true, "下游服务不可用");
+    public static final ErrorDefinition RATE_LIMITED =
+            new ErrorDefinition("RATE_LIMITED", 429, true, "请求过于频繁，请稍后重试");
+    public static final ErrorDefinition SERVICE_DEGRADED =
+            new ErrorDefinition("SERVICE_DEGRADED", 503, true, "下游服务已触发熔断保护，请稍后重试");
 
     private CommonErrors() {
     }

@@ -16,6 +16,8 @@
     <spring-boot.version>3.5.0</spring-boot.version>
     <spring-cloud.version>2025.0.0</spring-cloud.version>
     <spring-cloud-alibaba.version>2025.0.0.0</spring-cloud-alibaba.version>
+    <dubbo.version>3.3.8</dubbo.version>
+    <sentinel.version>1.8.9</sentinel.version>
     <mybatis-plus.version>3.5.17</mybatis-plus.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>
