@@ -2,6 +2,20 @@ spring:
   application:
     name: alop-gateway
   cloud:
+    nacos:
+      discovery:
+        enabled: ${SPRING_CLOUD_NACOS_DISCOVERY_ENABLED:false}
+        server-addr: ${ALOP_NACOS_SERVER_ADDR:nacos:8848}
+        namespace: ${ALOP_NACOS_NAMESPACE:public}
+        group: ${ALOP_NACOS_GROUP:ALOP_GROUP}
+      config:
+        enabled: false
+    sentinel:
+      enabled: ${ALOP_SENTINEL_ENABLED:false}
+      eager: false
+      transport:
+        dashboard: ${ALOP_SENTINEL_DASHBOARD:}
+        port: ${ALOP_SENTINEL_TRANSPORT_PORT:8719}
     gateway:
       server:
         webflux:

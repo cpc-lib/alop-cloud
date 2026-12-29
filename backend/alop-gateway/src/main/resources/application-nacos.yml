@@ -1,0 +1,42 @@
+spring:
+  cloud:
+    discovery:
+      enabled: true
+    nacos:
+      discovery:
+        enabled: true
+        server-addr: ${ALOP_NACOS_SERVER_ADDR:nacos:8848}
+        namespace: ${ALOP_NACOS_NAMESPACE:public}
+        group: ${ALOP_NACOS_GROUP:ALOP_GROUP}
+      config:
+        # Never store runtime secrets/credentials in Nacos Config; only Sentinel JSON rules use Nacos datasource.
+        enabled: false
+    sentinel:
+      enabled: ${ALOP_SENTINEL_ENABLED:true}
+      eager: true
+      transport:
+        dashboard: ${ALOP_SENTINEL_DASHBOARD:sentinel-dashboard:8858}
+        port: ${ALOP_SENTINEL_TRANSPORT_PORT:8719}
+      datasource:
+        gw-flow:
+          nacos:
+            server-addr: ${ALOP_NACOS_SERVER_ADDR:nacos:8848}
+            namespace: ${ALOP_NACOS_NAMESPACE:public}
+            group-id: ${ALOP_SENTINEL_GROUP:ALOP_SENTINEL_GROUP}
+            data-id: ${spring.application.name}-gw-flow-rules
+            data-type: json
+            rule-type: gw-flow
+        degrade:
+          nacos:
+            server-addr: ${ALOP_NACOS_SERVER_ADDR:nacos:8848}
+            namespace: ${ALOP_NACOS_NAMESPACE:public}
+            group-id: ${ALOP_SENTINEL_GROUP:ALOP_SENTINEL_GROUP}
+            data-id: ${spring.application.name}-degrade-rules
+            data-type: json
+            rule-type: degrade
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            ssl:
+              ssl-bundle: iam-client
