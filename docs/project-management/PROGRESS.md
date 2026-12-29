@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-29  
 > 当前主干：`main`（冻结基线 `spec/alop-v7.0/` 零改动，`git diff --exit-code -- spec/alop-v7.0/` 退出码 `0`）  
-> 历史交付归档（2026-12-26–28）：[archive/PROGRESS-2026-12-deliveries.md](archive/PROGRESS-2026-12-deliveries.md) · 阶段发版说明：[RELEASE-NOTES-2026-12-28.md](RELEASE-NOTES-2026-12-28.md)
+> 历史交付归档（2026-12-26–28）：[archive/PROGRESS-2026-12-deliveries.md](archive/PROGRESS-2026-12-deliveries.md) · 阶段发版说明：[RELEASE-NOTES-2026-12-29.md](RELEASE-NOTES-2026-12-29.md)（历史：[RELEASE-NOTES-2026-12-28.md](RELEASE-NOTES-2026-12-28.md)）
 
 ---
 
@@ -11,18 +11,18 @@
 | 校验项 | 入口 / 范围 | 最新实测结果 |
 | --- | --- | --- |
 | **全仓 88 模块打包** | `mvn -f backend/pom.xml clean package -DskipTests -B` | **88/88 BUILD SUCCESS**（`22/22` 可执行 Fat JAR，含 `alop-spring-boot-starter-sentinel` & `alop-spring-boot-starter-rpc`） |
-| **全仓单元测试** | `mvn -f backend/pom.xml clean package -B` | **1079/1079 PASS**（全仓 88/88 模块基线）+ `alop-infra-server` 增量回归 **30/30 PASS**（含 `ServiceGovernanceServiceTest` 含白名单热调/敏感词拦截/Prometheus 采集） |
+| **全仓单元测试** | `mvn -f backend/pom.xml clean package -B` | **1079/1079 PASS**（全仓 88/88 模块基线）+ `alop-infra-server` 增量回归 **30/30 PASS**（含 `ServiceGovernanceServiceTest` 白名单热调/敏感词拦截/Prometheus 采集/变更审计查询） |
 | **真实中间件 Docker IT** | `python scripts/verify_rabbit_mysql_docker.py`（MySQL 8.4 + RabbitMQ 3.13 + Redis 7） | **13/13 IT 类 / 50/50 PASS**（含 `DurableSagaFaultInjectionIT` 3/3，临时容器零残留） |
-| **Nacos + Sentinel + Dubbo 3 + 强 Token 10 大闭环（空库冷启动）** | `start_local_stack.py --nacos-rpc` → `seed_demo_data.py` → `verify_closed_loops.py --nacos-url http://127.0.0.1:8848`（`alop-local-e2e` **32/32 容器 healthy**） | **53/53 PASSED, 0 FAILED**（L1–L10 全绿：Nacos `alop` `22/22` 服务 + `12` 项 Dubbo 注册、稳态轮询 `0` QPS、动态 `429`、网关 `alop_sentinel_gateway_blocked_total` 实时采集、受控阈值热调 `403/400/200` + 不可变 `SECURITY` 审计、RustFS 公开图集 `200 image/jpeg`） |
+| **Nacos + Sentinel + Dubbo 3 + 强 Token 10 大闭环（空库冷启动）** | `start_local_stack.py --nacos-rpc` → `seed_demo_data.py` → `verify_closed_loops.py --nacos-url http://127.0.0.1:8848`（`alop-local-e2e` **32/32 容器 healthy**） | **54/54 PASSED, 0 FAILED**（L1–L10 全绿：Nacos `alop` `22/22` 服务 + `12` 项 Dubbo 注册、稳态轮询 `0` QPS、动态 `429`、网关 `alop_sentinel_gateway_blocked_total` 实时采集、受控阈值热调 `403/400/200`、不可变 `SECURITY` 变更审计 API `401/403/200`、RustFS 公开图集 `200 image/jpeg`） |
 | **三端前端生产构建** | `alop-admin-web` (`vite build`) + `alop-miniapp` (`build:h5` & `build:mp-weixin`) | **3/3 全部 PASS**（零 `./`/`../` 跨目录相对导入，5173/5174 真机浏览器 E2E 零 5xx/控制台报错） |
-| **K8s 清单与 Nacos 规则校验** | PyYAML 严格 Schema/秘钥审计 + `scripts/seed_nacos_sentinel_rules.py --dry-run` | **全部通过（无密文入 Nacos，全部秘钥 `CHANGE_ME` 占位）** |
+| **K8s 清单与 Nacos 规则校验** | PyYAML 严格 Schema/秘钥/端口/告警审计 + `scripts/seed_nacos_sentinel_rules.py --dry-run` | **全部通过**（`k8s_docs=68`、`dubbo_deployments=21`、`nacos_ns=alop`、`infra_gw_url=True`、`gov_alerts=4`，无密文入 Nacos，全部秘钥 `CHANGE_ME*` 占位） |
 | **冻结基线与代码门禁** | `git diff --exit-code -- spec/alop-v7.0/`、前端 `@/` 别名、Mapper/Controller/RPC 零无类型 `Map` | **全部通过（`SPEC_EXIT=0`）** |
 
 ---
 
-## 0.0 Nacos 注册中心 + Sentinel 三层治理 + Apache Dubbo 3 Triple RPC（✅ 已完成并实测 32 容器 51/51 全绿，2026-12-29）
+## 0.0 Nacos 注册中心 + Sentinel 三层治理 + Apache Dubbo 3 Triple RPC（✅ 已完成并实测 32 容器 54/54 全绿，2026-12-29）
 
-> 设计文档：[2026-12-29-nacos-sentinel-dubbo3-design.md](../superpowers/specs/2026-12-29-nacos-sentinel-dubbo3-design.md)。采用方案 A（11 个原子提交），冻结基线 `spec/alop-v7.0/` 零改动。
+> 设计文档：[2026-12-29-nacos-sentinel-dubbo3-design.md](../superpowers/specs/2026-12-29-nacos-sentinel-dubbo3-design.md) · 发版说明：[RELEASE-NOTES-2026-12-29.md](RELEASE-NOTES-2026-12-29.md)。采用方案 A（12 个原子提交），冻结基线 `spec/alop-v7.0/` 零改动。
 
 - **BOM 与治理框架 Starter**：
   - [alop-dependencies/pom.xml](../../backend/alop-dependencies/pom.xml) 按严格优先级对齐 `Spring Boot 3.5.0`、`Spring Cloud 2025.0.0`、`Spring Cloud Alibaba 2025.0.0.0`（Nacos Client `3.0.3` / Sentinel `1.8.9`）与 `Apache Dubbo 3.3.8` Triple（显式声明 4 个 Dubbo 制品 + `fastjson2:2.0.58`，规避 `dubbo-bom:3.3.8` 传递 `prometheus-metrics-bom:1.7.0` 覆盖 Spring Boot 3.5.0 `1.3.6` 导致运行时 `NoSuchMethodError`），并排除 `sentinel-apache-dubbo3-adapter` 传递的旧版 Dubbo 3.0.9；
@@ -42,9 +42,9 @@
   - 全部 21 个下游服务统一接入 `alop-spring-boot-starter-sentinel` + `alop-spring-boot-starter-rpc` 与标准化 Nacos/Sentinel/Dubbo 配置（确定性 Triple 端口 `20800..20820`、`qos-enable: false`、`retries: 0`、`register-mode: all`、`dubbo.application.protocol: tri`、`nacos.config.enabled: false` 防密文入 Nacos；`alop-iam` & `alop-tenant` 声明 `metadata.secure: "true"`）；
   - 真实 32 容器冷启动联调捕获并修复 6 项关键生产/部署隐患：① 移除 `dubbo-bom:3.3.8` 解决 Prometheus `1.7.0`/`1.3.6` 冲突；② 为双构造器 `OrganizationDataScopeRpcServiceImpl` 补齐 `@Autowired`；③ `register-mode: all` + `application.protocol: tri` 解决并行冷启动 `No provider available`；④ RPC `record` 列表字段由 `List.copyOf` 统一改为 `new ArrayList<>(...)` 解决 FastJSON2 JSONB 反序列化 `TYPED_ANY -110`；⑤ 全量切换至显式 Nacos 命名空间 **`alop`**（`application*.yml` + Compose `?namespace=alop` + K8s `configmap-common.yaml` + `seed_nacos_sentinel_rules.py` 自动建空间），根除 Nacos Client 3.0.3 与 Nacos Server 2.5.1 在默认 `public`/空串命名空间下的 200ms 轮询风暴与网关动态规则热推送漏收（稳态 Config 请求降至 `0` QPS）；⑥ 为 Compose 24 项健康检查补齐 `start_period: 60s` + `retries: 40`、为 `start_local_stack.py` 补全 3 份漏列扩展迁移 SQL、并使 `seed_demo_data.py` 在 100% 全新空库下完全自洽；
   - [docker-compose.local.yml](../../deployment/docker-compose/docker-compose.local.yml) 与 [docker-compose.full.yml](../../deployment/docker-compose/docker-compose.full.yml) 新增 `nacos`（`v2.5.1`，`8848`/`9848`）与 `sentinel-dashboard`（`1.8.8`，`8858`）；[start_local_stack.py](../../scripts/start_local_stack.py) 新增 `--nacos-rpc` 一键拉起并调用 [seed_nacos_sentinel_rules.py](../../scripts/seed_nacos_sentinel_rules.py) 自动创建 `alop` 命名空间并发布 [deployment/nacos/sentinel-rules/](../../deployment/nacos/sentinel-rules/) 非密文 JSON 规则；
-  - 新增 [deployment/k8s/nacos-sentinel.yaml](../../deployment/k8s/nacos-sentinel.yaml)、同步 21 服务 K8s `dubbo-tri` 端口、`configmap-common.yaml`、`secrets.example.yaml` / `external-secrets.example.yaml`（全部 `CHANGE_ME`）及 `prometheus-alerts.yaml`（Sentinel/RPC 告警组）；
-  - **微服务治理与流控观测中心（`alop-infra` + `alop-admin-web`）**：提供观测接口 `GET /api/admin/v1/infra/governance/snapshot`、`GET /sentinel-rules`（`@RequirePermission("audit:view")`）及受控热调接口 `PUT /api/admin/v1/infra/governance/sentinel-rules/{dataId}`（`@RequirePermission("tenant:role:manage")`、严格 5 份 `dataId` 白名单、数值边界与敏感词拦截、热推 Nacos 并写入不可变 `SECURITY` 审计日志），同步实时抓取 `alop-gateway` Prometheus `alop_sentinel_gateway_blocked_total`；管理端「组织与治理 / 微服务治理」页（[GovernanceConsole.tsx](../../alop-admin-web/src/features/governance/GovernanceConsole.tsx)）完整支持拓扑筛选、6/6 Dubbo 3 契约观测、Sentinel 阈值在线热调与 JSON 原文抽屉；[seed_demo_data.py](../../scripts/seed_demo_data.py) 新增零依赖 AWS SigV4 灌数器自动初始化 RustFS `alop-listings-public` 匿名只读桶与 6 张实景房源图（彻底消除冷启动图片 `ERR_BLOCKED_BY_ORB`）；
-  - **实测结果（`alop-local-e2e`，100% 空库冷启动 32/32 容器 healthy）**：全仓单测 **`1079/1079 PASS`** + `alop-infra-server` **`30/30 PASS`**、13 类真实中间件 Docker IT **`50/50 PASS`**、三端前端（Admin Web + MiniApp H5 + 微信小程序）全部构建通过、`verify_closed_loops.py --nacos-url http://127.0.0.1:8848` **`53/53 PASSED, 0 FAILED`**——Nacos `alop` 命名空间 `ALOP_GROUP` `22/22` 服务在线 + `iamSecure=True, tenantSecure=True`、`DEFAULT_GROUP` `12` 项 Dubbo 3 记录、稳态 Config 轮询 `0` QPS、动态推送 `gw-flow` 实时触发网关 `429 RATE_LIMITED` 并累计指标 `blocked=4`、受控规则热调 `mgr=403 / badId=400 / put=200/200 / audits=2`、RustFS 公开房源图 `200 image/jpeg` 全部跑通。
+  - 新增 [deployment/k8s/nacos-sentinel.yaml](../../deployment/k8s/nacos-sentinel.yaml)、同步 21 服务 K8s `dubbo-tri` 端口、`alop-infra` `ALOP_GOVERNANCE_GATEWAY_ACTUATOR_URL`、`configmap-common.yaml`、`secrets.example.yaml` / `external-secrets.example.yaml`（全部 `CHANGE_ME*`）及 `prometheus-alerts.yaml`（完整 4 项 Sentinel/RPC 告警：`AlopGatewaySentinelBlockSpike` / `AlopServiceSentinelBlockSpike` / `AlopDubboRpcDegradeSpike` / `AlopDubboRpcAuthRejected`）；
+  - **微服务治理与流控观测中心（`alop-infra` + `alop-admin-web`）**：提供观测接口 `GET /api/admin/v1/infra/governance/snapshot`、`GET /sentinel-rules`、`GET /audit-logs`（`@RequirePermission("audit:view")`）及受控热调接口 `PUT /api/admin/v1/infra/governance/sentinel-rules/{dataId}`（`@RequirePermission("tenant:role:manage")`、严格 5 份 `dataId` 白名单、数值边界与敏感词拦截、热推 Nacos 并写入不可变 `SECURITY` 审计日志），同步实时抓取 `alop-gateway` Prometheus `alop_sentinel_gateway_blocked_total`；管理端「组织与治理 / 微服务治理」页（[GovernanceConsole.tsx](../../alop-admin-web/src/features/governance/GovernanceConsole.tsx)）完整支持 4 大视图（拓扑筛选、6/6 Dubbo 3 契约观测、Sentinel 阈值在线热调与 JSON 原文抽屉、不可变「变更审计」日志表）；[seed_demo_data.py](../../scripts/seed_demo_data.py) 新增零依赖 AWS SigV4 灌数器自动初始化 RustFS `alop-listings-public` 匿名只读桶与 6 张实景房源图（彻底消除冷启动图片 `ERR_BLOCKED_BY_ORB`）；
+  - **实测结果（`alop-local-e2e`，100% 空库冷启动 32/32 容器 healthy）**：全仓单测 **`1079/1079 PASS`** + `alop-infra-server` **`30/30 PASS`**、13 类真实中间件 Docker IT **`50/50 PASS`**、三端前端（Admin Web + MiniApp H5 + 微信小程序）全部构建通过、`verify_closed_loops.py --nacos-url http://127.0.0.1:8848` **`54/54 PASSED, 0 FAILED`**——Nacos `alop` 命名空间 `ALOP_GROUP` `22/22` 服务在线 + `iamSecure=True, tenantSecure=True`、`DEFAULT_GROUP` `12` 项 Dubbo 3 记录、稳态 Config 轮询 `0` QPS、动态推送 `gw-flow` 实时触发网关 `429 RATE_LIMITED` 并累计指标 `blocked=5`、受控规则热调 `mgr=403 / badId=400 / put=200/200 / audits=4`、不可变审计 API `unauth=401 / mgr=403 / ok=200 / count=4`、RustFS 公开房源图 `200 image/jpeg` 全部跑通。
 
 ---
 
@@ -97,7 +97,8 @@
 - **提交粒度规范**：自 `443df432` 起采用按关注点拆分的原子小提交（安全互通 / MySQL 故障注入 IT / 事务修复 / E2E 演练 / 文档归档），避免跨领域超大提交。
 - **历史台账与发版文档**：
   - [archive/PROGRESS-2026-12-deliveries.md](archive/PROGRESS-2026-12-deliveries.md) — 2026-12-26–28 全量交付记录（统一审批、高德地图/POI、多部门 DataScope、RustFS 图库、租金水电规则、续租预挂网/押金结转、工单账单/AP 双向回写、诺诺电票 PDF 与五层对账）。
-  - [RELEASE-NOTES-2026-12-28.md](RELEASE-NOTES-2026-12-28.md) — V7.0 阶段性发版说明与生产核对清单。
+  - [RELEASE-NOTES-2026-12-29.md](RELEASE-NOTES-2026-12-29.md) — V7.0 阶段性发版说明（Durable Saga + 强 Token 内部区 + Nacos/Sentinel/Dubbo 3 治理体系与生产核对清单）。
+  - [RELEASE-NOTES-2026-12-28.md](RELEASE-NOTES-2026-12-28.md) — V7.0 前序业务闭环发版说明。
   - [K8S-BEGINNER-GUIDE.md](../operations/K8S-BEGINNER-GUIDE.md) — Kubernetes 部署与校验指南。
 
 ---

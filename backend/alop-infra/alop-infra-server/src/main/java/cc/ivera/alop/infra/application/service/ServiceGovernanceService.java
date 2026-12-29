@@ -242,6 +242,17 @@ public class ServiceGovernanceService {
       Integer timeWindowSec,
       Integer minRequestAmount) {}
 
+  public record GovernanceAuditItem(
+      long id,
+      long actorId,
+      String action,
+      String resourceId,
+      String beforeDigest,
+      String afterDigest,
+      String traceId,
+      boolean immutable,
+      String occurredAt) {}
+
   public record GovernanceSnapshot(
       String checkedAt,
       String nacosServerAddr,
@@ -318,6 +329,28 @@ public class ServiceGovernanceService {
       results.add(fetchSingleSentinelRuleGroup(meta));
     }
     return results;
+  }
+
+  public List<GovernanceAuditItem> listGovernanceAuditLogs(long tenantId, int limit) {
+    if (auditLogRepository == null || tenantId <= 0) {
+      return List.of();
+    }
+    int capped = Math.max(1, Math.min(limit <= 0 ? 50 : limit, 200));
+    return auditLogRepository.listByTenant(tenantId, AuditCategory.SECURITY).stream()
+        .filter(e -> "SENTINEL_RULE".equals(e.resourceType()))
+        .sorted(Comparator.comparing(AuditEntry::occurredAt).reversed())
+        .limit(capped)
+        .map(e -> new GovernanceAuditItem(
+            e.id(),
+            e.actorId(),
+            e.action(),
+            e.resourceId(),
+            e.beforeDigest() == null ? "" : e.beforeDigest(),
+            e.afterDigest() == null ? "" : e.afterDigest(),
+            e.traceId() == null ? "" : e.traceId(),
+            e.immutable(),
+            e.occurredAt().toString()))
+        .toList();
   }
 
   /**

@@ -16,6 +16,7 @@ import {
 import {
   governanceApi,
   type DubboProviderItem,
+  type GovernanceAuditItem,
   type GovernanceSnapshot,
   type SentinelRuleEntry,
   type SentinelRuleGroupItem,
@@ -48,6 +49,7 @@ export const GovernanceConsole: React.FC = () => {
   const { message } = AntApp.useApp();
   const [loading, setLoading] = useState(false);
   const [snapshot, setSnapshot] = useState<GovernanceSnapshot | null>(null);
+  const [auditLogs, setAuditLogs] = useState<GovernanceAuditItem[]>([]);
   const [activeTab, setActiveTab] = useState<string>('topology');
   const [serviceKeyword, setServiceKeyword] = useState('');
   const [onlyMtls, setOnlyMtls] = useState(false);
@@ -66,8 +68,12 @@ export const GovernanceConsole: React.FC = () => {
     async (silent = false) => {
       setLoading(true);
       try {
-        const data = await governanceApi.getSnapshot();
+        const [data, logs] = await Promise.all([
+          governanceApi.getSnapshot(),
+          governanceApi.listAuditLogs(50).catch(() => []),
+        ]);
         setSnapshot(data);
+        setAuditLogs(Array.isArray(logs) ? logs : []);
         if (!silent) {
           message.success(
             data.nacosReachable
@@ -357,6 +363,62 @@ export const GovernanceConsole: React.FC = () => {
     },
   ];
 
+  const auditColumns: ColumnsType<GovernanceAuditItem> = [
+    {
+      title: '发生时间',
+      dataIndex: 'occurredAt',
+      width: 170,
+      render: (t: string) => (
+        <span style={{ fontFamily: 'var(--alop-font-mono)', fontSize: 12, whiteSpace: 'nowrap' }}>
+          {t ? t.replace('T', ' ').slice(0, 19) : '—'}
+        </span>
+      ),
+    },
+    {
+      title: '目标规则集 / 资源',
+      dataIndex: 'resourceId',
+      width: 270,
+      render: (res: string) => (
+        <span style={{ fontFamily: 'var(--alop-font-mono)', fontWeight: 600, fontSize: 12 }}>
+          {res}
+        </span>
+      ),
+    },
+    {
+      title: '变更前阈值',
+      dataIndex: 'beforeDigest',
+      width: 210,
+      render: (v: string) => <code style={{ fontSize: 11.5 }}>{v || '—'}</code>,
+    },
+    {
+      title: '变更后阈值',
+      dataIndex: 'afterDigest',
+      width: 210,
+      render: (v: string) => (
+        <code style={{ fontSize: 11.5, color: 'var(--alop-accent-ink)' }}>{v || '—'}</code>
+      ),
+    },
+    {
+      title: '安全属性',
+      key: 'sec',
+      width: 120,
+      render: (_, row) => (
+        <Tag color={row.immutable ? 'teal' : 'default'} style={{ whiteSpace: 'nowrap' }}>
+          {row.immutable ? '不可变 SECURITY' : '普通记录'}
+        </Tag>
+      ),
+    },
+    {
+      title: '操作人 / TraceId',
+      key: 'actor',
+      render: (_, row) => (
+        <span style={{ fontFamily: 'var(--alop-font-mono)', fontSize: 11.5, color: 'var(--alop-ink-muted)' }}>
+          #{row.actorId} · {row.traceId ? row.traceId.slice(0, 16) : '—'}
+        </span>
+      ),
+    },
+  ];
+
   const nacosReady = Boolean(snapshot?.nacosReachable);
 
   return (
@@ -633,6 +695,38 @@ export const GovernanceConsole: React.FC = () => {
                       </div>
                     );
                   })}
+                </div>
+              ),
+            },
+            {
+              key: 'audits',
+              label: `变更审计 (${auditLogs.length})`,
+              children: (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      background: 'var(--alop-surface-subtle)',
+                      border: '1px solid var(--alop-border)',
+                      fontSize: 12.5,
+                      color: 'var(--alop-ink-secondary)',
+                    }}
+                  >
+                    所有通过工作台下发至 Nacos 的 Sentinel 规则阈值调整均自动落库至 <code>alop_infra.audit_log</code>（<code>AuditCategory.SECURITY</code>，只追加、不可篡改删除）。
+                  </div>
+                  <Table<GovernanceAuditItem>
+                    rowKey="id"
+                    size="small"
+                    loading={loading}
+                    columns={auditColumns}
+                    dataSource={auditLogs}
+                    scroll={{ x: 'max-content' }}
+                    pagination={{ pageSize: 10, showSizeChanger: false }}
+                    locale={{
+                      emptyText: <Empty description="暂无 Sentinel 规则变更审计记录" />,
+                    }}
+                  />
                 </div>
               ),
             },

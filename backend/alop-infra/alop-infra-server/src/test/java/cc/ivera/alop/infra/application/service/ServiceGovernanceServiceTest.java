@@ -108,6 +108,12 @@ class ServiceGovernanceServiceTest {
       assertTrue(audits.get(0).immutable());
       assertTrue(audits.get(0).afterDigest().contains("count=450"));
 
+      List<ServiceGovernanceService.GovernanceAuditItem> govAudits = svc.listGovernanceAuditLogs(100L, 20);
+      assertEquals(1, govAudits.size());
+      assertEquals("alop-gateway-gw-flow-rules:alop-asset", govAudits.get(0).resourceId());
+      assertEquals("trace-gov-1", govAudits.get(0).traceId());
+      assertTrue(govAudits.get(0).immutable());
+
       // Reject non-allowlisted dataId, invalid threshold, and secret-like resource
       BusinessException badId = assertThrows(BusinessException.class, () ->
           svc.updateSentinelRuleThreshold(100L, 1001L, "t2", "arbitrary-secret-config",

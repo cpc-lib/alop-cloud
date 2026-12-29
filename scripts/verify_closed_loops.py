@@ -1801,6 +1801,25 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(
         f"mgr={c_put_mgr}, badId={c_put_bad}/{r_put_bad.get('code')}, put={c_put_ok}/{c_put_rst}, audits={audit_gov_cnt}, rustfs={rustfs_code}({rustfs_ct})",
     )
 
+    # 6. Governance Audit Trail API (/api/admin/v1/infra/governance/audit-logs, 401/403/200)
+    ca_unauth, _ = req("GET", f"{GW}/api/admin/v1/infra/governance/audit-logs?limit=20")
+    ca_mgr, _ = req("GET", f"{GW}/api/admin/v1/infra/governance/audit-logs?limit=20", token=manager_tok)
+    ca_ok, ra_ok = req("GET", f"{GW}/api/admin/v1/infra/governance/audit-logs?limit=20", token=alice_tok)
+    audit_items = ra_ok.get("data", []) if ca_ok == 200 and isinstance(ra_ok.get("data"), list) else []
+    ok_audit_api = (
+        ca_unauth == 401
+        and ca_mgr == 403
+        and ca_ok == 200
+        and len(audit_items) >= 2
+        and all(item.get("immutable") is True and item.get("action") == "SENTINEL_RULE_UPDATED" for item in audit_items[:2])
+    )
+    record(
+        loop,
+        "Governance Audit Trail API (immutable SECURITY entries, 401/403/200 gated)",
+        ok_audit_api,
+        f"unauth={ca_unauth}, mgr={ca_mgr}, ok={ca_ok}, count={len(audit_items)}",
+    )
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()

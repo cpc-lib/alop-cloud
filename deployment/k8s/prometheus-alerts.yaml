@@ -131,6 +131,14 @@ spec:
           annotations:
             summary: "ALOP Gateway Sentinel QPS rate-limiting spike detected"
             description: "Inspect Sentinel Dashboard and Nacos ALOP_SENTINEL_GROUP flow rules for abusive traffic or tight thresholds."
+        - alert: AlopServiceSentinelBlockSpike
+          expr: sum by (service, kind) (rate(alop_sentinel_blocked_total{namespace="alop-cloud"}[5m])) > 5
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Downstream MVC Sentinel rate-limit/degrade spike detected"
+            description: "Check downstream service QPS/degrade rules in Nacos ALOP_SENTINEL_GROUP and Admin Governance Console."
         - alert: AlopRpcSentinelCircuitBreakActive
           expr: sum by (service, resource) (increase(alop_sentinel_rpc_blocked_total{namespace="alop-cloud",kind="degrade"}[5m])) > 0
           for: 1m

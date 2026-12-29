@@ -486,6 +486,8 @@ spec:
               optional: true
         - name: ALOP_AMAP_MONTHLY_QUOTA
           value: '5000'
+        - name: ALOP_GOVERNANCE_GATEWAY_ACTUATOR_URL
+          value: http://alop-gateway.alop-cloud.svc.cluster.local:48090
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"infra-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:

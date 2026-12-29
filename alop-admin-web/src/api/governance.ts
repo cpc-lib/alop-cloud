@@ -63,6 +63,18 @@ export interface UpdateSentinelRuleRequest {
   minRequestAmount?: number;
 }
 
+export interface GovernanceAuditItem {
+  id: number;
+  actorId: number;
+  action: string;
+  resourceId: string;
+  beforeDigest: string;
+  afterDigest: string;
+  traceId: string;
+  immutable: boolean;
+  occurredAt: string;
+}
+
 export interface GovernanceSnapshot {
   checkedAt: string;
   nacosServerAddr: string;
@@ -102,5 +114,10 @@ export const governanceApi = {
         method: 'PUT',
         body: JSON.stringify(body),
       },
+    ),
+  listAuditLogs: (limit = 50) =>
+    apiRequest<GovernanceAuditItem[]>(
+      `/api/admin/v1/infra/governance/audit-logs?limit=${encodeURIComponent(String(limit))}`,
+      { method: 'GET' },
     ),
 };

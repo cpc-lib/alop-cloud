@@ -69,6 +69,17 @@ public class GovernanceV1Controller {
     return ResponseEntity.ok(ApiEnvelope.ok(governanceService.fetchSentinelRules(dataId), tid));
   }
 
+  @RequirePermission("audit:view")
+  @GetMapping("/audit-logs")
+  public ResponseEntity<ApiEnvelope<List<ServiceGovernanceService.GovernanceAuditItem>>> listAuditLogs(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "limit", defaultValue = "50") int limit,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    return ResponseEntity.ok(ApiEnvelope.ok(
+        governanceService.listGovernanceAuditLogs(actor.tenantId(), limit), tid));
+  }
+
   @RequirePermission("tenant:role:manage")
   @PutMapping("/sentinel-rules/{dataId}")
   public ResponseEntity<ApiEnvelope<ServiceGovernanceService.SentinelRuleGroupItem>> updateSentinelRule(

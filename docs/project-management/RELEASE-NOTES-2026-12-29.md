@@ -1,0 +1,68 @@
+# ALOP Cloud V7.0 阶段性发版说明与生产上线核对清单（2026-12-29）
+
+> 基线分支：`main`（在 `2026-12-28` 阶段性版本之上增量交付，聚焦 **Durable Saga 全域持久化**、**强 Token 内部服务区**、**Nacos 注册中心 + Sentinel 三层流控熔断 + Apache Dubbo 3 Triple RPC 治理体系** 与 **微服务治理控制台**）  
+> 冻结规范校验：`git diff --exit-code -- spec/alop-v7.0/` 退出码 `0`（零改动）  
+> 核心工程红线：零无类型 `Map`（Mapper/Controller/RPC）、零 `SELECT ... FOR UPDATE`、零跨服务直连他库、零 `UNKNOWN` 盲目重试（Dubbo 消费端 `retries=0`）、零跨目录相对导入（`alop-admin-web` / `alop-miniapp`）、零明文秘钥入库或入 Nacos（全部 `CHANGE_ME*` 占位）
+
+---
+
+## 一、本阶段核心交付总览
+
+### 1. Durable Saga 持久化内核、21/21 服务收口与真实故障 / SIGKILL 演练（`8b49b814` → `6ea47939`）
+- **通用内核**：新增 `alop-spring-boot-starter-saga`（`SagaStore` / `JdbcSagaStore` / `SagaMapper.xml` / `DurableSagaExecutor` / `SagaRecoveryJob` / `SagaRetryPolicy`），采用乐观版本 + 租约接管，零悲观锁、零无类型 `Map`、全 SQL 显式 `tenant_id` 隔离，`last_error` 自动截断至 512 字符（`DurableSagaExecutorTest` **14/14 PASS**）。
+- **21 个下游服务全量落地**：覆盖 `alop-payment` / `alop-finance` 退款预留、`alop-tenant` / `alop-iam` 租户开通迁移、`alop-agreement` / `alop-reservation` / `alop-billing` 签约与预订、`alop-invoice` 按 §0.0.4 补齐 `InvoiceQuotaSaga`（预占→签发→确认，失败逆序释放，`UNKNOWN` 停车）以及其余 13 个业务与支撑模块。
+- **对账中心 Saga 差异闭环**：`alop-finance` 新增 `GET/POST /api/admin/v1/reconciliation/saga-discrepancies`、`FinanceSagaMetricsPoller`（`/actuator/prometheus` 指标）、K8s 告警规则与管理端 `SagaDiscrepancyPanel.tsx`。
+- **真实故障注入与强杀演练**：
+  - `DurableSagaFaultInjectionIT` 纳入 `scripts/verify_rabbit_mysql_docker.py`（真实 MySQL 8.4 + RabbitMQ 3.13 + Redis 7，**13/13 IT 类 / 50/50 PASS**）：验证中段崩溃续传（Step 1 零重跑）、`UNKNOWN` 永久停车并阻断关单门禁、存活租约互斥与过期租约接管；
+  - 实时 32 容器栈对 `alop-finance` 执行 `docker kill`（SIGKILL）→ 重启后自动接管过期租约并跨服务回查 `alop-payment` 推进至 `COMPLETED` / `CONFIRMED`，同时 `UNKNOWN` 停车记录保持零误重试。
+
+### 2. 强 Token 内部服务区（`/internal/**`）全量启用与真实支付—退款—开票沙箱（`443df432` → `6ea47939`）
+- 升级 `InternalZoneGuardFilter` 与 `InternalTokenVerifier`：在剥离下游请求头 `X-Internal-Token` 防泄露的同时绑定线程安全已验签上下文，与 17 个控制器级校验无缝互通；补齐 10 个内部 HTTP 客户端的 `X-Tenant-Id` 传递及 `alop-payment` 退款内部查单端点。
+- 修复 `PaymentLifecycleService` 在 Spring 托管 `SqlSessionFactory` 下回调写 `mq_outbox` 与退款写 `audit_log` 缺少显式本地事务边界的隐患。
+- 全 21 下游服务默认启用 `ALOP_INTERNAL_ZONE_ENABLED=true` + 64 位随机强 Token 实测：缺失/错误 Token 或缺失 `X-Tenant-Id` 均严格返回 `403`，端到端跑通支付创建 → HMAC-SHA256 回调与幂等重放 → RabbitMQ 自动入账核销 → 部分退款与强 Token 内部查单 → 余额 C 端开票（同步预占额度）→ `%PDF-1.4` 下载 → 红冲释放额度。
+
+### 3. Nacos 注册中心 + Sentinel 三层治理 + Apache Dubbo 3 Triple RPC（`0523eef6` → `c2075a27`）
+- **BOM 与框架 Starter**：
+  - `alop-dependencies/pom.xml` 对齐 `Spring Boot 3.5.0`、`Spring Cloud 2025.0.0`、`Spring Cloud Alibaba 2025.0.0.0`（Nacos Client `3.0.3` / Sentinel `1.8.9`）与 `Apache Dubbo 3.3.8` Triple（显式声明 Dubbo 制品 + `fastjson2:2.0.58`，消除 `dubbo-bom:3.3.8` 与 Spring Boot `prometheus-metrics-bom:1.3.6` 冲突）；
+  - 新增 `alop-spring-boot-starter-sentinel`（Web MVC `BlockExceptionHandler` 统一返回 `429 RATE_LIMITED` / `503 SERVICE_DEGRADED` + `alop_sentinel_blocked_total` 指标）；
+  - 新增 `alop-spring-boot-starter-rpc`（消费端/提供端强 Token 与正整数 `x-tenant-id` 鉴权过滤器 + 剥离秘钥头 + `traceId` MDC 透传 + `AlopDubboSentinelFallback` fail-closed，全消费端强约束 `retries=0`）。
+- **网关 `lb://` + Sentinel WebFlux 治理**：`alop-gateway` 新增 `application-nacos.yml` 与 `GatewaySentinelBlockRequestHandler`（保留 `iam-client` HTTPS mTLS SSL bundle 支撑 `lb://alop-iam` / `lb://alop-tenant`，网关全套单测 **43/43 PASS**）。
+- **6 大核心跨服务链路迁移 Dubbo 3 Triple（双模式平滑回退）**：
+  - `OrganizationDataScopeRpcService`（`alop-organization:20802`）
+  - `WorkflowApprovalRpcService`（`alop-workflow:20804`，通过共享 `DubboWorkflowApprovalAdapter` 统一接入 `operations` / `agreement` / `finance` / `payment` 全部审批门禁）
+  - `AssetReservationVerifyRpcService`（`alop-asset:20805`）
+  - `ReservationCommitRpcService`（`alop-reservation:20806`）
+  - `PaymentInternalRpcService`（`alop-payment:20811`，严守无 `markPaymentSuccess`，降级/超时恒映射 `UNKNOWN`）
+  - `FinanceInternalRpcService`（`alop-finance:20812`，含 `RefundReservationSaga` 退款预留三阶段调用）
+- **显式 `alop` 命名空间与冷启动加固**：全量 23 份 YAML、Compose（`?namespace=alop`）、K8s `configmap-common.yaml`、`seed_nacos_sentinel_rules.py` 统一使用显式命名空间 `alop`，根除 Nacos Client 3.0.3 与 Server 2.5.1 在默认 `public`/空串命名空间下的轮询风暴（稳态 QPS 降至 `0`）并保障网关动态限流毫秒级热推送；加固 24 项 Compose 健康检查、补全冷启动扩展 SQL 与零依赖 AWS SigV4 RustFS 公开房源图灌数器。
+
+### 4. 微服务治理与流控控制台 + K8s/Prometheus 生产对齐（`84a63fc4` → 当前提交）
+- **后端（`alop-infra`）**：
+  - `GET /api/admin/v1/infra/governance/snapshot` & `/sentinel-rules`（`@RequirePermission("audit:view")`）：实时聚合 Nacos `alop` 服务实例/mTLS 拓扑、6 大 Dubbo 3 契约、13 条 Sentinel JSON 规则与 `alop-gateway` Prometheus 实时拦截计数 `alop_sentinel_gateway_blocked_total`（自带敏感词脱敏与 fail-closed 降级）；
+  - `PUT /api/admin/v1/infra/governance/sentinel-rules/{dataId}`（`@RequirePermission("tenant:role:manage")`）：严格 5 份 `dataId` 白名单 + 数值边界与敏感字段校验 → 热推 Nacos `alop/ALOP_SENTINEL_GROUP` → 同事务写入不可变 `AuditCategory.SECURITY` 审计日志；
+  - `GET /api/admin/v1/infra/governance/audit-logs`（`@RequirePermission("audit:view")`）：返回按时间倒序的不可变 `SECURITY / SENTINEL_RULE` 治理变更审计记录。
+- **前端（`alop-admin-web`）**：在「组织与治理 / 微服务治理」交付 `GovernanceConsole.tsx`（含 4 大视图：**服务与 mTLS 拓扑**、**Dubbo 3 RPC 契约**、**Sentinel 动态规则（含受控阈值热调弹窗与 JSON 抽屉）**、**变更审计**，全部列宽防折行与 `scroll={{ x: 'max-content' }}`）。
+- **K8s 与告警对齐**：`deployment/k8s/nacos-sentinel.yaml`、`configmap-common.yaml`（`ALOP_NACOS_NAMESPACE=alop`）、21 服务 `StatefulSet` `dubbo-tri` 端口（`20800..20820`）、`alop-infra` `ALOP_GOVERNANCE_GATEWAY_ACTUATOR_URL` 与 `prometheus-alerts.yaml` 完整 4 项治理告警（`AlopGatewaySentinelBlockSpike` / `AlopServiceSentinelBlockSpike` / `AlopDubboRpcDegradeSpike` / `AlopDubboRpcAuthRejected`）。
+
+---
+
+## 二、发版前全量验证矩阵
+
+| 校验项 | 验证命令 / 环境 | 最新实测结果 |
+| --- | --- | --- |
+| **后端全仓 88 模块打包与单测** | `mvn -f backend/pom.xml clean package -B` + `alop-infra-server` 增量回归 | **88/88 模块 `BUILD SUCCESS`，`22/22` Fat JAR，`1,079/1,079 PASS`**；最新 `alop-infra-server` **`30/30 PASS`（`FAIL=0`、`ERR=0`、`SKIP=0`）** |
+| **真实中间件并发与故障注入 IT** | `python scripts/verify_rabbit_mysql_docker.py`（MySQL 8.4 + RabbitMQ 3.13 + Redis 7） | **13/13 IT 类 / `50/50 PASS`**（含 `DurableSagaFaultInjectionIT` 3/3，临时容器零残留） |
+| **32 容器空库冷启动 10 大全链路闭环** | `start_local_stack.py --skip-build --nacos-rpc` → `seed_demo_data.py` → `verify_closed_loops.py --nacos-url http://127.0.0.1:8848` | **32/32 容器 healthy，SUMMARY: `54/54 PASSED, 0 FAILED`**（L1–L10 全绿：含 SIGKILL 续传、强 Token 沙箱、Nacos `alop` 22/22 服务 + 2 mTLS、6/6 Dubbo 3 端口、动态 `429` + Prometheus 拦截计数、受控阈值热调 `403/400/200`、不可变变更审计 API `401/403/200`、RustFS 公开 JPEG `200`） |
+| **三端前端生产构建** | `alop-admin-web` (`tsc --noEmit && vite build`) + `alop-miniapp` (`build:h5` & `build:mp-weixin`) | **3/3 全部 PASS**（最新 `alop-admin-web` `9.00s`），零跨目录相对导入（`frontend_rel_imports=0`） |
+| **双端真机浏览器 E2E 核验** | `5173` 管理端（含微服务治理控制台 22 服务 / 6 契约 / 13 规则）+ `5174` 用户端 H5 | **0 控制台报错、0 异常 5xx**，实景房源图正常渲染 |
+| **K8s 清单与 Nacos 规则审计** | PyYAML 全量 Schema/秘钥/端口/告警审计 + `scripts/seed_nacos_sentinel_rules.py --dry-run` | **全部通过**：`k8s_docs=68`、`dubbo_deployments=21`、`nacos_ns=alop`、`infra_gw_url=True`、`gov_alerts=4`、全部 Secret 仅含 `CHANGE_ME*` 占位、5 份 Nacos JSON（13 条规则）`DRY-RUN OK` 零密文 |
+| **冻结基线与代码门禁** | `git diff --exit-code -- spec/alop-v7.0/` | **`SPEC_EXIT=0`** |
+
+---
+
+## 三、生产上线前外部必做门禁（Go-Live Checklist）
+
+1. **秘钥与外部凭据替换**：通过 SealedSecrets / External Secrets Operator 替换 `deployment/k8s/secrets.example.yaml` 与 `external-secrets.example.yaml` 全部 `CHANGE_ME*` 占位值；开启 `ALOP_INTERNAL_ZONE_ENABLED=true`（≥32 字符强随机 `ALOP_INTERNAL_AUTH_TOKEN` + mTLS）；接入真实微信小程序 OAuth 登录、微信 V3 / 支付宝证书、诺诺电票凭据、高德 Key 与 RustFS/OSS 生产端点。
+2. **Nacos 生产集群与规则初始化**：生产部署 3 节点 Nacos 集群 + 外置 MySQL 持久化（替代本地 standalone），开启 Nacos 鉴权并在集群首次建库后执行 `python scripts/seed_nacos_sentinel_rules.py --nacos-url <prod-nacos> --namespace alop` 仅发布非密文流控/熔断 JSON。
+3. **微信小程序真机联调**：使用微信开发者工具导入 `alop-miniapp/dist/build/mp-weixin` 完成真机登录、定位找房、安全收银台拉起与隐私协议审核。
+4. **K8s 集群部署、压测与告警演练**：在目标集群执行 `kubectl apply --dry-run=server`，完成 mTLS 证书平滑轮换、核心业务与 Sentinel 限流/降级压测、Prometheus + Alertmanager 告警路由（含 `alop.governance.sentinel_rpc` 4 项与 `Saga` 差异告警）以及数据库备份恢复演练。
