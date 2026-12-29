@@ -19,6 +19,12 @@ public interface FinanceInternalRpcService {
 
   DepositWithdrawSyncReply syncDepositWithdrawStatus(DepositWithdrawSyncRequest request);
 
+  RefundReservationReply reserveRefundAmount(RefundReservationRequest request);
+
+  RefundReservationReply confirmRefundReservation(ConfirmRefundReservationRequest request);
+
+  RefundReservationReply releaseRefundReservation(ReleaseRefundReservationRequest request);
+
   record InvoiceQuotaReserveRequest(
       long tenantId,
       long invoiceApplicationId,
@@ -108,6 +114,46 @@ public interface FinanceInternalRpcService {
     public static DepositWithdrawSyncReply failure(int httpStatus, String code, String message) {
       return new DepositWithdrawSyncReply(
           false, 0L, null, null, null, false, httpStatus, code, message);
+    }
+  }
+
+  record RefundReservationRequest(
+      long tenantId,
+      long paymentOrderId,
+      BigDecimal amount,
+      String currency,
+      String refundRequestId) implements Serializable {}
+
+  record ConfirmRefundReservationRequest(
+      long tenantId,
+      String reservationNo,
+      String refundNo,
+      BigDecimal amount) implements Serializable {}
+
+  record ReleaseRefundReservationRequest(
+      long tenantId,
+      String reservationNo,
+      String reason) implements Serializable {}
+
+  record RefundReservationReply(
+      boolean ok,
+      String reservationNo,
+      BigDecimal reservedAmount,
+      String currency,
+      String status,
+      int httpStatus,
+      String errorCode,
+      String errorMessage) implements Serializable {
+
+    public static RefundReservationReply success(
+        String reservationNo, BigDecimal reservedAmount, String currency, String status) {
+      return new RefundReservationReply(
+          true, reservationNo, reservedAmount, currency, status, 200, null, null);
+    }
+
+    public static RefundReservationReply failure(int httpStatus, String code, String message) {
+      return new RefundReservationReply(
+          false, null, null, null, null, httpStatus, code, message);
     }
   }
 }

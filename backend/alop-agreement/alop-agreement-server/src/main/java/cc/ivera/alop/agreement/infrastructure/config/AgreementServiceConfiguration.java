@@ -46,6 +46,8 @@ import cc.ivera.alop.agreement.infrastructure.persistence.repository.MybatisAgre
 import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
+import cc.ivera.alop.framework.common.workflow.HttpWorkflowApprovalAdapter;
+import cc.ivera.alop.framework.common.workflow.WorkflowApprovalPort;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import java.time.Clock;
 import javax.sql.DataSource;
@@ -85,8 +87,11 @@ public class AgreementServiceConfiguration {
       ObjectProvider<InternalEventContext.Provider> internalContextProvider,
       JdbcAuditLogWriter agreementAuditLogWriter,
       ObjectProvider<FinanceCloseReadinessPort> rpcCloseReadinessPortProvider,
+      ObjectProvider<WorkflowApprovalPort> rpcWorkflowApprovalPortProvider,
       @Value("${alop.agreement.finance-close-gate.enabled:false}") boolean financeGateEnabled,
       @Value("${alop.finance.internal-base-url:}") String financeBaseUrl,
+      @Value("${alop.agreement.approval-gate.enabled:false}") boolean approvalGateEnabled,
+      @Value("${alop.workflow.internal-base-url:http://alop-workflow:48104}") String workflowBaseUrl,
       @Value("${alop.internal.auth-token:}") String internalAuthToken) {
     AgreementLifecycleService svc = new AgreementLifecycleService(
         sqlSessionFactory, ids::nextId, Clock.systemUTC(), outboxStore,
@@ -95,6 +100,11 @@ public class AgreementServiceConfiguration {
       FinanceCloseReadinessPort rpcPort = rpcCloseReadinessPortProvider.getIfAvailable();
       svc.setFinanceCloseReadinessPort(
           rpcPort != null ? rpcPort : new HttpFinanceCloseReadinessAdapter(financeBaseUrl, internalAuthToken));
+    }
+    if (approvalGateEnabled) {
+      WorkflowApprovalPort wfPort = rpcWorkflowApprovalPortProvider.getIfAvailable();
+      svc.setWorkflowApprovalPort(
+          wfPort != null ? wfPort : new HttpWorkflowApprovalAdapter(workflowBaseUrl, internalAuthToken));
     }
     return svc;
   }

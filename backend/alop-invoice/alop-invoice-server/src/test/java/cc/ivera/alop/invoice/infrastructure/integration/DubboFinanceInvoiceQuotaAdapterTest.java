@@ -43,6 +43,21 @@ class DubboFinanceInvoiceQuotaAdapterTest {
       public DepositWithdrawSyncReply syncDepositWithdrawStatus(DepositWithdrawSyncRequest request) {
         throw new UnsupportedOperationException();
       }
+
+      @Override
+      public RefundReservationReply reserveRefundAmount(RefundReservationRequest request) {
+        throw new UnsupportedOperationException();
+      }
+
+      @Override
+      public RefundReservationReply confirmRefundReservation(ConfirmRefundReservationRequest request) {
+        throw new UnsupportedOperationException();
+      }
+
+      @Override
+      public RefundReservationReply releaseRefundReservation(ReleaseRefundReservationRequest request) {
+        throw new UnsupportedOperationException();
+      }
     };
 
     DubboFinanceInvoiceQuotaAdapter adapter = new DubboFinanceInvoiceQuotaAdapter(stub);

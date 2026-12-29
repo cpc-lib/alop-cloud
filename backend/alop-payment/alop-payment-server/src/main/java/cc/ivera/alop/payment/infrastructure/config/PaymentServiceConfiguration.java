@@ -3,6 +3,8 @@ package cc.ivera.alop.payment.infrastructure.config;
 import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
+import cc.ivera.alop.framework.common.workflow.HttpWorkflowApprovalAdapter;
+import cc.ivera.alop.framework.common.workflow.WorkflowApprovalPort;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.payment.application.service.DepositWithdrawSyncPort;
 import cc.ivera.alop.payment.application.service.PaymentLifecycleService;
@@ -12,6 +14,7 @@ import cc.ivera.alop.payment.infrastructure.integration.HttpDepositWithdrawSyncA
 import cc.ivera.alop.payment.infrastructure.payout.AlipayUniTransferAdapter;
 import cc.ivera.alop.payment.infrastructure.payout.BankFallbackPayoutAdapter;
 import cc.ivera.alop.payment.infrastructure.payout.WechatV3TransferBillAdapter;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.util.List;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -66,7 +69,11 @@ public class PaymentServiceConfiguration {
       SqlSessionFactory sqlSessionFactory,
       SnowflakeIdGenerator ids,
       ObjectProvider<DepositWithdrawSyncPort> rpcDepositWithdrawSyncPortProvider,
+      ObjectProvider<WorkflowApprovalPort> rpcWorkflowApprovalPortProvider,
       @Value("${alop.finance.internal-base-url:}") String financeBaseUrl,
+      @Value("${alop.payment.withdraw-approval-gate.enabled:false}") boolean withdrawApprovalGateEnabled,
+      @Value("${alop.payment.withdraw-approval-gate.threshold:5000.00}") BigDecimal withdrawApprovalThreshold,
+      @Value("${alop.workflow.internal-base-url:http://alop-workflow:48104}") String workflowBaseUrl,
       @Value("${alop.internal.auth-token:}") String internalAuthToken) {
     WithdrawOrderService svc = new WithdrawOrderService(
         sqlSessionFactory,
@@ -81,6 +88,12 @@ public class PaymentServiceConfiguration {
     DepositWithdrawSyncPort rpcPort = rpcDepositWithdrawSyncPortProvider.getIfAvailable();
     svc.setDepositWithdrawSyncPort(
         rpcPort != null ? rpcPort : new HttpDepositWithdrawSyncAdapter(financeBaseUrl, internalAuthToken));
+    if (withdrawApprovalGateEnabled) {
+      WorkflowApprovalPort wfPort = rpcWorkflowApprovalPortProvider.getIfAvailable();
+      svc.setWorkflowApprovalGate(
+          wfPort != null ? wfPort : new HttpWorkflowApprovalAdapter(workflowBaseUrl, internalAuthToken),
+          withdrawApprovalThreshold);
+    }
     return svc;
   }
 }

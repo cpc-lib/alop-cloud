@@ -37,8 +37,19 @@ public class OperationsServiceConfiguration {
   @Bean
   HrLeaveRequestService hrLeaveRequestService(
       SqlSessionFactory sqlSessionFactory,
-      SnowflakeIdGenerator operationsIdGenerator) {
-    return new HrLeaveRequestService(sqlSessionFactory, operationsIdGenerator::nextId, Clock.systemUTC());
+      SnowflakeIdGenerator operationsIdGenerator,
+      ObjectProvider<WorkflowApprovalPort> rpcWorkflowApprovalPortProvider,
+      @Value("${alop.operations.hr-leave-approval-gate.enabled:false}") boolean hrLeaveApprovalGateEnabled,
+      @Value("${alop.workflow.internal-base-url:http://alop-workflow:48104}") String workflowBaseUrl,
+      @Value("${alop.internal.auth-token:}") String internalAuthToken) {
+    HrLeaveRequestService svc = new HrLeaveRequestService(
+        sqlSessionFactory, operationsIdGenerator::nextId, Clock.systemUTC());
+    if (hrLeaveApprovalGateEnabled) {
+      WorkflowApprovalPort rpcPort = rpcWorkflowApprovalPortProvider.getIfAvailable();
+      svc.setWorkflowApprovalPort(
+          rpcPort != null ? rpcPort : new HttpWorkflowApprovalAdapter(workflowBaseUrl, internalAuthToken));
+    }
+    return svc;
   }
 
   @Bean

@@ -19,6 +19,8 @@ import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
 import java.util.List;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
+import cc.ivera.alop.framework.common.workflow.HttpWorkflowApprovalAdapter;
+import cc.ivera.alop.framework.common.workflow.WorkflowApprovalPort;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import java.time.Clock;
 import javax.sql.DataSource;
@@ -68,7 +70,10 @@ public class FinanceServiceConfiguration {
       ObjectProvider<InternalEventContext.Provider> contextProvider,
       JdbcAuditLogWriter financeAuditLogWriter,
       ObjectProvider<FinancePaymentWithdrawPort> rpcPaymentWithdrawPortProvider,
+      ObjectProvider<WorkflowApprovalPort> rpcWorkflowApprovalPortProvider,
       @Value("${alop.payment.internal-base-url:}") String paymentBaseUrl,
+      @Value("${alop.finance.settlement-approval-gate.enabled:false}") boolean settlementApprovalGateEnabled,
+      @Value("${alop.workflow.internal-base-url:http://alop-workflow:48104}") String workflowBaseUrl,
       @Value("${alop.internal.auth-token:}") String internalAuthToken) {
     FinanceEnterpriseService service = new FinanceEnterpriseService(
         sqlSessionFactory, ids::nextId, Clock.systemUTC(), outboxStore,
@@ -76,6 +81,11 @@ public class FinanceServiceConfiguration {
     FinancePaymentWithdrawPort rpcPort = rpcPaymentWithdrawPortProvider.getIfAvailable();
     service.setPaymentWithdrawPort(
         rpcPort != null ? rpcPort : new HttpFinancePaymentWithdrawAdapter(paymentBaseUrl, internalAuthToken));
+    if (settlementApprovalGateEnabled) {
+      WorkflowApprovalPort wfPort = rpcWorkflowApprovalPortProvider.getIfAvailable();
+      service.setWorkflowApprovalPort(
+          wfPort != null ? wfPort : new HttpWorkflowApprovalAdapter(workflowBaseUrl, internalAuthToken));
+    }
     return service;
   }
 

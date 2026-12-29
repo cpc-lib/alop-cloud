@@ -41,6 +41,7 @@ public class PaymentSagaConfiguration {
   private static final Logger log = LoggerFactory.getLogger(PaymentSagaConfiguration.class);
 
   @Bean
+  @ConditionalOnProperty(prefix = "alop.rpc", name = "enabled", havingValue = "false", matchIfMissing = true)
   @ConditionalOnMissingBean(FinanceRefundReservationPort.class)
   FinanceRefundReservationPort financeRefundReservationPort(
       @Value("${alop.finance.internal-base-url:}") String financeBaseUrl,

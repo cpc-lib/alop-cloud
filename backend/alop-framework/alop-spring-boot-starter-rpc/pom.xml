@@ -22,6 +22,12 @@
       <version>${revision}</version>
     </dependency>
     <dependency>
+      <groupId>cc.ivera.alop</groupId>
+      <artifactId>alop-workflow-api</artifactId>
+      <version>${revision}</version>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
       <groupId>org.apache.dubbo</groupId>
       <artifactId>dubbo-spring-boot-starter</artifactId>
       <exclusions>

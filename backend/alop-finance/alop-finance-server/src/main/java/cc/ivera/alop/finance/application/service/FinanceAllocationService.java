@@ -463,15 +463,21 @@ public class FinanceAllocationService {
 
   public RefundReservationView confirmRefundReservation(long tenantId, String reservationNo, BigDecimal amount)
       throws SQLException {
-    return transitionRefundReservation(tenantId, reservationNo, "CONFIRMED", amount);
+    return transitionRefundReservation(tenantId, reservationNo, "CONFIRMED", amount, false);
+  }
+
+  public RefundReservationView confirmFullRefundReservation(long tenantId, String reservationNo)
+      throws SQLException {
+    return transitionRefundReservation(tenantId, reservationNo, "CONFIRMED", null, true);
   }
 
   public RefundReservationView releaseRefundReservation(long tenantId, String reservationNo) throws SQLException {
-    return transitionRefundReservation(tenantId, reservationNo, "RELEASED", null);
+    return transitionRefundReservation(tenantId, reservationNo, "RELEASED", null, true);
   }
 
   private RefundReservationView transitionRefundReservation(
-      long tenantId, String reservationNo, String targetStatus, BigDecimal confirmedAmount) throws SQLException {
+      long tenantId, String reservationNo, String targetStatus, BigDecimal confirmedAmount,
+      boolean confirmFullWhenNull) throws SQLException {
     LocalDateTime nowDt = toUtc(clock.instant());
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       FinanceMapper mapper = session.getMapper(FinanceMapper.class);
@@ -490,14 +496,17 @@ public class FinanceAllocationService {
       if (!"RESERVED".equals(status)) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      BigDecimal effectiveConfirmed = confirmedAmount != null
+          ? confirmedAmount
+          : (confirmFullWhenNull ? reservedAmt : null);
       if ("CONFIRMED".equals(targetStatus)
-          && (confirmedAmount == null || confirmedAmount.compareTo(BigDecimal.ZERO) <= 0
-              || normalizeMoney(confirmedAmount).compareTo(reservedAmt) > 0)) {
+          && (effectiveConfirmed == null || effectiveConfirmed.compareTo(BigDecimal.ZERO) <= 0
+              || normalizeMoney(effectiveConfirmed).compareTo(reservedAmt) > 0)) {
         throw new BusinessException(INSUFFICIENT_REFUNDABLE_AMOUNT);
       }
       int updated = "CONFIRMED".equals(targetStatus)
           ? mapper.confirmRefundReservation(
-              tenantId, id, version, confirmedAmount != null ? confirmedAmount : reservedAmt, nowDt)
+              tenantId, id, version, normalizeMoney(effectiveConfirmed), nowDt)
           : mapper.releaseRefundReservation(tenantId, id, version, nowDt);
       if (updated != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);

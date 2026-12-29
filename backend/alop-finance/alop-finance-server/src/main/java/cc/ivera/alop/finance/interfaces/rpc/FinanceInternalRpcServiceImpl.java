@@ -111,4 +111,63 @@ public class FinanceInternalRpcServiceImpl implements FinanceInternalRpcService 
       return DepositWithdrawSyncReply.failure(503, "FINANCE_UNAVAILABLE", "Finance withdraw-status sync unavailable");
     }
   }
+
+  @Override
+  public RefundReservationReply reserveRefundAmount(RefundReservationRequest req) {
+    if (req == null || req.tenantId() <= 0 || req.refundRequestId() == null || req.refundRequestId().isBlank()) {
+      return RefundReservationReply.failure(400, "INVALID_ARGUMENT", "tenantId and refundRequestId are required");
+    }
+    try {
+      FinanceAllocationService.RefundReservationView view = allocationService.reserveRefundAmount(
+          req.tenantId(), req.refundRequestId(), req.paymentOrderId(), 0L, 0L,
+          req.amount(), req.currency(), null);
+      return RefundReservationReply.success(
+          view.reservationNo(), view.reservedAmount(), view.currency(), view.status());
+    } catch (BusinessException ex) {
+      return RefundReservationReply.failure(ex.error().httpStatus(), ex.error().code(), ex.getMessage());
+    } catch (IllegalArgumentException ex) {
+      return RefundReservationReply.failure(400, "INVALID_ARGUMENT", ex.getMessage());
+    } catch (SQLException | RuntimeException ex) {
+      return RefundReservationReply.failure(503, "FINANCE_UNAVAILABLE", "Finance refund reservation unavailable");
+    }
+  }
+
+  @Override
+  public RefundReservationReply confirmRefundReservation(ConfirmRefundReservationRequest req) {
+    if (req == null || req.tenantId() <= 0 || req.reservationNo() == null || req.reservationNo().isBlank()) {
+      return RefundReservationReply.failure(400, "INVALID_ARGUMENT", "tenantId and reservationNo are required");
+    }
+    try {
+      FinanceAllocationService.RefundReservationView view = req.amount() == null
+          ? allocationService.confirmFullRefundReservation(req.tenantId(), req.reservationNo())
+          : allocationService.confirmRefundReservation(req.tenantId(), req.reservationNo(), req.amount());
+      return RefundReservationReply.success(
+          view.reservationNo(), view.reservedAmount(), view.currency(), view.status());
+    } catch (BusinessException ex) {
+      return RefundReservationReply.failure(ex.error().httpStatus(), ex.error().code(), ex.getMessage());
+    } catch (IllegalArgumentException ex) {
+      return RefundReservationReply.failure(400, "INVALID_ARGUMENT", ex.getMessage());
+    } catch (SQLException | RuntimeException ex) {
+      return RefundReservationReply.failure(503, "FINANCE_UNAVAILABLE", "Finance refund confirm unavailable");
+    }
+  }
+
+  @Override
+  public RefundReservationReply releaseRefundReservation(ReleaseRefundReservationRequest req) {
+    if (req == null || req.tenantId() <= 0 || req.reservationNo() == null || req.reservationNo().isBlank()) {
+      return RefundReservationReply.failure(400, "INVALID_ARGUMENT", "tenantId and reservationNo are required");
+    }
+    try {
+      FinanceAllocationService.RefundReservationView view =
+          allocationService.releaseRefundReservation(req.tenantId(), req.reservationNo());
+      return RefundReservationReply.success(
+          view.reservationNo(), view.reservedAmount(), view.currency(), view.status());
+    } catch (BusinessException ex) {
+      return RefundReservationReply.failure(ex.error().httpStatus(), ex.error().code(), ex.getMessage());
+    } catch (IllegalArgumentException ex) {
+      return RefundReservationReply.failure(400, "INVALID_ARGUMENT", ex.getMessage());
+    } catch (SQLException | RuntimeException ex) {
+      return RefundReservationReply.failure(503, "FINANCE_UNAVAILABLE", "Finance refund release unavailable");
+    }
+  }
 }
