@@ -8,6 +8,7 @@ import {
   CheckCircle,
   CreditCard,
   FileText,
+  Graph,
   Handshake,
   HouseLine,
   Invoice,
@@ -63,6 +64,11 @@ const IntegrationFileConsole = React.lazy(() =>
     default: m.IntegrationFileConsole,
   })),
 );
+const GovernanceConsole = React.lazy(() =>
+  import('@/features/governance/GovernanceConsole').then((m) => ({
+    default: m.GovernanceConsole,
+  })),
+);
 const NotificationTenantConsole = React.lazy(() =>
   import('@/features/notification/NotificationTenantConsole').then((m) => ({ default: m.NotificationTenantConsole })),
 );
@@ -95,6 +101,7 @@ const TAB_ICONS: Record<TabKey, React.ReactNode> = {
   rbac: <ShieldCheck size={16} />,
   ops: <Wrench size={16} />,
   'integration-file': <PlugsConnected size={16} />,
+  governance: <Graph size={16} />,
 };
 
 interface WorkspaceShellProps {
@@ -381,6 +388,7 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   {resolvedTab === 'rbac' && <RbacConsole />}
                   {resolvedTab === 'ops' && <OperationsConsole onNavigateTab={setTab} />}
                   {resolvedTab === 'integration-file' && <IntegrationFileConsole />}
+                  {resolvedTab === 'governance' && <GovernanceConsole />}
                 </Suspense>
               </LazyChunkErrorBoundary>
             </>

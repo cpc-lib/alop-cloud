@@ -13,7 +13,8 @@ export type TabKey =
   | 'org'
   | 'rbac'
   | 'ops'
-  | 'integration-file';
+  | 'integration-file'
+  | 'governance';
 
 export interface NavItemConfig {
   key: TabKey;
@@ -134,6 +135,12 @@ export const NAV_CONFIG: NavGroupConfig[] = [
         label: '集成与文件',
         requiredPermissions: ['platform:integration:retry', 'audit:view'],
         description: '外部集成任务重试/人工介入/审计与 RustFS 文件中心',
+      },
+      {
+        key: 'governance',
+        label: '微服务治理',
+        requiredPermissions: ['audit:view', 'platform:integration:retry'],
+        description: 'Nacos 服务拓扑、Dubbo 3 Triple RPC 契约与 Sentinel 动态流控观测',
       },
     ],
   },

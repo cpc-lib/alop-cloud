@@ -2,6 +2,7 @@ package cc.ivera.alop.infra.infrastructure.config;
 
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.infra.application.service.GeoCodingService;
+import cc.ivera.alop.infra.application.service.ServiceGovernanceService;
 import cc.ivera.alop.infra.application.service.SystemInfraService;
 import cc.ivera.alop.infra.domain.repository.IntegrationTaskRepository;
 import cc.ivera.alop.infra.infrastructure.geo.AmapWebServiceGeoAdapter;
@@ -35,6 +36,16 @@ public class InfraServiceConfiguration {
       @Value("${spring.application.name:alop-infra}") String serviceName,
       @Value("${spring.profiles.active:default}") String activeProfile) {
     return new SystemInfraService(sqlSessionFactory, ids::nextId, Clock.systemUTC(), serviceName, activeProfile);
+  }
+
+  @Bean
+  ServiceGovernanceService serviceGovernanceService(
+      @Value("${spring.cloud.nacos.discovery.server-addr:nacos:8848}") String nacosServerAddr,
+      @Value("${spring.cloud.nacos.discovery.namespace:alop}") String nacosNamespace,
+      @Value("${spring.cloud.nacos.discovery.group:ALOP_GROUP}") String discoveryGroup,
+      @Value("${alop.sentinel.group:ALOP_SENTINEL_GROUP}") String sentinelGroup) {
+    return new ServiceGovernanceService(
+        nacosServerAddr, nacosNamespace, discoveryGroup, sentinelGroup, Clock.systemUTC());
   }
 
   @Bean

@@ -1596,7 +1596,9 @@ def run_loop_9_strong_token_and_payment_refund_invoice_sandbox(
             )
 
 
-def run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok: str, nacos_url: str, nacos_namespace: str = "alop") -> None:
+def run_loop_10_nacos_sentinel_dubbo_rpc(
+    alice_tok: str, manager_tok: str, nacos_url: str, nacos_namespace: str = "alop"
+) -> None:
     loop = "L10-NacosSentinelRpc"
     base = nacos_url.rstrip("/")
     ns_q = f"&namespaceId={urllib.parse.quote(nacos_namespace)}" if nacos_namespace and nacos_namespace != "public" else ""
@@ -1720,6 +1722,29 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok: str, nacos_url: str, nacos_n
         f"listening={open_ports}",
     )
 
+    # 4. Verify Admin Governance Snapshot API (/api/admin/v1/infra/governance/snapshot) + RBAC gates
+    cg_unauth, _ = req("GET", f"{GW}/api/admin/v1/infra/governance/snapshot")
+    cg_mgr, _ = req("GET", f"{GW}/api/admin/v1/infra/governance/snapshot", token=manager_tok)
+    cg_ok, rg_ok = req("GET", f"{GW}/api/admin/v1/infra/governance/snapshot", token=alice_tok)
+    gd = rg_ok.get("data", {}) if cg_ok == 200 and isinstance(rg_ok.get("data"), dict) else {}
+    ok_gov = (
+        cg_unauth == 401
+        and cg_mgr == 403
+        and cg_ok == 200
+        and gd.get("nacosReachable") is True
+        and int(gd.get("registeredServiceCount", 0)) >= 22
+        and int(gd.get("mtlsSecuredServiceCount", 0)) >= 2
+        and int(gd.get("dubboProviderCount", 0)) == 6
+        and int(gd.get("sentinelRuleFileCount", 0)) == 5
+        and int(gd.get("sentinelRuleTotalCount", 0)) >= 13
+    )
+    record(
+        loop,
+        "Admin Governance Snapshot API (22 svcs / 2 mTLS / 6 Dubbo 3 / 13 Sentinel rules, 401/403 gated)",
+        ok_gov,
+        f"unauth={cg_unauth}, mgr={cg_mgr}, ok={cg_ok}, svcs={gd.get('registeredServiceCount')}, mtls={gd.get('mtlsSecuredServiceCount')}, dubbo={gd.get('dubboProviderCount')}, rules={gd.get('sentinelRuleTotalCount')}",
+    )
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -1749,7 +1774,7 @@ def main() -> int:
             alice_tok, args.internal_token, args.payment_callback_secret
         )
     if args.nacos_url:
-        run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok, args.nacos_url, args.nacos_namespace)
+        run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok, manager_tok, args.nacos_url, args.nacos_namespace)
 
     passed = sum(1 for r in RESULTS if r.passed)
     failed = len(RESULTS) - passed

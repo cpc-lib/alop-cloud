@@ -1,0 +1,458 @@
+package cc.ivera.alop.infra.application.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Pattern;
+
+/**
+ * Read-only microservice governance observation service backed by Nacos Open API.
+ *
+ * <p>Aggregates:
+ * <ul>
+ *   <li>Nacos service discovery topology ({@code ALOP_GROUP}, including mTLS {@code secure=true})</li>
+ *   <li>Apache Dubbo 3 Triple provider registrations ({@code DEFAULT_GROUP})</li>
+ *   <li>Non-secret Sentinel JSON dynamic rules ({@code ALOP_SENTINEL_GROUP}) with secret-leak guard</li>
+ * </ul>
+ *
+ * <p>Never mutates runtime state and never returns secrets. Fails closed gracefully when Nacos is
+ * disabled or temporarily unreachable.
+ */
+public class ServiceGovernanceService {
+
+  private static final Pattern FORBIDDEN_SECRET_PATTERN = Pattern.compile(
+      "(password|secret|private[_-]?key|access[_-]?token|auth[_-]?token|keystore|truststore)",
+      Pattern.CASE_INSENSITIVE);
+
+  private static final List<KnownDubboContract> KNOWN_DUBBO_CONTRACTS = List.of(
+      new KnownDubboContract(
+          "cc.ivera.alop.organization.api.rpc.OrganizationDataScopeRpcService",
+          "OrganizationDataScopeRpcService", "alop-organization", 20802,
+          "组织树与兼职部门行级 DataScope 解析（全下游业务服务）"),
+      new KnownDubboContract(
+          "cc.ivera.alop.workflow.api.rpc.WorkflowApprovalRpcService",
+          "WorkflowApprovalRpcService", "alop-workflow", 20804,
+          "统一审批流起草/查询（工单报价、HR 请假、合同、退租结算、大额出款）"),
+      new KnownDubboContract(
+          "cc.ivera.alop.asset.api.rpc.AssetReservationVerifyRpcService",
+          "AssetReservationVerifyRpcService", "alop-asset", 20805,
+          "房源权威价目与冲突资源组校验（预订中心）"),
+      new KnownDubboContract(
+          "cc.ivera.alop.reservation.api.rpc.ReservationCommitRpcService",
+          "ReservationCommitRpcService", "alop-reservation", 20806,
+          "签约 Saga 预订提交、状态对账与失败补偿释放（合同中心）"),
+      new KnownDubboContract(
+          "cc.ivera.alop.payment.api.rpc.PaymentInternalRpcService",
+          "PaymentInternalRpcService", "alop-payment", 20811,
+          "退款真态查单、押金出款单与 AP 提现桥接（严守 UNKNOWN 禁盲重试）"),
+      new KnownDubboContract(
+          "cc.ivera.alop.finance.api.rpc.FinanceInternalRpcService",
+          "FinanceInternalRpcService", "alop-finance", 20812,
+          "发票额度预占/释放、退款额度预占、关单门禁与押金出款回写")
+  );
+
+  private static final List<KnownSentinelRuleFile> KNOWN_SENTINEL_RULE_FILES = List.of(
+      new KnownSentinelRuleFile("alop-gateway-gw-flow-rules", "GW_FLOW", "网关路由限流"),
+      new KnownSentinelRuleFile("alop-gateway-degrade-rules", "DEGRADE", "网关下游熔断"),
+      new KnownSentinelRuleFile("alop-finance-flow-rules", "FLOW", "财务核心流控"),
+      new KnownSentinelRuleFile("alop-organization-flow-rules", "FLOW", "组织权限流控"),
+      new KnownSentinelRuleFile("alop-payment-degrade-rules", "DEGRADE", "支付出款熔断")
+  );
+
+  private final String nacosBaseUrl;
+  private final String nacosServerAddr;
+  private final String nacosNamespace;
+  private final String discoveryGroup;
+  private final String sentinelGroup;
+  private final HttpClient httpClient;
+  private final ObjectMapper objectMapper;
+  private final Clock clock;
+
+  public ServiceGovernanceService(
+      String nacosServerAddr,
+      String nacosNamespace,
+      String discoveryGroup,
+      String sentinelGroup,
+      Clock clock) {
+    this(
+        nacosServerAddr,
+        nacosNamespace,
+        discoveryGroup,
+        sentinelGroup,
+        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+        new ObjectMapper(),
+        clock);
+  }
+
+  public ServiceGovernanceService(
+      String nacosServerAddr,
+      String nacosNamespace,
+      String discoveryGroup,
+      String sentinelGroup,
+      HttpClient httpClient,
+      ObjectMapper objectMapper,
+      Clock clock) {
+    this.nacosServerAddr = (nacosServerAddr == null || nacosServerAddr.isBlank())
+        ? "nacos:8848" : nacosServerAddr.trim();
+    this.nacosBaseUrl = this.nacosServerAddr.startsWith("http://") || this.nacosServerAddr.startsWith("https://")
+        ? trimTrailingSlash(this.nacosServerAddr)
+        : "http://" + trimTrailingSlash(this.nacosServerAddr);
+    this.nacosNamespace = nacosNamespace == null ? "" : nacosNamespace.trim();
+    this.discoveryGroup = (discoveryGroup == null || discoveryGroup.isBlank())
+        ? "ALOP_GROUP" : discoveryGroup.trim();
+    this.sentinelGroup = (sentinelGroup == null || sentinelGroup.isBlank())
+        ? "ALOP_SENTINEL_GROUP" : sentinelGroup.trim();
+    this.httpClient = Objects.requireNonNull(httpClient, "httpClient must not be null");
+    this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
+    this.clock = Objects.requireNonNull(clock, "clock must not be null");
+  }
+
+  private record KnownDubboContract(
+      String interfaceName, String simpleName, String providerService, int triplePort, String roleSummary) {}
+
+  private record KnownSentinelRuleFile(String dataId, String ruleCategory, String label) {}
+
+  public record ServiceInstanceItem(
+      String ip,
+      int port,
+      boolean healthy,
+      boolean enabled,
+      double weight,
+      String clusterName,
+      boolean mtlsSecure) {}
+
+  public record ServiceRegistryItem(
+      String serviceName,
+      String groupName,
+      int instanceCount,
+      int healthyCount,
+      boolean mtlsSecure,
+      List<ServiceInstanceItem> instances) {}
+
+  public record DubboProviderItem(
+      String interfaceName,
+      String simpleName,
+      String providerService,
+      String version,
+      String group,
+      int triplePort,
+      int healthyInstances,
+      boolean active,
+      String roleSummary) {}
+
+  public record SentinelRuleEntry(
+      String resource,
+      String ruleType,
+      double threshold,
+      int intervalSec,
+      int burst,
+      int timeWindowSec,
+      String detail) {}
+
+  public record SentinelRuleGroupItem(
+      String dataId,
+      String groupName,
+      String ruleCategory,
+      String label,
+      boolean loaded,
+      boolean redactedForSecurity,
+      int ruleCount,
+      List<SentinelRuleEntry> entries,
+      String rawJson) {}
+
+  public record GovernanceSnapshot(
+      String checkedAt,
+      String nacosServerAddr,
+      String nacosNamespace,
+      String discoveryGroup,
+      String sentinelGroup,
+      boolean nacosReachable,
+      String nacosStatus,
+      int registeredServiceCount,
+      int healthyInstanceCount,
+      int mtlsSecuredServiceCount,
+      int dubboProviderCount,
+      int sentinelRuleFileCount,
+      int sentinelRuleTotalCount,
+      List<ServiceRegistryItem> services,
+      List<DubboProviderItem> dubboProviders,
+      List<SentinelRuleGroupItem> sentinelRuleGroups) {}
+
+  public GovernanceSnapshot captureSnapshot() {
+    String checkedAt = clock.instant().toString();
+    boolean reachable = probeNacosReadiness();
+    if (!reachable) {
+      return new GovernanceSnapshot(
+          checkedAt, nacosServerAddr, nacosNamespace, discoveryGroup, sentinelGroup,
+          false, "UNREACHABLE", 0, 0, 0, 0, 0, 0,
+          List.of(), buildInactiveDubboList(), List.of());
+    }
+
+    List<ServiceRegistryItem> services = fetchDiscoveryServices();
+    int totalHealthy = 0;
+    int mtlsCount = 0;
+    for (ServiceRegistryItem s : services) {
+      totalHealthy += s.healthyCount();
+      if (s.mtlsSecure()) {
+        mtlsCount++;
+      }
+    }
+
+    List<DubboProviderItem> dubboProviders = fetchDubboProviders();
+    int activeDubboCount = (int) dubboProviders.stream().filter(DubboProviderItem::active).count();
+
+    List<SentinelRuleGroupItem> ruleGroups = fetchSentinelRules(null);
+    int loadedFiles = (int) ruleGroups.stream().filter(SentinelRuleGroupItem::loaded).count();
+    int totalRules = ruleGroups.stream().mapToInt(SentinelRuleGroupItem::ruleCount).sum();
+
+    return new GovernanceSnapshot(
+        checkedAt,
+        nacosServerAddr,
+        nacosNamespace,
+        discoveryGroup,
+        sentinelGroup,
+        true,
+        "UP",
+        services.size(),
+        totalHealthy,
+        mtlsCount,
+        activeDubboCount,
+        loadedFiles,
+        totalRules,
+        services,
+        dubboProviders,
+        ruleGroups);
+  }
+
+  public List<SentinelRuleGroupItem> fetchSentinelRules(String filterDataId) {
+    List<SentinelRuleGroupItem> results = new ArrayList<>();
+    for (KnownSentinelRuleFile meta : KNOWN_SENTINEL_RULE_FILES) {
+      if (filterDataId != null && !filterDataId.isBlank() && !meta.dataId().equals(filterDataId.trim())) {
+        continue;
+      }
+      results.add(fetchSingleSentinelRuleGroup(meta));
+    }
+    return results;
+  }
+
+  private boolean probeNacosReadiness() {
+    try {
+      HttpResponse<String> resp = get(nacosBaseUrl + "/nacos/v1/console/health/readiness");
+      return resp != null && resp.statusCode() == 200
+          && resp.body() != null && resp.body().contains("OK");
+    } catch (Exception ex) {
+      return false;
+    }
+  }
+
+  private List<ServiceRegistryItem> fetchDiscoveryServices() {
+    List<String> names = fetchServiceNames(discoveryGroup);
+    List<ServiceRegistryItem> items = new ArrayList<>();
+    for (String svcName : names) {
+      List<ServiceInstanceItem> instances = fetchInstances(svcName, discoveryGroup);
+      int healthyCount = (int) instances.stream().filter(ServiceInstanceItem::healthy).count();
+      boolean mtlsSecure = instances.stream().anyMatch(ServiceInstanceItem::mtlsSecure);
+      items.add(new ServiceRegistryItem(
+          svcName, discoveryGroup, instances.size(), healthyCount, mtlsSecure, instances));
+    }
+    items.sort(Comparator.comparing(ServiceRegistryItem::serviceName));
+    return items;
+  }
+
+  private List<DubboProviderItem> fetchDubboProviders() {
+    List<String> defaultNames = fetchServiceNames("DEFAULT_GROUP");
+    Map<String, String> registeredInterfaces = new LinkedHashMap<>();
+    for (String dom : defaultNames) {
+      if (dom.startsWith("providers:")) {
+        String[] parts = dom.split(":");
+        if (parts.length >= 2) {
+          registeredInterfaces.put(parts[1], dom);
+        }
+      }
+    }
+
+    List<DubboProviderItem> items = new ArrayList<>();
+    for (KnownDubboContract c : KNOWN_DUBBO_CONTRACTS) {
+      String matchedDom = registeredInterfaces.get(c.interfaceName());
+      int healthy = 0;
+      if (matchedDom != null) {
+        List<ServiceInstanceItem> insts = fetchInstances(matchedDom, "DEFAULT_GROUP");
+        healthy = (int) insts.stream().filter(ServiceInstanceItem::healthy).count();
+      } else if (defaultNames.contains(c.providerService())) {
+        List<ServiceInstanceItem> insts = fetchInstances(c.providerService(), "DEFAULT_GROUP");
+        healthy = (int) insts.stream().filter(ServiceInstanceItem::healthy).count();
+      }
+      items.add(new DubboProviderItem(
+          c.interfaceName(),
+          c.simpleName(),
+          c.providerService(),
+          "1.0.0",
+          "alop",
+          c.triplePort(),
+          healthy,
+          healthy > 0,
+          c.roleSummary()));
+    }
+    return items;
+  }
+
+  private List<DubboProviderItem> buildInactiveDubboList() {
+    List<DubboProviderItem> items = new ArrayList<>();
+    for (KnownDubboContract c : KNOWN_DUBBO_CONTRACTS) {
+      items.add(new DubboProviderItem(
+          c.interfaceName(), c.simpleName(), c.providerService(),
+          "1.0.0", "alop", c.triplePort(), 0, false, c.roleSummary()));
+    }
+    return items;
+  }
+
+  private SentinelRuleGroupItem fetchSingleSentinelRuleGroup(KnownSentinelRuleFile meta) {
+    StringBuilder url = new StringBuilder(nacosBaseUrl)
+        .append("/nacos/v1/cs/configs?dataId=").append(enc(meta.dataId()))
+        .append("&group=").append(enc(sentinelGroup));
+    if (!nacosNamespace.isEmpty() && !"public".equalsIgnoreCase(nacosNamespace)) {
+      url.append("&tenant=").append(enc(nacosNamespace));
+    }
+    HttpResponse<String> resp = get(url.toString());
+    if (resp == null || resp.statusCode() != 200 || resp.body() == null || resp.body().isBlank()) {
+      return new SentinelRuleGroupItem(
+          meta.dataId(), sentinelGroup, meta.ruleCategory(), meta.label(),
+          false, false, 0, List.of(), "[]");
+    }
+    String raw = resp.body().trim();
+    if (FORBIDDEN_SECRET_PATTERN.matcher(raw).find()) {
+      return new SentinelRuleGroupItem(
+          meta.dataId(), sentinelGroup, meta.ruleCategory(), meta.label(),
+          false, true, 0, List.of(), "[]");
+    }
+    List<SentinelRuleEntry> entries = parseRuleEntries(meta.ruleCategory(), raw);
+    return new SentinelRuleGroupItem(
+        meta.dataId(), sentinelGroup, meta.ruleCategory(), meta.label(),
+        true, false, entries.size(), entries, raw);
+  }
+
+  private List<SentinelRuleEntry> parseRuleEntries(String category, String rawJson) {
+    List<SentinelRuleEntry> list = new ArrayList<>();
+    try {
+      JsonNode root = objectMapper.readTree(rawJson);
+      if (!root.isArray()) {
+        return list;
+      }
+      for (JsonNode n : root) {
+        String resource = n.path("resource").asText("");
+        double count = n.path("count").asDouble(0.0);
+        int intervalSec = n.path("intervalSec").asInt(1);
+        int burst = n.path("burst").asInt(0);
+        int timeWindow = n.path("timeWindow").asInt(0);
+        int grade = n.path("grade").asInt(1);
+        String detail;
+        if ("GW_FLOW".equals(category)) {
+          detail = String.format("QPS %.0f/%ds · 突发缓冲 %d", count, intervalSec, burst);
+        } else if ("DEGRADE".equals(category)) {
+          String gradeLabel = grade == 0 ? "慢调用比例" : (grade == 1 ? "异常比例" : "异常数");
+          int minReq = n.path("minRequestAmount").asInt(5);
+          detail = String.format("%s 阈值 %.2f · 熔断窗口 %ds · 最小样本 %d", gradeLabel, count, timeWindow, minReq);
+        } else {
+          detail = String.format("单机 QPS 阈值 %.0f · 快速失败", count);
+        }
+        list.add(new SentinelRuleEntry(resource, category, count, intervalSec, burst, timeWindow, detail));
+      }
+    } catch (Exception ignored) {
+      return List.of();
+    }
+    return list;
+  }
+
+  private List<String> fetchServiceNames(String groupName) {
+    StringBuilder url = new StringBuilder(nacosBaseUrl)
+        .append("/nacos/v1/ns/service/list?pageNo=1&pageSize=100&groupName=").append(enc(groupName));
+    if (!nacosNamespace.isEmpty() && !"public".equalsIgnoreCase(nacosNamespace)) {
+      url.append("&namespaceId=").append(enc(nacosNamespace));
+    }
+    HttpResponse<String> resp = get(url.toString());
+    if (resp == null || resp.statusCode() != 200 || resp.body() == null) {
+      return List.of();
+    }
+    List<String> out = new ArrayList<>();
+    try {
+      JsonNode root = objectMapper.readTree(resp.body());
+      JsonNode doms = root.path("doms");
+      if (doms.isArray()) {
+        for (JsonNode d : doms) {
+          String v = d.asText("");
+          if (!v.isBlank()) {
+            out.add(v);
+          }
+        }
+      }
+    } catch (Exception ignored) {
+      return List.of();
+    }
+    return out;
+  }
+
+  private List<ServiceInstanceItem> fetchInstances(String serviceName, String groupName) {
+    StringBuilder url = new StringBuilder(nacosBaseUrl)
+        .append("/nacos/v1/ns/instance/list?serviceName=").append(enc(serviceName))
+        .append("&groupName=").append(enc(groupName));
+    if (!nacosNamespace.isEmpty() && !"public".equalsIgnoreCase(nacosNamespace)) {
+      url.append("&namespaceId=").append(enc(nacosNamespace));
+    }
+    HttpResponse<String> resp = get(url.toString());
+    if (resp == null || resp.statusCode() != 200 || resp.body() == null) {
+      return List.of();
+    }
+    List<ServiceInstanceItem> list = new ArrayList<>();
+    try {
+      JsonNode hosts = objectMapper.readTree(resp.body()).path("hosts");
+      if (hosts.isArray()) {
+        for (JsonNode h : hosts) {
+          String ip = h.path("ip").asText("");
+          int port = h.path("port").asInt(0);
+          boolean healthy = h.path("healthy").asBoolean(false);
+          boolean enabled = h.path("enabled").asBoolean(true);
+          double weight = h.path("weight").asDouble(1.0);
+          String cluster = h.path("clusterName").asText("DEFAULT");
+          boolean secure = "true".equalsIgnoreCase(h.path("metadata").path("secure").asText(""));
+          list.add(new ServiceInstanceItem(ip, port, healthy, enabled, weight, cluster, secure));
+        }
+      }
+    } catch (Exception ignored) {
+      return List.of();
+    }
+    return list;
+  }
+
+  private HttpResponse<String> get(String url) {
+    try {
+      HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+          .timeout(Duration.ofSeconds(4))
+          .GET()
+          .build();
+      return httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    } catch (Exception ex) {
+      return null;
+    }
+  }
+
+  private static String enc(String v) {
+    return URLEncoder.encode(v == null ? "" : v, StandardCharsets.UTF_8);
+  }
+
+  private static String trimTrailingSlash(String s) {
+    return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
+  }
+}
