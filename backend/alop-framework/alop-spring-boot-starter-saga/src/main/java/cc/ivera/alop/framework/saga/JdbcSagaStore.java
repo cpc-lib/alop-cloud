@@ -25,6 +25,8 @@ import java.util.function.LongSupplier;
  */
 public final class JdbcSagaStore implements SagaStore {
 
+  private static final int MAX_ERROR_LENGTH = 512;
+
   private final LongSupplier idGenerator;
   private final Clock clock;
 
@@ -119,13 +121,14 @@ public final class JdbcSagaStore implements SagaStore {
   public void saveStep(Connection connection, SagaStepRecord step) throws SQLException {
     Objects.requireNonNull(step, "step must not be null");
     Timestamp executedAt = step.executedAt() == null ? null : Timestamp.from(step.executedAt());
+    String truncatedError = truncateError(step.lastError());
     int updated = SagaMapperSupport.onConnection(connection, mapper -> mapper.updateStep(
         step.tenantId(), step.sagaId(), step.stepName(), step.status().name(),
-        step.attemptCount(), step.lastError(), executedAt));
+        step.attemptCount(), truncatedError, executedAt));
     if (updated == 0) {
       SagaMapperSupport.onConnection(connection, mapper -> mapper.insertStep(
           idGenerator.getAsLong(), step.tenantId(), step.sagaId(), step.stepName(),
-          step.stepSeq(), step.status().name(), step.attemptCount(), step.lastError(),
+          step.stepSeq(), step.status().name(), step.attemptCount(), truncatedError,
           executedAt));
     }
   }
@@ -137,9 +140,19 @@ public final class JdbcSagaStore implements SagaStore {
     Objects.requireNonNull(expected, "expected status must not be null");
     Objects.requireNonNull(next, "next status must not be null");
     Timestamp retryAt = nextRetryAt == null ? null : Timestamp.from(nextRetryAt);
+    String truncatedError = truncateError(lastError);
     return SagaMapperSupport.onConnection(connection, mapper -> mapper.transition(
-        tenantId, id, expected.name(), next.name(), attemptCount, lastError, retryAt,
+        tenantId, id, expected.name(), next.name(), attemptCount, truncatedError, retryAt,
         Timestamp.from(now)));
+  }
+
+  @Override
+  public int updatePayload(
+      Connection connection, long tenantId, long id, String payloadJson, Instant now)
+      throws SQLException {
+    Objects.requireNonNull(now, "now must not be null");
+    return SagaMapperSupport.onConnection(connection, mapper -> mapper.updatePayload(
+        tenantId, id, payloadJson, Timestamp.from(now)));
   }
 
   public Instant now() {
@@ -155,5 +168,12 @@ public final class JdbcSagaStore implements SagaStore {
 
   private static Instant toInstant(Timestamp timestamp) {
     return timestamp == null ? null : timestamp.toInstant();
+  }
+
+  private static String truncateError(String error) {
+    if (error == null || error.length() <= MAX_ERROR_LENGTH) {
+      return error;
+    }
+    return error.substring(0, MAX_ERROR_LENGTH - 3) + "...";
   }
 }

@@ -35,11 +35,20 @@ import cc.ivera.alop.billing.domain.tariff.TariffTier;
 import cc.ivera.alop.billing.infrastructure.integration.FinanceIntegrationStatus;
 import cc.ivera.alop.billing.infrastructure.integration.FinanceReceivableIntegrationTask;
 import cc.ivera.alop.billing.infrastructure.integration.IntegrationTaskGuard;
+import cc.ivera.alop.framework.saga.DurableSagaExecutor;
+import cc.ivera.alop.framework.saga.JdbcSagaStore;
+import cc.ivera.alop.framework.saga.SagaAlertSink;
+import cc.ivera.alop.framework.saga.SagaRetryPolicy;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 
 class BillingApplicationLayerTest {
@@ -101,7 +110,14 @@ class BillingApplicationLayerTest {
   @Test
   void sagaCoordinatorAndIntegrationGuardRefuseBlindRetryOnUnknown() {
     Instant now = Instant.parse("2027-01-01T00:00:00Z");
-    BillingSagaCoordinator coordinator = new BillingSagaCoordinator(2);
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:bill_app_saga_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL");
+    AtomicLong ids = new AtomicLong(100L);
+    Clock clock = Clock.fixed(now, ZoneOffset.UTC);
+    JdbcSagaStore store = new JdbcSagaStore(ids::incrementAndGet, clock);
+    DurableSagaExecutor executor =
+        new DurableSagaExecutor(store, new SagaRetryPolicy(5, 2), SagaAlertSink.noop(), clock);
+    BillingSagaCoordinator coordinator = new BillingSagaCoordinator(2, ds, store, executor);
     BillingSagaStep initial = new BillingSagaStep(
         "CREATE_RECEIVABLE", "idem-1", BillingSagaStep.Status.PENDING, 0, null, now);
     BillingSagaStep running1 = coordinator.markRunning(initial, now);

@@ -59,6 +59,10 @@ public class ReconciliationV1Controller {
       LocalDate statementDate,
       List<ReconciliationCenterService.PayoutSnapshot> localPayouts) {}
 
+  public record SagaDiscrepancyCheckReq(
+      Integer staleThresholdMinutes,
+      Integer limit) {}
+
   public record ItemsResponse<T>(List<T> items) {}
 
   @RequirePermission("reconciliation:handle")
@@ -179,6 +183,29 @@ public class ReconciliationV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.reconcilePayouts(
         actor.tenantId(), req.channel(), req.statementDate(), req.localPayouts()));
+  }
+
+  @RequirePermission("reconciliation:handle")
+  @GetMapping("/saga-discrepancies")
+  public ResponseEntity<ApiEnvelope<ReconciliationCenterService.SagaDiscrepancyReport>> getSagaDiscrepancies(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "staleThresholdMinutes", defaultValue = "15") int staleThresholdMinutes,
+      @RequestParam(value = "limit", defaultValue = "100") int limit,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.getSagaDiscrepancyReport(
+        actor.tenantId(), staleThresholdMinutes, limit));
+  }
+
+  @RequirePermission("reconciliation:handle")
+  @PostMapping("/saga-discrepancies/check")
+  public ResponseEntity<ApiEnvelope<ReconciliationCenterService.SagaDiscrepancyReport>> checkSagaDiscrepancies(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody(required = false) SagaDiscrepancyCheckReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    int staleMinutes = req != null && req.staleThresholdMinutes() != null ? req.staleThresholdMinutes() : 15;
+    int limit = req != null && req.limit() != null ? req.limit() : 100;
+    return execute(traceId, () -> service.reconcileSagaDiscrepancies(
+        actor.tenantId(), staleMinutes, limit));
   }
 
   @FunctionalInterface

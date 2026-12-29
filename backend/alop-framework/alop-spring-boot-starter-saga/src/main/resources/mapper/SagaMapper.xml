@@ -54,7 +54,7 @@
     SELECT <include refid="instanceColumns"/>
     FROM saga_instance
     WHERE tenant_id &gt; 0
-      AND status IN ('RUNNING','RETRY_WAIT')
+      AND status IN ('RUNNING','RETRY_WAIT','COMPENSATING')
       AND (next_retry_at IS NULL OR next_retry_at &lt;= #{now})
       AND (claim_token IS NULL OR lease_until IS NULL OR lease_until &lt;= #{now})
     ORDER BY id ASC
@@ -82,6 +82,12 @@
         next_retry_at = #{nextRetryAt,jdbcType=TIMESTAMP}, claim_token = NULL, lease_until = NULL,
         updated_at = #{now}, version = version + 1
     WHERE id = #{id} AND tenant_id = #{tenantId} AND status = #{expected}
+  </update>
+
+  <update id="updatePayload">
+    UPDATE saga_instance
+    SET payload = #{payload,jdbcType=VARCHAR}, updated_at = #{now}, version = version + 1
+    WHERE id = #{id} AND tenant_id = #{tenantId}
   </update>
 
   <select id="selectSteps" resultMap="sagaStepRow">

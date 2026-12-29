@@ -56,7 +56,8 @@ public final class DurableSagaExecutor {
     if (saga.status() == SagaStatus.COMPENSATING) {
       return compensateInternal(connection, definition, saga);
     }
-    Map<String, SagaStepRecord> persisted = stepsByName(connection, saga);
+    SagaInstance current = saga;
+    Map<String, SagaStepRecord> persisted = stepsByName(connection, current);
     for (SagaDefinition.Step step : definition.steps()) {
       SagaStepRecord existing = persisted.get(step.name());
       if (existing != null && existing.status().isSettled()) {
@@ -64,35 +65,53 @@ public final class DurableSagaExecutor {
       }
       if (existing != null && existing.status() == SagaStepStatus.UNKNOWN) {
         // Never retried blindly: park the saga for manual resolution.
-        return parkForManualIntervention(connection, saga, existing.lastError());
+        return parkForManualIntervention(connection, current, existing.lastError());
       }
       int attempt = existing == null ? 1 : existing.attemptCount() + 1;
       Instant now = clock.instant();
       store.saveStep(connection,
-          stepRecord(saga, step, SagaStepStatus.RUNNING, attempt, null, now));
-      SagaStepResult result = invoke(step, saga, attempt);
+          stepRecord(current, step, SagaStepStatus.RUNNING, attempt, null, now));
+      SagaStepResult result = invoke(step, current, attempt);
       switch (result.kind()) {
-        case COMPLETED -> store.saveStep(connection,
-            stepRecord(saga, step, SagaStepStatus.SUCCEEDED, attempt, null, now));
+        case COMPLETED -> {
+          if (result.updatedPayloadJson() != null) {
+            store.updatePayload(connection, current.tenantId(), current.id(),
+                result.updatedPayloadJson(), now);
+            current = new SagaInstance(current.id(), current.tenantId(), current.sagaType(),
+                current.sagaKey(), current.status(), result.updatedPayloadJson(),
+                current.attemptCount(), current.lastError(), current.nextRetryAt(),
+                current.createdAt(), now);
+          }
+          store.saveStep(connection,
+              stepRecord(current, step, SagaStepStatus.SUCCEEDED, attempt, null, now));
+        }
         case UNKNOWN -> {
           store.saveStep(connection,
-              stepRecord(saga, step, SagaStepStatus.UNKNOWN, attempt, result.detail(), now));
-          return parkForManualIntervention(connection, saga, result.detail());
+              stepRecord(current, step, SagaStepStatus.UNKNOWN, attempt, result.detail(), now));
+          return parkForManualIntervention(connection, current, result.detail());
+        }
+        case COMPENSATE -> {
+          store.saveStep(connection,
+              stepRecord(current, step, SagaStepStatus.FAILED, attempt, result.detail(), now));
+          current = commitStatus(connection, current, SagaStatus.COMPENSATING, attempt,
+              result.detail(), null);
+          return compensateInternal(connection, definition, current);
         }
         case RETRYABLE_FAILURE -> {
           if (attempt >= retryPolicy.maxAttempts()) {
             store.saveStep(connection,
-                stepRecord(saga, step, SagaStepStatus.FAILED, attempt, result.detail(), now));
-            return parkForManualIntervention(connection, saga, result.detail());
+                stepRecord(current, step, SagaStepStatus.FAILED, attempt, result.detail(), now));
+            return parkForManualIntervention(connection, current, result.detail());
           }
           store.saveStep(connection,
-              stepRecord(saga, step, SagaStepStatus.RETRY_WAIT, attempt, result.detail(), now));
-          return scheduleRetry(connection, saga, attempt, result.detail(), now);
+              stepRecord(current, step, SagaStepStatus.RETRY_WAIT, attempt, result.detail(), now));
+          return scheduleRetry(connection, current, attempt, result.detail(), now);
         }
         default -> throw new IllegalStateException("Unhandled step result: " + result.kind());
       }
     }
-    return commitStatus(connection, saga, SagaStatus.COMPLETED, saga.attemptCount(), null, null);
+    return commitStatus(connection, current, SagaStatus.COMPLETED, current.attemptCount(), null,
+        null);
   }
 
   /** Compensates a running saga in reverse step order. Idempotent for already compensated sagas. */

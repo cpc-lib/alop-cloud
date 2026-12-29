@@ -30,13 +30,26 @@ import cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.InMem
 import cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.InMemoryOwnerStatementRepository;
 import cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.InMemoryPropertyOwnerRepository;
 import cc.ivera.alop.ownersettlement.infrastructure.persistence.repository.InMemorySettlementRuleRepository;
+import cc.ivera.alop.framework.saga.DurableSagaExecutor;
+import cc.ivera.alop.framework.saga.JdbcSagaStore;
+import cc.ivera.alop.framework.saga.SagaAlertSink;
+import cc.ivera.alop.framework.saga.SagaRecoveryJob;
+import cc.ivera.alop.framework.saga.SagaRetryPolicy;
+import cc.ivera.alop.framework.saga.SagaStatus;
 import cc.ivera.alop.ownersettlement.interfaces.mq.OwnerSettlementEventConsumer;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 
 class OwnerSettlementApplicationTest {
@@ -44,8 +57,31 @@ class OwnerSettlementApplicationTest {
   private static final Instant NOW = Instant.parse("2026-07-31T08:00:00Z");
   private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
 
+  private static JdbcDataSource newOsSagaDataSource() throws Exception {
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:os_saga_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (InputStream in = OwnerSettlementApplicationTest.class
+            .getResourceAsStream("/db/extensions/V100__durable_saga_tables.sql");
+         Connection conn = ds.getConnection();
+         Statement st = conn.createStatement()) {
+      for (String raw : new String(in.readAllBytes(), StandardCharsets.UTF_8).split(";")) {
+        String sql = raw.strip();
+        if (!sql.isEmpty()) {
+          st.execute(sql);
+        }
+      }
+    }
+    return ds;
+  }
+
   @Test
-  void approveStatementIsIdempotentAndEmitsCanonicalEventToAp() {
+  void approveStatementIsIdempotentResumesAfterApTransientFailureAndEmitsCanonicalEvent() throws Exception {
+    JdbcDataSource ds = newOsSagaDataSource();
+    AtomicLong ids = new AtomicLong(1000L);
+    JdbcSagaStore store = new JdbcSagaStore(ids::incrementAndGet, CLOCK);
+    DurableSagaExecutor executor =
+        new DurableSagaExecutor(store, new SagaRetryPolicy(10, 3), SagaAlertSink.noop(), CLOCK);
+
     InMemoryOwnerStatementRepository stmtRepo = new InMemoryOwnerStatementRepository();
     OwnerStatement statement = new OwnerStatement(
         10L, 1L, "ST-202607", 100L, LocalDate.of(2026, 7, 1), LocalDate.of(2026, 8, 1),
@@ -55,28 +91,51 @@ class OwnerSettlementApplicationTest {
 
     AtomicInteger apCallCount = new AtomicInteger();
     ApPayableClient apClient = req -> {
-      apCallCount.incrementAndGet();
+      if (apCallCount.incrementAndGet() == 1) {
+        throw new IllegalStateException("AP service temporarily unavailable");
+      }
       return new ApPayableClient.CreateOwnerPayableResponse(9001L, OwnerPayableStatus.CREATED);
     };
     OwnerSettlementIntegrationTaskStore taskStore = new OwnerSettlementIntegrationTaskStore();
     OwnerSettlementEventPublisher publisher = new OwnerSettlementEventPublisher();
-    StatementPayableSagaCoordinator saga =
-        new StatementPayableSagaCoordinator(stmtRepo, apClient, taskStore, publisher, CLOCK);
+    StatementPayableSagaCoordinator saga = new StatementPayableSagaCoordinator(
+        stmtRepo, apClient, taskStore, publisher, CLOCK, ds, store, executor);
 
     ApproveOwnerStatementCommand cmd =
         new ApproveOwnerStatementCommand(1L, 10L, 0, "Approved", "idem-stmt-10-v0");
-    OwnerStatement first = saga.approveAndHandoffToAp(cmd, List.of("{\"ruleId\":11,\"versionNo\":3}"));
-    OwnerStatement duplicate = saga.approveAndHandoffToAp(cmd, List.of("{\"ruleId\":11,\"versionNo\":3}"));
+    // Attempt 1 approves & publishes (Step 1 SUCCEEDED), then AP call fails -> RETRY_WAIT.
+    saga.approveAndHandoffToAp(cmd, List.of("{\"ruleId\":11,\"versionNo\":3}"));
+    assertEquals(SagaStatus.RETRY_WAIT, saga.findSaga(1L, "idem-stmt-10-v0").orElseThrow().status());
+    assertEquals(1, publisher.publishedEvents().size());
 
-    assertEquals(1, apCallCount.get());
-    assertEquals(OwnerSettlementStatus.PAYABLE_CREATED, first.status());
+    // Recovery job drives Step 2 & Step 3 without re-publishing Step 1.
+    try (Connection conn = ds.getConnection()) {
+      assertEquals(1, store.claimDue(conn, "worker-a", NOW.plusSeconds(20), NOW.plusSeconds(80), 10).size());
+      assertTrue(store.claimDue(conn, "worker-b", NOW.plusSeconds(30), NOW.plusSeconds(90), 10).isEmpty());
+      SagaRecoveryJob job = new SagaRecoveryJob(
+          store,
+          new DurableSagaExecutor(store, new SagaRetryPolicy(10, 3), SagaAlertSink.noop(),
+              Clock.fixed(NOW.plusSeconds(95), ZoneOffset.UTC)),
+          SagaRecoveryJob.registry(saga.recoveryDefinition()),
+          SagaAlertSink.noop(),
+          Clock.fixed(NOW.plusSeconds(95), ZoneOffset.UTC),
+          60);
+      SagaRecoveryJob.Outcome outcome = job.runOnce(conn, 10);
+      assertEquals(1, outcome.claimed());
+      assertEquals(1, outcome.driven());
+    }
+
+    OwnerStatement duplicate = saga.approveAndHandoffToAp(cmd, List.of("{\"ruleId\":11,\"versionNo\":3}"));
+    assertEquals(2, apCallCount.get());
+    assertEquals(OwnerSettlementStatus.PAYABLE_CREATED, duplicate.status());
     assertEquals(Long.valueOf(9001L), duplicate.payableLink().apPayableId());
     assertEquals(1, publisher.publishedEvents().size());
     assertEquals(StatementApprovedEvent.EVENT_TYPE, publisher.publishedEvents().get(0).eventType());
+    assertEquals(SagaStatus.COMPLETED, saga.findSaga(1L, "idem-stmt-10-v0").orElseThrow().status());
   }
 
   @Test
-  void tenantIsolationAndConverterRoundTripAndInboxDeduplication() {
+  void tenantIsolationAndConverterRoundTripAndInboxDeduplication() throws Exception {
     InMemoryPropertyOwnerRepository ownerRepo = new InMemoryPropertyOwnerRepository();
     PropertyOwner ownerA = PropertyOwner.create(1L, 100L, "OWN-A", OwnerType.COMPANY, "Alpha", "TX-A", NOW);
     PropertyOwner ownerB = PropertyOwner.create(2L, 200L, "OWN-B", OwnerType.PERSON, "Beta", "TX-B", NOW);
@@ -112,12 +171,16 @@ class OwnerSettlementApplicationTest {
     assertEquals("OUTSIDE_BATCH_PERIOD", preview.candidates().get(0).reason());
 
     // MQ consumer Inbox deduplication
+    JdbcDataSource ds2 = newOsSagaDataSource();
+    AtomicLong ids2 = new AtomicLong(2000L);
+    JdbcSagaStore store2 = new JdbcSagaStore(ids2::incrementAndGet, CLOCK);
     StatementPayableSagaCoordinator saga = new StatementPayableSagaCoordinator(
         new InMemoryOwnerStatementRepository(),
         req -> new ApPayableClient.CreateOwnerPayableResponse(1L, OwnerPayableStatus.CREATED),
         new OwnerSettlementIntegrationTaskStore(),
         new OwnerSettlementEventPublisher(),
-        CLOCK);
+        CLOCK, ds2, store2,
+        new DurableSagaExecutor(store2, SagaRetryPolicy.defaults(), SagaAlertSink.noop(), CLOCK));
     OwnerSettlementEventConsumer consumer = new OwnerSettlementEventConsumer(saga);
     SourceFactRefreshEvent evt = new SourceFactRefreshEvent(
         "evt-1", "finance.collection.created.v1", 100L, "RECEIVABLE_ALLOCATION", "RA-1",

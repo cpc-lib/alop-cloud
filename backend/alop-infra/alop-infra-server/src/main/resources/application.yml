@@ -38,6 +38,12 @@ server:
 alop:
   internal:
     auth-token: ${ALOP_INTERNAL_AUTH_TOKEN:}
+  saga:
+    recovery:
+      enabled: ${ALOP_SAGA_RECOVERY_ENABLED:false}
+      interval-ms: ${ALOP_SAGA_RECOVERY_INTERVAL_MS:30000}
+      batch-size: ${ALOP_SAGA_RECOVERY_BATCH_SIZE:50}
+      lease-seconds: ${ALOP_SAGA_RECOVERY_LEASE_SECONDS:60}
   geo:
     amap:
       base-url: ${ALOP_AMAP_BASE_URL:https://restapi.amap.com}

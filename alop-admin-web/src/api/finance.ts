@@ -261,6 +261,55 @@ export interface ReconciliationException {
   resolvedAt: string | null;
 }
 
+export interface SagaStatusBucket {
+  sagaType: string;
+  status: string;
+  count: number;
+}
+
+export interface SagaDiscrepancyItem {
+  sagaId: number;
+  sagaType: string;
+  sagaKey: string;
+  status: string;
+  discrepancyKind: string;
+  attemptCount: number;
+  lastError: string | null;
+  nextRetryAt: string | null;
+  leaseUntil: string | null;
+  updatedAt: string | null;
+  failedStepName: string | null;
+  failedStepStatus: string | null;
+  failedStepError: string | null;
+}
+
+export interface UnreconciledRefundReservationItem {
+  reservationId: number;
+  reservationNo: string;
+  refundRequestId: string;
+  reservedAmount: number | null;
+  currency: string | null;
+  createdAt: string | null;
+  sagaId: number | null;
+  sagaStatus: string | null;
+  sagaLastError: string | null;
+  discrepancyKind: string;
+}
+
+export interface SagaDiscrepancyReport {
+  evaluatedAt: string;
+  manualInterventionCount: number;
+  retryWaitCount: number;
+  leaseExpiredCount: number;
+  unknownStepCount: number;
+  unreconciledRefundReservationCount: number;
+  healthy: boolean;
+  statusBreakdown: SagaStatusBucket[];
+  sagaDiscrepancies: SagaDiscrepancyItem[];
+  unreconciledRefundReservations: UnreconciledRefundReservationItem[];
+  recordedExceptionNos: string[];
+}
+
 export const reconciliationApi = {
   getOverview: () =>
     apiRequest<ReconciliationOverview>('/api/admin/v1/reconciliation/overview', { method: 'GET' }),
@@ -360,6 +409,28 @@ export const reconciliationApi = {
     }>('/api/admin/v1/reconciliation/payouts/check', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  getSagaDiscrepancies: (params?: { staleThresholdMinutes?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.staleThresholdMinutes != null) {
+      qs.set('staleThresholdMinutes', String(params.staleThresholdMinutes));
+    }
+    if (params?.limit != null) {
+      qs.set('limit', String(params.limit));
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<SagaDiscrepancyReport>(
+      `/api/admin/v1/reconciliation/saga-discrepancies${suffix}`,
+      { method: 'GET' }
+    );
+  },
+  checkSagaDiscrepancies: (payload?: { staleThresholdMinutes?: number; limit?: number }) =>
+    apiRequest<SagaDiscrepancyReport>('/api/admin/v1/reconciliation/saga-discrepancies/check', {
+      method: 'POST',
+      body: JSON.stringify({
+        staleThresholdMinutes: payload?.staleThresholdMinutes ?? 15,
+        limit: payload?.limit ?? 100,
+      }),
     }),
 };
 

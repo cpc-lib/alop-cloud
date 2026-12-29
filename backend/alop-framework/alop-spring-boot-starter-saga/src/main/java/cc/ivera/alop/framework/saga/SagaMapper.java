@@ -52,6 +52,12 @@ public interface SagaMapper {
       @Param("nextRetryAt") Timestamp nextRetryAt,
       @Param("now") Timestamp now);
 
+  int updatePayload(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("payload") String payload,
+      @Param("now") Timestamp now);
+
   List<SagaStepRow> selectSteps(
       @Param("tenantId") long tenantId,
       @Param("sagaId") long sagaId);

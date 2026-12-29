@@ -6,6 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.saga.DurableSagaExecutor;
+import cc.ivera.alop.framework.saga.JdbcSagaStore;
+import cc.ivera.alop.framework.saga.SagaAlertSink;
+import cc.ivera.alop.framework.saga.SagaRetryPolicy;
 import cc.ivera.alop.invoice.api.enums.InvoiceStatus;
 import cc.ivera.alop.invoice.api.event.InvoiceDeliveryRequestedEvent;
 import cc.ivera.alop.invoice.api.event.InvoiceEventTypes;
@@ -18,26 +22,53 @@ import cc.ivera.alop.invoice.domain.policy.EmailDeliveryPolicy.RecipientEntry;
 import cc.ivera.alop.invoice.infrastructure.mq.InvoiceOutboxEventPublisher;
 import cc.ivera.alop.invoice.infrastructure.persistence.repository.InMemoryInvoiceRepositories;
 import cc.ivera.alop.invoice.interfaces.mq.NotificationDeliveryResultHandler;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 
 class InvoiceEmailDeliverySagaTest {
 
   private static final Instant NOW = Instant.parse("2026-12-23T05:00:00Z");
 
+  private static InvoiceEmailDeliverySaga newDeliverySaga(
+      InMemoryInvoiceRepositories.Deliveries repo, AtomicLong ids) throws Exception {
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:inv_del_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (InputStream in = InvoiceEmailDeliverySagaTest.class
+            .getResourceAsStream("/db/extensions/V102__durable_saga_tables.sql");
+         Connection conn = ds.getConnection();
+         Statement st = conn.createStatement()) {
+      for (String raw : new String(in.readAllBytes(), StandardCharsets.UTF_8).split(";")) {
+        String sql = raw.strip();
+        if (!sql.isEmpty()) {
+          st.execute(sql);
+        }
+      }
+    }
+    Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    JdbcSagaStore store = new JdbcSagaStore(ids::incrementAndGet, clock);
+    DurableSagaExecutor executor =
+        new DurableSagaExecutor(store, SagaRetryPolicy.defaults(), SagaAlertSink.noop(), clock);
+    return new InvoiceEmailDeliverySaga(repo, ids::incrementAndGet, clock, ds, store, executor);
+  }
+
   @Test
-  void autoDeliveryIsDeduplicatedAndManualResendCreatesNewInstruction() {
+  void autoDeliveryIsDeduplicatedAndManualResendCreatesNewInstruction() throws Exception {
     InMemoryInvoiceRepositories.Deliveries repo = new InMemoryInvoiceRepositories.Deliveries();
     AtomicLong ids = new AtomicLong(1000L);
-    InvoiceEmailDeliverySaga saga =
-        new InvoiceEmailDeliverySaga(repo, ids::incrementAndGet, Clock.fixed(NOW, ZoneOffset.UTC));
+    InvoiceEmailDeliverySaga saga = newDeliverySaga(repo, ids);
 
     List<RecipientEntry> recipients = List.of(new RecipientEntry("to", "alice@example.com"));
     Set<String> dedupKeys = new HashSet<>();
@@ -69,11 +100,10 @@ class InvoiceEmailDeliverySagaTest {
   }
 
   @Test
-  void notificationFailureOrBounceNeverChangesIssuedInvoiceStatus() {
+  void notificationFailureOrBounceNeverChangesIssuedInvoiceStatus() throws Exception {
     InMemoryInvoiceRepositories.Deliveries repo = new InMemoryInvoiceRepositories.Deliveries();
     AtomicLong ids = new AtomicLong(2000L);
-    InvoiceEmailDeliverySaga saga =
-        new InvoiceEmailDeliverySaga(repo, ids::incrementAndGet, Clock.fixed(NOW, ZoneOffset.UTC));
+    InvoiceEmailDeliverySaga saga = newDeliverySaga(repo, ids);
     NotificationDeliveryResultHandler handler = new NotificationDeliveryResultHandler(saga);
 
     Invoice invoice = Invoice.draft(10L, 1L, "APP-1", new BigDecimal("200.00"));

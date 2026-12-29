@@ -43,4 +43,11 @@ public interface SagaStore {
   int transition(
       Connection connection, long tenantId, long id, SagaStatus expected, SagaStatus next,
       int attemptCount, String lastError, Instant nextRetryAt, Instant now) throws SQLException;
+
+  /** Updates the durable saga payload so downstream steps and compensations observe outputs. */
+  default int updatePayload(
+      Connection connection, long tenantId, long id, String payloadJson, Instant now)
+      throws SQLException {
+    return 0;
+  }
 }

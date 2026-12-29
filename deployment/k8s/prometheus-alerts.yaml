@@ -85,6 +85,32 @@ spec:
           annotations:
             summary: "RabbitMQ dead-letter queue backlog detected"
             description: "Inspect DLQ messages and consumer health before replaying."
+    - name: alop.saga.reconciliation
+      rules:
+        - alert: AlopSagaManualInterventionBacklog
+          expr: sum by (service) (alop_saga_backlog{status="MANUAL_INTERVENTION",namespace="alop-cloud"}) > 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Durable Saga parked in MANUAL_INTERVENTION (UNKNOWN outcome or exhausted retries)"
+            description: "Inspect GET /api/admin/v1/reconciliation/saga-discrepancies; never blindly retry UNKNOWN financial steps."
+        - alert: AlopSagaLeaseExpiredStalled
+          expr: sum by (service) (alop_saga_lease_expired_backlog{namespace="alop-cloud"}) > 0
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Durable Saga RUNNING/COMPENSATING lease expired without recovery claim"
+            description: "Verify alop.saga.recovery.enabled=true and SagaRecoveryJob scheduler health."
+        - alert: AlopSagaRefundReservationUnreconciled
+          expr: sum(alop_saga_discrepancy_refund_reservation_unreconciled{namespace="alop-cloud"}) > 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Stale RESERVED refund_amount_reservation has missing or parked finance.refund.reconcile Saga"
+            description: "Run POST /api/admin/v1/reconciliation/saga-discrepancies/check and reconcile with alop-payment."
     - name: alop.security.certificates
       rules:
         - alert: AlopTenantDirectCertExpiringSoon

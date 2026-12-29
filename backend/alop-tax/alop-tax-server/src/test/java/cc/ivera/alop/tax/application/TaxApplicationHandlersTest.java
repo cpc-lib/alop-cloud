@@ -5,6 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.saga.DurableSagaExecutor;
+import cc.ivera.alop.framework.saga.JdbcSagaStore;
+import cc.ivera.alop.framework.saga.SagaAlertSink;
+import cc.ivera.alop.framework.saga.SagaRetryPolicy;
+import cc.ivera.alop.framework.saga.SagaStatus;
 import cc.ivera.alop.tax.api.dto.TaxCategoryDto;
 import cc.ivera.alop.tax.api.dto.TaxRuleDto;
 import cc.ivera.alop.tax.api.dto.TaxSnapshotDto;
@@ -27,7 +32,11 @@ import cc.ivera.alop.tax.domain.specification.TaxRuleResolutionSpecification;
 import cc.ivera.alop.tax.domain.taxcategory.TaxCategory;
 import cc.ivera.alop.tax.domain.taxrule.TaxRule;
 import cc.ivera.alop.tax.domain.taxsnapshot.TaxSnapshot;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -35,8 +44,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 
 class TaxApplicationHandlersTest {
@@ -46,16 +57,32 @@ class TaxApplicationHandlersTest {
   private static final Instant T2 = Instant.parse("2026-07-01T00:00:00Z");
 
   @Test
-  void commandAndQueryHandlersEnforceScopeOverlapVersionAndPublishEvents() {
+  void commandAndQueryHandlersEnforceScopeOverlapVersionAndPublishEvents() throws Exception {
     InMemoryRuleRepo ruleRepo = new InMemoryRuleRepo();
     InMemoryCategoryRepo categoryRepo = new InMemoryCategoryRepo();
     List<TaxDomainEvent> events = new ArrayList<>();
     AtomicLong ids = new AtomicLong(1L);
     Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:tax_saga_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (InputStream in = getClass().getResourceAsStream("/db/extensions/V101__durable_saga_tables.sql");
+         Connection conn = ds.getConnection();
+         Statement st = conn.createStatement()) {
+      for (String raw : new String(in.readAllBytes(), StandardCharsets.UTF_8).split(";")) {
+        String sql = raw.strip();
+        if (!sql.isEmpty()) {
+          st.execute(sql);
+        }
+      }
+    }
+    JdbcSagaStore sagaStore = new JdbcSagaStore(ids::incrementAndGet, clock);
+    DurableSagaExecutor sagaExecutor =
+        new DurableSagaExecutor(sagaStore, SagaRetryPolicy.defaults(), SagaAlertSink.noop(), clock);
+
     TaxCommandHandler commands = new TaxCommandHandler(ruleRepo, categoryRepo, events::add, ids::getAndIncrement, clock);
     TaxQueryHandler queries = new TaxQueryHandler(ruleRepo, categoryRepo);
-    TaxRulePublicationSaga saga = new TaxRulePublicationSaga(commands);
+    TaxRulePublicationSaga saga = new TaxRulePublicationSaga(commands, ds, sagaStore, sagaExecutor);
 
     // Tenant cannot create platform category
     assertThrows(BusinessException.class, () -> commands.handle(
@@ -123,6 +150,7 @@ class TaxApplicationHandlersTest {
     assertEquals(List.of(
         TaxRulePublicationSaga.SagaStep.SUPERSEDE_PREDECESSOR,
         TaxRulePublicationSaga.SagaStep.PUBLISH_NEW_RULE), outcome.completedSteps());
+    assertEquals(SagaStatus.COMPLETED, saga.findSaga(10L, nextDraft.id(), nextDraft.versionNo()).orElseThrow().status());
 
     // Snapshot reversal negates amounts without mutating original snapshot
     TaxRule ruleObj = ruleRepo.findById(10L, nextDraft.id()).orElseThrow();

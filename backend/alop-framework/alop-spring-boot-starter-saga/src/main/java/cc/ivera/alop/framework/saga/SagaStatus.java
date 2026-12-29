@@ -20,6 +20,6 @@ public enum SagaStatus {
     }
 
     public boolean isAutoDrivable() {
-        return this == RUNNING || this == RETRY_WAIT;
+        return this == RUNNING || this == RETRY_WAIT || this == COMPENSATING;
     }
 }

@@ -121,11 +121,13 @@ def generate_init_sql() -> None:
         flyway / "iam" / "V4__iam_signing_key.sql",
         ROOT / "backend" / "alop-iam" / "alop-iam-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__iam_external_identity.sql",
         ROOT / "backend" / "alop-iam" / "alop-iam-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__iam_password_credential.sql",
+        ROOT / "backend" / "alop-iam" / "alop-iam-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     tenant_sql = read_sqls([
         flyway / "tenant" / "V1__init.sql",
         flyway / "tenant" / "V2__tenant_create_request_id.sql",
+        ROOT / "backend" / "alop-tenant" / "alop-tenant-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     asset_sql = read_sqls([
@@ -137,10 +139,12 @@ def generate_init_sql() -> None:
         ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V103__asset_org_scope.sql",
         ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V104__resource_and_listing_media.sql",
         ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V105__resource_prelisting_projection.sql",
+        ROOT / "backend" / "alop-asset" / "alop-asset-server" / "src" / "main" / "resources" / "db" / "extensions" / "V106__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     reservation_sql = read_sqls([
         flyway / "reservation" / "V1__init.sql",
+        ROOT / "backend" / "alop-reservation" / "alop-reservation-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     crm_sql = read_sqls([
@@ -148,6 +152,7 @@ def generate_init_sql() -> None:
         flyway / "crm" / "V2__customer_vehicle.sql",
         flyway / "crm" / "V3__notification_contact_verification.sql",
         ROOT / "backend" / "alop-crm" / "alop-crm-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__crm_org_scope.sql",
+        ROOT / "backend" / "alop-crm" / "alop-crm-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     billing_sql = read_sqls([
@@ -157,11 +162,13 @@ def generate_init_sql() -> None:
         ROOT / "backend" / "alop-billing" / "alop-billing-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_billing_extension.sql",
         ROOT / "backend" / "alop-billing" / "alop-billing-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__billing_org_scope.sql",
         ROOT / "backend" / "alop-billing" / "alop-billing-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__rent_and_utility_pricing_rules.sql",
+        ROOT / "backend" / "alop-billing" / "alop-billing-server" / "src" / "main" / "resources" / "db" / "extensions" / "V103__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     payment_sql = read_sqls([
         flyway / "payment" / "V1__init.sql",
         flyway / "payment" / "V2__payment_domain_hardening.sql",
+        ROOT / "backend" / "alop-payment" / "alop-payment-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     finance_sql = read_sqls([
@@ -169,11 +176,19 @@ def generate_init_sql() -> None:
         flyway / "finance" / "V2__refund_amount_reservation.sql",
         flyway / "finance" / "V3__security_deposit_unidentified_collection.sql",
         ROOT / "backend" / "alop-finance" / "alop-finance-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_finance_extension.sql",
+        ROOT / "backend" / "alop-finance" / "alop-finance-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     notification_sql = read_sqls([
         flyway / "notification" / "V1__init_notification.sql",
+        ROOT / "backend" / "alop-notification" / "alop-notification-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
+    ])
+    search_ext_sql = read_sqls([
+        ROOT / "backend" / "alop-search" / "alop-search-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__durable_saga_tables.sql",
+    ])
+    file_ext_sql = read_sqls([
+        ROOT / "backend" / "alop-file" / "alop-file-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__durable_saga_tables.sql",
     ])
     integration_sql = read_sqls([flyway / "integration" / "V1__init.sql"])
     agreement_sql = read_sqls([
@@ -183,6 +198,7 @@ def generate_init_sql() -> None:
         ROOT / "backend" / "alop-agreement" / "alop-agreement-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_presale_extension.sql",
         ROOT / "backend" / "alop-agreement" / "alop-agreement-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__agreement_domain_extension.sql",
         ROOT / "backend" / "alop-agreement" / "alop-agreement-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__renewal_and_prelisting_bidding.sql",
+        ROOT / "backend" / "alop-agreement" / "alop-agreement-server" / "src" / "main" / "resources" / "db" / "extensions" / "V103__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     invoice_sql = read_sqls([
@@ -190,43 +206,52 @@ def generate_init_sql() -> None:
         flyway / "invoice" / "V2__invoice_email_delivery.sql",
         ROOT / "backend" / "alop-invoice" / "alop-invoice-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__tenant_invoice_provider_config.sql",
         ROOT / "backend" / "alop-invoice" / "alop-invoice-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__invoice_nuonuo_file_urls.sql",
+        ROOT / "backend" / "alop-invoice" / "alop-invoice-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     workflow_sql = read_sqls([
         ROOT / "backend" / "alop-workflow" / "alop-workflow-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__workflow_domain_extension.sql",
+        ROOT / "backend" / "alop-workflow" / "alop-workflow-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     operations_hr_sql = read_sqls([
         ROOT / "backend" / "alop-operations" / "alop-operations-server" / "src" / "main" / "resources" / "db" / "migration" / "V1__operations_schema.sql",
         ROOT / "backend" / "alop-operations" / "alop-operations-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__work_order_billing_and_dispatch.sql",
         ROOT / "backend" / "alop-operations" / "alop-operations-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__hr_leave_request.sql",
+        ROOT / "backend" / "alop-operations" / "alop-operations-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     ap_sql = read_sqls([
         flyway / "ap" / "V1__init.sql",
         ROOT / "backend" / "alop-ap" / "alop-ap-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_ap_extension.sql",
         ROOT / "backend" / "alop-ap" / "alop-ap-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__ap_payout_order_extension.sql",
+        ROOT / "backend" / "alop-ap" / "alop-ap-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     owner_settlement_sql = read_sqls([
         flyway / "owner-settlement" / "V1__init.sql",
+        ROOT / "backend" / "alop-owner-settlement" / "alop-owner-settlement-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     infra_geo_sql = read_sqls([
         ROOT / "backend" / "alop-infra" / "alop-infra-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__tenant_geo_config.sql",
+        ROOT / "backend" / "alop-infra" / "alop-infra-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__durable_saga_tables.sql",
     ])
     organization_sql = read_sqls([
         flyway / "organization" / "V1__init.sql",
         ROOT / "backend" / "alop-organization" / "alop-organization-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__membership_department_rel.sql",
+        ROOT / "backend" / "alop-organization" / "alop-organization-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__durable_saga_tables.sql",
     ])
     tax_sql = read_sqls([
         flyway / "tax" / "V1__init.sql",
         ROOT / "backend" / "alop-tax" / "alop-tax-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_tax_extension.sql",
+        ROOT / "backend" / "alop-tax" / "alop-tax-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
     integration_domain_sql = read_sqls([
         flyway / "integration" / "V1__init.sql",
         ROOT / "backend" / "alop-integration" / "alop-integration-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__integration_domain_extension.sql",
+        ROOT / "backend" / "alop-integration" / "alop-integration-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__durable_saga_tables.sql",
     ])
 
     seed_sql = f"""
@@ -353,6 +378,7 @@ CREATE TABLE IF NOT EXISTS search_document (
   UNIQUE KEY uk_search_doc (tenant_id, doc_type, doc_id),
   KEY idx_search_doc_tenant_type (tenant_id, doc_type, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+{search_ext_sql}
 {integration_sql}
 
 CREATE DATABASE IF NOT EXISTS alop_agreement CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -478,6 +504,7 @@ CREATE TABLE IF NOT EXISTS file_binding (
   bound_by BIGINT NOT NULL,
   created_at TIMESTAMP NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+{file_ext_sql}
 
 CREATE DATABASE IF NOT EXISTS alop_integration CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE alop_integration;

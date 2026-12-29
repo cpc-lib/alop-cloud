@@ -310,6 +310,82 @@ class DurableSagaExecutorTest {
     assertThrows(IllegalArgumentException.class, () -> SagaDefinition.of("bad"));
   }
 
+  @Test
+  void stepCanPersistUpdatedPayloadForDownstreamStepsAndCompensation() throws Exception {
+    List<String> observed = new ArrayList<>();
+    SagaDefinition definition = SagaDefinition.of("payload-saga",
+        new SagaDefinition.Step("reserve", 1,
+            ctx -> SagaStepResult.completedWithPayload("{\"reservationId\":\"RES-99\"}"),
+            ctx -> observed.add("undo:" + ctx.payloadJson())),
+        new SagaDefinition.Step("submit", 2,
+            ctx -> {
+              observed.add("submit:" + ctx.payloadJson());
+              return SagaStepResult.compensate("DOMAIN_REJECTED");
+            },
+            null));
+
+    SagaInstance compensated = executorAt(T0).advance(
+        connection, definition, 10L, "KEY-PAYLOAD", "{\"reservationId\":null}");
+
+    assertEquals(SagaStatus.COMPENSATED, compensated.status());
+    assertEquals("{\"reservationId\":\"RES-99\"}", compensated.payloadJson());
+    assertEquals(List.of(
+        "submit:{\"reservationId\":\"RES-99\"}",
+        "undo:{\"reservationId\":\"RES-99\"}"), observed);
+    List<SagaStepRecord> steps = store.findSteps(connection, 10L, compensated.id());
+    assertEquals(SagaStepStatus.COMPENSATED, steps.get(0).status());
+    assertEquals(SagaStepStatus.FAILED, steps.get(1).status());
+  }
+
+  @Test
+  void recoveryJobResumesCompensatingSagaAfterLeaseExpiry() throws Exception {
+    List<String> compensatedSteps = new ArrayList<>();
+    SagaInstance saga = store.createIfAbsent(connection, 10L, "comp-saga", "KEY-COMP", "{}", T0);
+    store.saveStep(connection, new SagaStepRecord(
+        saga.id(), 10L, "step-1", 1, SagaStepStatus.SUCCEEDED, 1, null, T0));
+    store.transition(connection, 10L, saga.id(), SagaStatus.RUNNING, SagaStatus.COMPENSATING,
+        1, "interrupted", null, T0);
+    assertEquals(1, store.claimDue(connection, "dead-worker", T0, T0.plusSeconds(30), 10).size());
+
+    SagaDefinition definition = SagaDefinition.of("comp-saga",
+        new SagaDefinition.Step("step-1", 1,
+            ctx -> SagaStepResult.completed(),
+            ctx -> compensatedSteps.add("compensated-step-1")));
+    SagaRecoveryJob recoveryJob = new SagaRecoveryJob(
+        store,
+        executorAt(T0.plusSeconds(60)),
+        SagaRecoveryJob.registry(definition),
+        SagaAlertSink.noop(),
+        Clock.fixed(T0.plusSeconds(60), ZoneOffset.UTC),
+        60);
+
+    SagaRecoveryJob.Outcome outcome = recoveryJob.runOnce(connection, 10);
+    assertEquals(1, outcome.claimed());
+    assertEquals(1, outcome.driven());
+    assertEquals(1, outcome.leaseExpired());
+    assertEquals(List.of("compensated-step-1"), compensatedSteps);
+    assertEquals(SagaStatus.COMPENSATED,
+        store.findByKey(connection, 10L, "comp-saga", "KEY-COMP").orElseThrow().status());
+  }
+
+  @Test
+  void truncatesOverlongErrorMessagesToColumnLimit() throws Exception {
+    String longMessage = "E".repeat(1200);
+    SagaDefinition definition = SagaDefinition.of("long-err-saga",
+        step("fail-long", 1, ctx -> SagaStepResult.retryableFailure(longMessage)));
+
+    SagaInstance waiting = executorAt(T0, new SagaRetryPolicy(10, 3))
+        .advance(connection, definition, 10L, "KEY-LONG-ERR", null);
+
+    assertEquals(SagaStatus.RETRY_WAIT, waiting.status());
+    assertNotNull(waiting.lastError());
+    assertEquals(512, waiting.lastError().length());
+    assertTrue(waiting.lastError().endsWith("..."));
+    List<SagaStepRecord> steps = store.findSteps(connection, 10L, waiting.id());
+    assertEquals(1, steps.size());
+    assertEquals(512, steps.get(0).lastError().length());
+  }
+
   private DurableSagaExecutor executorAt(Instant now) {
     return executorAt(now, SagaRetryPolicy.defaults(), SagaAlertSink.noop());
   }

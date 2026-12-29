@@ -9,7 +9,10 @@ import cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceQuotaMisma
 import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBatchRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationExceptionEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationItemEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.SagaDiscrepancyRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.SagaStatusCountRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.UnbalancedLedgerEntryEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.UnreconciledRefundReservationRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.mapper.ReconciliationCenterMapper;
 import cc.ivera.alop.finance.infrastructure.reconciliation.ChannelStatementDownloadPort;
 import cc.ivera.alop.finance.infrastructure.reconciliation.RawStatementArchivePort;
@@ -213,6 +216,222 @@ public class ReconciliationCenterService {
       int unknownStaleCount,
       boolean balanced,
       List<String> exceptionNos) {}
+
+  public record SagaStatusBucket(
+      String sagaType,
+      String status,
+      long count) {}
+
+  public record SagaDiscrepancyItem(
+      long sagaId,
+      String sagaType,
+      String sagaKey,
+      String status,
+      String discrepancyKind,
+      int attemptCount,
+      String lastError,
+      LocalDateTime nextRetryAt,
+      LocalDateTime leaseUntil,
+      LocalDateTime updatedAt,
+      String failedStepName,
+      String failedStepStatus,
+      String failedStepError) {}
+
+  public record UnreconciledRefundReservationItem(
+      long reservationId,
+      String reservationNo,
+      String refundRequestId,
+      BigDecimal reservedAmount,
+      String currency,
+      LocalDateTime createdAt,
+      Long sagaId,
+      String sagaStatus,
+      String sagaLastError,
+      String discrepancyKind) {}
+
+  public record SagaDiscrepancyReport(
+      LocalDateTime evaluatedAt,
+      long manualInterventionCount,
+      long retryWaitCount,
+      long leaseExpiredCount,
+      long unknownStepCount,
+      long unreconciledRefundReservationCount,
+      boolean healthy,
+      List<SagaStatusBucket> statusBreakdown,
+      List<SagaDiscrepancyItem> sagaDiscrepancies,
+      List<UnreconciledRefundReservationItem> unreconciledRefundReservations,
+      List<String> recordedExceptionNos) {}
+
+  /**
+   * Read-only Saga-dimension discrepancy report inspecting durable {@code saga_instance}/{@code saga_step}
+   * health and cross-checking stale {@code RESERVED} {@code refund_amount_reservation} records.
+   */
+  public SagaDiscrepancyReport getSagaDiscrepancyReport(
+      long tenantId, int staleThresholdMinutes, int limit) {
+    return evaluateSagaDiscrepancies(tenantId, staleThresholdMinutes, limit, false);
+  }
+
+  /**
+   * Executes Saga-dimension discrepancy check and idempotently records CRITICAL/HIGH
+   * {@code reconciliation_exception} entries for manual-intervention, stalled-lease, and
+   * unreconciled refund reservation discrepancies.
+   */
+  public SagaDiscrepancyReport reconcileSagaDiscrepancies(
+      long tenantId, int staleThresholdMinutes, int limit) {
+    return evaluateSagaDiscrepancies(tenantId, staleThresholdMinutes, limit, true);
+  }
+
+  private SagaDiscrepancyReport evaluateSagaDiscrepancies(
+      long tenantId, int staleThresholdMinutes, int limit, boolean persistExceptions) {
+    int safeMinutes = Math.max(0, Math.min(staleThresholdMinutes, 10080));
+    int safeLimit = Math.max(1, Math.min(limit, 500));
+    LocalDateTime now = toUtc(clock.instant());
+    LocalDateTime staleBefore = now.minusMinutes(safeMinutes);
+
+    try (SqlSession session = sqlSessionFactory.openSession(!persistExceptions)) {
+      boolean committed = false;
+      try {
+        ReconciliationCenterMapper mapper = session.getMapper(ReconciliationCenterMapper.class);
+        List<SagaStatusCountRowEntity> countRows = mapper.countSagasByTypeAndStatus(tenantId);
+        List<SagaStatusBucket> buckets = new ArrayList<>(countRows.size());
+        long manualCount = 0L;
+        long retryWaitCount = 0L;
+        for (SagaStatusCountRowEntity row : countRows) {
+          buckets.add(new SagaStatusBucket(row.getSagaType(), row.getStatus(), row.getSagaCount()));
+          if ("MANUAL_INTERVENTION".equals(row.getStatus())) {
+            manualCount += row.getSagaCount();
+          } else if ("RETRY_WAIT".equals(row.getStatus())) {
+            retryWaitCount += row.getSagaCount();
+          }
+        }
+
+        List<SagaDiscrepancyRowEntity> discRows = mapper.findSagaDiscrepancies(tenantId, now, safeLimit);
+        List<SagaDiscrepancyItem> sagaItems = new ArrayList<>(discRows.size());
+        long leaseExpiredCount = 0L;
+        long unknownStepCount = 0L;
+        List<String> recordedNos = new ArrayList<>();
+
+        for (SagaDiscrepancyRowEntity row : discRows) {
+          String kind = strOrEmpty(row.getDiscrepancyKind());
+          if ("LEASE_EXPIRED_STALLED".equals(kind)) {
+            leaseExpiredCount++;
+          }
+          if ("UNKNOWN".equals(row.getFailedStepStatus()) || "STEP_UNKNOWN".equals(kind)) {
+            unknownStepCount++;
+          }
+          sagaItems.add(new SagaDiscrepancyItem(
+              row.getSagaId(),
+              row.getSagaType(),
+              row.getSagaKey(),
+              row.getStatus(),
+              kind,
+              row.getAttemptCount(),
+              row.getLastError(),
+              row.getNextRetryAt(),
+              row.getLeaseUntil(),
+              row.getUpdatedAt(),
+              row.getFailedStepName(),
+              row.getFailedStepStatus(),
+              row.getFailedStepError()));
+
+          if (persistExceptions && ("MANUAL_INTERVENTION".equals(kind)
+              || "LEASE_EXPIRED_STALLED".equals(kind)
+              || "STEP_UNKNOWN".equals(kind))) {
+            String exType = "MANUAL_INTERVENTION".equals(kind) || "STEP_UNKNOWN".equals(kind)
+                ? "SAGA_MANUAL_INTERVENTION"
+                : "SAGA_LEASE_EXPIRED_STALLED";
+            String severity = "SAGA_MANUAL_INTERVENTION".equals(exType) ? "CRITICAL" : "HIGH";
+            String exNo = "REX-SAGA-" + row.getSagaId() + "-" + safeKey(kind);
+            ensureException(
+                mapper,
+                tenantId,
+                exNo,
+                exType,
+                severity,
+                "SAGA_INSTANCE",
+                row.getSagaId(),
+                null,
+                toJson(Map.of(
+                    "sagaId", String.valueOf(row.getSagaId()),
+                    "sagaType", strOrEmpty(row.getSagaType()),
+                    "sagaKey", strOrEmpty(row.getSagaKey()),
+                    "status", strOrEmpty(row.getStatus()),
+                    "discrepancyKind", kind,
+                    "failedStep", strOrEmpty(row.getFailedStepName()),
+                    "lastError", strOrEmpty(row.getLastError()))));
+            recordedNos.add(exNo);
+          }
+        }
+
+        List<UnreconciledRefundReservationRowEntity> refundRows =
+            mapper.findUnreconciledRefundReservations(tenantId, staleBefore, safeLimit);
+        List<UnreconciledRefundReservationItem> refundItems = new ArrayList<>(refundRows.size());
+        for (UnreconciledRefundReservationRowEntity row : refundRows) {
+          String kind = row.getSagaId() == null
+              ? "REFUND_RESERVATION_MISSING_SAGA"
+              : "MANUAL_INTERVENTION".equals(row.getSagaStatus())
+                  ? "REFUND_RESERVATION_SAGA_PARKED"
+                  : "REFUND_RESERVATION_SAGA_STALLED";
+          BigDecimal amount = scaleMoney(row.getReservedAmount());
+          refundItems.add(new UnreconciledRefundReservationItem(
+              row.getReservationId(),
+              row.getReservationNo(),
+              row.getRefundRequestId(),
+              amount,
+              row.getCurrency(),
+              row.getCreatedAt(),
+              row.getSagaId(),
+              row.getSagaStatus(),
+              row.getSagaLastError(),
+              kind));
+          if (persistExceptions) {
+            String exNo = "REX-SAGA-REFUND-" + row.getReservationId();
+            ensureException(
+                mapper,
+                tenantId,
+                exNo,
+                "SAGA_REFUND_RESERVATION_UNRECONCILED",
+                "CRITICAL",
+                "REFUND_RESERVATION",
+                row.getReservationId(),
+                null,
+                toJson(Map.of(
+                    "reservationNo", strOrEmpty(row.getReservationNo()),
+                    "refundRequestId", strOrEmpty(row.getRefundRequestId()),
+                    "reservedAmount", amount == null ? "" : amount.toPlainString(),
+                    "sagaStatus", strOrEmpty(row.getSagaStatus()),
+                    "discrepancyKind", kind)));
+            recordedNos.add(exNo);
+          }
+        }
+
+        if (persistExceptions) {
+          session.commit();
+          committed = true;
+        }
+        boolean healthy = manualCount == 0L
+            && leaseExpiredCount == 0L
+            && unknownStepCount == 0L
+            && refundItems.isEmpty();
+        return new SagaDiscrepancyReport(
+            now,
+            manualCount,
+            retryWaitCount,
+            leaseExpiredCount,
+            unknownStepCount,
+            refundItems.size(),
+            healthy,
+            List.copyOf(buckets),
+            List.copyOf(sagaItems),
+            List.copyOf(refundItems),
+            List.copyOf(recordedNos));
+      } finally {
+        if (persistExceptions && !committed) {
+          session.rollback();
+        }
+      }
+    }
+  }
 
   /**
    * T+1 payout reconciliation comparing channel_statement_item (trade_type in TRANSFER/PAYOUT/REFUND)

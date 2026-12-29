@@ -5,6 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import cc.ivera.alop.framework.saga.DurableSagaExecutor;
+import cc.ivera.alop.framework.saga.JdbcSagaStore;
+import cc.ivera.alop.framework.saga.SagaAlertSink;
+import cc.ivera.alop.framework.saga.SagaRetryPolicy;
 import cc.ivera.alop.search.api.dto.ReindexJobDto;
 import cc.ivera.alop.search.api.dto.SearchDocumentDto;
 import cc.ivera.alop.search.api.dto.SearchQueryRequest;
@@ -19,11 +23,18 @@ import cc.ivera.alop.search.infrastructure.mq.SearchProjectionMessageParser;
 import cc.ivera.alop.search.infrastructure.mq.SearchProjectionMessageParser.SearchProjectionEnvelope;
 import cc.ivera.alop.search.infrastructure.persistence.converter.SearchDocumentEntityConverter;
 import cc.ivera.alop.search.infrastructure.persistence.entity.SearchDocumentEntity;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 
 class SearchConverterAndMqParserTest {
@@ -91,7 +102,25 @@ class SearchConverterAndMqParserTest {
   }
 
   @Test
-  void localSearchQueryClientPaginatesAndTriggersReindex() {
+  void localSearchQueryClientPaginatesAndTriggersReindex() throws Exception {
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:search_cli_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         InputStream ddlIn = SearchConverterAndMqParserTest.class
+             .getResourceAsStream("/db/extensions/V100__durable_saga_tables.sql")) {
+      for (String raw : new String(ddlIn.readAllBytes(), StandardCharsets.UTF_8).split(";")) {
+        String sql = raw.strip();
+        if (!sql.isEmpty()) {
+          st.execute(sql);
+        }
+      }
+    }
+    Clock clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC);
+    JdbcSagaStore sagaStore = new JdbcSagaStore(new AtomicLong(9000L)::incrementAndGet, clock);
+    DurableSagaExecutor executor = new DurableSagaExecutor(
+        sagaStore, new SagaRetryPolicy(10, 3), SagaAlertSink.noop(), clock);
+
     List<SearchDocumentRepository.SearchIndexDocument> docs = List.of(
         new SearchDocumentRepository.SearchIndexDocument(10L, "RESOURCE", 1L, "Alpha 1", "k", "ACTIVE", "e1", 1L),
         new SearchDocumentRepository.SearchIndexDocument(10L, "RESOURCE", 2L, "Alpha 2", "k", "ACTIVE", "e2", 1L),
@@ -108,7 +137,7 @@ class SearchConverterAndMqParserTest {
 
     LocalSearchQueryClient client = new LocalSearchQueryClient(
         new SearchDocumentsQueryHandler(repo),
-        new TenantReindexSaga(repo, new InMemorySearchIndexGateway(), Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)));
+        new TenantReindexSaga(repo, new InMemorySearchIndexGateway(), clock, ds, sagaStore, executor));
 
     List<SearchDocumentDto> page1 = client.search(new SearchQueryRequest(10L, "RESOURCE", null, null, 1, 2));
     assertEquals(1, page1.size());

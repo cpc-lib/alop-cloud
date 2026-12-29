@@ -23,14 +23,25 @@ import cc.ivera.alop.finance.domain.securitydeposit.SecurityDepositAccount;
 import cc.ivera.alop.finance.domain.service.FinanceDomainService;
 import cc.ivera.alop.finance.domain.unidentifiedcollection.UnidentifiedCollection;
 import cc.ivera.alop.finance.support.InMemoryFinanceRepository;
+import cc.ivera.alop.framework.saga.DurableSagaExecutor;
+import cc.ivera.alop.framework.saga.JdbcSagaStore;
+import cc.ivera.alop.framework.saga.SagaAlertSink;
+import cc.ivera.alop.framework.saga.SagaRetryPolicy;
+import cc.ivera.alop.framework.saga.SagaStatus;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 
 class FinanceApplicationTest {
@@ -124,7 +135,7 @@ class FinanceApplicationTest {
   }
 
   @Test
-  void refundSagaKeepsReservationOnUnknownAndReleasesOnFailure() {
+  void refundSagaKeepsReservationOnUnknownAndReleasesOnFailure() throws Exception {
     InMemoryFinanceRepository repo = new InMemoryFinanceRepository();
     repo.save(RefundAmountReservation.reserve(1L, 10L, "RR-U", "req-u", 500L, 501L, 300L,
         "CNY", new BigDecimal("100.00"), new BigDecimal("100.00"), NOW,
@@ -134,9 +145,29 @@ class FinanceApplicationTest {
         List.of(new RefundReservationTarget("ALLOCATION", 78L, new BigDecimal("100.00")))));
     PaymentRefundPort port = (tenantId, requestId) -> requestId.equals("req-u")
         ? PaymentRefundPort.Outcome.UNKNOWN : PaymentRefundPort.Outcome.FAILED;
-    RefundReservationSagaCoordinator saga = new RefundReservationSagaCoordinator(repo, port);
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:fin_app_saga_"
+        + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (InputStream in = getClass().getResourceAsStream("/db/extensions/V101__durable_saga_tables.sql");
+         Connection conn = ds.getConnection();
+         Statement st = conn.createStatement()) {
+      for (String raw : new String(in.readAllBytes(), StandardCharsets.UTF_8).split(";")) {
+        String sql = raw.strip();
+        if (!sql.isEmpty()) {
+          st.execute(sql);
+        }
+      }
+    }
+    AtomicLong sagaIds = new AtomicLong(9000L);
+    JdbcSagaStore store = new JdbcSagaStore(sagaIds::incrementAndGet, CLOCK);
+    DurableSagaExecutor executor =
+        new DurableSagaExecutor(store, SagaRetryPolicy.defaults(), SagaAlertSink.noop(), CLOCK);
+    RefundReservationSagaCoordinator saga =
+        new RefundReservationSagaCoordinator(repo, port, ds, store, executor);
     assertEquals("RESERVED", saga.advance(10L, "req-u").orElseThrow().status.name());
+    assertEquals(SagaStatus.MANUAL_INTERVENTION, saga.findSaga(10L, "req-u").orElseThrow().status());
     assertEquals("RELEASED", saga.advance(10L, "req-f").orElseThrow().status.name());
+    assertEquals(SagaStatus.COMPLETED, saga.findSaga(10L, "req-f").orElseThrow().status());
     assertFalse(saga.advance(10L, "missing").isPresent());
   }
 }

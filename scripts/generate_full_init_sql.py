@@ -186,6 +186,13 @@ def main() -> None:
                 ext_sql = "\n".join(p.read_text(encoding="utf-8") for p in ext_files)
                 chunks.append(f"-- Extensions from {ext_dir.relative_to(ROOT)}\n{ext_sql}\n")
 
+    aux_folders = {
+        "alop_infra": "infra",
+        "alop_workflow": "workflow",
+        "alop_operations": "operations",
+        "alop_file": "file",
+        "alop_search": "search",
+    }
     for db_name, ddl in AUX_DBS.items():
         chunks.append(
             f"CREATE DATABASE IF NOT EXISTS {db_name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"
@@ -193,6 +200,20 @@ def main() -> None:
             f"{ddl.strip()}\n"
             f"{integration_sql}\n"
         )
+        folder = aux_folders.get(db_name)
+        if folder:
+            mig_dir = ROOT / "backend" / f"alop-{folder}" / f"alop-{folder}-server" / "src" / "main" / "resources" / "db" / "migration"
+            if mig_dir.is_dir():
+                mig_files = sorted(mig_dir.glob("*.sql"))
+                if mig_files:
+                    mig_sql = "\n".join(p.read_text(encoding="utf-8") for p in mig_files)
+                    chunks.append(f"-- Migrations from {mig_dir.relative_to(ROOT)}\n{mig_sql}\n")
+            ext_dir = ROOT / "backend" / f"alop-{folder}" / f"alop-{folder}-server" / "src" / "main" / "resources" / "db" / "extensions"
+            if ext_dir.is_dir():
+                ext_files = sorted(ext_dir.glob("*.sql"))
+                if ext_files:
+                    ext_sql = "\n".join(p.read_text(encoding="utf-8") for p in ext_files)
+                    chunks.append(f"-- Extensions from {ext_dir.relative_to(ROOT)}\n{ext_sql}\n")
 
     total = len(DOMAIN_DBS) + len(AUX_DBS)
     OUT.write_text("\n".join(chunks), encoding="utf-8")

@@ -6,6 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.saga.DurableSagaExecutor;
+import cc.ivera.alop.framework.saga.JdbcSagaStore;
+import cc.ivera.alop.framework.saga.SagaAlertSink;
+import cc.ivera.alop.framework.saga.SagaDefinition;
+import cc.ivera.alop.framework.saga.SagaRecoveryJob;
+import cc.ivera.alop.framework.saga.SagaRetryPolicy;
+import cc.ivera.alop.framework.saga.SagaStatus;
 import cc.ivera.alop.workflow.api.enums.WorkflowProcessKey;
 import cc.ivera.alop.workflow.api.enums.WorkflowProcessStatus;
 import cc.ivera.alop.workflow.api.enums.WorkflowTaskStatus;
@@ -33,22 +40,46 @@ import cc.ivera.alop.workflow.infrastructure.persistence.repository.InMemoryAppr
 import cc.ivera.alop.workflow.infrastructure.persistence.repository.InMemoryProcessDefinitionRepository;
 import cc.ivera.alop.workflow.infrastructure.persistence.repository.InMemoryTaskProjectionRepository;
 import cc.ivera.alop.workflow.interfaces.mq.WorkflowEventConsumer;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 
 class WorkflowSagaAndAdaptersTest {
 
     private static final Instant FIXED_TIME = Instant.parse("2026-12-23T05:30:00Z");
 
+    private static JdbcDataSource newWorkflowSagaDataSource() throws Exception {
+        JdbcDataSource ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:wf_saga_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        try (Connection conn = ds.getConnection();
+             Statement st = conn.createStatement();
+             InputStream ddlIn = WorkflowSagaAndAdaptersTest.class
+                     .getResourceAsStream("/db/extensions/V101__durable_saga_tables.sql")) {
+            for (String raw : new String(ddlIn.readAllBytes(), StandardCharsets.UTF_8).split(";")) {
+                String sql = raw.strip();
+                if (!sql.isEmpty()) {
+                    st.execute(sql);
+                }
+            }
+        }
+        return ds;
+    }
+
     @Test
-    void sagaExecutesStartCompleteCancelAndPublishesEvents() {
+    void sagaExecutesStartCompleteCancelAndPublishesEvents() throws Exception {
         var defRepo = InMemoryProcessDefinitionRepository.withCanonicalDefaults();
         var policyRepo = new InMemoryApprovalPolicyRepository();
         policyRepo.save(new ApprovalPolicy(
@@ -59,6 +90,11 @@ class WorkflowSagaAndAdaptersTest {
         var taskRepo = new InMemoryTaskProjectionRepository();
         var publisher = new InMemoryWorkflowEventPublisher();
         var ids = new AtomicLong(1000L);
+        Clock clock = Clock.fixed(FIXED_TIME, ZoneOffset.UTC);
+        JdbcDataSource ds = newWorkflowSagaDataSource();
+        JdbcSagaStore sagaStore = new JdbcSagaStore(ids::incrementAndGet, clock);
+        DurableSagaExecutor executor = new DurableSagaExecutor(
+                sagaStore, new SagaRetryPolicy(10, 3), SagaAlertSink.noop(), clock);
 
         WorkflowApprovalSaga saga = new WorkflowApprovalSaga(
                 new WorkflowDomainService(),
@@ -68,13 +104,19 @@ class WorkflowSagaAndAdaptersTest {
                 taskRepo,
                 publisher::publish,
                 ids::incrementAndGet,
-                Clock.fixed(FIXED_TIME, ZoneOffset.UTC));
+                clock,
+                ds,
+                sagaStore,
+                executor);
 
         var started = saga.start(new StartWorkflowCommand(
                 10L, 1L, WorkflowProcessKey.REFUND_APPROVAL.code(), 1, "REFUND", 55L, "HIGH", null, null));
         assertEquals("FINANCE_HEAD", started.initialTask().assigneeRole());
         assertEquals(1, taskRepo.listPendingByTenant(10L).size());
         assertEquals(0, taskRepo.listPendingByTenant(20L).size());
+        assertEquals(SagaStatus.COMPLETED,
+                saga.findStartSaga(10L, WorkflowProcessKey.REFUND_APPROVAL.code(), "REFUND", 55L)
+                        .orElseThrow().status());
 
         var instanceDto = WorkflowAssembler.toDto(started.link());
         assertEquals(10L, instanceDto.tenantId());
@@ -88,6 +130,8 @@ class WorkflowSagaAndAdaptersTest {
         assertEquals(WorkflowProcessStatus.APPROVED, completed.link().status());
         assertEquals(0, taskRepo.listPendingByTenant(10L).size());
         assertEquals(3, publisher.eventsForTenant(10L).size());
+        assertEquals(SagaStatus.COMPLETED,
+                saga.findCompleteSaga(10L, started.initialTask().id(), 0).orElseThrow().status());
 
         // Start another instance and cancel it
         var second = saga.start(new StartWorkflowCommand(
@@ -96,6 +140,49 @@ class WorkflowSagaAndAdaptersTest {
         assertEquals(WorkflowProcessStatus.CANCELLED, cancelled.status());
         assertEquals(WorkflowTaskStatus.CANCELLED,
                 taskRepo.findById(10L, second.initialTask().id()).orElseThrow().status());
+        assertEquals(SagaStatus.COMPLETED,
+                saga.findCancelSaga(10L, second.link().id(), 0).orElseThrow().status());
+
+        // Crash during event publish -> SagaRecoveryJob skips persist step and emits event
+        AtomicInteger emitAttempts = new AtomicInteger();
+        WorkflowApprovalSaga flakyStartSaga = new WorkflowApprovalSaga(
+                new WorkflowDomainService(),
+                defRepo,
+                policyRepo,
+                linkRepo,
+                taskRepo,
+                evt -> {
+                    if (emitAttempts.incrementAndGet() == 1) {
+                        throw new IllegalStateException("MQ temporarily unavailable");
+                    }
+                    publisher.publish(evt);
+                },
+                ids::incrementAndGet,
+                clock,
+                ds,
+                sagaStore,
+                executor);
+        flakyStartSaga.start(new StartWorkflowCommand(
+                10L, 1L, WorkflowProcessKey.AGREEMENT_APPROVAL.code(), 1, "AGREEMENT", 123L, "LOW", null, null));
+        assertEquals(SagaStatus.RETRY_WAIT,
+                flakyStartSaga.findStartSaga(10L, WorkflowProcessKey.AGREEMENT_APPROVAL.code(), "AGREEMENT", 123L)
+                        .orElseThrow().status());
+        int linksBeforeRecovery = linkRepo.store.size();
+        try (Connection conn = ds.getConnection()) {
+            SagaRecoveryJob recoveryJob = new SagaRecoveryJob(
+                    sagaStore,
+                    new DurableSagaExecutor(sagaStore, new SagaRetryPolicy(10, 3), SagaAlertSink.noop(),
+                            Clock.fixed(FIXED_TIME.plusSeconds(30), ZoneOffset.UTC)),
+                    SagaRecoveryJob.registry(flakyStartSaga.recoveryDefinitions().toArray(SagaDefinition[]::new)),
+                    SagaAlertSink.noop(),
+                    Clock.fixed(FIXED_TIME.plusSeconds(30), ZoneOffset.UTC),
+                    60);
+            assertEquals(1, recoveryJob.runOnce(conn, 10).driven());
+        }
+        assertEquals(linksBeforeRecovery, linkRepo.store.size());
+        assertEquals(SagaStatus.COMPLETED,
+                flakyStartSaga.findStartSaga(10L, WorkflowProcessKey.AGREEMENT_APPROVAL.code(), "AGREEMENT", 123L)
+                        .orElseThrow().status());
 
         // Query validations
         assertEquals(10L, new GetWorkflowInstanceQuery(10L, " REFUND ", 55L).tenantId());
@@ -103,13 +190,18 @@ class WorkflowSagaAndAdaptersTest {
     }
 
     @Test
-    void eventConsumerDeduplicatesByEventIdAndConsumerGroup() {
+    void eventConsumerDeduplicatesByEventIdAndConsumerGroup() throws Exception {
         var defRepo = InMemoryProcessDefinitionRepository.withCanonicalDefaults();
         var policyRepo = new InMemoryApprovalPolicyRepository();
         var linkRepo = new InMemoryLinkRepository();
         var taskRepo = new InMemoryTaskProjectionRepository();
         var publisher = new InMemoryWorkflowEventPublisher();
         var ids = new AtomicLong(2000L);
+        Clock clock = Clock.fixed(FIXED_TIME, ZoneOffset.UTC);
+        JdbcDataSource ds = newWorkflowSagaDataSource();
+        JdbcSagaStore sagaStore = new JdbcSagaStore(ids::incrementAndGet, clock);
+        DurableSagaExecutor executor = new DurableSagaExecutor(
+                sagaStore, new SagaRetryPolicy(10, 3), SagaAlertSink.noop(), clock);
 
         WorkflowApprovalSaga saga = new WorkflowApprovalSaga(
                 new WorkflowDomainService(),
@@ -119,7 +211,10 @@ class WorkflowSagaAndAdaptersTest {
                 taskRepo,
                 publisher::publish,
                 ids::incrementAndGet,
-                Clock.fixed(FIXED_TIME, ZoneOffset.UTC));
+                clock,
+                ds,
+                sagaStore,
+                executor);
 
         WorkflowEventConsumer consumer = new WorkflowEventConsumer(saga, "wf-cmd-group");
         StartWorkflowCommand cmd = new StartWorkflowCommand(

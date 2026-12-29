@@ -253,20 +253,6 @@ public class AgreementServiceConfiguration {
   }
 
   @Bean
-  AgreementSignSagaCoordinator agreementSignSagaCoordinator(
-      AgreementSignSagaRepository repository,
-      ReservationCommitPort reservationCommitPort,
-      SnowflakeIdGenerator ids) {
-    return new AgreementSignSagaCoordinator(repository, reservationCommitPort, ids::nextId);
-  }
-
-  @Bean
-  ResourceTransferSagaCoordinator resourceTransferSagaCoordinator(
-      ResourceTransferSagaRepository repository, SnowflakeIdGenerator ids) {
-    return new ResourceTransferSagaCoordinator(repository, ids::nextId);
-  }
-
-  @Bean
   AgreementClient agreementClient(
       AgreementQueryHandler queryHandler,
       AgreementRepository agreementRepository,

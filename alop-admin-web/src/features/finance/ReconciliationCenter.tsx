@@ -10,6 +10,7 @@ import {
   type ReconciliationItem,
   type ReconciliationOverview,
 } from '@/api/finance';
+import { SagaDiscrepancyPanel } from '@/features/finance/SagaDiscrepancyPanel';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 const RESOLUTION_OPTIONS = [
@@ -33,6 +34,9 @@ const RESULT_COLOR: Record<string, string> = {
   CHANNEL_ONLY: 'volcano',
   LOCAL_ONLY: 'orange',
   PENDING_NEXT_DAY: 'blue',
+  SAGA_MANUAL_INTERVENTION: 'red',
+  SAGA_LEASE_EXPIRED_STALLED: 'volcano',
+  SAGA_REFUND_RESERVATION_UNRECONCILED: 'red',
 };
 
 const parsePayload = (raw: string | null): Record<string, string> => {
@@ -84,6 +88,7 @@ export const ReconciliationCenter: React.FC = () => {
   const [pullMerchantId, setPullMerchantId] = useState('1600001001');
   const [pullCredentialRef, setPullCredentialRef] = useState('secret://tenant/100/wechat');
   const [pulling, setPulling] = useState(false);
+  const [sagaRefreshSignal, setSagaRefreshSignal] = useState(0);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -417,7 +422,15 @@ export const ReconciliationCenter: React.FC = () => {
               拉取官方账单
             </Button>
           </PermissionGuard>
-          <Button size="small" icon={<ArrowsClockwise size={14} />} loading={loading} onClick={() => void loadAll()}>
+          <Button
+            size="small"
+            icon={<ArrowsClockwise size={14} />}
+            loading={loading}
+            onClick={() => {
+              setSagaRefreshSignal((n) => n + 1);
+              void loadAll();
+            }}
+          >
             刷新
           </Button>
         </Space>
@@ -544,6 +557,12 @@ export const ReconciliationCenter: React.FC = () => {
           scroll={{ x: 820 }}
         />
       </div>
+
+      {/* Saga Discrepancy Report Panel */}
+      <SagaDiscrepancyPanel
+        refreshSignal={sagaRefreshSignal}
+        onExceptionsRecorded={loadAll}
+      />
 
       {/* Batch Items Drawer */}
       <Drawer

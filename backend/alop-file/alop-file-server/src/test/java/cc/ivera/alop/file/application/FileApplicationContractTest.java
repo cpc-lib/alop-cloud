@@ -21,6 +21,12 @@ import cc.ivera.alop.file.application.service.FileStorageService;
 import cc.ivera.alop.file.application.service.VirusScanPort;
 import cc.ivera.alop.file.infrastructure.integration.S3SigV4PresignAdapter;
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.saga.DurableSagaExecutor;
+import cc.ivera.alop.framework.saga.JdbcSagaStore;
+import cc.ivera.alop.framework.saga.SagaRetryPolicy;
+import cc.ivera.alop.framework.saga.SagaStatus;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Clock;
@@ -66,18 +72,31 @@ class FileApplicationContractTest {
   void sagaCoordinatorEmitsMetadataOnlyEventsAndFailsClosedWhenPending() throws Exception {
     JdbcDataSource ds = new JdbcDataSource();
     ds.setURL("jdbc:h2:mem:filesaga_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
-    try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         InputStream ddlIn = FileApplicationContractTest.class
+             .getResourceAsStream("/db/extensions/V100__durable_saga_tables.sql")) {
       st.execute("CREATE TABLE tenant_storage_quota (tenant_id BIGINT PRIMARY KEY, max_storage_bytes BIGINT NOT NULL, used_storage_bytes BIGINT NOT NULL, version INT NOT NULL)");
       st.execute("CREATE TABLE file_object (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, object_key VARCHAR(255) NOT NULL, bucket VARCHAR(64) NOT NULL, original_name VARCHAR(255) NOT NULL, content_type VARCHAR(128) NOT NULL, size_bytes BIGINT NOT NULL, sha256 VARCHAR(128), virus_scan_status VARCHAR(32) NOT NULL, status VARCHAR(32) NOT NULL, uploaded_by BIGINT NOT NULL, version INT NOT NULL, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
       st.execute("INSERT INTO tenant_storage_quota VALUES (10, 4096, 0, 0)");
+      for (String raw : new String(ddlIn.readAllBytes(), StandardCharsets.UTF_8).split(";")) {
+        String sql = raw.strip();
+        if (!sql.isEmpty()) {
+          st.execute(sql);
+        }
+      }
     }
 
     FileStorageService storage = new FileStorageService(ds, new AtomicLong(500L)::incrementAndGet, CLOCK);
     S3SigV4PresignAdapter presign = new S3SigV4PresignAdapter("http://minio:9000", "us-east-1", "AK", "SK", CLOCK);
     List<Object> events = new ArrayList<>();
+    List<String> alerts = new ArrayList<>();
+    JdbcSagaStore store = new JdbcSagaStore(new AtomicLong(7000L)::incrementAndGet, CLOCK);
+    DurableSagaExecutor executor = new DurableSagaExecutor(
+        store, new SagaRetryPolicy(10, 3), (saga, reason) -> alerts.add(reason), CLOCK);
 
     FileUploadSagaCoordinator pendingSaga = new FileUploadSagaCoordinator(
-        storage, presign, VirusScanPort.pendingOnly(), events::add, CLOCK);
+        storage, presign, VirusScanPort.pendingOnly(), events::add, CLOCK, ds, store, executor);
     var initResult = pendingSaga.initiateAndPresign(
         new InitiateFileUploadCommand(10L, 1L, "docs", "lease.pdf", "application/pdf", 128L, "sha"), 15);
     assertEquals("PUT", initResult.uploadUrl().method());
@@ -86,12 +105,26 @@ class FileApplicationContractTest {
     FileObjectDto stillPending = pendingSaga.scanAndFinalize(10L, initResult.file().id());
     assertEquals(FileStatus.PENDING, stillPending.status());
     assertEquals(1, events.size());
+    assertEquals(SagaStatus.RETRY_WAIT, pendingSaga.findSaga(10L, initResult.file().id()).orElseThrow().status());
 
     FileUploadSagaCoordinator cleanSaga = new FileUploadSagaCoordinator(
-        storage, presign, (b, k, s) -> new VirusScanPort.ScanOutcome("CLEAN", "clean"), events::add, CLOCK);
+        storage, presign, (b, k, s) -> new VirusScanPort.ScanOutcome("CLEAN", "clean"),
+        events::add, CLOCK, ds, store, executor);
     FileObjectDto available = cleanSaga.scanAndFinalize(10L, initResult.file().id());
     assertEquals(FileStatus.AVAILABLE, available.status());
     assertEquals(VirusScanStatus.CLEAN, available.virusScanStatus());
     assertTrue(events.get(1) instanceof FileScanCompletedEvent);
+    assertEquals(SagaStatus.COMPLETED, cleanSaga.findSaga(10L, initResult.file().id()).orElseThrow().status());
+
+    // Uncertain virus scan outcome parks saga in MANUAL_INTERVENTION and alerts
+    FileUploadSagaCoordinator unknownSaga = new FileUploadSagaCoordinator(
+        storage, presign, (b, k, s) -> new VirusScanPort.ScanOutcome("UNKNOWN", "engine timeout"),
+        events::add, CLOCK, ds, store, executor);
+    var init2 = unknownSaga.initiateAndPresign(
+        new InitiateFileUploadCommand(10L, 1L, "docs", "suspect.pdf", "application/pdf", 64L, "sha2"), 15);
+    FileObjectDto quarantined = unknownSaga.scanAndFinalize(10L, init2.file().id());
+    assertEquals(FileStatus.PENDING, quarantined.status());
+    assertEquals(SagaStatus.MANUAL_INTERVENTION, unknownSaga.findSaga(10L, init2.file().id()).orElseThrow().status());
+    assertEquals(1, alerts.size());
   }
 }

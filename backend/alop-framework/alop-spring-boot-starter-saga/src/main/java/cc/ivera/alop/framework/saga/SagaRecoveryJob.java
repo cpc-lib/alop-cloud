@@ -70,8 +70,8 @@ public final class SagaRecoveryJob {
     int skipped = 0;
     int leaseExpired = 0;
     for (SagaInstance saga : claimed) {
-      if (saga.status() == SagaStatus.RUNNING) {
-        // RUNNING was only claimable because its previous lease ran out: the owner died mid-step.
+      if (saga.status() == SagaStatus.RUNNING || saga.status() == SagaStatus.COMPENSATING) {
+        // RUNNING/COMPENSATING was only claimable because its previous lease ran out: the owner died mid-step.
         leaseExpired++;
       }
       SagaDefinition definition = definitions.get(saga.sagaType());

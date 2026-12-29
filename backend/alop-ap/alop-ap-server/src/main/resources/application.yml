@@ -12,6 +12,12 @@ spring:
       idle-timeout: 600000
       max-lifetime: 1800000
       leak-detection-threshold: 10000
+  flyway:
+    enabled: ${ALOP_FLYWAY_ENABLED:false}
+    locations: classpath:db/migration,classpath:db/extensions
+    baseline-on-migrate: true
+    validate-on-migrate: true
+    out-of-order: false
 server:
   port: 48114
   tomcat:
@@ -30,6 +36,12 @@ alop:
   messaging:
     internal:
       service-name: alop-ap
+  saga:
+    recovery:
+      enabled: ${ALOP_SAGA_RECOVERY_ENABLED:false}
+      poll-delay-ms: ${ALOP_SAGA_RECOVERY_POLL_DELAY_MS:30000}
+      batch-size: ${ALOP_SAGA_RECOVERY_BATCH_SIZE:50}
+      lease-seconds: ${ALOP_SAGA_RECOVERY_LEASE_SECONDS:60}
   security:
     internal:
       enabled: ${ALOP_INTERNAL_ZONE_ENABLED:false}

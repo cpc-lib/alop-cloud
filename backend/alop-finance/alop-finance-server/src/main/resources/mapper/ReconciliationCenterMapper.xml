@@ -119,6 +119,46 @@
     <result column="credit_total" property="creditTotal"/>
   </resultMap>
 
+  <resultMap id="SagaStatusCountResultMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.SagaStatusCountRowEntity">
+    <result column="saga_type" property="sagaType"/>
+    <result column="status" property="status"/>
+    <result column="saga_count" property="sagaCount"/>
+  </resultMap>
+
+  <resultMap id="SagaDiscrepancyResultMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.SagaDiscrepancyRowEntity">
+    <id column="saga_id" property="sagaId"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="saga_type" property="sagaType"/>
+    <result column="saga_key" property="sagaKey"/>
+    <result column="status" property="status"/>
+    <result column="attempt_count" property="attemptCount"/>
+    <result column="last_error" property="lastError"/>
+    <result column="next_retry_at" property="nextRetryAt"/>
+    <result column="claim_token" property="claimToken"/>
+    <result column="lease_until" property="leaseUntil"/>
+    <result column="updated_at" property="updatedAt"/>
+    <result column="failed_step_name" property="failedStepName"/>
+    <result column="failed_step_status" property="failedStepStatus"/>
+    <result column="failed_step_error" property="failedStepError"/>
+    <result column="discrepancy_kind" property="discrepancyKind"/>
+  </resultMap>
+
+  <resultMap id="UnreconciledRefundReservationResultMap"
+             type="cc.ivera.alop.finance.infrastructure.persistence.entity.UnreconciledRefundReservationRowEntity">
+    <id column="reservation_id" property="reservationId"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="reservation_no" property="reservationNo"/>
+    <result column="refund_request_id" property="refundRequestId"/>
+    <result column="reserved_amount" property="reservedAmount"/>
+    <result column="currency" property="currency"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="saga_id" property="sagaId"/>
+    <result column="saga_status" property="sagaStatus"/>
+    <result column="saga_last_error" property="sagaLastError"/>
+  </resultMap>
+
   <select id="findChannelStatement" resultMap="ChannelStatementResultMap">
     SELECT id, tenant_id, channel, statement_date, file_id, status
     FROM channel_statement
@@ -426,5 +466,124 @@
       AND id &gt; #{afterId}
     ORDER BY id ASC
     LIMIT #{limit}
+  </select>
+
+  <!-- Saga-dimension reconciliation discrepancy queries (tenant isolated, MySQL & H2 compatible) -->
+  <select id="countSagasByTypeAndStatus" resultMap="SagaStatusCountResultMap">
+    SELECT saga_type, status, COUNT(*) AS saga_count
+    FROM saga_instance
+    WHERE tenant_id = #{tenantId}
+    GROUP BY saga_type, status
+    ORDER BY saga_type ASC, status ASC
+  </select>
+
+  <select id="findSagaDiscrepancies" resultMap="SagaDiscrepancyResultMap">
+    SELECT s.id AS saga_id,
+           s.tenant_id,
+           s.saga_type,
+           s.saga_key,
+           s.status,
+           s.attempt_count,
+           s.last_error,
+           s.next_retry_at,
+           s.claim_token,
+           s.lease_until,
+           s.updated_at,
+           st.step_name AS failed_step_name,
+           st.status AS failed_step_status,
+           st.last_error AS failed_step_error,
+           CASE
+             WHEN s.status = 'MANUAL_INTERVENTION' THEN 'MANUAL_INTERVENTION'
+             WHEN s.status IN ('RUNNING', 'COMPENSATING') AND s.lease_until IS NOT NULL AND s.lease_until &lt; #{now} THEN 'LEASE_EXPIRED_STALLED'
+             WHEN s.status = 'RETRY_WAIT' AND s.next_retry_at IS NOT NULL AND s.next_retry_at &lt; #{now} THEN 'RETRY_OVERDUE'
+             WHEN st.status = 'UNKNOWN' THEN 'STEP_UNKNOWN'
+             ELSE 'STEP_FAILED'
+           END AS discrepancy_kind
+    FROM saga_instance s
+    LEFT JOIN (
+      SELECT tenant_id, saga_id, MAX(id) AS max_step_id
+      FROM saga_step
+      WHERE tenant_id = #{tenantId}
+        AND status IN ('UNKNOWN', 'FAILED')
+      GROUP BY tenant_id, saga_id
+    ) latest_bad ON latest_bad.tenant_id = s.tenant_id AND latest_bad.saga_id = s.id
+    LEFT JOIN saga_step st ON st.id = latest_bad.max_step_id AND st.tenant_id = latest_bad.tenant_id
+    WHERE s.tenant_id = #{tenantId}
+      AND (
+        s.status = 'MANUAL_INTERVENTION'
+        OR (s.status IN ('RUNNING', 'COMPENSATING') AND s.lease_until IS NOT NULL AND s.lease_until &lt; #{now})
+        OR (s.status = 'RETRY_WAIT' AND s.next_retry_at IS NOT NULL AND s.next_retry_at &lt; #{now})
+        OR (s.status NOT IN ('COMPLETED', 'COMPENSATED') AND st.id IS NOT NULL)
+      )
+    ORDER BY
+      CASE
+        WHEN s.status = 'MANUAL_INTERVENTION' THEN 0
+        WHEN st.status = 'UNKNOWN' THEN 1
+        WHEN s.status IN ('RUNNING', 'COMPENSATING') AND s.lease_until IS NOT NULL AND s.lease_until &lt; #{now} THEN 2
+        ELSE 3
+      END ASC,
+      s.updated_at ASC,
+      s.id ASC
+    LIMIT #{limit}
+  </select>
+
+  <select id="findUnreconciledRefundReservations" resultMap="UnreconciledRefundReservationResultMap">
+    SELECT r.id AS reservation_id,
+           r.tenant_id,
+           r.reservation_no,
+           r.refund_request_id,
+           r.reserved_amount,
+           r.currency,
+           r.created_at,
+           s.id AS saga_id,
+           s.status AS saga_status,
+           s.last_error AS saga_last_error
+    FROM refund_amount_reservation r
+    LEFT JOIN saga_instance s
+      ON s.tenant_id = r.tenant_id
+     AND s.saga_type = 'finance.refund.reconcile'
+     AND s.saga_key = r.refund_request_id
+    WHERE r.tenant_id = #{tenantId}
+      AND r.status = 'RESERVED'
+      AND r.created_at &lt;= #{staleBefore}
+      AND (s.id IS NULL OR s.status NOT IN ('COMPLETED', 'COMPENSATED'))
+    ORDER BY r.created_at ASC, r.id ASC
+    LIMIT #{limit}
+  </select>
+
+  <!-- Cluster-wide Saga alert metric queries -->
+  <select id="countAllSagasByStatus" resultType="long">
+    SELECT COUNT(*)
+    FROM saga_instance
+    WHERE status = #{status}
+  </select>
+
+  <select id="countAllLeaseExpiredSagas" resultType="long">
+    SELECT COUNT(*)
+    FROM saga_instance
+    WHERE status IN ('RUNNING', 'COMPENSATING')
+      AND lease_until IS NOT NULL
+      AND lease_until &lt; #{now}
+  </select>
+
+  <select id="countAllUnknownSagaSteps" resultType="long">
+    SELECT COUNT(*)
+    FROM saga_step st
+    INNER JOIN saga_instance s
+      ON s.tenant_id = st.tenant_id AND s.id = st.saga_id
+    WHERE st.status = 'UNKNOWN'
+      AND s.status NOT IN ('COMPLETED', 'COMPENSATED')
+  </select>
+
+  <select id="countAllUnreconciledRefundReservations" resultType="long">
+    SELECT COUNT(*)
+    FROM refund_amount_reservation r
+    LEFT JOIN saga_instance s
+      ON s.tenant_id = r.tenant_id
+     AND s.saga_type = 'finance.refund.reconcile'
+     AND s.saga_key = r.refund_request_id
+    WHERE r.status = 'RESERVED'
+      AND r.created_at &lt;= #{staleBefore}
+      AND (s.id IS NULL OR s.status NOT IN ('COMPLETED', 'COMPENSATED'))
   </select>
 </mapper>

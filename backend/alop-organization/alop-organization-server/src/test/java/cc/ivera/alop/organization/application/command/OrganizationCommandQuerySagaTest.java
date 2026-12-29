@@ -5,6 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import cc.ivera.alop.framework.saga.DurableSagaExecutor;
+import cc.ivera.alop.framework.saga.JdbcSagaStore;
+import cc.ivera.alop.framework.saga.SagaAlertSink;
+import cc.ivera.alop.framework.saga.SagaRetryPolicy;
 import cc.ivera.alop.organization.api.enums.OrganizationUnitType;
 import cc.ivera.alop.organization.api.enums.OwnershipBusinessType;
 import cc.ivera.alop.organization.api.enums.PrincipalType;
@@ -30,6 +34,10 @@ import cc.ivera.alop.organization.infrastructure.mq.OrganizationEventRoutingKeys
 import cc.ivera.alop.organization.infrastructure.mq.OrganizationMqProducer;
 import cc.ivera.alop.organization.interfaces.internal.OrganizationInternalFacade;
 import cc.ivera.alop.organization.interfaces.mq.OrganizationMembershipEventListener;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -38,7 +46,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 
 class OrganizationCommandQuerySagaTest {
@@ -46,7 +56,7 @@ class OrganizationCommandQuerySagaTest {
   private static final Instant NOW = Instant.parse("2026-12-20T12:00:00Z");
 
   @Test
-  void executesCommandsQueriesSagaAndOutboxEventPipeline() {
+  void executesCommandsQueriesSagaAndOutboxEventPipeline() throws Exception {
     InMemoryOrgRepo orgRepo = new InMemoryOrgRepo();
     InMemoryTeamRepo teamRepo = new InMemoryTeamRepo();
     InMemoryRespRepo respRepo = new InMemoryRespRepo();
@@ -79,8 +89,25 @@ class OrganizationCommandQuerySagaTest {
         internalFacade.resolveDataScope(10L, 50L, null, DataScopeType.TEAM, NOW).allowedTeamIds());
     assertTrue(internalFacade.resolveDataScope(20L, 50L, null, DataScopeType.TEAM, NOW).allowedTeamIds().isEmpty());
 
-    // Offboarding saga via MQ listener (idempotent replay & tenant isolation)
-    MembershipOffboardingTransferSaga saga = new MembershipOffboardingTransferSaga(commands);
+    // Offboarding saga via MQ listener (durable idempotent replay & tenant isolation)
+    JdbcDataSource sagaDs = new JdbcDataSource();
+    sagaDs.setURL("jdbc:h2:mem:org_saga_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (InputStream in = getClass().getResourceAsStream("/db/extensions/V101__durable_saga_tables.sql");
+         Connection conn = sagaDs.getConnection();
+         Statement st = conn.createStatement()) {
+      for (String raw : new String(in.readAllBytes(), StandardCharsets.UTF_8).split(";")) {
+        String sql = raw.strip();
+        if (!sql.isEmpty()) {
+          st.execute(sql);
+        }
+      }
+    }
+    AtomicLong sagaIds = new AtomicLong(5000L);
+    JdbcSagaStore sagaStore = new JdbcSagaStore(sagaIds::incrementAndGet, clock);
+    DurableSagaExecutor sagaExecutor =
+        new DurableSagaExecutor(sagaStore, SagaRetryPolicy.defaults(), SagaAlertSink.noop(), clock);
+    MembershipOffboardingTransferSaga saga =
+        new MembershipOffboardingTransferSaga(commands, sagaDs, sagaStore, sagaExecutor);
     OrganizationMembershipEventListener listener = new OrganizationMembershipEventListener(saga);
 
     var payload = new OrganizationMembershipEventListener.MembershipDisabledPayload(

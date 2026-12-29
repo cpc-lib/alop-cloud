@@ -65,6 +65,11 @@
     </dependency>
     <dependency>
       <groupId>cc.ivera.alop</groupId>
+      <artifactId>alop-spring-boot-starter-saga</artifactId>
+      <version>${revision}</version>
+    </dependency>
+    <dependency>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-inbox</artifactId>
       <version>${revision}</version>
     </dependency>

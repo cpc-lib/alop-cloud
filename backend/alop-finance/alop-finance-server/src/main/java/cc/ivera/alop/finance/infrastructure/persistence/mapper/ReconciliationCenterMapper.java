@@ -8,7 +8,10 @@ import cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceQuotaMisma
 import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBatchRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationExceptionEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationItemEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.SagaDiscrepancyRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.SagaStatusCountRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.UnbalancedLedgerEntryEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.UnreconciledRefundReservationRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -200,4 +203,25 @@ public interface ReconciliationCenterMapper {
       @Param("endAt") LocalDateTime endAt,
       @Param("afterId") long afterId,
       @Param("limit") int limit);
+
+  List<SagaStatusCountRowEntity> countSagasByTypeAndStatus(
+      @Param("tenantId") long tenantId);
+
+  List<SagaDiscrepancyRowEntity> findSagaDiscrepancies(
+      @Param("tenantId") long tenantId,
+      @Param("now") LocalDateTime now,
+      @Param("limit") int limit);
+
+  List<UnreconciledRefundReservationRowEntity> findUnreconciledRefundReservations(
+      @Param("tenantId") long tenantId,
+      @Param("staleBefore") LocalDateTime staleBefore,
+      @Param("limit") int limit);
+
+  long countAllSagasByStatus(@Param("status") String status);
+
+  long countAllLeaseExpiredSagas(@Param("now") LocalDateTime now);
+
+  long countAllUnknownSagaSteps();
+
+  long countAllUnreconciledRefundReservations(@Param("staleBefore") LocalDateTime staleBefore);
 }

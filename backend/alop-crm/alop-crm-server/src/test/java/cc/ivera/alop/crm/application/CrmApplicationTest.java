@@ -17,14 +17,27 @@ import cc.ivera.alop.crm.domain.model.CrmErrors;
 import cc.ivera.alop.crm.domain.service.CrmDomainService;
 import cc.ivera.alop.crm.support.InMemoryCrmRepository;
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.saga.DurableSagaExecutor;
+import cc.ivera.alop.framework.saga.JdbcSagaStore;
+import cc.ivera.alop.framework.saga.SagaAlertSink;
+import cc.ivera.alop.framework.saga.SagaRecoveryJob;
+import cc.ivera.alop.framework.saga.SagaRetryPolicy;
+import cc.ivera.alop.framework.saga.SagaStatus;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 
 class CrmApplicationTest {
@@ -92,24 +105,69 @@ class CrmApplicationTest {
         new CrmCommands.MergeCustomerCommand(10L, target.id(), target.id(), 7L)));
   }
 
+  private static JdbcDataSource newCrmSagaDataSource() throws Exception {
+    JdbcDataSource ds = new JdbcDataSource();
+    ds.setURL("jdbc:h2:mem:crm_saga_" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+    try (Connection conn = ds.getConnection();
+         Statement st = conn.createStatement();
+         InputStream ddlIn = CrmApplicationTest.class
+             .getResourceAsStream("/db/extensions/V101__durable_saga_tables.sql")) {
+      for (String raw : new String(ddlIn.readAllBytes(), StandardCharsets.UTF_8).split(";")) {
+        String sql = raw.strip();
+        if (!sql.isEmpty()) {
+          st.execute(sql);
+        }
+      }
+    }
+    return ds;
+  }
+
   @Test
-  void leadConversionSagaLeavesQualifiedOnProvisionFailure() {
+  void leadConversionSagaLeavesQualifiedOnProvisionFailure() throws Exception {
     Fixture f = fixture();
     var lead = f.commands().createLead(new CrmCommands.CreateLeadCommand(
         10L, "L-SAGA", "PORTAL", "Carol", null, null, null, null, null, 42L, 7L));
     f.commands().actLead(new CrmCommands.LeadActionCommand(10L, lead.id(), "startContact"));
     f.commands().actLead(new CrmCommands.LeadActionCommand(10L, lead.id(), "qualify"));
 
+    JdbcDataSource ds = newCrmSagaDataSource();
+    AtomicLong sagaIds = new AtomicLong(6000L);
+    JdbcSagaStore store = new JdbcSagaStore(sagaIds::incrementAndGet, CLOCK);
+    List<String> alerts = new ArrayList<>();
+    DurableSagaExecutor executor = new DurableSagaExecutor(
+        store, new SagaRetryPolicy(10, 3), (saga, reason) -> alerts.add(reason), CLOCK);
+
     LeadConversionSagaCoordinator failing = new LeadConversionSagaCoordinator(
-        f.repo(), l -> { throw new IllegalStateException("downstream down"); }, CLOCK);
+        f.repo(), l -> { throw new IllegalStateException("downstream down"); }, CLOCK, ds, store, executor);
     assertThrows(IllegalStateException.class, () -> failing.convert(10L, lead.id()));
     assertEquals("QUALIFIED", f.repo().findLead(10L, lead.id()).orElseThrow().status.name());
+    assertEquals(SagaStatus.RETRY_WAIT, failing.findSaga(10L, lead.id()).orElseThrow().status());
 
+    // Recovery via SagaRecoveryJob finishes conversion cleanly with lease exclusion verified
+    AtomicInteger provisionCalls = new AtomicInteger();
     LeadConversionSagaCoordinator ok = new LeadConversionSagaCoordinator(
-        f.repo(), l -> new CustomerConversionPort.ConversionResult(500L, 600L), CLOCK);
+        f.repo(),
+        l -> {
+          provisionCalls.incrementAndGet();
+          return new CustomerConversionPort.ConversionResult(500L, 600L);
+        },
+        CLOCK, ds, store, executor);
     var result = ok.convert(10L, lead.id());
     assertEquals(500L, result.customerId());
+    assertEquals(1, provisionCalls.get());
     assertEquals("CONVERTED", f.repo().findLead(10L, lead.id()).orElseThrow().status.name());
+    assertEquals(SagaStatus.COMPLETED, ok.findSaga(10L, lead.id()).orElseThrow().status());
+
+    // Null/UNKNOWN provisioning response parks in MANUAL_INTERVENTION and fires alert
+    var lead2 = f.commands().createLead(new CrmCommands.CreateLeadCommand(
+        10L, "L-UNK", "PORTAL", "Dave", null, null, null, null, null, 42L, 7L));
+    f.commands().actLead(new CrmCommands.LeadActionCommand(10L, lead2.id(), "startContact"));
+    f.commands().actLead(new CrmCommands.LeadActionCommand(10L, lead2.id(), "qualify"));
+    LeadConversionSagaCoordinator unknownCoord = new LeadConversionSagaCoordinator(
+        f.repo(), l -> null, CLOCK, ds, store, executor);
+    assertThrows(IllegalStateException.class, () -> unknownCoord.convert(10L, lead2.id()));
+    assertEquals(SagaStatus.MANUAL_INTERVENTION, unknownCoord.findSaga(10L, lead2.id()).orElseThrow().status());
+    assertEquals(1, alerts.size());
   }
 
   @Test

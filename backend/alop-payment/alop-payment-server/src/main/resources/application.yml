@@ -36,6 +36,12 @@ alop:
   messaging:
     internal:
       service-name: alop-payment
+  saga:
+    recovery:
+      enabled: ${ALOP_SAGA_RECOVERY_ENABLED:false}
+      poll-delay-ms: ${ALOP_SAGA_RECOVERY_POLL_DELAY_MS:30000}
+      batch-size: ${ALOP_SAGA_RECOVERY_BATCH_SIZE:50}
+      lease-seconds: ${ALOP_SAGA_RECOVERY_LEASE_SECONDS:60}
   payment:
     callback:
       secret: ${ALOP_PAYMENT_CALLBACK_SECRET:}
