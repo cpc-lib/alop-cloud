@@ -201,9 +201,9 @@
 
   <update id="allocateCollectionRecord">
     UPDATE collection_record
-    SET allocated_amount = allocated_amount + #{amount},
+    SET status = CASE WHEN unallocated_amount - #{amount} = 0 THEN 'ALLOCATED' ELSE 'PARTIAL' END,
+        allocated_amount = allocated_amount + #{amount},
         unallocated_amount = unallocated_amount - #{amount},
-        status = CASE WHEN unallocated_amount - #{amount} = 0 THEN 'ALLOCATED' ELSE 'PARTIAL' END,
         version = version + 1
     WHERE tenant_id = #{tenantId} AND id = #{collectionId}
       AND version = #{expectedVersion} AND unallocated_amount &gt;= #{amount}
@@ -223,9 +223,9 @@
 
   <update id="allocateReceivable">
     UPDATE receivable
-    SET allocated_amount = allocated_amount + #{amount},
+    SET status = CASE WHEN outstanding_amount - #{amount} = 0 THEN 'SETTLED' ELSE 'PARTIALLY_SETTLED' END,
+        allocated_amount = allocated_amount + #{amount},
         outstanding_amount = outstanding_amount - #{amount},
-        status = CASE WHEN outstanding_amount - #{amount} = 0 THEN 'SETTLED' ELSE 'PARTIALLY_SETTLED' END,
         version = version + 1,
         updated_at = #{now}
     WHERE tenant_id = #{tenantId} AND id = #{receivableId}
@@ -308,9 +308,9 @@
 
   <update id="reverseCollectionRecord">
     UPDATE collection_record
-    SET allocated_amount = allocated_amount - #{amount},
+    SET status = CASE WHEN allocated_amount - #{amount} = 0 THEN 'OPEN' ELSE 'PARTIAL' END,
+        allocated_amount = allocated_amount - #{amount},
         unallocated_amount = unallocated_amount + #{amount},
-        status = CASE WHEN allocated_amount - #{amount} = 0 THEN 'OPEN' ELSE 'PARTIAL' END,
         version = version + 1
     WHERE tenant_id = #{tenantId} AND id = #{collectionId}
       AND version = #{expectedVersion} AND allocated_amount &gt;= #{amount}
@@ -322,9 +322,9 @@
 
   <update id="reverseReceivable">
     UPDATE receivable
-    SET allocated_amount = allocated_amount - #{amount},
+    SET status = CASE WHEN allocated_amount - #{amount} = 0 THEN 'OPEN' ELSE 'PARTIALLY_SETTLED' END,
+        allocated_amount = allocated_amount - #{amount},
         outstanding_amount = outstanding_amount + #{amount},
-        status = CASE WHEN allocated_amount - #{amount} = 0 THEN 'OPEN' ELSE 'PARTIALLY_SETTLED' END,
         version = version + 1,
         updated_at = #{now}
     WHERE tenant_id = #{tenantId} AND id = #{receivableId}
@@ -527,9 +527,9 @@
 
   <update id="deductReceivable">
     UPDATE receivable
-    SET allocated_amount = allocated_amount + #{amount},
+    SET status = CASE WHEN outstanding_amount - #{amount} = 0 THEN 'SETTLED' ELSE 'PARTIALLY_SETTLED' END,
+        allocated_amount = allocated_amount + #{amount},
         outstanding_amount = outstanding_amount - #{amount},
-        status = CASE WHEN outstanding_amount - #{amount} = 0 THEN 'SETTLED' ELSE 'PARTIALLY_SETTLED' END,
         version = version + 1,
         updated_at = #{now}
     WHERE tenant_id = #{tenantId} AND id = #{receivableId}

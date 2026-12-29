@@ -32,7 +32,7 @@ public class AlopDataScopeAutoConfiguration {
   @ConditionalOnProperty(prefix = "alop.rpc", name = "enabled", havingValue = "true")
   static class DubboDataScopeTargetResolverConfiguration {
 
-    @DubboReference(version = "1.0.0", group = "alop", retries = 0, timeout = 1500, check = false)
+    @DubboReference(version = "1.0.0", group = "alop", retries = 0, timeout = 3000, check = false)
     private OrganizationDataScopeRpcService organizationDataScopeRpcService;
 
     @Bean

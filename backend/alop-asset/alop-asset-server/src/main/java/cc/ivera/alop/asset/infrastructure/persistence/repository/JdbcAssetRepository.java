@@ -196,89 +196,69 @@ public class JdbcAssetRepository {
 
   public ListingProfileRecord upsertListingProfile(
       ListingProfileRecord profile, Instant now, ListingOutboxHook outboxHook) throws SQLException {
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      boolean committed = false;
-      try {
-        AssetMapper mapper = session.getMapper(AssetMapper.class);
-        ListingProfileRowEntity existing = mapper.findListingProfile(profile.tenantId(), profile.resourceUnitId());
-        long nextVersion = existing == null
-            ? 1L
-            : (existing.getDataVersion() == null ? 0L : existing.getDataVersion()) + 1L;
-        String status = (profile.listingStatus() == null || profile.listingStatus().isBlank())
-            ? "PUBLISHED" : profile.listingStatus().trim().toUpperCase(Locale.ROOT);
-        String preservedCoverUrl = profile.coverUrl() != null
-            ? profile.coverUrl()
-            : (existing == null ? null : existing.getCoverUrl());
-        ListingProfileRecord persisted = new ListingProfileRecord(
-            profile.resourceUnitId(), profile.tenantId(), profile.cityCode(), profile.cityName(),
-            profile.monthlyRent(), profile.orientation(), profile.distanceMeters(),
-            profile.nearbyLandmark(), profile.districtName(),
-            profile.longitude(), profile.latitude(), profile.highlights(),
-            status, nextVersion, preservedCoverUrl);
-        if (existing == null) {
-          mapper.insertListingProfile(
-              persisted.resourceUnitId(), persisted.tenantId(), persisted.cityCode(), persisted.cityName(),
-              persisted.monthlyRent(), persisted.orientation(),
-              persisted.distanceMeters(), persisted.nearbyLandmark(), persisted.districtName(),
-              persisted.longitude(), persisted.latitude(), persisted.highlights(),
-              persisted.listingStatus(), persisted.dataVersion(), toUtc(now));
-        } else {
-          mapper.updateListingProfile(
-              persisted.resourceUnitId(), persisted.tenantId(), persisted.cityCode(), persisted.cityName(),
-              persisted.monthlyRent(), persisted.orientation(),
-              persisted.distanceMeters(), persisted.nearbyLandmark(), persisted.districtName(),
-              persisted.longitude(), persisted.latitude(), persisted.highlights(),
-              persisted.listingStatus(), persisted.dataVersion(), toUtc(now));
-        }
-        if (outboxHook != null) {
-          outboxHook.accept(session.getConnection(), persisted);
-        }
-        session.commit();
-        committed = true;
-        return persisted;
-      } finally {
-        if (!committed) {
-          session.rollback();
-        }
+    return inLocalTransaction((conn, mapper) -> {
+      ListingProfileRowEntity existing = mapper.findListingProfile(profile.tenantId(), profile.resourceUnitId());
+      long nextVersion = existing == null
+          ? 1L
+          : (existing.getDataVersion() == null ? 0L : existing.getDataVersion()) + 1L;
+      String status = (profile.listingStatus() == null || profile.listingStatus().isBlank())
+          ? "PUBLISHED" : profile.listingStatus().trim().toUpperCase(Locale.ROOT);
+      String preservedCoverUrl = profile.coverUrl() != null
+          ? profile.coverUrl()
+          : (existing == null ? null : existing.getCoverUrl());
+      ListingProfileRecord persisted = new ListingProfileRecord(
+          profile.resourceUnitId(), profile.tenantId(), profile.cityCode(), profile.cityName(),
+          profile.monthlyRent(), profile.orientation(), profile.distanceMeters(),
+          profile.nearbyLandmark(), profile.districtName(),
+          profile.longitude(), profile.latitude(), profile.highlights(),
+          status, nextVersion, preservedCoverUrl);
+      if (existing == null) {
+        mapper.insertListingProfile(
+            persisted.resourceUnitId(), persisted.tenantId(), persisted.cityCode(), persisted.cityName(),
+            persisted.monthlyRent(), persisted.orientation(),
+            persisted.distanceMeters(), persisted.nearbyLandmark(), persisted.districtName(),
+            persisted.longitude(), persisted.latitude(), persisted.highlights(),
+            persisted.listingStatus(), persisted.dataVersion(), toUtc(now));
+      } else {
+        mapper.updateListingProfile(
+            persisted.resourceUnitId(), persisted.tenantId(), persisted.cityCode(), persisted.cityName(),
+            persisted.monthlyRent(), persisted.orientation(),
+            persisted.distanceMeters(), persisted.nearbyLandmark(), persisted.districtName(),
+            persisted.longitude(), persisted.latitude(), persisted.highlights(),
+            persisted.listingStatus(), persisted.dataVersion(), toUtc(now));
       }
-    }
+      if (outboxHook != null) {
+        outboxHook.accept(conn, persisted);
+      }
+      return persisted;
+    });
   }
 
   public Optional<ListingProfileRecord> markListingOffline(
       long tenantId, long resourceUnitId, Instant now, ListingOutboxHook outboxHook) throws SQLException {
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      boolean committed = false;
-      try {
-        AssetMapper mapper = session.getMapper(AssetMapper.class);
-        ListingProfileRowEntity existing = mapper.findListingProfile(tenantId, resourceUnitId);
-        if (existing == null) {
-          return Optional.empty();
-        }
-        int updated = mapper.markListingOffline(tenantId, resourceUnitId, toUtc(now));
-        if (updated != 1) {
-          return Optional.empty();
-        }
-        long nextVersion = (existing.getDataVersion() == null ? 0L : existing.getDataVersion()) + 1L;
-        ListingProfileRecord persisted = new ListingProfileRecord(
-            resourceUnitId, tenantId,
-            existing.getCityCode(), existing.getCityName(),
-            existing.getMonthlyRent(), existing.getOrientation(),
-            existing.getDistanceMeters(), existing.getNearbyLandmark(),
-            existing.getDistrictName(),
-            existing.getLongitude(), existing.getLatitude(),
-            existing.getHighlights(), "OFFLINE", nextVersion, existing.getCoverUrl());
-        if (outboxHook != null) {
-          outboxHook.accept(session.getConnection(), persisted);
-        }
-        session.commit();
-        committed = true;
-        return Optional.of(persisted);
-      } finally {
-        if (!committed) {
-          session.rollback();
-        }
+    return inLocalTransaction((conn, mapper) -> {
+      ListingProfileRowEntity existing = mapper.findListingProfile(tenantId, resourceUnitId);
+      if (existing == null) {
+        return Optional.empty();
       }
-    }
+      int updated = mapper.markListingOffline(tenantId, resourceUnitId, toUtc(now));
+      if (updated != 1) {
+        return Optional.empty();
+      }
+      long nextVersion = (existing.getDataVersion() == null ? 0L : existing.getDataVersion()) + 1L;
+      ListingProfileRecord persisted = new ListingProfileRecord(
+          resourceUnitId, tenantId,
+          existing.getCityCode(), existing.getCityName(),
+          existing.getMonthlyRent(), existing.getOrientation(),
+          existing.getDistanceMeters(), existing.getNearbyLandmark(),
+          existing.getDistrictName(),
+          existing.getLongitude(), existing.getLatitude(),
+          existing.getHighlights(), "OFFLINE", nextVersion, existing.getCoverUrl());
+      if (outboxHook != null) {
+        outboxHook.accept(conn, persisted);
+      }
+      return Optional.of(persisted);
+    });
   }
 
   public Optional<ResourceUnitRecord> findResourceUnit(long tenantId, long resourceUnitId) throws SQLException {
@@ -355,36 +335,67 @@ public class JdbcAssetRepository {
   public SoldResourceSnapshot markResourceUnitSold(
       long tenantId, long resourceUnitId, int expectedVersion, Instant now, SoldOutboxHook outboxHook)
       throws SQLException {
+    return inLocalTransaction((conn, mapper) -> {
+      ResourceUnitRowEntity r = mapper.findResourceWithAssetForSale(tenantId, resourceUnitId);
+      if (r == null) {
+        return null;
+      }
+      long assetId = r.getAssetId();
+      boolean sellable = Boolean.TRUE.equals(r.getSellable());
+      String assetCode = r.getAssetCode();
+      if (!sellable) {
+        throw new IllegalStateException("RESOURCE_NOT_SELLABLE");
+      }
+      if (mapper.markResourceUnitSold(tenantId, resourceUnitId, expectedVersion, toUtc(now)) != 1) {
+        throw new IllegalStateException("OPTIMISTIC_LOCK_CONFLICT");
+      }
+      SoldResourceSnapshot snapshot = new SoldResourceSnapshot(assetId, assetCode, resourceUnitId, expectedVersion + 1);
+      if (outboxHook != null) {
+        outboxHook.accept(conn, snapshot);
+      }
+      return snapshot;
+    });
+  }
+
+  @FunctionalInterface
+  private interface TxWork<T> {
+    T run(Connection conn, AssetMapper mapper) throws SQLException;
+  }
+
+  private <T> T inLocalTransaction(TxWork<T> work) throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      Connection conn = session.getConnection();
+      boolean switchedAutoCommit = false;
       boolean committed = false;
       try {
-        AssetMapper mapper = session.getMapper(AssetMapper.class);
-        ResourceUnitRowEntity r = mapper.findResourceWithAssetForSale(tenantId, resourceUnitId);
-        if (r == null) {
-          session.rollback();
-          return null;
+        if (conn.getAutoCommit()) {
+          conn.setAutoCommit(false);
+          switchedAutoCommit = true;
         }
-        long assetId = r.getAssetId();
-        boolean sellable = Boolean.TRUE.equals(r.getSellable());
-        String assetCode = r.getAssetCode();
-        if (!sellable) {
-          session.rollback();
-          throw new IllegalStateException("RESOURCE_NOT_SELLABLE");
+        T result = work.run(conn, session.getMapper(AssetMapper.class));
+        if (switchedAutoCommit) {
+          conn.commit();
+        } else {
+          session.commit();
         }
-        if (mapper.markResourceUnitSold(tenantId, resourceUnitId, expectedVersion, toUtc(now)) != 1) {
-          session.rollback();
-          throw new IllegalStateException("OPTIMISTIC_LOCK_CONFLICT");
-        }
-        SoldResourceSnapshot snapshot = new SoldResourceSnapshot(assetId, assetCode, resourceUnitId, expectedVersion + 1);
-        if (outboxHook != null) {
-          outboxHook.accept(session.getConnection(), snapshot);
-        }
-        session.commit();
         committed = true;
-        return snapshot;
+        return result;
       } finally {
         if (!committed) {
-          session.rollback();
+          try {
+            if (switchedAutoCommit) {
+              conn.rollback();
+            } else {
+              session.rollback();
+            }
+          } catch (SQLException ignored) {
+          }
+        }
+        if (switchedAutoCommit) {
+          try {
+            conn.setAutoCommit(true);
+          } catch (SQLException ignored) {
+          }
         }
       }
     }
