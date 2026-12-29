@@ -1,0 +1,19 @@
+[
+  {
+    "resource": "alop-payment",
+    "grade": 0,
+    "count": 2000,
+    "slowRatioThreshold": 0.6,
+    "minRequestAmount": 20,
+    "statIntervalMs": 10000,
+    "timeWindow": 10
+  },
+  {
+    "resource": "alop-finance",
+    "grade": 1,
+    "count": 0.5,
+    "minRequestAmount": 20,
+    "statIntervalMs": 10000,
+    "timeWindow": 10
+  }
+]

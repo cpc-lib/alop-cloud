@@ -783,6 +783,7 @@ def main() -> int:
     parser.add_argument("--skip-build", action="store_true", help="Skip Maven/Vite builds")
     parser.add_argument("--verify", action="store_true", help="Verify full HTTP E2E after up")
     parser.add_argument("--browser-e2e", action="store_true", help="Run real headless Chrome UI E2E against 5173 & 5174")
+    parser.add_argument("--nacos-rpc", action="store_true", help="Enable Nacos service discovery, Sentinel governance, and Dubbo 3 Triple RPC")
     parser.add_argument("--down", action="store_true", help="Tear down local compose stack and volumes")
     args = parser.parse_args()
 
@@ -804,6 +805,12 @@ def main() -> int:
     compose_env["ALOP_LOCAL_PAYMENT_CALLBACK_SECRET"] = pay_cb_secret
     compose_env["ALOP_LOCAL_NOTIFICATION_CALLBACK_SECRET"] = notif_cb_secret
     compose_env["ALOP_LOCAL_INTERNAL_AUTH_TOKEN"] = compose_env.get("ALOP_LOCAL_INTERNAL_AUTH_TOKEN") or secrets.token_hex(16)
+    if args.nacos_rpc:
+        compose_env["ALOP_LOCAL_NACOS_ENABLED"] = "true"
+        compose_env["ALOP_LOCAL_SENTINEL_ENABLED"] = "true"
+        compose_env["ALOP_LOCAL_RPC_ENABLED"] = "true"
+        compose_env["ALOP_LOCAL_GATEWAY_PROFILE"] = "nacos"
+        compose_env["ALOP_LOCAL_INTERNAL_ZONE_ENABLED"] = compose_env.get("ALOP_LOCAL_INTERNAL_ZONE_ENABLED", "true")
 
     compose_cmd = ["docker", "compose", "-p", PROJECT_NAME, "-f", str(COMPOSE_FILE)]
     env_file = COMPOSE_DIR / ".env"
@@ -811,6 +818,22 @@ def main() -> int:
         compose_cmd.extend(["--env-file", str(env_file)])
     compose_cmd.extend(["up", "-d", "--force-recreate"])
     run(compose_cmd, env=compose_env)
+    if args.nacos_rpc:
+        # Wait for Nacos readiness and publish non-secret Sentinel JSON rules
+        nacos_ready = False
+        for _ in range(45):
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:8848/nacos/v1/console/health/readiness", timeout=3) as r:
+                    if r.status == 200 and "OK" in r.read().decode("utf-8", errors="ignore"):
+                        nacos_ready = True
+                        break
+            except Exception:
+                pass
+            time.sleep(2)
+        if nacos_ready:
+            run([sys.executable, str(ROOT / "scripts" / "seed_nacos_sentinel_rules.py"), "--nacos-url", "http://127.0.0.1:8848"])
+        else:
+            print("[WARN] Nacos did not report readiness within 90s; skipping Sentinel rule seed")
     if args.verify or args.browser_e2e:
         wait_and_verify_e2e(payment_cb_secret=pay_cb_secret, notification_cb_secret=notif_cb_secret)
     if args.browser_e2e:

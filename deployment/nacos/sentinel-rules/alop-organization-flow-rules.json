@@ -1,0 +1,10 @@
+[
+  {
+    "resource": "cc.ivera.alop.organization.api.rpc.OrganizationDataScopeRpcService:resolveDataScope",
+    "limitApp": "default",
+    "grade": 1,
+    "count": 500,
+    "strategy": 0,
+    "controlBehavior": 0
+  }
+]

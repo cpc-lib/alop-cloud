@@ -1,0 +1,187 @@
+# Nacos 2.5.1 service registry & non-secret Sentinel rule store + internal-only Sentinel Dashboard.
+# IMPORTANT: NEVER store application secrets, passwords, or private keys in Nacos Config.
+# Replace ALL CHANGE_ME values in alop-runtime-secrets via SealedSecrets / External Secrets Operator.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: nacos
+  namespace: alop-cloud
+  labels:
+    app: nacos
+spec:
+  serviceName: nacos-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nacos
+  template:
+    metadata:
+      labels:
+        app: nacos
+    spec:
+      containers:
+        - name: nacos
+          image: nacos/nacos-server:v2.5.1
+          ports:
+            - name: http
+              containerPort: 8848
+            - name: client-grpc
+              containerPort: 9848
+            - name: raft-grpc
+              containerPort: 9849
+          env:
+            - name: MODE
+              value: "standalone"
+            - name: PREFER_HOST_MODE
+              value: "hostname"
+            - name: JVM_XMS
+              value: "512m"
+            - name: JVM_XMX
+              value: "1g"
+            - name: NACOS_AUTH_ENABLE
+              value: "true"
+            - name: NACOS_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: NACOS_AUTH_TOKEN
+            - name: NACOS_AUTH_IDENTITY_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: NACOS_AUTH_IDENTITY_KEY
+            - name: NACOS_AUTH_IDENTITY_VALUE
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: NACOS_AUTH_IDENTITY_VALUE
+          readinessProbe:
+            httpGet:
+              path: /nacos/v1/console/health/readiness
+              port: 8848
+            initialDelaySeconds: 25
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /nacos/v1/console/health/liveness
+              port: 8848
+            initialDelaySeconds: 45
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "768Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1536Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nacos-headless
+  namespace: alop-cloud
+  labels:
+    app: nacos
+spec:
+  clusterIP: None
+  selector:
+    app: nacos
+  ports:
+    - name: http
+      port: 8848
+      targetPort: 8848
+    - name: client-grpc
+      port: 9848
+      targetPort: 9848
+    - name: raft-grpc
+      port: 9849
+      targetPort: 9849
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nacos
+  namespace: alop-cloud
+  labels:
+    app: nacos
+spec:
+  selector:
+    app: nacos
+  ports:
+    - name: http
+      port: 8848
+      targetPort: 8848
+    - name: client-grpc
+      port: 9848
+      targetPort: 9848
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel-dashboard
+  namespace: alop-cloud
+  labels:
+    app: sentinel-dashboard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sentinel-dashboard
+  template:
+    metadata:
+      labels:
+        app: sentinel-dashboard
+    spec:
+      containers:
+        - name: sentinel-dashboard
+          image: bladex/sentinel-dashboard:1.8.8
+          ports:
+            - name: http
+              containerPort: 8858
+          env:
+            - name: SENTINEL_DASHBOARD_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: SENTINEL_DASHBOARD_PASSWORD
+            - name: JAVA_OPTS
+              value: >-
+                -Xms128m -Xmx384m
+                -Dserver.port=8858
+                -Dcsp.sentinel.dashboard.server=localhost:8858
+                -Dproject.name=sentinel-dashboard
+                -Dsentinel.dashboard.auth.username=sentinel
+                -Dsentinel.dashboard.auth.password=$(SENTINEL_DASHBOARD_PASSWORD)
+          readinessProbe:
+            tcpSocket:
+              port: 8858
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 8858
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sentinel-dashboard
+  namespace: alop-cloud
+  labels:
+    app: sentinel-dashboard
+spec:
+  type: ClusterIP
+  selector:
+    app: sentinel-dashboard
+  ports:
+    - name: http
+      port: 8858
+      targetPort: 8858

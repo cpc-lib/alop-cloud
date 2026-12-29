@@ -5,79 +5,120 @@ services:
       MYSQL_ROOT_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --max-connections=500
     ports:
-      - "${ALOP_LOCAL_MYSQL_PORT:-43306}:3306"
+    - ${ALOP_LOCAL_MYSQL_PORT:-43306}:3306
     volumes:
-      - ./.generated/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    - ./.generated/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-proot123456"]
+      test:
+      - CMD
+      - mysqladmin
+      - ping
+      - -h
+      - 127.0.0.1
+      - -proot123456
       interval: 3s
       timeout: 3s
       retries: 30
-
   redis:
     image: redis:7.4-alpine
     ports:
-      - "46379:6379"
+    - 46379:6379
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test:
+      - CMD
+      - redis-cli
+      - ping
       interval: 3s
       timeout: 3s
       retries: 20
-
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
     ports:
-      - "45672:5672"
-      - "41672:15672"
+    - 45672:5672
+    - 41672:15672
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 5672"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 5672
       interval: 3s
       timeout: 3s
       retries: 30
-
   zipkin:
     image: openzipkin/zipkin:3.4
     environment:
       STORAGE_TYPE: mem
-      JAVA_OPTS: "-Xms128m -Xmx512m"
+      JAVA_OPTS: -Xms128m -Xmx512m
     ports:
-      - "9411:9411"
+    - 9411:9411
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9411/health | grep -q UP"]
+      test:
+      - CMD-SHELL
+      - wget -qO- http://127.0.0.1:9411/health | grep -q UP
       interval: 5s
       timeout: 3s
       retries: 20
-
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
     environment:
-      - discovery.type=single-node
-      - xpack.security.enabled=false
-      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    - discovery.type=single-node
+    - xpack.security.enabled=false
+    - ES_JAVA_OPTS=-Xms512m -Xmx512m
     ports:
-      - "49200:9200"
+    - 49200:9200
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      test:
+      - CMD-SHELL
+      - curl -fsS http://127.0.0.1:9200/_cluster/health | grep -qE '"status":"(green|yellow)"'
       interval: 5s
       timeout: 5s
       retries: 30
-
   rustfs:
     image: rustfs/rustfs:latest
     command: /data
     environment:
       RUSTFS_ACCESS_KEY: ${ALOP_LOCAL_RUSTFS_ACCESS_KEY:-rustfsadmin}
       RUSTFS_SECRET_KEY: ${ALOP_LOCAL_RUSTFS_SECRET_KEY:-rustfsadmin123}
-      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ENABLE: 'true'
     ports:
-      - "49000:9000"
-      - "49001:9001"
+    - 49000:9000
+    - 49001:9001
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 9000"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 9000
       interval: 5s
       timeout: 3s
       retries: 20
-
+  nacos:
+    image: nacos/nacos-server:v2.5.1
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: 'false'
+      JVM_XMS: 256m
+      JVM_XMX: 512m
+    ports:
+    - 8848:8848
+    - 9848:9848
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - curl -fsS http://127.0.0.1:8848/nacos/v1/console/health/readiness | grep -q OK
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  sentinel-dashboard:
+    image: bladex/sentinel-dashboard:1.8.8
+    environment:
+      JAVA_OPTS: -Xms128m -Xmx256m -Dserver.port=8858 -Dcsp.sentinel.dashboard.server=localhost:8858 -Dproject.name=sentinel-dashboard
+    ports:
+    - 8858:8858
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 8858
+      interval: 5s
+      timeout: 3s
+      retries: 20
   alop-tenant:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -86,56 +127,50 @@ services:
       rabbitmq:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-tenant/alop-tenant-server/target/alop-tenant-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-tenant/alop-tenant-server/target/alop-tenant-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_tenant?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_PORT: '5672'
       ALOP_IAM_BASE_URL: https://alop-iam:48101
       ALOP_IAM_CLIENT_SSL_BUNDLE: tenant-client
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
-      ALOP_TENANT_WORKER_ID: "1"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_TENANT_WORKER_ID: '1'
       ALOP_TENANT_PROVISIONING_ROUTE_TYPE: SHARED_SCHEMA
       ALOP_TENANT_PROVISIONING_DATASOURCE_KEY: ds-primary
       ALOP_TENANT_PROVISIONING_REGION: cn-east-1
       ALOP_TENANT_PROVISIONING_NAMESPACE_PREFIX: t-local
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "tenant-server":{
-            "keystore":{"location":"file:/certs/tenant-server.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          },
-          "tenant-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"tenant-server\":{\n    \"keystore\":{\"location\":\"file:/certs/tenant-server.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  },\n  \"tenant-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20800'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48100:48100"
+    - 48100:48100
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48100"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48100
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-iam:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -148,61 +183,55 @@ services:
       alop-tenant:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-iam/alop-iam-server/target/alop-iam-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-iam/alop-iam-server/target/alop-iam-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_iam?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_DATA_REDIS_HOST: redis
-      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PORT: '6379'
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_PORT: '5672'
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_IAM_KEY_ENCRYPTION_KEY: ${ALOP_LOCAL_IAM_KEK:-MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=}
-      ALOP_SECURITY_AUTH_BOOTSTRAP_SIGNING_KEY_IF_EMPTY: "true"
+      ALOP_SECURITY_AUTH_BOOTSTRAP_SIGNING_KEY_IF_EMPTY: 'true'
       ALOP_TENANT_BASE_URL: https://alop-tenant:48100
       ALOP_TENANT_CLIENT_SSL_BUNDLE: iam-client
       ALOP_TENANT_DIRECTORY_TIMEOUT: 2s
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: iam-client
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
-      ALOP_IAM_WORKER_ID: "2"
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "iam-server":{
-            "keystore":{"location":"file:/certs/iam-server.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          },
-          "iam-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_IAM_WORKER_ID: '2'
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"iam-server\":{\n    \"keystore\":{\"location\":\"file:/certs/iam-server.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  },\n  \"iam-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20801'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48101:48101"
+    - 48101:48101
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48101"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48101
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-asset:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -213,53 +242,51 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-asset/alop-asset-server/target/alop-asset-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-asset/alop-asset-server/target/alop-asset-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_asset?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
-      ALOP_OUTBOX_RELAY_ENABLED: "true"
-      ALOP_ASSET_CONSUMER_ENABLED: "true"
+      SPRING_RABBITMQ_PORT: '5672'
+      ALOP_OUTBOX_RELAY_ENABLED: 'true'
+      ALOP_ASSET_CONSUMER_ENABLED: 'true'
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: asset-client
-      ALOP_APP_PUBLIC_CATALOG_TENANT_ID: "${ALOP_LOCAL_PUBLIC_CATALOG_TENANT_ID:-100}"
+      ALOP_APP_PUBLIC_CATALOG_TENANT_ID: ${ALOP_LOCAL_PUBLIC_CATALOG_TENANT_ID:-100}
       ALOP_ORGANIZATION_BASE_URL: http://alop-organization:48102
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "asset-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"asset-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20805'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48105:48105"
+    - 48105:48105
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48105"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48105
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-reservation:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -268,18 +295,12 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-reservation/alop-reservation-server/target/alop-reservation-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-reservation/alop-reservation-server/target/alop-reservation-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_reservation?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
@@ -288,28 +309,32 @@ services:
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: reservation-client
       ALOP_ASSET_BASE_URL: http://alop-asset:48105
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "reservation-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"reservation-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20806'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48106:48106"
+    - 48106:48106
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48106"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48106
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-crm:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -318,18 +343,12 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-crm/alop-crm-server/target/alop-crm-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-crm/alop-crm-server/target/alop-crm-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_crm?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
@@ -338,28 +357,32 @@ services:
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: crm-client
       ALOP_ORGANIZATION_BASE_URL: http://alop-organization:48102
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "crm-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"crm-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20807'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48107:48107"
+    - 48107:48107
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48107"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48107
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-billing:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -370,52 +393,50 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-billing/alop-billing-server/target/alop-billing-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-billing/alop-billing-server/target/alop-billing-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_billing?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
-      ALOP_BILLING_CONSUMER_ENABLED: "true"
-      ALOP_OUTBOX_RELAY_ENABLED: "true"
+      SPRING_RABBITMQ_PORT: '5672'
+      ALOP_BILLING_CONSUMER_ENABLED: 'true'
+      ALOP_OUTBOX_RELAY_ENABLED: 'true'
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: billing-client
       ALOP_ORGANIZATION_BASE_URL: http://alop-organization:48102
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "billing-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"billing-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20809'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48109:48109"
+    - 48109:48109
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48109"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48109
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-payment:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -426,54 +447,52 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-payment/alop-payment-server/target/alop-payment-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-payment/alop-payment-server/target/alop-payment-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_payment?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
-      ALOP_OUTBOX_RELAY_ENABLED: "true"
-      ALOP_SAGA_RECOVERY_ENABLED: "${ALOP_LOCAL_SAGA_RECOVERY_ENABLED:-false}"
-      ALOP_SAGA_RECOVERY_POLL_DELAY_MS: "${ALOP_LOCAL_SAGA_RECOVERY_POLL_DELAY_MS:-30000}"
+      SPRING_RABBITMQ_PORT: '5672'
+      ALOP_OUTBOX_RELAY_ENABLED: 'true'
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_LOCAL_SAGA_RECOVERY_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_POLL_DELAY_MS: ${ALOP_LOCAL_SAGA_RECOVERY_POLL_DELAY_MS:-30000}
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: payment-client
       ALOP_FINANCE_INTERNAL_BASE_URL: http://alop-finance:48112
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
       ALOP_PAYMENT_CALLBACK_SECRET: ${ALOP_LOCAL_PAYMENT_CALLBACK_SECRET:-}
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "payment-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"payment-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20811'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48111:48111"
+    - 48111:48111
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48111"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48111
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-finance:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -484,56 +503,54 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-finance/alop-finance-server/target/alop-finance-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-finance/alop-finance-server/target/alop-finance-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_finance?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
-      ALOP_FINANCE_CONSUMER_ENABLED: "true"
-      ALOP_OUTBOX_RELAY_ENABLED: "true"
-      ALOP_SAGA_RECOVERY_ENABLED: "${ALOP_LOCAL_SAGA_RECOVERY_ENABLED:-false}"
-      ALOP_SAGA_RECOVERY_POLL_DELAY_MS: "${ALOP_LOCAL_SAGA_RECOVERY_POLL_DELAY_MS:-30000}"
-      ALOP_SAGA_RECOVERY_LEASE_SECONDS: "${ALOP_LOCAL_SAGA_RECOVERY_LEASE_SECONDS:-60}"
-      ALOP_OBSERVABILITY_DB_GAUGES_DELAY_MS: "${ALOP_LOCAL_DB_GAUGES_DELAY_MS:-30000}"
+      SPRING_RABBITMQ_PORT: '5672'
+      ALOP_FINANCE_CONSUMER_ENABLED: 'true'
+      ALOP_OUTBOX_RELAY_ENABLED: 'true'
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_LOCAL_SAGA_RECOVERY_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_POLL_DELAY_MS: ${ALOP_LOCAL_SAGA_RECOVERY_POLL_DELAY_MS:-30000}
+      ALOP_SAGA_RECOVERY_LEASE_SECONDS: ${ALOP_LOCAL_SAGA_RECOVERY_LEASE_SECONDS:-60}
+      ALOP_OBSERVABILITY_DB_GAUGES_DELAY_MS: ${ALOP_LOCAL_DB_GAUGES_DELAY_MS:-30000}
       ALOP_PAYMENT_INTERNAL_BASE_URL: http://alop-payment:48111
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: finance-client
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "finance-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"finance-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20812'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48112:48112"
+    - 48112:48112
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48112"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48112
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-operations:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -544,18 +561,12 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-operations/alop-operations-server/target/alop-operations-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-operations/alop-operations-server/target/alop-operations-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_operations?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
@@ -564,33 +575,37 @@ services:
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: operations-client
       ALOP_WORKFLOW_INTERNAL_BASE_URL: http://alop-workflow:48104
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
-      ALOP_OPERATIONS_QUOTE_APPROVAL_GATE_ENABLED: "true"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_OPERATIONS_QUOTE_APPROVAL_GATE_ENABLED: 'true'
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
-      ALOP_OUTBOX_RELAY_ENABLED: "true"
-      ALOP_OPERATIONS_CONSUMER_ENABLED: "true"
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "operations-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      SPRING_RABBITMQ_PORT: '5672'
+      ALOP_OUTBOX_RELAY_ENABLED: 'true'
+      ALOP_OPERATIONS_CONSUMER_ENABLED: 'true'
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"operations-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20817'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48117:48117"
+    - 48117:48117
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48117"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48117
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-ap:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -601,52 +616,50 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-ap/alop-ap-server/target/alop-ap-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-ap/alop-ap-server/target/alop-ap-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_ap?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
-      ALOP_AP_CONSUMER_ENABLED: "true"
-      ALOP_OUTBOX_RELAY_ENABLED: "true"
+      SPRING_RABBITMQ_PORT: '5672'
+      ALOP_AP_CONSUMER_ENABLED: 'true'
+      ALOP_OUTBOX_RELAY_ENABLED: 'true'
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: ap-client
       ALOP_PAYMENT_INTERNAL_BASE_URL: http://alop-payment:48111
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "ap-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"ap-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20814'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48114:48114"
+    - 48114:48114
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48114"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48114
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-owner-settlement:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -655,49 +668,47 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-owner-settlement/alop-owner-settlement-server/target/alop-owner-settlement-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-owner-settlement/alop-owner-settlement-server/target/alop-owner-settlement-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_owner_settlement?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_PORT: '5672'
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: owner-settlement-client
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "owner-settlement-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"owner-settlement-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20815'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48115:48115"
+    - 48115:48115
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48115"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48115
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-notification:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -708,18 +719,12 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-notification/alop-notification-server/target/alop-notification-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-notification/alop-notification-server/target/alop-notification-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_notification?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
@@ -727,32 +732,36 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: notification-client
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
       ALOP_NOTIFICATION_CALLBACK_SECRET: ${ALOP_LOCAL_NOTIFICATION_CALLBACK_SECRET:-}
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
-      ALOP_NOTIFICATION_CONSUMER_ENABLED: "true"
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "notification-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      SPRING_RABBITMQ_PORT: '5672'
+      ALOP_NOTIFICATION_CONSUMER_ENABLED: 'true'
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"notification-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20816'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48116:48116"
+    - 48116:48116
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48116"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48116
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-workflow:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -761,43 +770,47 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-workflow/alop-workflow-server/target/alop-workflow-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-workflow/alop-workflow-server/target/alop-workflow-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_workflow?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_PORT: '5672'
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: workflow-client
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"workflow-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20804'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48104:48104"
+    - 48104:48104
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48104"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48104
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-infra:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -808,45 +821,49 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-infra/alop-infra-server/target/alop-infra-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-infra/alop-infra-server/target/alop-infra-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_infra?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_DATA_REDIS_HOST: redis
-      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PORT: '6379'
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: infra-client
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
       ALOP_AMAP_WEB_SERVICE_KEY: ${ALOP_AMAP_WEB_SERVICE_KEY:-}
       ALOP_AMAP_MONTHLY_QUOTA: ${ALOP_AMAP_MONTHLY_QUOTA:-5000}
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"infra-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20803'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48103:48103"
+    - 48103:48103
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48103"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48103
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-organization:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -855,18 +872,12 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-organization/alop-organization-server/target/alop-organization-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-organization/alop-organization-server/target/alop-organization-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_organization?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
@@ -874,22 +885,32 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: org-client
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"org-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20802'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48102:48102"
+    - 48102:48102
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48102"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48102
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-agreement:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -898,46 +919,50 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-agreement/alop-agreement-server/target/alop-agreement-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-agreement/alop-agreement-server/target/alop-agreement-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_agreement?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
-      ALOP_OUTBOX_RELAY_ENABLED: "true"
-      ALOP_AGREEMENT_FINANCE_CLOSE_GATE_ENABLED: "true"
+      SPRING_RABBITMQ_PORT: '5672'
+      ALOP_OUTBOX_RELAY_ENABLED: 'true'
+      ALOP_AGREEMENT_FINANCE_CLOSE_GATE_ENABLED: 'true'
       ALOP_FINANCE_INTERNAL_BASE_URL: http://alop-finance:48112
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: agreement-client
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"agreement-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20808'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48108:48108"
+    - 48108:48108
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48108"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48108
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-invoice:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -948,29 +973,23 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-invoice/alop-invoice-server/target/alop-invoice-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-invoice/alop-invoice-server/target/alop-invoice-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_invoice?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
-      ALOP_OUTBOX_RELAY_ENABLED: "true"
-      ALOP_SAGA_RECOVERY_ENABLED: "${ALOP_LOCAL_SAGA_RECOVERY_ENABLED:-false}"
-      ALOP_SAGA_RECOVERY_POLL_DELAY_MS: "${ALOP_LOCAL_SAGA_RECOVERY_POLL_DELAY_MS:-30000}"
+      SPRING_RABBITMQ_PORT: '5672'
+      ALOP_OUTBOX_RELAY_ENABLED: 'true'
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_LOCAL_SAGA_RECOVERY_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_POLL_DELAY_MS: ${ALOP_LOCAL_SAGA_RECOVERY_POLL_DELAY_MS:-30000}
       ALOP_FINANCE_INTERNAL_BASE_URL: http://alop-finance:48112
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
       ALOP_INVOICE_NUONUO_ENDPOINT: ${ALOP_INVOICE_NUONUO_ENDPOINT:-https://sdk.nuonuo.com/open/v1/services}
       ALOP_INVOICE_NUONUO_APP_KEY: ${ALOP_INVOICE_NUONUO_APP_KEY:-}
       ALOP_INVOICE_NUONUO_APP_SECRET: ${ALOP_INVOICE_NUONUO_APP_SECRET:-}
@@ -982,19 +1001,29 @@ services:
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: invoice-client
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"invoice-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20813'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48113:48113"
+    - 48113:48113
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48113"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48113
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-tax:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1003,18 +1032,12 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-tax/alop-tax-server/target/alop-tax-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-tax/alop-tax-server/target/alop-tax-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_tax?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
@@ -1022,22 +1045,32 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: tax-client
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"tax-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20810'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48110:48110"
+    - 48110:48110
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48110"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48110
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-file:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1048,18 +1081,12 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-file/alop-file-server/target/alop-file-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-file/alop-file-server/target/alop-file-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_file?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
@@ -1070,22 +1097,32 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: file-client
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"file-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20819'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48119:48119"
+    - 48119:48119
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48119"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48119
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-integration:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1094,18 +1131,12 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-integration/alop-integration-server/target/alop-integration-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-integration/alop-integration-server/target/alop-integration-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_integration?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
@@ -1113,22 +1144,32 @@ services:
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: integration-client
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
       SPRING_APPLICATION_JSON: '{"spring":{"ssl":{"bundle":{"jks":{"integration-client":{"keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}}}}}}}'
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20820'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48120:48120"
+    - 48120:48120
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48120"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48120
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-gateway:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1169,17 +1210,11 @@ services:
       alop-operations:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-gateway/target/alop-gateway-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-gateway/target/alop-gateway-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_PROFILES_ACTIVE: local
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_PROFILES_ACTIVE: ${ALOP_LOCAL_GATEWAY_PROFILE:-local}
       ALOP_GATEWAY_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_GATEWAY_JWT_ISSUER: https://iam.alop.local
       ALOP_GATEWAY_JWT_AUDIENCE: alop-api
@@ -1189,31 +1224,29 @@ services:
       ALOP_TENANT_BASE_URL: https://alop-tenant:48100
       ALOP_TENANT_CLIENT_SSL_BUNDLE: tenant-client
       ALOP_TENANT_VERIFY_TIMEOUT: 2s
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "iam-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          },
-          "tenant-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"iam-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  },\n  \"tenant-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48080:48080"
+    - 48080:48080
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48080"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48080
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-search:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1226,82 +1259,83 @@ services:
       alop-iam:
         condition: service_healthy
     volumes:
-      - ../../backend/alop-search/alop-search-server/target/alop-search-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
-      - ./.local-certs:/certs:ro
+    - ../../backend/alop-search/alop-search-server/target/alop-search-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
+    - ./.local-certs:/certs:ro
     environment:
-      JAVA_TOOL_OPTIONS: >-
-        -Djavax.net.ssl.trustStore=/certs/truststore.p12
-        -Djavax.net.ssl.trustStorePassword=changeit
-        -Djavax.net.ssl.trustStoreType=PKCS12
-        -Djavax.net.ssl.keyStore=/certs/client.p12
-        -Djavax.net.ssl.keyStorePassword=changeit
-        -Djavax.net.ssl.keyStoreType=PKCS12
-      SPRING_CLOUD_DISCOVERY_ENABLED: "false"
-      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.keyStore=/certs/client.p12 -Djavax.net.ssl.keyStorePassword=changeit -Djavax.net.ssl.keyStoreType=PKCS12
+      SPRING_CLOUD_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: ${ALOP_LOCAL_NACOS_ENABLED:-false}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alop_search?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${ALOP_LOCAL_MYSQL_ROOT_PASSWORD:-root123456}
       SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_PORT: "5672"
-      ALOP_SEARCH_WORKER_ID: "36"
-      ALOP_SEARCH_CONSUMER_ENABLED: "true"
-      ALOP_SEARCH_ES_ENABLED: "true"
+      SPRING_RABBITMQ_PORT: '5672'
+      ALOP_SEARCH_WORKER_ID: '36'
+      ALOP_SEARCH_CONSUMER_ENABLED: 'true'
+      ALOP_SEARCH_ES_ENABLED: 'true'
       ALOP_SEARCH_ES_BASE_URL: http://elasticsearch:9200
       ALOP_SEARCH_ES_INDEX_ALIAS: alop_listing_read
       ALOP_JWT_JWK_SET_URI: https://alop-iam:48101/.well-known/jwks.json
       ALOP_JWT_ISSUER: https://iam.alop.local
       ALOP_JWT_AUDIENCE: alop-api
       ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE: search-client
-      ALOP_INTERNAL_AUTH_TOKEN: "${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}"
-      ALOP_INTERNAL_ZONE_ENABLED: "${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}"
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"ssl":{"bundle":{"jks":{
-          "search-client":{
-            "keystore":{"location":"file:/certs/client.p12","password":"changeit","type":"PKCS12"},
-            "truststore":{"location":"file:/certs/truststore.p12","password":"changeit","type":"PKCS12"}
-          }
-        }}}}}
-      ALOP_TRACING_ENABLED: "true"
-      ALOP_TRACING_SAMPLING_PROBABILITY: "1.0"
-      ALOP_ZIPKIN_ENABLED: "${ALOP_LOCAL_ZIPKIN_ENABLED:-true}"
-      ALOP_ZIPKIN_ENDPOINT: "${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}"
-    command: ["java", "-jar", "/app/app.jar"]
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}
+      SPRING_APPLICATION_JSON: "{\"spring\":{\"ssl\":{\"bundle\":{\"jks\":{\n  \"search-client\":{\n    \"keystore\":{\"location\":\"file:/certs/client.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"},\n    \"truststore\":{\"location\":\"file:/certs/truststore.p12\",\"password\":\"changeit\",\"type\":\"PKCS12\"}\n  }\n}}}}}"
+      ALOP_TRACING_ENABLED: 'true'
+      ALOP_TRACING_SAMPLING_PROBABILITY: '1.0'
+      ALOP_ZIPKIN_ENABLED: ${ALOP_LOCAL_ZIPKIN_ENABLED:-true}
+      ALOP_ZIPKIN_ENDPOINT: ${ALOP_LOCAL_ZIPKIN_ENDPOINT:-http://zipkin:9411/api/v2/spans}
+      ALOP_NACOS_SERVER_ADDR: ${ALOP_LOCAL_NACOS_SERVER_ADDR:-nacos:8848}
+      ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
+      ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      ALOP_DUBBO_PORT: '20818'
+    command:
+    - java
+    - -jar
+    - /app/app.jar
     ports:
-      - "48118:48118"
+    - 48118:48118
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 48118"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 48118
       interval: 3s
       timeout: 3s
       retries: 30
-
   alop-admin-web:
     image: nginx:1.27-alpine
     depends_on:
       alop-gateway:
         condition: service_healthy
     volumes:
-      - ../../alop-admin-web/dist:/usr/share/nginx/html:ro
-      - ./nginx.local.conf:/etc/nginx/conf.d/default.conf:ro
+    - ../../alop-admin-web/dist:/usr/share/nginx/html:ro
+    - ./nginx.local.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
-      - "5173:5173"
+    - 5173:5173
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 5173"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 5173
       interval: 3s
       timeout: 3s
       retries: 15
-
   alop-miniapp-h5:
     image: nginx:1.27-alpine
     depends_on:
       alop-gateway:
         condition: service_healthy
     volumes:
-      - ../../alop-miniapp/dist/build/h5:/usr/share/nginx/html:ro
-      - ./nginx-miniapp.local.conf:/etc/nginx/conf.d/default.conf:ro
+    - ../../alop-miniapp/dist/build/h5:/usr/share/nginx/html:ro
+    - ./nginx-miniapp.local.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
-      - "5174:5174"
+    - 5174:5174
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 5174"]
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 5174
       interval: 3s
       timeout: 3s
       retries: 15

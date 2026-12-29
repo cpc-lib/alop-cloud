@@ -1,0 +1,19 @@
+[
+  {
+    "resource": "cc.ivera.alop.payment.api.rpc.PaymentInternalRpcService:queryRefundOutcome",
+    "grade": 0,
+    "count": 1500,
+    "slowRatioThreshold": 0.5,
+    "minRequestAmount": 10,
+    "statIntervalMs": 10000,
+    "timeWindow": 10
+  },
+  {
+    "resource": "cc.ivera.alop.payment.api.rpc.PaymentInternalRpcService:createWithdrawOrder",
+    "grade": 1,
+    "count": 0.5,
+    "minRequestAmount": 10,
+    "statIntervalMs": 10000,
+    "timeWindow": 15
+  }
+]

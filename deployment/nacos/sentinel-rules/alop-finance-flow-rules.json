@@ -1,0 +1,26 @@
+[
+  {
+    "resource": "cc.ivera.alop.finance.api.rpc.FinanceInternalRpcService:reserveInvoiceQuota",
+    "limitApp": "default",
+    "grade": 1,
+    "count": 200,
+    "strategy": 0,
+    "controlBehavior": 0
+  },
+  {
+    "resource": "cc.ivera.alop.finance.api.rpc.FinanceInternalRpcService:checkAgreementCloseReadiness",
+    "limitApp": "default",
+    "grade": 1,
+    "count": 150,
+    "strategy": 0,
+    "controlBehavior": 0
+  },
+  {
+    "resource": "/api/admin/v1/reconciliation/saga-discrepancies/check",
+    "limitApp": "default",
+    "grade": 1,
+    "count": 20,
+    "strategy": 0,
+    "controlBehavior": 0
+  }
+]

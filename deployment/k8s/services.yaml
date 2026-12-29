@@ -26,6 +26,8 @@ spec:
         - containerPort: 48100
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20800
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -104,8 +106,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_TENANT_WORKER_ID="$((ORD + 1))"; exec
-          java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_TENANT_WORKER_ID="$((ORD + 1))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -124,6 +125,9 @@ spec:
   - name: service
     port: 48100
     targetPort: 48100
+  - name: dubbo-tri
+    port: 20800
+    targetPort: 20800
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -153,6 +157,8 @@ spec:
         - containerPort: 48101
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20801
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -282,8 +288,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_IAM_WORKER_ID="$((ORD + 1))"; exec java
-          $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_IAM_WORKER_ID="$((ORD + 1))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -302,6 +307,9 @@ spec:
   - name: service
     port: 48101
     targetPort: 48101
+  - name: dubbo-tri
+    port: 20801
+    targetPort: 20801
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -331,6 +339,8 @@ spec:
         - containerPort: 48102
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20802
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -387,8 +397,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_ORGANIZATION_WORKER_ID="$((ORD + 30))";
-          exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_ORGANIZATION_WORKER_ID="$((ORD + 30))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -407,6 +416,9 @@ spec:
   - name: service
     port: 48102
     targetPort: 48102
+  - name: dubbo-tri
+    port: 20802
+    targetPort: 20802
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -436,6 +448,8 @@ spec:
         - containerPort: 48103
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20803
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -471,7 +485,7 @@ spec:
               key: ALOP_AMAP_WEB_SERVICE_KEY
               optional: true
         - name: ALOP_AMAP_MONTHLY_QUOTA
-          value: "5000"
+          value: '5000'
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"infra-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
@@ -500,8 +514,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_INFRA_WORKER_ID="$((ORD + 24))"; exec
-          java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_INFRA_WORKER_ID="$((ORD + 24))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -520,6 +533,9 @@ spec:
   - name: service
     port: 48103
     targetPort: 48103
+  - name: dubbo-tri
+    port: 20803
+    targetPort: 20803
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -549,6 +565,8 @@ spec:
         - containerPort: 48104
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20804
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -605,8 +623,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_WORKFLOW_WORKER_ID="$((ORD + 35))"; exec
-          java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_WORKFLOW_WORKER_ID="$((ORD + 35))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -625,6 +642,9 @@ spec:
   - name: service
     port: 48104
     targetPort: 48104
+  - name: dubbo-tri
+    port: 20804
+    targetPort: 20804
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -654,6 +674,8 @@ spec:
         - containerPort: 48105
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20805
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -724,8 +746,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_ASSET_WORKER_ID="$((ORD + 16))"; exec
-          java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_ASSET_WORKER_ID="$((ORD + 16))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -744,6 +765,9 @@ spec:
   - name: service
     port: 48105
     targetPort: 48105
+  - name: dubbo-tri
+    port: 20805
+    targetPort: 20805
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -773,6 +797,8 @@ spec:
         - containerPort: 48106
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20806
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -831,8 +857,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_RESERVATION_WORKER_ID="$((ORD + 33))";
-          exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_RESERVATION_WORKER_ID="$((ORD + 33))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -851,6 +876,9 @@ spec:
   - name: service
     port: 48106
     targetPort: 48106
+  - name: dubbo-tri
+    port: 20806
+    targetPort: 20806
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -880,6 +908,8 @@ spec:
         - containerPort: 48107
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20807
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -936,8 +966,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_CRM_WORKER_ID="$((ORD + 19))"; exec java
-          $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_CRM_WORKER_ID="$((ORD + 19))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -956,6 +985,9 @@ spec:
   - name: service
     port: 48107
     targetPort: 48107
+  - name: dubbo-tri
+    port: 20807
+    targetPort: 20807
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -985,6 +1017,8 @@ spec:
         - containerPort: 48108
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20808
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1053,8 +1087,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_AGREEMENT_WORKER_ID="$((ORD + 14))";
-          exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_AGREEMENT_WORKER_ID="$((ORD + 14))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1073,6 +1106,9 @@ spec:
   - name: service
     port: 48108
     targetPort: 48108
+  - name: dubbo-tri
+    port: 20808
+    targetPort: 20808
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -1102,6 +1138,8 @@ spec:
         - containerPort: 48109
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20809
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1172,8 +1210,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_BILLING_WORKER_ID="$((ORD + 18))"; exec
-          java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_BILLING_WORKER_ID="$((ORD + 18))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1192,6 +1229,9 @@ spec:
   - name: service
     port: 48109
     targetPort: 48109
+  - name: dubbo-tri
+    port: 20809
+    targetPort: 20809
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -1221,6 +1261,8 @@ spec:
         - containerPort: 48110
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20810
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1277,8 +1319,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_TAX_WORKER_ID="$((ORD + 34))"; exec java
-          $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_TAX_WORKER_ID="$((ORD + 34))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1297,6 +1338,9 @@ spec:
   - name: service
     port: 48110
     targetPort: 48110
+  - name: dubbo-tri
+    port: 20810
+    targetPort: 20810
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -1326,6 +1370,8 @@ spec:
         - containerPort: 48111
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20811
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1426,8 +1472,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_PAYMENT_WORKER_ID="$((ORD + 11))"; export
-          ALOP_OUTBOX_RELAY_WORKER_ID="$((ORD + 11))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_PAYMENT_WORKER_ID="$((ORD + 11))"; export ALOP_OUTBOX_RELAY_WORKER_ID="$((ORD + 11))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1446,6 +1491,9 @@ spec:
   - name: service
     port: 48111
     targetPort: 48111
+  - name: dubbo-tri
+    port: 20811
+    targetPort: 20811
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -1475,6 +1523,8 @@ spec:
         - containerPort: 48112
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20812
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1549,8 +1599,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_FINANCE_WORKER_ID="$((ORD + 12))"; exec
-          java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_FINANCE_WORKER_ID="$((ORD + 12))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1569,6 +1618,9 @@ spec:
   - name: service
     port: 48112
     targetPort: 48112
+  - name: dubbo-tri
+    port: 20812
+    targetPort: 20812
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -1598,6 +1650,8 @@ spec:
         - containerPort: 48113
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20813
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1702,8 +1756,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_INVOICE_WORKER_ID="$((ORD + 26))"; exec
-          java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_INVOICE_WORKER_ID="$((ORD + 26))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1722,6 +1775,9 @@ spec:
   - name: service
     port: 48113
     targetPort: 48113
+  - name: dubbo-tri
+    port: 20813
+    targetPort: 20813
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -1751,6 +1807,8 @@ spec:
         - containerPort: 48114
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20814
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1827,8 +1885,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_AP_WORKER_ID="$((ORD + 15))"; exec java
-          $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_AP_WORKER_ID="$((ORD + 15))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1847,6 +1904,9 @@ spec:
   - name: service
     port: 48114
     targetPort: 48114
+  - name: dubbo-tri
+    port: 20814
+    targetPort: 20814
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -1876,6 +1936,8 @@ spec:
         - containerPort: 48115
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20815
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -1932,8 +1994,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_OWNER_SETTLEMENT_WORKER_ID="$((ORD +
-          31))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_OWNER_SETTLEMENT_WORKER_ID="$((ORD + 31))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1952,6 +2013,9 @@ spec:
   - name: service
     port: 48115
     targetPort: 48115
+  - name: dubbo-tri
+    port: 20815
+    targetPort: 20815
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -1981,6 +2045,8 @@ spec:
         - containerPort: 48116
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20816
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -2068,8 +2134,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_NOTIFICATION_WORKER_ID="$((ORD + 28))";
-          exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_NOTIFICATION_WORKER_ID="$((ORD + 28))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -2088,6 +2153,9 @@ spec:
   - name: service
     port: 48116
     targetPort: 48116
+  - name: dubbo-tri
+    port: 20816
+    targetPort: 20816
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -2117,6 +2185,8 @@ spec:
         - containerPort: 48117
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20817
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -2191,8 +2261,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_OPERATIONS_WORKER_ID="$((ORD + 29))";
-          exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_OPERATIONS_WORKER_ID="$((ORD + 29))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -2211,6 +2280,9 @@ spec:
   - name: service
     port: 48117
     targetPort: 48117
+  - name: dubbo-tri
+    port: 20817
+    targetPort: 20817
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -2240,6 +2312,8 @@ spec:
         - containerPort: 48118
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20818
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -2280,9 +2354,9 @@ spec:
         - name: ALOP_SEARCH_ES_ENABLED
           value: 'false'
         - name: ALOP_SEARCH_ES_BASE_URL
-          value: 'http://elasticsearch.alop-cloud.svc.cluster.local:9200'
+          value: http://elasticsearch.alop-cloud.svc.cluster.local:9200
         - name: ALOP_SEARCH_ES_INDEX_ALIAS
-          value: 'alop_listing_read'
+          value: alop_listing_read
         readinessProbe:
           httpGet:
             path: /actuator/health/readiness
@@ -2309,8 +2383,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_SEARCH_WORKER_ID="$((ORD + 36))"; exec
-          java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_SEARCH_WORKER_ID="$((ORD + 36))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -2329,6 +2402,9 @@ spec:
   - name: service
     port: 48118
     targetPort: 48118
+  - name: dubbo-tri
+    port: 20818
+    targetPort: 20818
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -2358,6 +2434,8 @@ spec:
         - containerPort: 48119
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20819
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -2375,7 +2453,7 @@ spec:
         - name: SPRING_DATASOURCE_URL
           value: jdbc:mysql://mysql.alop-cloud.svc.cluster.local:3306/alop_file?useSSL=true&requireSSL=true&characterEncoding=utf8&serverTimezone=UTC
         - name: ALOP_FILE_STORAGE_ENDPOINT
-          value: "http://rustfs.alop-cloud.svc.cluster.local:9000"
+          value: http://rustfs.alop-cloud.svc.cluster.local:9000
         - name: ALOP_FILE_STORAGE_ACCESS_KEY
           valueFrom:
             secretKeyRef:
@@ -2440,8 +2518,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_FILE_WORKER_ID="$((ORD + 21))"; exec
-          java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_FILE_WORKER_ID="$((ORD + 21))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -2460,6 +2537,9 @@ spec:
   - name: service
     port: 48119
     targetPort: 48119
+  - name: dubbo-tri
+    port: 20819
+    targetPort: 20819
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -2489,6 +2569,8 @@ spec:
         - containerPort: 48120
         - name: metrics
           containerPort: 48090
+        - name: dubbo-tri
+          containerPort: 20820
         envFrom:
         - configMapRef:
             name: alop-common-config
@@ -2545,8 +2627,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_INTEGRATION_WORKER_ID="$((ORD + 25))";
-          exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_INTEGRATION_WORKER_ID="$((ORD + 25))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -2565,3 +2646,6 @@ spec:
   - name: service
     port: 48120
     targetPort: 48120
+  - name: dubbo-tri
+    port: 20820
+    targetPort: 20820

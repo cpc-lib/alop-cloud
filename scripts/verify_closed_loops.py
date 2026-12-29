@@ -12,10 +12,12 @@ Verifies the 5 core end-to-end loops against a running local Compose stack
   Loop 7: E-Invoice C-portal apply -> sync quota reserve -> Nuonuo PDF -> red-flush release
   Loop 8: Saga fault injection, Reconciliation Center discrepancy API/Prometheus & live docker kill lease-takeover drill
   Loop 9: Strong-token /internal/** zone guard & Payment -> HMAC callback -> Collection -> Refund -> Invoice sandbox
+  Loop 10: Nacos ALOP_GROUP registry, mTLS secure=true metadata, Sentinel dynamic 429 push & Dubbo 3 Triple ports
 
 Usage:
   python scripts/verify_closed_loops.py
   python scripts/verify_closed_loops.py --skip-docker-health
+  python scripts/verify_closed_loops.py --nacos-url http://127.0.0.1:8848
 """
 
 from __future__ import annotations
@@ -29,8 +31,10 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 
 GW = "http://127.0.0.1:48080"
 ES = "http://127.0.0.1:49200"
@@ -1590,6 +1594,126 @@ def run_loop_9_strong_token_and_payment_refund_invoice_sandbox(
             )
 
 
+def run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok: str, nacos_url: str) -> None:
+    loop = "L10-NacosSentinelRpc"
+    base = nacos_url.rstrip("/")
+
+    # 1. Nacos readiness & service registry inspection (ALOP_GROUP + mTLS metadata.secure=true)
+    nacos_ok = False
+    registered_count = 0
+    iam_secure = False
+    tenant_secure = False
+    try:
+        with urllib.request.urlopen(f"{base}/nacos/v1/console/health/readiness", timeout=5) as r:
+            nacos_ok = r.status == 200 and "OK" in r.read().decode("utf-8", errors="ignore")
+        with urllib.request.urlopen(
+            f"{base}/nacos/v1/ns/service/list?pageNo=1&pageSize=100&groupName=ALOP_GROUP", timeout=5
+        ) as r:
+            svc_data = json.loads(r.read().decode("utf-8"))
+            registered_count = int(svc_data.get("count", 0))
+        for svc_name in ("alop-iam", "alop-tenant"):
+            with urllib.request.urlopen(
+                f"{base}/nacos/v1/ns/instance/list?serviceName={svc_name}&groupName=ALOP_GROUP", timeout=5
+            ) as r:
+                insts = json.loads(r.read().decode("utf-8")).get("hosts") or []
+                is_sec = any(str((h.get("metadata") or {}).get("secure", "")).lower() == "true" for h in insts)
+                if svc_name == "alop-iam":
+                    iam_secure = is_sec
+                else:
+                    tenant_secure = is_sec
+    except Exception as ex:
+        record(loop, "Nacos readiness & ALOP_GROUP registry check", False, str(ex))
+        return
+
+    record(
+        loop,
+        "Nacos readiness + ALOP_GROUP service registration + IAM/Tenant mTLS secure=true metadata",
+        nacos_ok and registered_count >= 10 and iam_secure and tenant_secure,
+        f"ready={nacos_ok}, registered={registered_count}, iamSecure={iam_secure}, tenantSecure={tenant_secure}",
+    )
+
+    # 2. Push dynamic Sentinel gw-flow rule (count=1) to Nacos -> trigger 429 RATE_LIMITED -> restore baseline
+    rules_path = Path(__file__).resolve().parent.parent / "deployment" / "nacos" / "sentinel-rules" / "alop-gateway-gw-flow-rules.json"
+    baseline_json = rules_path.read_text(encoding="utf-8")
+    strict_json = json.dumps([
+        {
+            "resource": "alop-asset",
+            "resourceMode": 0,
+            "grade": 1,
+            "count": 1,
+            "intervalSec": 1,
+            "controlBehavior": 0,
+            "burst": 0,
+        }
+    ])
+
+    def push_gw_rule(content: str) -> bool:
+        body = urllib.parse.urlencode({
+            "dataId": "alop-gateway-gw-flow-rules",
+            "group": "ALOP_SENTINEL_GROUP",
+            "content": content,
+            "type": "json",
+        }).encode("utf-8")
+        r_req = urllib.request.Request(
+            f"{base}/nacos/v1/cs/configs",
+            data=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        with urllib.request.urlopen(r_req, timeout=5) as resp:
+            return resp.status == 200 and resp.read().decode("utf-8").strip().lower() == "true"
+
+    hit_429 = False
+    rate_code = ""
+    try:
+        pushed = push_gw_rule(strict_json)
+        if pushed:
+            time.sleep(2)
+            for _ in range(12):
+                c_b, r_b = req("GET", f"{GW}/api/app/v1/public/resources/cities", token=alice_tok)
+                if c_b == 429:
+                    hit_429 = True
+                    rate_code = str(r_b.get("code", ""))
+                    break
+    finally:
+        try:
+            push_gw_rule(baseline_json)
+        except Exception:
+            pass
+
+    record(
+        loop,
+        "Nacos dynamic Sentinel gw-flow push triggers Gateway 429 RATE_LIMITED and restores baseline",
+        hit_429 and rate_code == "RATE_LIMITED",
+        f"hit429={hit_429}, code={rate_code}",
+    )
+
+    # 3. Verify core Dubbo 3 Triple RPC provider ports inside Docker network
+    rpc_checks = [
+        ("alop-organization", 20802),
+        ("alop-workflow", 20804),
+        ("alop-asset", 20805),
+        ("alop-payment", 20811),
+        ("alop-finance", 20812),
+    ]
+    open_ports = []
+    for svc, port in rpc_checks:
+        proc = subprocess.run(
+            ["docker", "exec", f"{PROJECT_NAME}-{svc}-1", "sh", "-c", f"nc -z 127.0.0.1 {port}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            open_ports.append(f"{svc}:{port}")
+    record(
+        loop,
+        "Dubbo 3 Triple RPC provider ports listening across core 5 providers",
+        len(open_ports) == len(rpc_checks),
+        f"listening={open_ports}",
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-docker-health", action="store_true")
@@ -1597,6 +1721,7 @@ def main() -> int:
     parser.add_argument("--skip-sandbox", action="store_true")
     parser.add_argument("--internal-token", default=os.environ.get("ALOP_LOCAL_INTERNAL_AUTH_TOKEN", ""))
     parser.add_argument("--payment-callback-secret", default=os.environ.get("ALOP_LOCAL_PAYMENT_CALLBACK_SECRET", ""))
+    parser.add_argument("--nacos-url", default=os.environ.get("ALOP_LOCAL_NACOS_URL", ""))
     args = parser.parse_args()
 
     alice_tok = login("alice")
@@ -1615,6 +1740,8 @@ def main() -> int:
         run_loop_9_strong_token_and_payment_refund_invoice_sandbox(
             alice_tok, args.internal_token, args.payment_callback_secret
         )
+    if args.nacos_url:
+        run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok, args.nacos_url)
 
     passed = sum(1 for r in RESULTS if r.passed)
     failed = len(RESULTS) - passed

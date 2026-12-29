@@ -1,0 +1,47 @@
+[
+  {
+    "resource": "alop-iam-auth-public",
+    "resourceMode": 0,
+    "grade": 1,
+    "count": 60,
+    "intervalSec": 1,
+    "controlBehavior": 0,
+    "burst": 20
+  },
+  {
+    "resource": "alop-payment",
+    "resourceMode": 0,
+    "grade": 1,
+    "count": 120,
+    "intervalSec": 1,
+    "controlBehavior": 0,
+    "burst": 40
+  },
+  {
+    "resource": "alop-finance",
+    "resourceMode": 0,
+    "grade": 1,
+    "count": 120,
+    "intervalSec": 1,
+    "controlBehavior": 0,
+    "burst": 40
+  },
+  {
+    "resource": "alop-invoice",
+    "resourceMode": 0,
+    "grade": 1,
+    "count": 80,
+    "intervalSec": 1,
+    "controlBehavior": 0,
+    "burst": 20
+  },
+  {
+    "resource": "alop-asset",
+    "resourceMode": 0,
+    "grade": 1,
+    "count": 300,
+    "intervalSec": 1,
+    "controlBehavior": 0,
+    "burst": 60
+  }
+]

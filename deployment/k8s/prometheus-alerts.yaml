@@ -121,3 +121,29 @@ spec:
           annotations:
             summary: "TENANT_DIRECT merchant certificate expires in < 30 days"
             description: "Rotate credential_ref in Vault / External Secrets Operator before expiry to avoid payment/statement outages."
+    - name: alop.governance.sentinel_rpc
+      rules:
+        - alert: AlopGatewaySentinelRateLimitSpike
+          expr: sum by (path) (rate(alop_sentinel_gateway_blocked_total{namespace="alop-cloud",kind="flow"}[5m])) > 5
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ALOP Gateway Sentinel QPS rate-limiting spike detected"
+            description: "Inspect Sentinel Dashboard and Nacos ALOP_SENTINEL_GROUP flow rules for abusive traffic or tight thresholds."
+        - alert: AlopRpcSentinelCircuitBreakActive
+          expr: sum by (service, resource) (increase(alop_sentinel_rpc_blocked_total{namespace="alop-cloud",kind="degrade"}[5m])) > 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Dubbo 3 Triple RPC Sentinel circuit breaker tripped"
+            description: "Downstream RPC provider degraded; verify financial UNKNOWN outcomes are parked without blind retries."
+        - alert: AlopRpcAuthRejectionDetected
+          expr: sum by (service, reason) (increase(alop_rpc_auth_rejected_total{namespace="alop-cloud"}[5m])) > 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Dubbo 3 provider rejected unauthorized internal RPC call"
+            description: "Check ALOP_INTERNAL_AUTH_TOKEN alignment and x-tenant-id propagation across callers."

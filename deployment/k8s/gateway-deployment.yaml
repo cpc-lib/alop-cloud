@@ -33,6 +33,11 @@ spec:
           env:
             - name: ALOP_GATEWAY_SECURITY_RATE_LIMIT_STORE
               value: "redis"
+            - name: ALOP_INTERNAL_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: ALOP_INTERNAL_AUTH_TOKEN
             - name: SPRING_DATA_REDIS_PASSWORD
               valueFrom:
                 secretKeyRef:
