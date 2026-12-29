@@ -168,6 +168,8 @@ def generate_init_sql() -> None:
     payment_sql = read_sqls([
         flyway / "payment" / "V1__init.sql",
         flyway / "payment" / "V2__payment_domain_hardening.sql",
+        ROOT / "backend" / "alop-payment" / "alop-payment-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__sales_payment_extension.sql",
+        ROOT / "backend" / "alop-payment" / "alop-payment-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__withdraw_order.sql",
         ROOT / "backend" / "alop-payment" / "alop-payment-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__durable_saga_tables.sql",
         flyway / "integration" / "V1__init.sql",
     ])
@@ -234,6 +236,7 @@ def generate_init_sql() -> None:
         flyway / "integration" / "V1__init.sql",
     ])
     infra_geo_sql = read_sqls([
+        ROOT / "backend" / "alop-infra" / "alop-infra-server" / "src" / "main" / "resources" / "db" / "extensions" / "V100__infra_domain_extension.sql",
         ROOT / "backend" / "alop-infra" / "alop-infra-server" / "src" / "main" / "resources" / "db" / "extensions" / "V101__tenant_geo_config.sql",
         ROOT / "backend" / "alop-infra" / "alop-infra-server" / "src" / "main" / "resources" / "db" / "extensions" / "V102__durable_saga_tables.sql",
     ])

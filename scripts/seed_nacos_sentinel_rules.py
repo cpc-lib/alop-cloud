@@ -37,6 +37,36 @@ def validate_rule_file(path: Path) -> str:
     return json.dumps(parsed, ensure_ascii=False, indent=2)
 
 
+def ensure_namespace(nacos_url: str, namespace: str, access_token: str = "") -> None:
+    if not namespace or namespace == "public":
+        return
+    base = nacos_url.rstrip("/")
+    qs = f"?{urllib.parse.urlencode({'accessToken': access_token})}" if access_token else ""
+    try:
+        with urllib.request.urlopen(f"{base}/nacos/v1/console/namespaces{qs}", timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8")).get("data") or []
+            if any(str(ns.get("namespace", "")) == namespace for ns in data):
+                return
+    except Exception:
+        pass
+    body = urllib.parse.urlencode({
+        "customNamespaceId": namespace,
+        "namespaceName": namespace,
+        "namespaceDesc": "ALOP Cloud Governance Namespace",
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        f"{base}/nacos/v1/console/namespaces{qs}",
+        data=body,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        res = resp.read().decode("utf-8").strip()
+        if resp.status != 200 or res.lower() != "true":
+            raise RuntimeError(f"Failed to create Nacos namespace {namespace}: HTTP {resp.status} body={res!r}")
+    print(f"[NAMESPACE] Created Nacos namespace '{namespace}'")
+
+
 def publish_config(
     nacos_url: str,
     data_id: str,
@@ -76,7 +106,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Seed non-secret Sentinel JSON rules into Nacos")
     parser.add_argument("--nacos-url", default="http://127.0.0.1:8848", help="Nacos base URL")
     parser.add_argument("--group", default="ALOP_SENTINEL_GROUP", help="Nacos config group")
-    parser.add_argument("--namespace", default="", help="Nacos namespace ID (blank for public)")
+    parser.add_argument("--namespace", default="alop", help="Nacos namespace ID (default: alop)")
     parser.add_argument("--access-token", default="", help="Optional Nacos auth accessToken")
     parser.add_argument("--dry-run", action="store_true", help="Validate rule files without calling Nacos")
     args = parser.parse_args()
@@ -86,17 +116,20 @@ def main() -> int:
         print(f"[ERROR] No JSON rule files found in {RULES_DIR}", file=sys.stderr)
         return 1
 
+    if not args.dry_run:
+        ensure_namespace(args.nacos_url, args.namespace, access_token=args.access_token)
+
     for path in files:
         data_id = path.stem
         content = validate_rule_file(path)
         if args.dry_run:
-            print(f"[DRY-RUN OK] dataId={data_id} group={args.group} rules={len(json.loads(content))}")
+            print(f"[DRY-RUN OK] dataId={data_id} group={args.group} namespace={args.namespace} rules={len(json.loads(content))}")
         else:
             publish_config(
                 args.nacos_url, data_id, args.group, content,
                 namespace=args.namespace, access_token=args.access_token,
             )
-            print(f"[PUBLISHED] dataId={data_id} group={args.group} rules={len(json.loads(content))}")
+            print(f"[PUBLISHED] dataId={data_id} group={args.group} namespace={args.namespace} rules={len(json.loads(content))}")
     return 0
 
 

@@ -1596,9 +1596,10 @@ def run_loop_9_strong_token_and_payment_refund_invoice_sandbox(
             )
 
 
-def run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok: str, nacos_url: str) -> None:
+def run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok: str, nacos_url: str, nacos_namespace: str = "alop") -> None:
     loop = "L10-NacosSentinelRpc"
     base = nacos_url.rstrip("/")
+    ns_q = f"&namespaceId={urllib.parse.quote(nacos_namespace)}" if nacos_namespace and nacos_namespace != "public" else ""
 
     # 1. Nacos readiness & service registry inspection (ALOP_GROUP + mTLS metadata.secure=true)
     nacos_ok = False
@@ -1609,13 +1610,13 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok: str, nacos_url: str) -> None
         with urllib.request.urlopen(f"{base}/nacos/v1/console/health/readiness", timeout=5) as r:
             nacos_ok = r.status == 200 and "OK" in r.read().decode("utf-8", errors="ignore")
         with urllib.request.urlopen(
-            f"{base}/nacos/v1/ns/service/list?pageNo=1&pageSize=100&groupName=ALOP_GROUP", timeout=5
+            f"{base}/nacos/v1/ns/service/list?pageNo=1&pageSize=100&groupName=ALOP_GROUP{ns_q}", timeout=5
         ) as r:
             svc_data = json.loads(r.read().decode("utf-8"))
             registered_count = int(svc_data.get("count", 0))
         for svc_name in ("alop-iam", "alop-tenant"):
             with urllib.request.urlopen(
-                f"{base}/nacos/v1/ns/instance/list?serviceName={svc_name}&groupName=ALOP_GROUP", timeout=5
+                f"{base}/nacos/v1/ns/instance/list?serviceName={svc_name}&groupName=ALOP_GROUP{ns_q}", timeout=5
             ) as r:
                 insts = json.loads(r.read().decode("utf-8")).get("hosts") or []
                 is_sec = any(str((h.get("metadata") or {}).get("secure", "")).lower() == "true" for h in insts)
@@ -1650,12 +1651,15 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok: str, nacos_url: str) -> None
     ])
 
     def push_gw_rule(content: str) -> bool:
-        body = urllib.parse.urlencode({
+        payload = {
             "dataId": "alop-gateway-gw-flow-rules",
             "group": "ALOP_SENTINEL_GROUP",
             "content": content,
             "type": "json",
-        }).encode("utf-8")
+        }
+        if nacos_namespace and nacos_namespace != "public":
+            payload["tenant"] = nacos_namespace
+        body = urllib.parse.urlencode(payload).encode("utf-8")
         r_req = urllib.request.Request(
             f"{base}/nacos/v1/cs/configs",
             data=body,
@@ -1725,6 +1729,7 @@ def main() -> int:
     parser.add_argument("--internal-token", default=os.environ.get("ALOP_LOCAL_INTERNAL_AUTH_TOKEN", ""))
     parser.add_argument("--payment-callback-secret", default=os.environ.get("ALOP_LOCAL_PAYMENT_CALLBACK_SECRET", ""))
     parser.add_argument("--nacos-url", default=os.environ.get("ALOP_LOCAL_NACOS_URL", ""))
+    parser.add_argument("--nacos-namespace", default=os.environ.get("ALOP_LOCAL_NACOS_NAMESPACE", "alop"))
     args = parser.parse_args()
 
     alice_tok = login("alice")
@@ -1744,7 +1749,7 @@ def main() -> int:
             alice_tok, args.internal_token, args.payment_callback_secret
         )
     if args.nacos_url:
-        run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok, args.nacos_url)
+        run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok, args.nacos_url, args.nacos_namespace)
 
     passed = sum(1 for r in RESULTS if r.passed)
     failed = len(RESULTS) - passed

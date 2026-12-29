@@ -6,7 +6,7 @@ spring:
       discovery:
         enabled: ${SPRING_CLOUD_NACOS_DISCOVERY_ENABLED:false}
         server-addr: ${ALOP_NACOS_SERVER_ADDR:nacos:8848}
-        namespace: ${ALOP_NACOS_NAMESPACE:public}
+        namespace: ${ALOP_NACOS_NAMESPACE:alop}
         group: ${ALOP_NACOS_GROUP:ALOP_GROUP}
         metadata:
           secure: "true"
@@ -22,7 +22,7 @@ spring:
         flow:
           nacos:
             server-addr: ${ALOP_NACOS_SERVER_ADDR:nacos:8848}
-            namespace: ${ALOP_NACOS_NAMESPACE:public}
+            namespace: ${ALOP_NACOS_NAMESPACE:alop}
             group-id: ${ALOP_SENTINEL_GROUP:ALOP_SENTINEL_GROUP}
             data-id: ${spring.application.name}-flow-rules
             data-type: json
@@ -30,7 +30,7 @@ spring:
         degrade:
           nacos:
             server-addr: ${ALOP_NACOS_SERVER_ADDR:nacos:8848}
-            namespace: ${ALOP_NACOS_NAMESPACE:public}
+            namespace: ${ALOP_NACOS_NAMESPACE:alop}
             group-id: ${ALOP_SENTINEL_GROUP:ALOP_SENTINEL_GROUP}
             data-id: ${spring.application.name}-degrade-rules
             data-type: json

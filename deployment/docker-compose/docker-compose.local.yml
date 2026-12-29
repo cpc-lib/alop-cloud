@@ -18,7 +18,8 @@ services:
       - -proot123456
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   redis:
     image: redis:7.4-alpine
     ports:
@@ -42,7 +43,8 @@ services:
       - nc -z 127.0.0.1 5672
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   zipkin:
     image: openzipkin/zipkin:3.4
     environment:
@@ -156,7 +158,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20800'
       SPRING_CLOUD_NACOS_DISCOVERY_IP: alop-tenant
     command:
@@ -171,7 +173,8 @@ services:
       - nc -z 127.0.0.1 48100
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-iam:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -218,7 +221,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20801'
       SPRING_CLOUD_NACOS_DISCOVERY_IP: alop-iam
     command:
@@ -233,7 +236,8 @@ services:
       - nc -z 127.0.0.1 48101
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-asset:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -274,7 +278,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20805'
     command:
     - java
@@ -288,7 +292,8 @@ services:
       - nc -z 127.0.0.1 48105
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-reservation:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -322,7 +327,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20806'
     command:
     - java
@@ -336,7 +341,8 @@ services:
       - nc -z 127.0.0.1 48106
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-crm:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -370,7 +376,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20807'
     command:
     - java
@@ -384,7 +390,8 @@ services:
       - nc -z 127.0.0.1 48107
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-billing:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -424,7 +431,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20809'
     command:
     - java
@@ -438,7 +445,8 @@ services:
       - nc -z 127.0.0.1 48109
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-payment:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -480,7 +488,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20811'
     command:
     - java
@@ -494,7 +502,8 @@ services:
       - nc -z 127.0.0.1 48111
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-finance:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -538,7 +547,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20812'
     command:
     - java
@@ -552,7 +561,8 @@ services:
       - nc -z 127.0.0.1 48112
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-operations:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -593,7 +603,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20817'
     command:
     - java
@@ -607,7 +617,8 @@ services:
       - nc -z 127.0.0.1 48117
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-ap:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -647,7 +658,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20814'
     command:
     - java
@@ -661,7 +672,8 @@ services:
       - nc -z 127.0.0.1 48114
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-owner-settlement:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -696,7 +708,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20815'
     command:
     - java
@@ -710,7 +722,8 @@ services:
       - nc -z 127.0.0.1 48115
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-notification:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -749,7 +762,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20816'
     command:
     - java
@@ -763,7 +776,8 @@ services:
       - nc -z 127.0.0.1 48116
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-workflow:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -798,7 +812,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20804'
     command:
     - java
@@ -812,7 +826,8 @@ services:
       - nc -z 127.0.0.1 48104
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-infra:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -851,7 +866,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20803'
     command:
     - java
@@ -865,7 +880,8 @@ services:
       - nc -z 127.0.0.1 48103
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-organization:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -898,7 +914,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20802'
     command:
     - java
@@ -912,7 +928,8 @@ services:
       - nc -z 127.0.0.1 48102
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-agreement:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -950,7 +967,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20808'
     command:
     - java
@@ -964,7 +981,8 @@ services:
       - nc -z 127.0.0.1 48108
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-invoice:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1011,7 +1029,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20813'
     command:
     - java
@@ -1025,7 +1043,8 @@ services:
       - nc -z 127.0.0.1 48113
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-tax:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1058,7 +1077,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20810'
     command:
     - java
@@ -1072,7 +1091,8 @@ services:
       - nc -z 127.0.0.1 48110
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-file:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1110,7 +1130,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20819'
     command:
     - java
@@ -1124,7 +1144,8 @@ services:
       - nc -z 127.0.0.1 48119
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-integration:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1157,7 +1178,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20820'
     command:
     - java
@@ -1171,7 +1192,8 @@ services:
       - nc -z 127.0.0.1 48120
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-gateway:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1248,7 +1270,8 @@ services:
       - nc -z 127.0.0.1 48080
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-search:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1292,7 +1315,7 @@ services:
       ALOP_SENTINEL_ENABLED: ${ALOP_LOCAL_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_LOCAL_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
-      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
+      DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20818'
     command:
     - java
@@ -1306,7 +1329,8 @@ services:
       - nc -z 127.0.0.1 48118
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-admin-web:
     image: nginx:1.27-alpine
     depends_on:

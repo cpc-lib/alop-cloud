@@ -61,6 +61,16 @@ INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3015, 4001);
 
 INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code) VALUES
+  (4015, 'reconciliation:handle', 'Handle Reconciliation Center', 'finance'),
+  (4016, 'payment:refund:approve', 'Approve Refunds and Withdraws', 'payment'),
+  (4017, 'ap:supplier:manage', 'Manage Suppliers', 'ap'),
+  (4018, 'ap:supplier:view', 'View Suppliers', 'ap'),
+  (4019, 'ap:payable:view', 'View Payables', 'ap'),
+  (4020, 'ap:payout:execute', 'Execute AP Payout Bridge', 'ap'),
+  (4021, 'owner:manage', 'Manage Owners', 'owner'),
+  (4022, 'owner:view', 'View Owners', 'owner'),
+  (4023, 'owner:settlement:calculate', 'Calculate Owner Settlements', 'owner'),
+  (4024, 'owner:settlement:approve', 'Approve Owner Settlements', 'owner'),
   (4041, 'agreement:approve', 'Approve Agreement', 'agreement'),
   (4042, 'agreement:sign', 'Sign Agreement', 'agreement'),
   (4043, 'agreement:terminate', 'Terminate Agreement', 'agreement'),
@@ -90,6 +100,8 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4067, 'finance:receivable:view', 'View Finance Receivables', 'finance');
 
 INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
+  (3001, 4015), (3001, 4016), (3001, 4017), (3001, 4018), (3001, 4019),
+  (3001, 4020), (3001, 4021), (3001, 4022), (3001, 4023), (3001, 4024),
   (3001, 4041), (3001, 4042), (3001, 4043), (3001, 4044), (3001, 4045),
   (3001, 4046), (3001, 4047), (3001, 4048), (3001, 4049),
   (3001, 4050), (3001, 4051), (3001, 4052), (3001, 4053),
@@ -117,9 +129,82 @@ INSERT IGNORE INTO user_role (tenant_id, membership_id, role_id) VALUES
   (100, 5015, 3015);
 
 -- =====================================================================
--- 1. alop_asset: certificates & ownership units
+-- 1. alop_asset: base assets, resource units, listings, certificates & ownership
 -- =====================================================================
 USE alop_asset;
+
+INSERT IGNORE INTO asset
+  (id, tenant_id, asset_code, asset_name, asset_type, ownership_type, operation_mode,
+   country_code, province_code, city_code, district_code, address, longitude, latitude,
+   status, management_team_id, created_by, created_at, updated_by, updated_at, version, deleted, org_id)
+VALUES
+  (101, 100, 'AST-SH-001', '上海云杉静安中心', 'BUILDING', 'SELF_OWNED', 'SELF_OPERATED',
+   'CN', '310000', 'SHANGHAI', '310106', '上海市静安区南京西路1601号', 121.4485000, 31.2244000,
+   'ACTIVE', NULL, 1001, NOW(3), 1001, NOW(3), 0, 0, 6002),
+  (201, 100, 'AST-BJ-001', '北京国贸云杉大厦', 'BUILDING', 'SELF_OWNED', 'SELF_OPERATED',
+   'CN', '110000', 'BEIJING', '110105', '北京市朝阳区建国门外大街1号', 116.4586000, 39.9088000,
+   'ACTIVE', NULL, 1001, NOW(3), 1001, NOW(3), 0, 0, 6005),
+  (301, 100, 'AST-SZ-001', '深圳湾云杉创投中心', 'BUILDING', 'SELF_OWNED', 'SELF_OPERATED',
+   'CN', '440000', 'SHENZHEN', '440305', '深圳市南山区科技园南区8号', 113.9438000, 22.5333000,
+   'ACTIVE', NULL, 1001, NOW(3), 1001, NOW(3), 0, 0, 6003),
+  (401, 100, 'AST-HZ-001', '杭州钱江云杉公馆', 'BUILDING', 'SELF_OWNED', 'SELF_OPERATED',
+   'CN', '330000', 'HANGZHOU', '330102', '杭州市上城区富春路701号', 120.2134000, 30.2520000,
+   'ACTIVE', NULL, 1001, NOW(3), 1001, NOW(3), 0, 0, 6002),
+  (501, 100, 'AST-CD-001', '成都金融城云杉广场', 'BUILDING', 'SELF_OWNED', 'SELF_OPERATED',
+   'CN', '510000', 'CHENGDU', '510107', '成都市武侯区天府大道北段966号', 104.0658000, 30.5784000,
+   'ACTIVE', NULL, 1001, NOW(3), 1001, NOW(3), 0, 0, 6005);
+
+INSERT IGNORE INTO resource_unit
+  (id, tenant_id, asset_id, space_id, resource_code, resource_name, resource_type, area, capacity,
+   rentable, sellable, physical_status, sale_status, version, deleted, created_at, updated_at)
+VALUES
+  (9001, 100, 101, NULL, 'APT-A802',    '云杉公寓 · 静安精选 Loft',        'APARTMENT_UNIT', 58.50, 2, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9002, 100, 101, NULL, 'SUITE-B1201', '中环商务中心 A座 · 12F 精装办公', 'OFFICE_UNIT',    145.00, 20, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9003, 100, 101, NULL, 'SHOP-C103',   '梧桐里街区 · 1F 临街旺铺',        'RETAIL_SHOP',    86.00, 10, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9004, 100, 101, NULL, 'PARK-P208',   '云杉 B2 充电桩专属车位',          'PARKING_SPACE',  15.00, 1, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9005, 100, 101, NULL, 'APT-D405',    '静安青年公寓 · 阳光开间',         'APARTMENT_UNIT', 36.00, 1, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9006, 100, 101, NULL, 'APT-E1602',   '云杉华府 · 南北通透两居',         'APARTMENT_UNIT', 96.00, 4, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9007, 100, 101, NULL, 'APT-F1108',   '苏河湾公寓 · 景观一居',           'APARTMENT_UNIT', 66.00, 2, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9008, 100, 101, NULL, 'APT-G903',    '云杉公馆 · 地铁口两居',           'APARTMENT_UNIT', 82.00, 3, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9101, 100, 201, NULL, 'BJ-GM1806',   '国贸云杉公寓 · CBD 一居',         'APARTMENT_UNIT', 64.00, 2, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9102, 100, 201, NULL, 'BJ-SJ601',    '双井公寓 · 温馨精装一居',         'APARTMENT_UNIT', 56.00, 2, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9103, 100, 201, NULL, 'BJ-WJ902',    '望京国际大厦 · 16F 办公',         'OFFICE_UNIT',    168.00, 24, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9201, 100, 301, NULL, 'SZ-NS1205',   '南山科技园 · 精装公寓',           'APARTMENT_UNIT', 52.00, 2, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9202, 100, 301, NULL, 'SZ-FT2201',   '福田中心 · 南北通透两居',         'APARTMENT_UNIT', 89.00, 3, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9301, 100, 401, NULL, 'HZ-QJ1508',   '钱江新城 · 轻奢一居',             'APARTMENT_UNIT', 62.00, 2, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9302, 100, 401, NULL, 'HZ-WL806',    '未来科技城 · 创客 Loft',          'APARTMENT_UNIT', 48.00, 2, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3)),
+  (9401, 100, 501, NULL, 'CD-JR1002',   '金融城 · 品质套二公寓',           'APARTMENT_UNIT', 84.00, 3, 1, 0, 'AVAILABLE', 'NOT_FOR_SALE', 0, 0, NOW(3), NOW(3));
+
+INSERT IGNORE INTO resource_listing_profile
+  (resource_unit_id, tenant_id, city_code, city_name, monthly_rent, orientation, distance_meters,
+   nearby_landmark, district_name, longitude, latitude, highlights, listing_status, data_version,
+   updated_at, cover_file_id, cover_url, gallery_json, prelisted)
+VALUES
+  (9001, 100, 'SHANGHAI', '上海', 5200.00,  'SOUTH',       300, '静安寺地铁站', '静安区', 121.4485000, 31.2244000, '朝南采光,拎包入住', 'PUBLISHED', 1, NOW(3), NULL, 'http://localhost:49000/alop-listings-public/t/100/listing/9001/cover-loft.jpg',    NULL, 0),
+  (9002, 100, 'SHANGHAI', '上海', 18800.00, 'SOUTHEAST',   480, '南京西路商圈', '静安区', 121.4510000, 31.2260000, '甲级写字楼,精装交付', 'PUBLISHED', 1, NOW(3), NULL, 'http://localhost:49000/alop-listings-public/t/100/listing/9002/cover-office.jpg',  NULL, 0),
+  (9003, 100, 'SHANGHAI', '上海', 14500.00, 'SOUTH',       620, '梧桐里步行街', '静安区', 121.4460000, 31.2220000, '沿街展示面宽',      'PUBLISHED', 1, NOW(3), NULL, 'http://localhost:49000/alop-listings-public/t/100/listing/9003/cover-shop.jpg',    NULL, 0),
+  (9004, 100, 'SHANGHAI', '上海', 680.00,   'NORTH',       150, '云杉地下车库', '静安区', 121.4485000, 31.2244000, '快充车位',          'PUBLISHED', 1, NOW(3), NULL, 'http://localhost:49000/alop-listings-public/t/100/listing/9004/cover-parking.jpg', NULL, 0),
+  (9005, 100, 'SHANGHAI', '上海', 3400.00,  'EAST',        420, '静安寺地铁站', '静安区', 121.4490000, 31.2250000, '青年社区',          'PUBLISHED', 1, NOW(3), NULL, NULL, NULL, 0),
+  (9006, 100, 'SHANGHAI', '上海', 8600.00,  'NORTH_SOUTH', 850, '静安公园',     '静安区', 121.4470000, 31.2230000, '南北通透',          'PUBLISHED', 1, NOW(3), NULL, NULL, NULL, 0),
+  (9007, 100, 'SHANGHAI', '上海', 6400.00,  'SOUTHEAST',   380, '苏河湾万象天地', '静安区', 121.4720000, 31.2440000, '景观视野',        'PUBLISHED', 1, NOW(3), NULL, NULL, NULL, 0),
+  (9008, 100, 'SHANGHAI', '上海', 7600.00,  'SOUTH',       520, '汉中路地铁站', '静安区', 121.4580000, 31.2420000, '双轨交汇',          'PUBLISHED', 1, NOW(3), NULL, NULL, NULL, 0),
+  (9101, 100, 'BEIJING',  '北京', 6800.00,  'SOUTH',       320, '国贸地铁站',   '朝阳区', 116.4586000, 39.9088000, 'CBD核心',           'PUBLISHED', 1, NOW(3), NULL, NULL, NULL, 0),
+  (9102, 100, 'BEIJING',  '北京', 5900.00,  'SOUTH',       380, '双井地铁站',   '朝阳区', 116.4620000, 39.8930000, '精装一居',          'PUBLISHED', 1, NOW(3), NULL, NULL, NULL, 0),
+  (9103, 100, 'BEIJING',  '北京', 21600.00, 'SOUTHEAST',   460, '望京SOHO',     '朝阳区', 116.4800000, 39.9960000, '整层办公',          'PUBLISHED', 1, NOW(3), NULL, NULL, NULL, 0),
+  (9201, 100, 'SHENZHEN', '深圳', 5600.00,  'SOUTH',       280, '高新园地铁站', '南山区', 113.9438000, 22.5333000, '步行可达大厂',      'PUBLISHED', 1, NOW(3), NULL, NULL, NULL, 0),
+  (9202, 100, 'SHENZHEN', '深圳', 9400.00,  'NORTH_SOUTH', 350, '市民中心',     '福田区', 114.0590000, 22.5430000, '品质两居',          'PUBLISHED', 1, NOW(3), NULL, NULL, NULL, 0),
+  (9301, 100, 'HANGZHOU', '杭州', 4900.00,  'SOUTH',       360, '市民中心地铁站', '上城区', 120.2134000, 30.2520000, '钱塘江景',        'PUBLISHED', 1, NOW(3), NULL, NULL, NULL, 0),
+  (9302, 100, 'HANGZHOU', '杭州', 3800.00,  'SOUTHEAST',   420, 'EFC欧美金融城', '余杭区', 120.0030000, 30.2810000, '创客Loft',         'PUBLISHED', 1, NOW(3), NULL, NULL, NULL, 0),
+  (9401, 100, 'CHENGDU',  '成都', 3600.00,  'SOUTH',       310, '金融城地铁站', '武侯区', 104.0658000, 30.5784000, '品质套二',          'PUBLISHED', 1, NOW(3), NULL, NULL, NULL, 0);
+
+INSERT IGNORE INTO offering
+  (id, tenant_id, offering_code, resource_unit_id, source_valuation_id, offering_name, offering_type,
+   pricing_model, currency, base_price, guidance_price, minimum_price, valid_from, valid_to,
+   minimum_duration_minutes, maximum_duration_minutes, status, version)
+VALUES
+  (1, 100, 'OFF-DEMO-9001', 9001, NULL, '云杉公寓 A802 长租方案', 'LEASE',
+   'MONTHLY', 'CNY', 5200.00, 5200.00, 4800.00, '2025-01-01 00:00:00.000', '2028-12-31 23:59:59.000',
+   43200, 525600, 'ACTIVE', 0);
 
 INSERT IGNORE INTO asset_certificate
   (id, tenant_id, asset_id, resource_unit_id, cert_type, cert_no, owner_unit_name,
@@ -534,7 +619,11 @@ VALUES
   (988003, 100, 'AGR-2026-MOVE-OUT', 'LEASE', 1001,
    NULL, 3, 3, NULL,
    NOW(3), '2025-12-01 00:00:00.000', '2026-12-31 23:59:59.000', 'CNY', 60000.00, 15000.00,
-   'EFFECTIVE', 'NONE', 'wf-agr-demo-03', 1, NOW(3), NOW(3));
+   'EFFECTIVE', 'NONE', 'wf-agr-demo-03', 1, NOW(3), NOW(3)),
+  (988004, 100, 'AGR-REN-PRE-988003-5424', 'RENEWAL', 1001,
+   NULL, 4, 4, 988003,
+   NULL, '2027-01-01 00:00:00.000', '2027-12-31 23:59:59.000', 'CNY', 64800.00, 16000.00,
+   'DRAFT', 'NONE', NULL, 0, NOW(3), NOW(3));
 
 INSERT IGNORE INTO handover_order
   (id, tenant_id, handover_no, agreement_id, handover_type, planned_at, completed_at, status, signed_file_id)
@@ -561,14 +650,16 @@ INSERT IGNORE INTO security_deposit_account
    deducted_amount, refunded_amount, reserved_refund_amount, available_balance, status, version, created_at, updated_at)
 VALUES
   (986001, 100, 988001, 1001, 'CNY', 12000.00, 12000.00, 0.00, 0.00, 0.00, 12000.00, 'HELD', 0, NOW(3), NOW(3)),
-  (986003, 100, 988003, 1001, 'CNY', 15000.00, 15000.00, 0.00, 0.00, 0.00, 15000.00, 'HELD', 0, NOW(3), NOW(3));
+  (986003, 100, 988003, 1001, 'CNY', 15000.00, 15000.00, 251.00, 14749.00, 0.00, 0.00, 'CLOSED', 2, NOW(3), NOW(3));
 
 INSERT IGNORE INTO security_deposit_transaction
   (id, tenant_id, deposit_account_id, transaction_type, source_type, source_id, amount, currency,
    occurred_at, reason, idempotency_key, created_by, created_at)
 VALUES
-  (986101, 100, 986001, 'RECEIPT', 'AGREEMENT', 988001, 12000.00, 'CNY', NOW(3), '签约收取履约押金', 'seed-dep-988001', 1001, NOW(3)),
-  (986103, 100, 986003, 'RECEIPT', 'AGREEMENT', 988003, 15000.00, 'CNY', NOW(3), '签约收取履约押金', 'seed-dep-988003', 1001, NOW(3));
+  (986101, 100, 986001, 'RECEIPT',   'AGREEMENT', 988001, 12000.00, 'CNY', NOW(3), '签约收取履约押金', 'seed-dep-988001', 1001, NOW(3)),
+  (986103, 100, 986003, 'RECEIPT',   'AGREEMENT', 988003, 15000.00, 'CNY', NOW(3), '签约收取履约押金', 'seed-dep-988003', 1001, NOW(3)),
+  (986104, 100, 986003, 'DEDUCTION', 'HANDOVER',  988903,   251.00, 'CNY', NOW(3), '退租水电抄表扣款（水¥81+电¥170）', 'seed-dep-988003-ded', 1001, NOW(3)),
+  (986105, 100, 986003, 'REFUND',    'AGREEMENT', 988003, 14749.00, 'CNY', NOW(3), '退租结算退还余款并结清押金', 'seed-dep-988003-ref', 1001, NOW(3));
 
 -- =====================================================================
 -- 12. alop_invoice: sample electronic invoice for Alice (userId=1001)

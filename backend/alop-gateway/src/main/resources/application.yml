@@ -6,7 +6,7 @@ spring:
       discovery:
         enabled: ${SPRING_CLOUD_NACOS_DISCOVERY_ENABLED:false}
         server-addr: ${ALOP_NACOS_SERVER_ADDR:nacos:8848}
-        namespace: ${ALOP_NACOS_NAMESPACE:public}
+        namespace: ${ALOP_NACOS_NAMESPACE:alop}
         group: ${ALOP_NACOS_GROUP:ALOP_GROUP}
       config:
         enabled: false
