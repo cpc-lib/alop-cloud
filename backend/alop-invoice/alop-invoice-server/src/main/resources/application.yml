@@ -50,6 +50,8 @@ alop:
       fallback-local-pdf: ${ALOP_INVOICE_NUONUO_FALLBACK_LOCAL_PDF:true}
       pdf-fetch-timeout: ${ALOP_INVOICE_NUONUO_PDF_FETCH_TIMEOUT:8s}
   security:
+    internal:
+      enabled: ${ALOP_INTERNAL_ZONE_ENABLED:false}
     downstream:
       jwk-set-uri: ${ALOP_JWT_JWK_SET_URI:}
       issuer: ${ALOP_JWT_ISSUER:}

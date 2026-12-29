@@ -36,12 +36,16 @@ server:
     min-response-size: 1024
     mime-types: application/json,text/plain,text/html,text/css,application/javascript
 alop:
+  internal:
+    auth-token: ${ALOP_INTERNAL_AUTH_TOKEN:}
   geo:
     amap:
       base-url: ${ALOP_AMAP_BASE_URL:https://restapi.amap.com}
       web-service-key: ${ALOP_AMAP_WEB_SERVICE_KEY:}
       monthly-quota: ${ALOP_AMAP_MONTHLY_QUOTA:5000}
   security:
+    internal:
+      enabled: ${ALOP_INTERNAL_ZONE_ENABLED:false}
     downstream:
       jwk-set-uri: ${ALOP_JWT_JWK_SET_URI:}
       issuer: ${ALOP_JWT_ISSUER:}

@@ -29,10 +29,14 @@ mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
 alop:
+  internal:
+    auth-token: ${ALOP_INTERNAL_AUTH_TOKEN:}
   messaging:
     internal:
       service-name: alop-search
   security:
+    internal:
+      enabled: ${ALOP_INTERNAL_ZONE_ENABLED:false}
     downstream:
       jwk-set-uri: ${ALOP_JWT_JWK_SET_URI:}
       issuer: ${ALOP_JWT_ISSUER:}

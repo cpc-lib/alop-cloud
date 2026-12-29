@@ -28,7 +28,11 @@ server:
     client-auth: need
     bundle: ${ALOP_TENANT_SERVER_SSL_BUNDLE:tenant-server}
 alop:
+  internal:
+    auth-token: ${ALOP_INTERNAL_AUTH_TOKEN:}
   security:
+    internal:
+      enabled: ${ALOP_INTERNAL_ZONE_ENABLED:false}
     mtls:
       enforce-caller-allowlist: ${ALOP_MTLS_ENFORCE_CALLER_ALLOWLIST:false}
     iam:
