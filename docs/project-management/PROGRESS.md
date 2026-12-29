@@ -1,11 +1,93 @@
 # ALOP Cloud 真实进度台账（PROGRESS）
 
-> 更新时间：2026-12-28  
+> 更新时间：2026-12-29  
 > 当前主干：`main`（冻结基线 `spec/alop-v7.0/` 零改动，`git diff --exit-code -- spec/alop-v7.0/` 退出码 `0`）
 
 ---
 
-## 0.0 2026-12-28 发版前全量总回归复检（覆盖 `de3ede69 → bb85065d → d2f6bf1b` 连续 8 笔主干提交）
+## 0.0 Saga 持久化与对账改造（进行中，2026-12-29 立项）
+
+> **目标**：把 21 个模块中的 24 个内存态 Saga 编排器改为「每步落库、崩溃可续传」的持久化执行，并补齐到期自动重驱动对账与业务级对账报表。
+>
+> **依据**：
+> - [architecture-baseline.md](../../spec/alop-v7.0/01-architecture/architecture-baseline.md) 一致性分类：`Agreement Sign`、`Tenant Provisioning`、`Tenant Migration`、`Invoice Quota` 四项被规范明确归为 **Saga Business Consistency**。
+> - [ADR-013-refund-finance-reservation.md](../../spec/alop-v7.0/01-architecture/adr/ADR-013-refund-finance-reservation.md)：退款预留 `SUCCESS→Confirm`、`FAILED/CANCELLED→Release`、`UNKNOWN→保持占用`，且 Reserve/Confirm/Release 均需幂等。
+> - 冻结基线 `spec/alop-v7.0/` 全程零改动（无通用 Saga 表定义，故新增表属框架扩展，与既有 `mq_outbox` / `mq_inbox` 同性质）。
+
+### 0.0.1 已完成：通用 Saga 内核
+
+新增模块 **`backend/alop-framework/alop-spring-boot-starter-saga`**（已注册进 `alop-framework/pom.xml`）：
+
+| 组件 | 职责 |
+| --- | --- |
+| [`SagaStore`](../../backend/alop-framework/alop-spring-boot-starter-saga/src/main/java/cc/ivera/alop/framework/saga/SagaStore.java) / [`JdbcSagaStore`](../../backend/alop-framework/alop-spring-boot-starter-saga/src/main/java/cc/ivera/alop/framework/saga/JdbcSagaStore.java) / [`SagaMapper.xml`](../../backend/alop-framework/alop-spring-boot-starter-saga/src/main/resources/mapper/SagaMapper.xml) | `saga_instance` / `saga_step` 持久化；强类型 RowEntity + 显式 `<resultMap>`；状态 CAS + 租约抢占，零 `SELECT ... FOR UPDATE` |
+| [`DurableSagaExecutor`](../../backend/alop-framework/alop-spring-boot-starter-saga/src/main/java/cc/ivera/alop/framework/saga/DurableSagaExecutor.java) | 逐步持久化、崩溃续传、逆序补偿、`UNKNOWN` 不盲重试 |
+| [`SagaRecoveryJob`](../../backend/alop-framework/alop-spring-boot-starter-saga/src/main/java/cc/ivera/alop/framework/saga/SagaRecoveryJob.java) | 对账：抢占 `RETRY_WAIT` 到期或租约过期的 `RUNNING` Saga 自动重驱动；未注册定义 / 转人工时经 `SagaAlertSink` 告警 |
+| [`SagaRetryPolicy`](../../backend/alop-framework/alop-spring-boot-starter-saga/src/main/java/cc/ivera/alop/framework/saga/SagaRetryPolicy.java) | Java 侧指数退避，SQL 不使用库函数，MySQL / H2 行为一致 |
+
+关键语义（与仓内红线对齐）：
+- 每步先落库再执行下一步，已 `SUCCEEDED` 的步骤永不重跑 → 崩溃从断点续传；
+- 步骤返回 `UNKNOWN` 一律转 `SagaStatus.MANUAL_INTERVENTION`，恢复任务绝不再驱动（对应「资金 UNKNOWN 禁止盲重试」），仅告警；
+- 重试次数耗尽同样转人工，不会无限循环；
+- 补偿按 `step_seq` 逆序执行且幂等，补偿失败亦转人工；
+- 租约 + 状态 CAS 保证同一 Saga 仅一个 worker 驱动，worker 崩溃后租约到期由对账任务接管；
+- 所有 SQL 显式带 `tenant_id` 谓词，Mapper 层无无类型 `Map`。
+
+验证：新增 [`DurableSagaExecutorTest`](../../backend/alop-framework/alop-spring-boot-starter-saga/src/test/java/cc/ivera/alop/framework/saga/DurableSagaExecutorTest.java) `11/11 PASS`（续传、UNKNOWN 停车、重试耗尽、逆序补偿、补偿失败、按到期时间重驱动、未注册类型告警、租约互斥、多租户隔离、定义校验）；全仓 `mvn -f backend/pom.xml clean test -B` **BUILD SUCCESS**；`git diff --exit-code -- spec/alop-v7.0/` 退出码 `0`。
+
+### 0.0.2 待改造清单（21 模块 / 35 个 main 类 = 24 编排器 + 6 Port + 5 状态类型）
+
+复现命令：`find backend -path '*/src/main/java/*/application/saga' -type d | wc -l` → `21`；`find backend -path '*/application/saga/*.java' -not -path '*/target/*' -not -path '*/src/test/*' -not -name 'package-info.java' | wc -l` → `35`。
+
+| 模块 | Saga 编排器（待持久化） | 配套 Port / 状态类型 |
+| --- | --- | --- |
+| alop-payment | `RefundReservationSaga` | `FinanceRefundReservationPort` |
+| alop-finance | `RefundReservationSagaCoordinator` | `PaymentRefundPort` |
+| alop-tenant | `TenantProvisioningSaga`、`TenantMigrationSaga`、`TenantRetentionSaga` | `TenantSagaStepStatus` |
+| alop-iam | —（仅状态类） | `TenantProvisioningSagaState` |
+| alop-agreement | `AgreementSignSagaCoordinator`、`ResourceTransferSagaCoordinator`（后者已有 `agreement_resource_transfer_saga` 表，需并入内核） | `ReservationCommitPort` |
+| alop-reservation | `CommitReservationSaga` | — |
+| alop-billing | `BillingSagaCoordinator` | `BillingSagaStep` |
+| alop-ap | `PayoutExecutionSagaCoordinator`、`OwnerSettlementPayableSagaCoordinator` | `PayoutProviderPort` |
+| alop-owner-settlement | `StatementPayableSagaCoordinator` | — |
+| alop-invoice | `InvoiceEmailDeliverySaga`、**`InvoiceQuotaSaga`（缺失，见 0.0.4）** | — |
+| alop-tax | `TaxRulePublicationSaga` | — |
+| alop-organization | `MembershipOffboardingTransferSaga` | — |
+| alop-asset | `ResourceSaleCoordinator` | `ResourceSaleSagaState`、`ResourceSaleSagaStatus` |
+| alop-operations | `RenovationConflictSagaCoordinator` | `ScheduleBlockPort` |
+| alop-crm | `LeadConversionSagaCoordinator` | `CustomerConversionPort` |
+| alop-file | `FileUploadSagaCoordinator` | — |
+| alop-search | `TenantReindexSaga` | — |
+| alop-workflow | `WorkflowApprovalSaga` | — |
+| alop-notification | `NotificationFallbackCoordinator` | — |
+| alop-infra | `IntegrationRecoverySaga` | — |
+| alop-integration | `IntegrationRecoverySaga` | — |
+
+### 0.0.3 分批计划与验收标准
+
+| 批次 | 范围 | 排序依据 |
+| --- | --- | --- |
+| 批次1 | `alop-payment` + `alop-finance` 退款预留 | ADR-013 资金链路，风险最高；UNKNOWN 语义最严格 |
+| 批次2 | `alop-tenant` 开通/迁移/保留 + `alop-iam` 开通状态 | 规范点名 `Tenant Provisioning` / `Tenant Migration`；跨租户、跨服务 |
+| 批次3 | `alop-agreement` 签约/资源转移 + `alop-reservation` 提交 + `alop-billing` 账单流转 | 规范点名 `Agreement Sign`；与合同快照一致性直接相关 |
+| 批次4 | `alop-ap` 付款执行 + `alop-owner-settlement` + `alop-invoice`（含补齐 Quota Saga）+ `alop-tax` + `alop-organization` + `alop-asset` | 资金出款与票据，风险次高 |
+| 批次5 | `alop-operations` / `alop-crm` / `alop-file` / `alop-search` / `alop-workflow` / `alop-notification` / `alop-infra` / `alop-integration` | 观测类与恢复类，Saga 丢失仅影响最终一致性 |
+| 收尾 | `alop-finance` 对账中心补 Saga 维度差异报表与告警指标 | 业务级对账可见性 |
+
+每批统一验收标准：
+1. 该服务新增 Flyway 迁移，建 `saga_instance` / `saga_step` 两表（含 `(tenant_id, saga_type, saga_key)` 与 `(tenant_id, saga_id, step_name)` 唯一键）；
+2. 编排器改由 `DurableSagaExecutor` 驱动，步骤幂等，补偿按逆序；
+3. 对账任务注册该服务的 `SagaDefinition` 并按调度周期运行；
+4. 新增单测覆盖：续传、`UNKNOWN` 停车、补偿成功/失败、租约互斥；
+5. `mvn -pl <module> -am clean test` 与全仓 `mvn -f backend/pom.xml clean test -B` 均 `BUILD SUCCESS`，且 `git diff --exit-code -- spec/alop-v7.0/` 退出码 `0`。
+
+### 0.0.4 规范要求但代码未落地
+
+- **Invoice Quota（开票额度预占）**：规范将它列为 Saga Business Consistency，但全仓无 `QuotaSaga` 实现，当前仅有 [HttpFinanceInvoiceQuotaAdapter.java](../../backend/alop-invoice/alop-invoice-server/src/main/java/cc/ivera/alop/invoice/infrastructure/integration/HttpFinanceInvoiceQuotaAdapter.java) 同步预占/释放 + 本地事务失败补偿。跨服务「预占 → 开票 → 确认/释放」缺少崩溃续传与对账能力，并入批次4 补齐。
+
+---
+
+## 0.0a 2026-12-28 发版前全量总回归复检（覆盖 `de3ede69 → bb85065d → d2f6bf1b` 连续 8 笔主干提交）
 
 - **全仓 85 模块 Maven 单元测试与打包**（`mvn -f backend/pom.xml clean package "-Dmaven.compiler.useIncrementalCompilation=false" -B`）：**`BUILD SUCCESS`（`85/85` 模块、`1005/1005 PASS, 0 FAIL, 0 ERROR, 0 SKIP`，耗时 `02:27`，`22/22` 可执行 Fat JAR 完整生成）**。
 - **真实 MySQL 8.4 + RabbitMQ 3.13 + Redis 7 中间件集成测试**（`python scripts/verify_rabbit_mysql_docker.py`）：**`12/12` IT 类、`47/47 PASS, 0 FAIL, 0 ERROR, 0 SKIP`**（耗时 `1m10s`，含 `InvoiceQuotaConcurrencyIT` / `FinanceAllocationConcurrencyIT` / `PaymentCallbackConcurrencyIT` / `ReservationConcurrencyIT` / `BusinessClosureSagaIT` 等全量并发与 Saga 校验，一次性容器清理零残留）。

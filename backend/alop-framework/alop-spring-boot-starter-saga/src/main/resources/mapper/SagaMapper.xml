@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cc.ivera.alop.framework.saga.SagaMapper">
+
+  <resultMap id="sagaInstanceRow" type="cc.ivera.alop.framework.saga.SagaInstanceRow">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="saga_type" property="sagaType"/>
+    <result column="saga_key" property="sagaKey"/>
+    <result column="status" property="status"/>
+    <result column="payload" property="payload"/>
+    <result column="attempt_count" property="attemptCount"/>
+    <result column="last_error" property="lastError"/>
+    <result column="next_retry_at" property="nextRetryAt"/>
+    <result column="created_at" property="createdAt"/>
+    <result column="updated_at" property="updatedAt"/>
+  </resultMap>
+
+  <resultMap id="sagaStepRow" type="cc.ivera.alop.framework.saga.SagaStepRow">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="saga_id" property="sagaId"/>
+    <result column="step_name" property="stepName"/>
+    <result column="step_seq" property="stepSeq"/>
+    <result column="status" property="status"/>
+    <result column="attempt_count" property="attemptCount"/>
+    <result column="last_error" property="lastError"/>
+    <result column="executed_at" property="executedAt"/>
+  </resultMap>
+
+  <sql id="instanceColumns">
+    id,tenant_id,saga_type,saga_key,status,payload,attempt_count,last_error,
+    next_retry_at,created_at,updated_at
+  </sql>
+
+  <insert id="insertInstance">
+    INSERT INTO saga_instance
+      (id,tenant_id,saga_type,saga_key,status,payload,attempt_count,last_error,
+       next_retry_at,claim_token,lease_until,version,created_at,updated_at)
+    VALUES
+      (#{id},#{tenantId},#{sagaType},#{sagaKey},#{status},#{payload,jdbcType=VARCHAR},0,NULL,
+       NULL,NULL,NULL,0,#{now},#{now})
+  </insert>
+
+  <select id="selectByKey" resultMap="sagaInstanceRow">
+    SELECT <include refid="instanceColumns"/>
+    FROM saga_instance
+    WHERE tenant_id = #{tenantId} AND saga_type = #{sagaType} AND saga_key = #{sagaKey}
+  </select>
+
+  <select id="selectDue" resultMap="sagaInstanceRow">
+    SELECT <include refid="instanceColumns"/>
+    FROM saga_instance
+    WHERE tenant_id &gt; 0
+      AND status IN ('RUNNING','RETRY_WAIT')
+      AND (next_retry_at IS NULL OR next_retry_at &lt;= #{now})
+      AND (claim_token IS NULL OR lease_until IS NULL OR lease_until &lt;= #{now})
+    ORDER BY id ASC
+    LIMIT #{limit}
+  </select>
+
+  <update id="claimById">
+    UPDATE saga_instance
+    SET claim_token = #{claimToken}, lease_until = #{leaseUntil}, updated_at = #{now},
+        version = version + 1
+    WHERE id = #{id} AND tenant_id = #{tenantId}
+      AND (claim_token IS NULL OR lease_until IS NULL OR lease_until &lt;= #{now})
+  </update>
+
+  <update id="releaseClaim">
+    UPDATE saga_instance
+    SET claim_token = NULL, lease_until = NULL
+    WHERE id = #{id} AND tenant_id = #{tenantId} AND claim_token = #{claimToken}
+  </update>
+
+  <update id="transition">
+    UPDATE saga_instance
+    SET status = #{next}, attempt_count = #{attemptCount},
+        last_error = #{lastError,jdbcType=VARCHAR},
+        next_retry_at = #{nextRetryAt,jdbcType=TIMESTAMP}, claim_token = NULL, lease_until = NULL,
+        updated_at = #{now}, version = version + 1
+    WHERE id = #{id} AND tenant_id = #{tenantId} AND status = #{expected}
+  </update>
+
+  <select id="selectSteps" resultMap="sagaStepRow">
+    SELECT id,tenant_id,saga_id,step_name,step_seq,status,attempt_count,last_error,executed_at
+    FROM saga_step
+    WHERE tenant_id = #{tenantId} AND saga_id = #{sagaId}
+    ORDER BY step_seq ASC
+  </select>
+
+  <update id="updateStep">
+    UPDATE saga_step
+    SET status = #{status}, attempt_count = #{attemptCount},
+        last_error = #{lastError,jdbcType=VARCHAR},
+        executed_at = #{executedAt,jdbcType=TIMESTAMP}
+    WHERE tenant_id = #{tenantId} AND saga_id = #{sagaId} AND step_name = #{stepName}
+  </update>
+
+  <insert id="insertStep">
+    INSERT INTO saga_step
+      (id,tenant_id,saga_id,step_name,step_seq,status,attempt_count,last_error,executed_at)
+    VALUES
+      (#{id},#{tenantId},#{sagaId},#{stepName},#{stepSeq},#{status},#{attemptCount},
+       #{lastError,jdbcType=VARCHAR},#{executedAt,jdbcType=TIMESTAMP})
+  </insert>
+</mapper>

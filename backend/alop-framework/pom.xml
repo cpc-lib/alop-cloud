@@ -24,6 +24,7 @@
     <module>alop-spring-boot-starter-idempotency</module>
     <module>alop-spring-boot-starter-outbox</module>
     <module>alop-spring-boot-starter-inbox</module>
+    <module>alop-spring-boot-starter-saga</module>
     <module>alop-spring-boot-starter-audit</module>
     <module>alop-spring-boot-starter-job</module>
     <module>alop-spring-boot-starter-observability</module>
