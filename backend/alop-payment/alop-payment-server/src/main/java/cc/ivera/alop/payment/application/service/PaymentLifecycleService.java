@@ -467,28 +467,19 @@ public class PaymentLifecycleService {
     long refundId = idGenerator.getAsLong();
     String refundNo = "REF-" + refundId;
     Instant now = clock.instant();
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      boolean committed = false;
-      try {
-        PaymentMapper mapper = session.getMapper(PaymentMapper.class);
-        mapper.insertRefundOrder(refundId, tenantId, refundNo, orderId, origTxId, amount, reason.trim());
-        if (auditLogWriter != null) {
-          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
-              tenantId, 0L, "REFUND_ORDER", refundId, "REFUND_CREATED",
-              null,
-              "{\"refundNo\":\"" + refundNo + "\",\"paymentNo\":\"" + safeJson(paymentNo)
-                  + "\",\"amount\":\"" + amount.toPlainString() + "\",\"currency\":\"" + safeJson(currency) + "\"}",
-              reason.trim(), null, now));
-        }
-        session.commit();
-        committed = true;
-        return new RefundOrderView(refundNo, paymentNo, amount, currency, "PENDING_APPROVAL", null);
-      } finally {
-        if (!committed) {
-          session.rollback();
-        }
+    return inLocalTransaction(session -> {
+      PaymentMapper mapper = session.getMapper(PaymentMapper.class);
+      mapper.insertRefundOrder(refundId, tenantId, refundNo, orderId, origTxId, amount, reason.trim());
+      if (auditLogWriter != null) {
+        auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
+            tenantId, 0L, "REFUND_ORDER", refundId, "REFUND_CREATED",
+            null,
+            "{\"refundNo\":\"" + refundNo + "\",\"paymentNo\":\"" + safeJson(paymentNo)
+                + "\",\"amount\":\"" + amount.toPlainString() + "\",\"currency\":\"" + safeJson(currency) + "\"}",
+            reason.trim(), null, now));
       }
-    }
+      return new RefundOrderView(refundNo, paymentNo, amount, currency, "PENDING_APPROVAL", null);
+    });
   }
 
   public RefundOrderView getRefund(long tenantId, String refundNo) throws SQLException {
@@ -669,38 +660,28 @@ public class PaymentLifecycleService {
           "paymentNo=" + paymentNo + ", expected=" + orderCurrency + ", actual=" + normCurrency, nowDt);
       throw new BusinessException(PAYMENT_CURRENCY_MISMATCH);
     }
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      boolean committed = false;
-      try {
-        PaymentMapper mapper = session.getMapper(PaymentMapper.class);
-        long txId = idGenerator.getAsLong();
-        mapper.insertPaymentTransaction(
-            txId, tenantId, orderId, normChannel, channelTradeNo,
-            orderAmount, orderCurrency.trim().toUpperCase(), nowDt, bodyHash);
-        int transitioned = "CLOSED".equals(status)
-            ? mapper.markPaymentOrderLateSucceeded(tenantId, orderId, version, nowDt)
-            : mapper.markPaymentOrderSucceeded(tenantId, orderId, version, nowDt);
-        if (transitioned != 1) {
-          session.rollback();
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-        }
-        if (outboxStore != null && internalContextProvider != null) {
-          enqueuePaymentSucceeded(
-              session, mapper, tenantId, orderId, version + 1, paymentNo, txId,
-              normChannel, channelTradeNo, customerId, orderAmount, orderCurrency.trim().toUpperCase(), now);
-        }
-        mapper.insertCallbackLog(
-            idGenerator.getAsLong(), tenantId, normChannel, paymentNo,
-            bodyHash != null ? bodyHash : "PAYMENT", 1, "SUCCEEDED", nowDt);
-        session.commit();
-        committed = true;
-        return Map.of("ack", "SUCCESS", "result", "SUCCEEDED", "paymentNo", paymentNo);
-      } finally {
-        if (!committed) {
-          session.rollback();
-        }
+    return inLocalTransaction(session -> {
+      PaymentMapper mapper = session.getMapper(PaymentMapper.class);
+      long txId = idGenerator.getAsLong();
+      mapper.insertPaymentTransaction(
+          txId, tenantId, orderId, normChannel, channelTradeNo,
+          orderAmount, orderCurrency.trim().toUpperCase(), nowDt, bodyHash);
+      int transitioned = "CLOSED".equals(status)
+          ? mapper.markPaymentOrderLateSucceeded(tenantId, orderId, version, nowDt)
+          : mapper.markPaymentOrderSucceeded(tenantId, orderId, version, nowDt);
+      if (transitioned != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-    }
+      if (outboxStore != null && internalContextProvider != null) {
+        enqueuePaymentSucceeded(
+            session, mapper, tenantId, orderId, version + 1, paymentNo, txId,
+            normChannel, channelTradeNo, customerId, orderAmount, orderCurrency.trim().toUpperCase(), now);
+      }
+      mapper.insertCallbackLog(
+          idGenerator.getAsLong(), tenantId, normChannel, paymentNo,
+          bodyHash != null ? bodyHash : "PAYMENT", 1, "SUCCEEDED", nowDt);
+      return Map.of("ack", "SUCCESS", "result", "SUCCEEDED", "paymentNo", paymentNo);
+    });
   }
 
   public Map<String, Object> handleRefundCallback(
@@ -738,34 +719,24 @@ public class PaymentLifecycleService {
           "refundNo=" + refundNo + ", expected=" + expectedRefundAmount + ", actual=" + amount, nowDt);
       throw new BusinessException(PAYMENT_AMOUNT_MISMATCH);
     }
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      boolean committed = false;
-      try {
-        PaymentMapper mapper = session.getMapper(PaymentMapper.class);
-        mapper.insertRefundTransaction(
-            idGenerator.getAsLong(), tenantId, refundId, providerRefundNo, expectedRefundAmount, nowDt);
-        if (mapper.markRefundOrderSucceeded(tenantId, refundId, providerRefundNo, version) != 1) {
-          session.rollback();
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-        }
-        if (auditLogWriter != null) {
-          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
-              tenantId, 0L, "REFUND_ORDER", refundId, "REFUND_SUCCEEDED",
-              "{\"status\":\"" + safeJson(status) + "\",\"version\":" + version + "}",
-              "{\"status\":\"SUCCESS\",\"refundNo\":\"" + safeJson(refundNo)
-                  + "\",\"providerRefundNo\":\"" + safeJson(providerRefundNo)
-                  + "\",\"amount\":\"" + expectedRefundAmount.toPlainString() + "\"}",
-              null, null, now));
-        }
-        session.commit();
-        committed = true;
-        return Map.of("ack", "SUCCESS", "result", "SUCCESS", "refundNo", refundNo);
-      } finally {
-        if (!committed) {
-          session.rollback();
-        }
+    return inLocalTransaction(session -> {
+      PaymentMapper mapper = session.getMapper(PaymentMapper.class);
+      mapper.insertRefundTransaction(
+          idGenerator.getAsLong(), tenantId, refundId, providerRefundNo, expectedRefundAmount, nowDt);
+      if (mapper.markRefundOrderSucceeded(tenantId, refundId, providerRefundNo, version) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-    }
+      if (auditLogWriter != null) {
+        auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
+            tenantId, 0L, "REFUND_ORDER", refundId, "REFUND_SUCCEEDED",
+            "{\"status\":\"" + safeJson(status) + "\",\"version\":" + version + "}",
+            "{\"status\":\"SUCCESS\",\"refundNo\":\"" + safeJson(refundNo)
+                + "\",\"providerRefundNo\":\"" + safeJson(providerRefundNo)
+                + "\",\"amount\":\"" + expectedRefundAmount.toPlainString() + "\"}",
+            null, null, now));
+      }
+      return Map.of("ack", "SUCCESS", "result", "SUCCESS", "refundNo", refundNo);
+    });
   }
 
   private void enqueuePaymentSucceeded(
@@ -958,6 +929,50 @@ public class PaymentLifecycleService {
   private static String maskMerchantId(String merchantId) {
     if (merchantId == null || merchantId.length() <= 4) return "****";
     return "****" + merchantId.substring(merchantId.length() - 4);
+  }
+
+  @FunctionalInterface
+  private interface TxWork<T> {
+    T run(SqlSession session) throws SQLException;
+  }
+
+  private <T> T inLocalTransaction(TxWork<T> work) throws SQLException {
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      java.sql.Connection conn = session.getConnection();
+      boolean switchedAutoCommit = false;
+      boolean committed = false;
+      try {
+        if (conn.getAutoCommit()) {
+          conn.setAutoCommit(false);
+          switchedAutoCommit = true;
+        }
+        T result = work.run(session);
+        if (switchedAutoCommit) {
+          conn.commit();
+        } else {
+          session.commit();
+        }
+        committed = true;
+        return result;
+      } finally {
+        if (!committed) {
+          try {
+            if (switchedAutoCommit) {
+              conn.rollback();
+            } else {
+              session.rollback();
+            }
+          } catch (SQLException ignored) {
+          }
+        }
+        if (switchedAutoCommit) {
+          try {
+            conn.setAutoCommit(true);
+          } catch (SQLException ignored) {
+          }
+        }
+      }
+    }
   }
 
   private static LocalDateTime toUtc(Instant instant) {
