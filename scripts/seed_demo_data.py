@@ -10,17 +10,28 @@ Never modifies spec/alop-v7.0/ and contains zero real secrets or PII.
 
 from __future__ import annotations
 
+import datetime
+import hashlib
+import hmac
 import json
+import os
+from pathlib import Path
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
+ROOT = Path(__file__).resolve().parent.parent
 MYSQL_CONTAINER = "alop-local-e2e-mysql-1"
 MYSQL_USER = "root"
 MYSQL_PASS = "root123456"
 ES_URL = "http://127.0.0.1:49200"
 ES_INDEX = "alop_listing_read"
+RUSTFS_ENDPOINT = os.environ.get("ALOP_LOCAL_RUSTFS_ENDPOINT", "http://127.0.0.1:49000")
+RUSTFS_ACCESS_KEY = os.environ.get("ALOP_LOCAL_RUSTFS_ACCESS_KEY", "rustfsadmin")
+RUSTFS_SECRET_KEY = os.environ.get("ALOP_LOCAL_RUSTFS_SECRET_KEY", "rustfsadmin123")
+RUSTFS_PUBLIC_BUCKET = "alop-listings-public"
 
 DEMO_SQL = r"""
 SET NAMES utf8mb4;
@@ -949,9 +960,130 @@ def seed_elasticsearch() -> None:
     print(f"[SEED] Indexed {len(ES_LISTINGS)} published listings into ES '{ES_INDEX}'.")
 
 
+def _s3_signed_request(
+    method: str,
+    path: str,
+    query: str = "",
+    body: bytes = b"",
+    content_type: str = "",
+) -> tuple[int, str]:
+    """Minimal zero-dependency AWS SigV4 S3 request for local RustFS seeding."""
+    parsed = urllib.parse.urlparse(RUSTFS_ENDPOINT)
+    host = parsed.netloc
+    now = datetime.datetime.now(datetime.timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = now.strftime("%Y%m%d")
+    region = "us-east-1"
+    service = "s3"
+    payload_hash = hashlib.sha256(body).hexdigest()
+
+    headers: dict[str, str] = {
+        "host": host,
+        "x-amz-content-sha256": payload_hash,
+        "x-amz-date": amz_date,
+    }
+    if content_type:
+        headers["content-type"] = content_type
+
+    sorted_keys = sorted(headers.keys())
+    canonical_headers = "".join(f"{k}:{headers[k]}\n" for k in sorted_keys)
+    signed_headers = ";".join(sorted_keys)
+    canonical_request = "\n".join([
+        method,
+        path,
+        query,
+        canonical_headers,
+        signed_headers,
+        payload_hash,
+    ])
+    credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
+    string_to_sign = "\n".join([
+        "AWS4-HMAC-SHA256",
+        amz_date,
+        credential_scope,
+        hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+    ])
+
+    def _sign(key: bytes, msg: str) -> bytes:
+        return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+    k_date = _sign(("AWS4" + RUSTFS_SECRET_KEY).encode("utf-8"), date_stamp)
+    k_region = _sign(k_date, region)
+    k_service = _sign(k_region, service)
+    k_signing = _sign(k_service, "aws4_request")
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    auth = (
+        f"AWS4-HMAC-SHA256 Credential={RUSTFS_ACCESS_KEY}/{credential_scope}, "
+        f"SignedHeaders={signed_headers}, Signature={signature}"
+    )
+    req_headers = {
+        "Authorization": auth,
+        "x-amz-content-sha256": payload_hash,
+        "x-amz-date": amz_date,
+    }
+    if content_type:
+        req_headers["Content-Type"] = content_type
+    url = f"{RUSTFS_ENDPOINT.rstrip('/')}{path}" + (f"?{query}" if query else "")
+    req = urllib.request.Request(url, data=body if method in ("PUT", "POST") else None, method=method, headers=req_headers)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", errors="replace")
+
+
+def seed_rustfs_public_media() -> None:
+    """Idempotently create public bucket and upload real-estate cover JPEGs into RustFS."""
+    img_dir = ROOT / "alop-miniapp" / "src" / "static" / "images"
+    if not img_dir.is_dir():
+        print("[SEED] Skipping RustFS media upload: static images dir not found.")
+        return
+
+    print(f"[SEED] Provisioning RustFS public bucket '{RUSTFS_PUBLIC_BUCKET}' and listing photos...")
+    c_bkt, r_bkt = _s3_signed_request("PUT", f"/{RUSTFS_PUBLIC_BUCKET}")
+    if c_bkt not in (200, 204, 409):
+        print(f"[WARN] RustFS bucket create returned HTTP {c_bkt}: {r_bkt[:160]}")
+        return
+
+    policy = json.dumps({
+        "Version": "2012-10-17",
+        "Statement": [{
+            "Effect": "Allow",
+            "Principal": {"AWS": ["*"]},
+            "Action": ["s3:GetObject"],
+            "Resource": [f"arn:aws:s3:::{RUSTFS_PUBLIC_BUCKET}/*"],
+        }],
+    }).encode("utf-8")
+    _s3_signed_request("PUT", f"/{RUSTFS_PUBLIC_BUCKET}", query="policy=", body=policy, content_type="application/json")
+
+    uploads = [
+        ("t/100/listing/9001/cover-loft.jpg",    img_dir / "miniapp-hero-loft.jpg"),
+        ("t/100/listing/9001/living-apt.jpg",    img_dir / "listing-apartment.jpg"),
+        ("t/100/listing/9001/office-ref.jpg",    img_dir / "listing-office.jpg"),
+        ("t/100/listing/9002/cover-office.jpg",  img_dir / "listing-office.jpg"),
+        ("t/100/listing/9003/cover-shop.jpg",    img_dir / "listing-shop.jpg"),
+        ("t/100/listing/9004/cover-parking.jpg", img_dir / "listing-parking.jpg"),
+    ]
+    uploaded = 0
+    for key, local_path in uploads:
+        if not local_path.is_file():
+            continue
+        c_put, _ = _s3_signed_request(
+            "PUT",
+            f"/{RUSTFS_PUBLIC_BUCKET}/{key}",
+            body=local_path.read_bytes(),
+            content_type="image/jpeg",
+        )
+        if c_put in (200, 201, 204):
+            uploaded += 1
+    print(f"[SEED] Uploaded {uploaded}/{len(uploads)} listing photos to RustFS '{RUSTFS_PUBLIC_BUCKET}'.")
+
+
 def main() -> int:
     seed_mysql()
     seed_elasticsearch()
+    seed_rustfs_public_media()
     print("[DONE] All demo data seeded cleanly.")
     return 0
 

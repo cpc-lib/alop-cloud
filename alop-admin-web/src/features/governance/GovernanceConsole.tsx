@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { App as AntApp, Button, Drawer, Empty, Input, Space, Table, Tabs, Tag } from 'antd';
+import { App as AntApp, Button, Drawer, Empty, Input, InputNumber, Modal, Space, Table, Tabs, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowClockwise,
@@ -7,6 +7,7 @@ import {
   Code,
   Graph,
   LockKey,
+  PencilSimple,
   PlugsConnected,
   ShieldCheck,
   SlidersHorizontal,
@@ -21,6 +22,7 @@ import {
   type ServiceRegistryItem,
 } from '@/api/governance';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
+import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 const CATEGORY_META: Record<string, { label: string; color: string }> = {
   GW_FLOW: { label: '网关路由限流', color: 'geekblue' },
@@ -35,6 +37,13 @@ const formatUtcClock = (iso?: string | null): string => {
   return dt.toLocaleTimeString('zh-CN', { hour12: false });
 };
 
+interface EditRuleTarget {
+  dataId: string;
+  label: string;
+  category: string;
+  entry: SentinelRuleEntry;
+}
+
 export const GovernanceConsole: React.FC = () => {
   const { message } = AntApp.useApp();
   const [loading, setLoading] = useState(false);
@@ -43,6 +52,15 @@ export const GovernanceConsole: React.FC = () => {
   const [serviceKeyword, setServiceKeyword] = useState('');
   const [onlyMtls, setOnlyMtls] = useState(false);
   const [jsonDrawerRule, setJsonDrawerRule] = useState<SentinelRuleGroupItem | null>(null);
+
+  // Guarded Sentinel rule threshold tuning modal state
+  const [editTarget, setEditTarget] = useState<EditRuleTarget | null>(null);
+  const [editThreshold, setEditThreshold] = useState<number>(100);
+  const [editIntervalSec, setEditIntervalSec] = useState<number>(1);
+  const [editBurst, setEditBurst] = useState<number>(20);
+  const [editTimeWindowSec, setEditTimeWindowSec] = useState<number>(10);
+  const [editMinReq, setEditMinReq] = useState<number>(10);
+  const [savingRule, setSavingRule] = useState(false);
 
   const loadSnapshot = useCallback(
     async (silent = false) => {
@@ -72,6 +90,54 @@ export const GovernanceConsole: React.FC = () => {
     void loadSnapshot(true);
   }, [loadSnapshot]);
 
+  const openEditModal = (grp: SentinelRuleGroupItem, entry: SentinelRuleEntry) => {
+    setEditTarget({
+      dataId: grp.dataId,
+      label: grp.label,
+      category: grp.ruleCategory,
+      entry,
+    });
+    setEditThreshold(entry.threshold);
+    setEditIntervalSec(entry.intervalSec || 1);
+    setEditBurst(entry.burst || 0);
+    setEditTimeWindowSec(entry.timeWindowSec || 10);
+    setEditMinReq(entry.minRequestAmount || 10);
+  };
+
+  const handleSaveRule = async () => {
+    if (!editTarget) return;
+    setSavingRule(true);
+    try {
+      const payload =
+        editTarget.category === 'GW_FLOW'
+          ? {
+              resource: editTarget.entry.resource,
+              threshold: editThreshold,
+              intervalSec: editIntervalSec,
+              burst: editBurst,
+            }
+          : editTarget.category === 'DEGRADE'
+            ? {
+                resource: editTarget.entry.resource,
+                threshold: editThreshold,
+                timeWindowSec: editTimeWindowSec,
+                minRequestAmount: editMinReq,
+              }
+            : {
+                resource: editTarget.entry.resource,
+                threshold: editThreshold,
+              };
+      await governanceApi.updateSentinelRule(editTarget.dataId, payload);
+      message.success(`已将 ${editTarget.entry.resource} 规则热推至 Nacos 并写入安全审计`);
+      setEditTarget(null);
+      await loadSnapshot(true);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '更新 Sentinel 规则失败');
+    } finally {
+      setSavingRule(false);
+    }
+  };
+
   const filteredServices = useMemo(() => {
     const list = snapshot?.services ?? [];
     const kw = serviceKeyword.trim().toLowerCase();
@@ -91,7 +157,7 @@ export const GovernanceConsole: React.FC = () => {
       dataIndex: 'serviceName',
       width: 210,
       render: (name: string, row) => (
-        <Space size={6}>
+        <Space size={6} style={{ whiteSpace: 'nowrap' }}>
           <span style={{ fontFamily: 'var(--alop-font-mono)', fontWeight: 600 }}>{name}</span>
           {row.mtlsSecure && (
             <Tag color="teal" style={{ marginInlineEnd: 0 }}>
@@ -246,7 +312,9 @@ export const GovernanceConsole: React.FC = () => {
     },
   ];
 
-  const sentinelEntryColumns: ColumnsType<SentinelRuleEntry> = [
+  const buildSentinelEntryColumns = (
+    grp: SentinelRuleGroupItem,
+  ): ColumnsType<SentinelRuleEntry> => [
     {
       title: '受控资源',
       dataIndex: 'resource',
@@ -271,6 +339,22 @@ export const GovernanceConsole: React.FC = () => {
       dataIndex: 'detail',
       render: (d: string) => <span style={{ fontSize: 12.5 }}>{d}</span>,
     },
+    {
+      title: '热调操作',
+      key: 'ops',
+      width: 110,
+      render: (_, entry) => (
+        <PermissionGuard code="tenant:role:manage">
+          <Button
+            size="small"
+            icon={<PencilSimple size={13} />}
+            onClick={() => openEditModal(grp, entry)}
+          >
+            调整阈值
+          </Button>
+        </PermissionGuard>
+      ),
+    },
   ];
 
   const nacosReady = Boolean(snapshot?.nacosReachable);
@@ -281,7 +365,7 @@ export const GovernanceConsole: React.FC = () => {
         icon={<Graph size={20} weight="duotone" />}
         title="微服务治理与流控观测"
         code="Nacos + Sentinel + Dubbo 3 Triple"
-        description="实时只读观测 Nacos 服务拓扑、Dubbo 3 Triple 跨服务 RPC 契约与 Sentinel 动态流控熔断规则（严禁在 Nacos 存储任何密钥）。"
+        description="实时观测 Nacos 服务拓扑、Dubbo 3 Triple 跨服务 RPC 契约与 Sentinel 动态流控熔断规则，支持管理员受控热调阈值并留痕不可变安全审计。"
         actions={
           <Space size={8}>
             <span style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
@@ -299,7 +383,7 @@ export const GovernanceConsole: React.FC = () => {
         }
       />
 
-      {/* Architectural Three-Layer Governance Strip (single intentional focal element) */}
+      {/* Architectural Three-Layer Governance Strip */}
       <section
         aria-label="三层治理链路实时状态"
         style={{
@@ -379,7 +463,7 @@ export const GovernanceConsole: React.FC = () => {
               Sentinel 三层流控与熔断
             </span>
             <Tag color="gold" style={{ marginInlineEnd: 0 }}>
-              零密文规则
+              累计拦截 {snapshot?.gatewaySentinelBlockedTotal ?? 0} 次
             </Tag>
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--alop-ink)', fontFamily: 'var(--alop-font-mono)' }}>
@@ -389,7 +473,7 @@ export const GovernanceConsole: React.FC = () => {
             </span>
           </div>
           <div style={{ fontSize: 12, color: 'var(--alop-ink-secondary)' }}>
-            分组 <code>{snapshot?.sentinelGroup || 'ALOP_SENTINEL_GROUP'}</code> · 动态推送实时生效（429 RATE_LIMITED）
+            分组 <code>{snapshot?.sentinelGroup || 'ALOP_SENTINEL_GROUP'}</code> · 零密文白名单热推（429 RATE_LIMITED）
           </div>
         </div>
       </section>
@@ -489,7 +573,7 @@ export const GovernanceConsole: React.FC = () => {
                       color: 'var(--alop-ink-secondary)',
                     }}
                   >
-                    Nacos 仅承载非密文 Sentinel JSON 规则；后端读取器内置敏感词拦截，若检测到疑似密钥字段将自动脱敏并拒绝返回。
+                    Nacos 仅承载 5 份白名单非密文 Sentinel JSON 规则；修改阈值仅向持有 <code>tenant:role:manage</code> 的管理员开放，提交后立即热生效并写入不可变 <code>SECURITY</code> 审计日志。
                   </div>
                   {(snapshot?.sentinelRuleGroups ?? []).map((grp) => {
                     const cat = CATEGORY_META[grp.ruleCategory] ?? {
@@ -540,8 +624,9 @@ export const GovernanceConsole: React.FC = () => {
                         <Table<SentinelRuleEntry>
                           rowKey={(r) => `${grp.dataId}-${r.resource}-${r.ruleType}`}
                           size="small"
-                          columns={sentinelEntryColumns}
+                          columns={buildSentinelEntryColumns(grp)}
                           dataSource={grp.entries}
+                          scroll={{ x: 'max-content' }}
                           pagination={false}
                           locale={{ emptyText: '该规则集暂无已发布条目' }}
                         />
@@ -579,6 +664,90 @@ export const GovernanceConsole: React.FC = () => {
           </pre>
         )}
       </Drawer>
+
+      <Modal
+        title={editTarget ? `调整 Sentinel 阈值 — ${editTarget.entry.resource}` : '调整 Sentinel 阈值'}
+        open={Boolean(editTarget)}
+        onCancel={() => setEditTarget(null)}
+        onOk={() => void handleSaveRule()}
+        okText="下发至 Nacos 并热生效"
+        cancelText="取消"
+        confirmLoading={savingRule}
+        destroyOnClose
+      >
+        {editTarget && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingTop: 8 }}>
+            <div style={{ fontSize: 12.5, color: 'var(--alop-ink-secondary)' }}>
+              规则集 <code>{editTarget.dataId}</code> · 目标资源{' '}
+              <code>{editTarget.entry.resource}</code>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <label style={{ fontSize: 12.5, fontWeight: 500 }}>
+                {editTarget.category === 'DEGRADE' ? '熔断阈值（慢调用 ms / 异常比例）' : '限流 QPS 阈值'}
+              </label>
+              <InputNumber
+                min={editTarget.category === 'DEGRADE' ? 0.05 : 1}
+                max={100000}
+                step={editTarget.category === 'DEGRADE' ? 0.1 : 10}
+                style={{ width: '100%' }}
+                value={editThreshold}
+                onChange={(v) => setEditThreshold(Number(v ?? 1))}
+              />
+            </div>
+
+            {editTarget.category === 'GW_FLOW' && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <label style={{ fontSize: 12.5, fontWeight: 500 }}>统计窗口（秒）</label>
+                  <InputNumber
+                    min={1}
+                    max={3600}
+                    style={{ width: '100%' }}
+                    value={editIntervalSec}
+                    onChange={(v) => setEditIntervalSec(Number(v ?? 1))}
+                  />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <label style={{ fontSize: 12.5, fontWeight: 500 }}>突发缓冲（Burst）</label>
+                  <InputNumber
+                    min={0}
+                    max={100000}
+                    style={{ width: '100%' }}
+                    value={editBurst}
+                    onChange={(v) => setEditBurst(Number(v ?? 0))}
+                  />
+                </div>
+              </div>
+            )}
+
+            {editTarget.category === 'DEGRADE' && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <label style={{ fontSize: 12.5, fontWeight: 500 }}>熔断恢复窗口（秒）</label>
+                  <InputNumber
+                    min={1}
+                    max={3600}
+                    style={{ width: '100%' }}
+                    value={editTimeWindowSec}
+                    onChange={(v) => setEditTimeWindowSec(Number(v ?? 10))}
+                  />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <label style={{ fontSize: 12.5, fontWeight: 500 }}>最小统计样本数</label>
+                  <InputNumber
+                    min={1}
+                    max={100000}
+                    style={{ width: '100%' }}
+                    value={editMinReq}
+                    onChange={(v) => setEditMinReq(Number(v ?? 10))}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

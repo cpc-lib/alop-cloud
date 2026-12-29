@@ -4,10 +4,12 @@ import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.infra.application.service.GeoCodingService;
 import cc.ivera.alop.infra.application.service.ServiceGovernanceService;
 import cc.ivera.alop.infra.application.service.SystemInfraService;
+import cc.ivera.alop.infra.domain.repository.AuditLogRepository;
 import cc.ivera.alop.infra.domain.repository.IntegrationTaskRepository;
 import cc.ivera.alop.infra.infrastructure.geo.AmapWebServiceGeoAdapter;
 import cc.ivera.alop.infra.infrastructure.geo.RedisGeoCacheStore;
 import cc.ivera.alop.infra.infrastructure.geo.TenantAwareGeoCredentialResolver;
+import cc.ivera.alop.infra.infrastructure.persistence.repository.MyBatisAuditLogRepository;
 import cc.ivera.alop.infra.infrastructure.persistence.repository.MyBatisIntegrationTaskRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
@@ -39,13 +41,22 @@ public class InfraServiceConfiguration {
   }
 
   @Bean
+  AuditLogRepository infraAuditLogRepository(SqlSessionFactory sqlSessionFactory) {
+    return new MyBatisAuditLogRepository(sqlSessionFactory);
+  }
+
+  @Bean
   ServiceGovernanceService serviceGovernanceService(
       @Value("${spring.cloud.nacos.discovery.server-addr:nacos:8848}") String nacosServerAddr,
       @Value("${spring.cloud.nacos.discovery.namespace:alop}") String nacosNamespace,
       @Value("${spring.cloud.nacos.discovery.group:ALOP_GROUP}") String discoveryGroup,
-      @Value("${alop.sentinel.group:ALOP_SENTINEL_GROUP}") String sentinelGroup) {
+      @Value("${alop.sentinel.group:ALOP_SENTINEL_GROUP}") String sentinelGroup,
+      @Value("${alop.governance.gateway-actuator-url:http://alop-gateway:48090}") String gatewayActuatorUrl,
+      AuditLogRepository infraAuditLogRepository,
+      SnowflakeIdGenerator ids) {
     return new ServiceGovernanceService(
-        nacosServerAddr, nacosNamespace, discoveryGroup, sentinelGroup, Clock.systemUTC());
+        nacosServerAddr, nacosNamespace, discoveryGroup, sentinelGroup,
+        gatewayActuatorUrl, infraAuditLogRepository, ids::nextId, Clock.systemUTC());
   }
 
   @Bean

@@ -38,6 +38,7 @@ export interface SentinelRuleEntry {
   intervalSec: number;
   burst: number;
   timeWindowSec: number;
+  minRequestAmount: number;
   detail: string;
 }
 
@@ -51,6 +52,15 @@ export interface SentinelRuleGroupItem {
   ruleCount: number;
   entries: SentinelRuleEntry[];
   rawJson: string;
+}
+
+export interface UpdateSentinelRuleRequest {
+  resource: string;
+  threshold: number;
+  intervalSec?: number;
+  burst?: number;
+  timeWindowSec?: number;
+  minRequestAmount?: number;
 }
 
 export interface GovernanceSnapshot {
@@ -67,6 +77,7 @@ export interface GovernanceSnapshot {
   dubboProviderCount: number;
   sentinelRuleFileCount: number;
   sentinelRuleTotalCount: number;
+  gatewaySentinelBlockedTotal: number;
   services: ServiceRegistryItem[];
   dubboProviders: DubboProviderItem[];
   sentinelRuleGroups: SentinelRuleGroupItem[];
@@ -84,4 +95,12 @@ export const governanceApi = {
       { method: 'GET' },
     );
   },
+  updateSentinelRule: (dataId: string, body: UpdateSentinelRuleRequest) =>
+    apiRequest<SentinelRuleGroupItem>(
+      `/api/admin/v1/infra/governance/sentinel-rules/${encodeURIComponent(dataId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      },
+    ),
 };

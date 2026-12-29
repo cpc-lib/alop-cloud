@@ -1742,7 +1742,63 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(
         loop,
         "Admin Governance Snapshot API (22 svcs / 2 mTLS / 6 Dubbo 3 / 13 Sentinel rules, 401/403 gated)",
         ok_gov,
-        f"unauth={cg_unauth}, mgr={cg_mgr}, ok={cg_ok}, svcs={gd.get('registeredServiceCount')}, mtls={gd.get('mtlsSecuredServiceCount')}, dubbo={gd.get('dubboProviderCount')}, rules={gd.get('sentinelRuleTotalCount')}",
+        f"unauth={cg_unauth}, mgr={cg_mgr}, ok={cg_ok}, svcs={gd.get('registeredServiceCount')}, mtls={gd.get('mtlsSecuredServiceCount')}, dubbo={gd.get('dubboProviderCount')}, rules={gd.get('sentinelRuleTotalCount')}, blocked={gd.get('gatewaySentinelBlockedTotal')}",
+    )
+
+    # 5. Guarded Sentinel Rule Tuning API (RBAC 403, allowlist 400, update+restore 200, immutable audit) + RustFS public JPEG 200
+    c_put_mgr, _ = req(
+        "PUT",
+        f"{GW}/api/admin/v1/infra/governance/sentinel-rules/alop-gateway-gw-flow-rules",
+        {"resource": "alop-asset", "threshold": 320, "intervalSec": 1, "burst": 60},
+        token=manager_tok,
+    )
+    c_put_bad, r_put_bad = req(
+        "PUT",
+        f"{GW}/api/admin/v1/infra/governance/sentinel-rules/not-allowlisted-config",
+        {"resource": "alop-asset", "threshold": 320},
+        token=alice_tok,
+    )
+    c_put_ok, r_put_ok = req(
+        "PUT",
+        f"{GW}/api/admin/v1/infra/governance/sentinel-rules/alop-gateway-gw-flow-rules",
+        {"resource": "alop-asset", "threshold": 320, "intervalSec": 1, "burst": 60},
+        token=alice_tok,
+    )
+    c_put_rst, _ = req(
+        "PUT",
+        f"{GW}/api/admin/v1/infra/governance/sentinel-rules/alop-gateway-gw-flow-rules",
+        {"resource": "alop-asset", "threshold": 300, "intervalSec": 1, "burst": 60},
+        token=alice_tok,
+    )
+    audit_gov_cnt = mysql_query(
+        "alop_infra",
+        "SELECT COUNT(*) FROM audit_log WHERE tenant_id = 100 AND action = 'SENTINEL_RULE_UPDATED' AND immutable = 1;",
+    )
+    rustfs_code = 0
+    rustfs_ct = ""
+    try:
+        with urllib.request.urlopen(
+            "http://127.0.0.1:49000/alop-listings-public/t/100/listing/9001/cover-loft.jpg", timeout=5
+        ) as rr_img:
+            rustfs_code = rr_img.status
+            rustfs_ct = rr_img.headers.get("Content-Type", "")
+    except Exception:
+        pass
+    ok_tune = (
+        c_put_mgr == 403
+        and c_put_bad == 400
+        and r_put_bad.get("code") == "INVALID_GOVERNANCE_DATA_ID"
+        and c_put_ok == 200
+        and c_put_rst == 200
+        and int(audit_gov_cnt or "0") >= 2
+        and rustfs_code == 200
+        and "image/jpeg" in rustfs_ct.lower()
+    )
+    record(
+        loop,
+        "Guarded Sentinel Rule Tuning (403/400/200 + immutable SECURITY audit) & RustFS public JPEG 200",
+        ok_tune,
+        f"mgr={c_put_mgr}, badId={c_put_bad}/{r_put_bad.get('code')}, put={c_put_ok}/{c_put_rst}, audits={audit_gov_cnt}, rustfs={rustfs_code}({rustfs_ct})",
     )
 
 

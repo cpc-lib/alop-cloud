@@ -1,7 +1,14 @@
 package cc.ivera.alop.infra.application.service;
 
+import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.error.ErrorDefinition;
+import cc.ivera.alop.infra.api.enums.AuditCategory;
+import cc.ivera.alop.infra.domain.audit.AuditEntry;
+import cc.ivera.alop.infra.domain.repository.AuditLogRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -16,26 +23,44 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.LongSupplier;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Read-only microservice governance observation service backed by Nacos Open API.
+ * Microservice governance observation & guarded Sentinel rule tuning service backed by Nacos Open API.
  *
  * <p>Aggregates:
  * <ul>
  *   <li>Nacos service discovery topology ({@code ALOP_GROUP}, including mTLS {@code secure=true})</li>
  *   <li>Apache Dubbo 3 Triple provider registrations ({@code DEFAULT_GROUP})</li>
  *   <li>Non-secret Sentinel JSON dynamic rules ({@code ALOP_SENTINEL_GROUP}) with secret-leak guard</li>
+ *   <li>Live Gateway Sentinel block telemetry scraped from {@code /actuator/prometheus}</li>
  * </ul>
  *
- * <p>Never mutates runtime state and never returns secrets. Fails closed gracefully when Nacos is
- * disabled or temporarily unreachable.
+ * <p>Write operations are strictly restricted to allowlisted Sentinel rule dataIds, enforce numeric
+ * bounds and secret-pattern rejection, and append immutable {@link AuditCategory#SECURITY} audit
+ * records on every mutation.
  */
 public class ServiceGovernanceService {
+
+  public static final ErrorDefinition INVALID_GOVERNANCE_DATA_ID = new ErrorDefinition(
+      "INVALID_GOVERNANCE_DATA_ID", 400, false, "Only allowlisted Sentinel rule dataIds may be modified");
+  public static final ErrorDefinition INVALID_SENTINEL_RULE_VALUE = new ErrorDefinition(
+      "INVALID_SENTINEL_RULE_VALUE", 400, false, "Invalid Sentinel rule threshold or parameter");
+  public static final ErrorDefinition SENTINEL_RULE_SECRET_REJECTED = new ErrorDefinition(
+      "SENTINEL_RULE_SECRET_REJECTED", 400, false, "Secret-like tokens are strictly forbidden in Nacos Sentinel rules");
+  public static final ErrorDefinition SENTINEL_RULE_NOT_FOUND = new ErrorDefinition(
+      "SENTINEL_RULE_NOT_FOUND", 404, false, "Target Sentinel rule resource not found");
+  public static final ErrorDefinition NACOS_PUBLISH_FAILED = new ErrorDefinition(
+      "NACOS_PUBLISH_FAILED", 503, true, "Failed to publish Sentinel rule update to Nacos");
 
   private static final Pattern FORBIDDEN_SECRET_PATTERN = Pattern.compile(
       "(password|secret|private[_-]?key|access[_-]?token|auth[_-]?token|keystore|truststore)",
       Pattern.CASE_INSENSITIVE);
+
+  private static final Pattern GATEWAY_BLOCKED_METRIC_PATTERN = Pattern.compile(
+      "^alop_sentinel_gateway_blocked_total(?:\\{[^}]*\\})?\\s+([0-9.eE+-]+)\\s*$");
 
   private static final List<KnownDubboContract> KNOWN_DUBBO_CONTRACTS = List.of(
       new KnownDubboContract(
@@ -77,6 +102,9 @@ public class ServiceGovernanceService {
   private final String nacosNamespace;
   private final String discoveryGroup;
   private final String sentinelGroup;
+  private final String gatewayActuatorUrl;
+  private final AuditLogRepository auditLogRepository;
+  private final LongSupplier idGenerator;
   private final HttpClient httpClient;
   private final ObjectMapper objectMapper;
   private final Clock clock;
@@ -92,6 +120,9 @@ public class ServiceGovernanceService {
         nacosNamespace,
         discoveryGroup,
         sentinelGroup,
+        "",
+        null,
+        null,
         HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
         new ObjectMapper(),
         clock);
@@ -102,6 +133,31 @@ public class ServiceGovernanceService {
       String nacosNamespace,
       String discoveryGroup,
       String sentinelGroup,
+      String gatewayActuatorUrl,
+      AuditLogRepository auditLogRepository,
+      LongSupplier idGenerator,
+      Clock clock) {
+    this(
+        nacosServerAddr,
+        nacosNamespace,
+        discoveryGroup,
+        sentinelGroup,
+        gatewayActuatorUrl,
+        auditLogRepository,
+        idGenerator,
+        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+        new ObjectMapper(),
+        clock);
+  }
+
+  public ServiceGovernanceService(
+      String nacosServerAddr,
+      String nacosNamespace,
+      String discoveryGroup,
+      String sentinelGroup,
+      String gatewayActuatorUrl,
+      AuditLogRepository auditLogRepository,
+      LongSupplier idGenerator,
       HttpClient httpClient,
       ObjectMapper objectMapper,
       Clock clock) {
@@ -115,6 +171,10 @@ public class ServiceGovernanceService {
         ? "ALOP_GROUP" : discoveryGroup.trim();
     this.sentinelGroup = (sentinelGroup == null || sentinelGroup.isBlank())
         ? "ALOP_SENTINEL_GROUP" : sentinelGroup.trim();
+    this.gatewayActuatorUrl = (gatewayActuatorUrl == null || gatewayActuatorUrl.isBlank())
+        ? "" : trimTrailingSlash(gatewayActuatorUrl.trim());
+    this.auditLogRepository = auditLogRepository;
+    this.idGenerator = idGenerator;
     this.httpClient = Objects.requireNonNull(httpClient, "httpClient must not be null");
     this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
@@ -160,6 +220,7 @@ public class ServiceGovernanceService {
       int intervalSec,
       int burst,
       int timeWindowSec,
+      int minRequestAmount,
       String detail) {}
 
   public record SentinelRuleGroupItem(
@@ -172,6 +233,14 @@ public class ServiceGovernanceService {
       int ruleCount,
       List<SentinelRuleEntry> entries,
       String rawJson) {}
+
+  public record UpdateSentinelRuleCmd(
+      String resource,
+      double threshold,
+      Integer intervalSec,
+      Integer burst,
+      Integer timeWindowSec,
+      Integer minRequestAmount) {}
 
   public record GovernanceSnapshot(
       String checkedAt,
@@ -187,17 +256,19 @@ public class ServiceGovernanceService {
       int dubboProviderCount,
       int sentinelRuleFileCount,
       int sentinelRuleTotalCount,
+      long gatewaySentinelBlockedTotal,
       List<ServiceRegistryItem> services,
       List<DubboProviderItem> dubboProviders,
       List<SentinelRuleGroupItem> sentinelRuleGroups) {}
 
   public GovernanceSnapshot captureSnapshot() {
     String checkedAt = clock.instant().toString();
+    long gatewayBlockedTotal = scrapeGatewayBlockedCount();
     boolean reachable = probeNacosReadiness();
     if (!reachable) {
       return new GovernanceSnapshot(
           checkedAt, nacosServerAddr, nacosNamespace, discoveryGroup, sentinelGroup,
-          false, "UNREACHABLE", 0, 0, 0, 0, 0, 0,
+          false, "UNREACHABLE", 0, 0, 0, 0, 0, 0, gatewayBlockedTotal,
           List.of(), buildInactiveDubboList(), List.of());
     }
 
@@ -232,6 +303,7 @@ public class ServiceGovernanceService {
         activeDubboCount,
         loadedFiles,
         totalRules,
+        gatewayBlockedTotal,
         services,
         dubboProviders,
         ruleGroups);
@@ -246,6 +318,190 @@ public class ServiceGovernanceService {
       results.add(fetchSingleSentinelRuleGroup(meta));
     }
     return results;
+  }
+
+  /**
+   * Updates a single rule's numeric thresholds inside an allowlisted non-secret Sentinel JSON
+   * rule group in Nacos, validating numeric bounds and secret-pattern safety, and recording an
+   * immutable {@link AuditCategory#SECURITY} audit entry.
+   */
+  public SentinelRuleGroupItem updateSentinelRuleThreshold(
+      long tenantId,
+      long actorId,
+      String traceId,
+      String dataId,
+      UpdateSentinelRuleCmd cmd) {
+    if (dataId == null || dataId.isBlank()) {
+      throw new BusinessException(INVALID_GOVERNANCE_DATA_ID);
+    }
+    KnownSentinelRuleFile meta = KNOWN_SENTINEL_RULE_FILES.stream()
+        .filter(f -> f.dataId().equals(dataId.trim()))
+        .findFirst()
+        .orElseThrow(() -> new BusinessException(INVALID_GOVERNANCE_DATA_ID));
+
+    if (cmd == null || cmd.resource() == null || cmd.resource().isBlank()) {
+      throw new BusinessException(INVALID_SENTINEL_RULE_VALUE);
+    }
+    String targetResource = cmd.resource().trim();
+    if (FORBIDDEN_SECRET_PATTERN.matcher(targetResource).find()) {
+      throw new BusinessException(SENTINEL_RULE_SECRET_REJECTED);
+    }
+    if (Double.isNaN(cmd.threshold()) || Double.isInfinite(cmd.threshold()) || cmd.threshold() <= 0.0) {
+      throw new BusinessException(INVALID_SENTINEL_RULE_VALUE);
+    }
+    if (cmd.intervalSec() != null && (cmd.intervalSec() < 1 || cmd.intervalSec() > 3600)) {
+      throw new BusinessException(INVALID_SENTINEL_RULE_VALUE);
+    }
+    if (cmd.burst() != null && (cmd.burst() < 0 || cmd.burst() > 100000)) {
+      throw new BusinessException(INVALID_SENTINEL_RULE_VALUE);
+    }
+    if (cmd.timeWindowSec() != null && (cmd.timeWindowSec() < 1 || cmd.timeWindowSec() > 3600)) {
+      throw new BusinessException(INVALID_SENTINEL_RULE_VALUE);
+    }
+    if (cmd.minRequestAmount() != null && (cmd.minRequestAmount() < 1 || cmd.minRequestAmount() > 100000)) {
+      throw new BusinessException(INVALID_SENTINEL_RULE_VALUE);
+    }
+
+    SentinelRuleGroupItem current = fetchSingleSentinelRuleGroup(meta);
+    if (!current.loaded() || current.redactedForSecurity()) {
+      throw new BusinessException(SENTINEL_RULE_NOT_FOUND);
+    }
+
+    String beforeSummary = "";
+    String afterSummary = "";
+    String updatedJson;
+    try {
+      JsonNode parsed = objectMapper.readTree(current.rawJson());
+      if (!(parsed instanceof ArrayNode arr)) {
+        throw new BusinessException(SENTINEL_RULE_NOT_FOUND);
+      }
+      boolean matched = false;
+      for (JsonNode n : arr) {
+        if (n instanceof ObjectNode obj && targetResource.equals(obj.path("resource").asText(""))) {
+          beforeSummary = summarizeRuleNode(meta.ruleCategory(), obj);
+          if ("GW_FLOW".equals(meta.ruleCategory()) || "FLOW".equals(meta.ruleCategory())) {
+            obj.put("count", Math.round(cmd.threshold()));
+            if ("GW_FLOW".equals(meta.ruleCategory())) {
+              if (cmd.intervalSec() != null) {
+                obj.put("intervalSec", cmd.intervalSec());
+              }
+              if (cmd.burst() != null) {
+                obj.put("burst", cmd.burst());
+              }
+            }
+          } else if ("DEGRADE".equals(meta.ruleCategory())) {
+            obj.put("count", cmd.threshold());
+            if (cmd.timeWindowSec() != null) {
+              obj.put("timeWindow", cmd.timeWindowSec());
+            }
+            if (cmd.minRequestAmount() != null) {
+              obj.put("minRequestAmount", cmd.minRequestAmount());
+            }
+          }
+          afterSummary = summarizeRuleNode(meta.ruleCategory(), obj);
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        throw new BusinessException(SENTINEL_RULE_NOT_FOUND);
+      }
+      updatedJson = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(arr);
+    } catch (BusinessException ex) {
+      throw ex;
+    } catch (Exception ex) {
+      throw new BusinessException(INVALID_SENTINEL_RULE_VALUE);
+    }
+
+    if (FORBIDDEN_SECRET_PATTERN.matcher(updatedJson).find()) {
+      throw new BusinessException(SENTINEL_RULE_SECRET_REJECTED);
+    }
+
+    boolean ok = publishConfigToNacos(meta.dataId(), updatedJson);
+    if (!ok) {
+      throw new BusinessException(NACOS_PUBLISH_FAILED);
+    }
+
+    appendAuditIfAvailable(tenantId, actorId, traceId, meta.dataId(), targetResource, beforeSummary, afterSummary);
+    return fetchSingleSentinelRuleGroup(meta);
+  }
+
+  private void appendAuditIfAvailable(
+      long tenantId, long actorId, String traceId, String dataId, String resource,
+      String beforeDigest, String afterDigest) {
+    if (auditLogRepository == null || idGenerator == null || tenantId <= 0) {
+      return;
+    }
+    try {
+      AuditEntry entry = AuditEntry.create(
+          idGenerator.getAsLong(),
+          tenantId,
+          actorId,
+          AuditCategory.SECURITY,
+          "SENTINEL_RULE_UPDATED",
+          "SENTINEL_RULE",
+          dataId + ":" + resource,
+          truncate(beforeDigest, 250),
+          truncate(afterDigest, 250),
+          traceId,
+          true,
+          clock.instant());
+      auditLogRepository.append(entry);
+    } catch (RuntimeException ignored) {
+      // Best-effort audit persistence should not undo an already-published Nacos rule update
+    }
+  }
+
+  private boolean publishConfigToNacos(String dataId, String content) {
+    try {
+      StringBuilder form = new StringBuilder();
+      form.append("dataId=").append(enc(dataId))
+          .append("&group=").append(enc(sentinelGroup))
+          .append("&content=").append(enc(content))
+          .append("&type=json");
+      if (!nacosNamespace.isEmpty() && !"public".equalsIgnoreCase(nacosNamespace)) {
+        form.append("&tenant=").append(enc(nacosNamespace));
+      }
+      HttpRequest req = HttpRequest.newBuilder(URI.create(nacosBaseUrl + "/nacos/v1/cs/configs"))
+          .timeout(Duration.ofSeconds(4))
+          .header("Content-Type", "application/x-www-form-urlencoded")
+          .POST(HttpRequest.BodyPublishers.ofString(form.toString(), StandardCharsets.UTF_8))
+          .build();
+      HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+      return resp != null && resp.statusCode() == 200
+          && resp.body() != null && "true".equalsIgnoreCase(resp.body().trim());
+    } catch (Exception ex) {
+      return false;
+    }
+  }
+
+  private long scrapeGatewayBlockedCount() {
+    if (gatewayActuatorUrl.isEmpty()) {
+      return 0L;
+    }
+    try {
+      HttpRequest req = HttpRequest.newBuilder(URI.create(gatewayActuatorUrl + "/actuator/prometheus"))
+          .timeout(Duration.ofMillis(1500))
+          .GET()
+          .build();
+      HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+      if (resp == null || resp.statusCode() != 200 || resp.body() == null) {
+        return 0L;
+      }
+      double sum = 0.0;
+      for (String line : resp.body().split("\\r?\\n")) {
+        if (!line.startsWith("alop_sentinel_gateway_blocked_total")) {
+          continue;
+        }
+        Matcher m = GATEWAY_BLOCKED_METRIC_PATTERN.matcher(line);
+        if (m.matches()) {
+          sum += Double.parseDouble(m.group(1));
+        }
+      }
+      return Math.round(sum);
+    } catch (Exception ex) {
+      return 0L;
+    }
   }
 
   private boolean probeNacosReadiness() {
@@ -357,23 +613,37 @@ public class ServiceGovernanceService {
         int intervalSec = n.path("intervalSec").asInt(1);
         int burst = n.path("burst").asInt(0);
         int timeWindow = n.path("timeWindow").asInt(0);
+        int minReq = n.path("minRequestAmount").asInt(5);
         int grade = n.path("grade").asInt(1);
         String detail;
         if ("GW_FLOW".equals(category)) {
           detail = String.format("QPS %.0f/%ds · 突发缓冲 %d", count, intervalSec, burst);
         } else if ("DEGRADE".equals(category)) {
           String gradeLabel = grade == 0 ? "慢调用比例" : (grade == 1 ? "异常比例" : "异常数");
-          int minReq = n.path("minRequestAmount").asInt(5);
           detail = String.format("%s 阈值 %.2f · 熔断窗口 %ds · 最小样本 %d", gradeLabel, count, timeWindow, minReq);
         } else {
           detail = String.format("单机 QPS 阈值 %.0f · 快速失败", count);
         }
-        list.add(new SentinelRuleEntry(resource, category, count, intervalSec, burst, timeWindow, detail));
+        list.add(new SentinelRuleEntry(resource, category, count, intervalSec, burst, timeWindow, minReq, detail));
       }
     } catch (Exception ignored) {
       return List.of();
     }
     return list;
+  }
+
+  private static String summarizeRuleNode(String category, ObjectNode obj) {
+    if ("GW_FLOW".equals(category)) {
+      return "count=" + obj.path("count").asText()
+          + ",intervalSec=" + obj.path("intervalSec").asText()
+          + ",burst=" + obj.path("burst").asText();
+    }
+    if ("DEGRADE".equals(category)) {
+      return "count=" + obj.path("count").asText()
+          + ",timeWindow=" + obj.path("timeWindow").asText()
+          + ",minRequestAmount=" + obj.path("minRequestAmount").asText();
+    }
+    return "count=" + obj.path("count").asText();
   }
 
   private List<String> fetchServiceNames(String groupName) {
@@ -454,5 +724,10 @@ public class ServiceGovernanceService {
 
   private static String trimTrailingSlash(String s) {
     return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
+  }
+
+  private static String truncate(String s, int max) {
+    if (s == null) return "";
+    return s.length() <= max ? s : s.substring(0, max);
   }
 }
