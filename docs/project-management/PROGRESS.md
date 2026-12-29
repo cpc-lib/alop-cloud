@@ -11,35 +11,38 @@
 | 校验项 | 入口 / 范围 | 最新实测结果 |
 | --- | --- | --- |
 | **全仓 88 模块打包** | `mvn -f backend/pom.xml clean package -DskipTests -B` | **88/88 BUILD SUCCESS**（`22/22` 可执行 Fat JAR，含 `alop-spring-boot-starter-sentinel` & `alop-spring-boot-starter-rpc`） |
-| **全仓单元测试** | `mvn -f backend/pom.xml clean test -B` | **1077/1077 PASS**（`0 FAIL / 0 ERROR / 0 SKIP`，含真实 Dubbo 3.3.8 Triple HTTP/2 + Sentinel 限流闭环） |
+| **全仓单元测试** | `mvn -f backend/pom.xml clean test -B` | **1077/1077 PASS**（全仓 88 模块基线，含 Dubbo 3.3.8 Triple HTTP/2 + Sentinel 限流回环）+ `alop-reservation` / `alop-agreement` 增量回归 **100% PASS**（`alop-agreement-server 73/73`） |
 | **真实中间件 Docker IT** | `python scripts/verify_rabbit_mysql_docker.py`（MySQL 8.4 + RabbitMQ 3.13 + Redis 7） | **13/13 IT 类 / 50/50 PASS**（含 `DurableSagaFaultInjectionIT` 3/3，临时容器零残留） |
-| **强 Token 内部区 9 大闭环 + SIGKILL 演练** | `python scripts/verify_closed_loops.py`（`alop-local-e2e` 30 容器） | **48/48 PASSED, 0 FAILED**（已新增 Loop 10 `L10-NacosSentinelRpc` 支持 `--nacos-url` 实测） |
+| **Nacos + Sentinel + Dubbo 3 + 强 Token 10 大闭环** | `python scripts/verify_closed_loops.py --nacos-url http://127.0.0.1:8848`（`alop-local-e2e` **32/32 容器 healthy**） | **51/51 PASSED, 0 FAILED**（L1–L10 全绿：Nacos `22/22` + `12` 项 Dubbo 注册、动态 `429 RATE_LIMITED`、6 大 Triple 端口监听、`docker kill` 恢复） |
 | **K8s 清单与 Nacos 规则校验** | PyYAML 严格 Schema/秘钥审计 + `scripts/seed_nacos_sentinel_rules.py --dry-run` | **全部通过（无密文入 Nacos，全部秘钥 `CHANGE_ME` 占位）** |
 | **冻结基线与代码门禁** | `git diff --exit-code -- spec/alop-v7.0/`、前端 `@/` 别名、Mapper/Controller/RPC 零无类型 `Map` | **全部通过（`SPEC_EXIT=0`）** |
 
 ---
 
-## 0.0 Nacos 注册中心 + Sentinel 三层治理 + Apache Dubbo 3 Triple RPC（✅ 已完成，2026-12-29）
+## 0.0 Nacos 注册中心 + Sentinel 三层治理 + Apache Dubbo 3 Triple RPC（✅ 已完成并实测 32 容器 51/51 全绿，2026-12-29）
 
-> 设计文档：[2026-12-29-nacos-sentinel-dubbo3-design.md](../superpowers/specs/2026-12-29-nacos-sentinel-dubbo3-design.md)。采用方案 A（5 个原子提交），冻结基线 `spec/alop-v7.0/` 零改动。
+> 设计文档：[2026-12-29-nacos-sentinel-dubbo3-design.md](../superpowers/specs/2026-12-29-nacos-sentinel-dubbo3-design.md)。采用方案 A（7 个原子提交），冻结基线 `spec/alop-v7.0/` 零改动。
 
 - **BOM 与治理框架 Starter**：
-  - [alop-dependencies/pom.xml](../../backend/alop-dependencies/pom.xml) 按严格优先级对齐 `Spring Boot 3.5.0`、`Spring Cloud 2025.0.0`、`Spring Cloud Alibaba 2025.0.0.0`（Nacos Client `3.0.3` / Sentinel `1.8.9`）与 `Apache Dubbo 3.3.8` Triple，显式排除 `sentinel-apache-dubbo3-adapter` 传递的旧版 Dubbo 3.0.9；
+  - [alop-dependencies/pom.xml](../../backend/alop-dependencies/pom.xml) 按严格优先级对齐 `Spring Boot 3.5.0`、`Spring Cloud 2025.0.0`、`Spring Cloud Alibaba 2025.0.0.0`（Nacos Client `3.0.3` / Sentinel `1.8.9`）与 `Apache Dubbo 3.3.8` Triple（显式声明 4 个 Dubbo 制品 + `fastjson2:2.0.58`，规避 `dubbo-bom:3.3.8` 传递 `prometheus-metrics-bom:1.7.0` 覆盖 Spring Boot 3.5.0 `1.3.6` 导致运行时 `NoSuchMethodError`），并排除 `sentinel-apache-dubbo3-adapter` 传递的旧版 Dubbo 3.0.9；
   - 新增 [`alop-spring-boot-starter-sentinel`](../../backend/alop-framework/alop-spring-boot-starter-sentinel/pom.xml)（Web MVC v6x `BlockExceptionHandler` 返回标准 `ApiEnvelope` `429 RATE_LIMITED` / `503 SERVICE_DEGRADED` + `alop.sentinel.blocked` 指标 + YAML 基线规则加载器）；
-  - 新增 [`alop-spring-boot-starter-rpc`](../../backend/alop-framework/alop-spring-boot-starter-rpc/pom.xml)（`AlopDubboConsumerAuthFilter` + `AlopDubboProviderAuthFilter` 强制校验强 Token 与正整数 `x-tenant-id` 并立即剥离 `x-internal-token`、传播 `traceId` 至 MDC；`AlopDubboSentinelFallback` fail-closed 绝不伪造成功；`AlopDubboRpcTest` 4/4 PASS 含真实 Triple HTTP/2 回环与 Sentinel `FlowRule` 阻断验证）。
+  - 新增 [`alop-spring-boot-starter-rpc`](../../backend/alop-framework/alop-spring-boot-starter-rpc/pom.xml)（`AlopDubboConsumerAuthFilter` + `AlopDubboProviderAuthFilter` 强制校验强 Token 与正整数 `x-tenant-id` 并立即剥离 `x-internal-token`、传播 `traceId` 至 MDC；`AlopDubboSentinelFallback` fail-closed 绝不伪造成功；`AlopDubboRpcTest` 4/4 PASS 含真实 Triple HTTP/2 回环、Java 21 `record` `List<Long>` FastJSON2 JSONB 往返与 Sentinel `FlowRule` 阻断验证）。
 - **网关 Nacos `lb://` + Sentinel WebFlux 治理**：
   - `alop-gateway` 接入 `spring-cloud-starter-loadbalancer` + `spring-cloud-alibaba-sentinel-gateway` + `sentinel-datasource-nacos`，新增 [GatewaySentinelBlockRequestHandler.java](../../backend/alop-gateway/src/main/java/cc/ivera/alop/gateway/governance/GatewaySentinelBlockRequestHandler.java)、[GatewaySentinelConfiguration.java](../../backend/alop-gateway/src/main/java/cc/ivera/alop/gateway/governance/GatewaySentinelConfiguration.java) 与 [application-nacos.yml](../../backend/alop-gateway/src/main/resources/application-nacos.yml)（保留 `iam-client` SSL bundle 支撑 `lb://alop-iam` / `lb://alop-tenant` HTTPS mTLS，`GatewaySentinelGovernanceTest` + 全套网关测试 **43/43 PASS**）。
-- **5 大核心跨服务链路迁移 Dubbo 3 Triple（双模式平滑切换）**：
-  - `OrganizationDataScopeRpcService`（`alop-organization` → `alop-spring-boot-starter-datascope` 自动覆盖全部下游业务服务）
-  - `WorkflowApprovalRpcService`（`alop-workflow` → `alop-operations`）
-  - `FinanceInternalRpcService`（`alop-finance` → `alop-invoice` 额度预占/释放、`alop-agreement` 关单门禁、`alop-payment` 押金出款回写）
-  - `PaymentInternalRpcService`（`alop-payment` → `alop-finance` 退款查单/押金出款、`alop-ap` 应付提现；严守无 `markPaymentSuccess`、Sentinel 降级/超时恒映射 `UNKNOWN`、鉴权失败抛 `INTERNAL_AUTH_FAILED`）
-  - `AssetReservationVerifyRpcService`（`alop-asset` → `alop-reservation` 权威价与冲突组校验）
-  - 所有消费端均绑定 `retries = 0`（严禁对资金操作盲目重试）与 `alop.rpc.enabled` 双模式开关（关闭时自动回退既有 HTTP `/internal/**` 适配器，既有内部端点全部保留）。
-- **全 21 服务推广与部署交付**：
-  - 全部 21 个下游服务统一接入 `alop-spring-boot-starter-sentinel` + `alop-spring-boot-starter-rpc` 与标准化 Nacos/Sentinel/Dubbo 配置（确定性 Triple 端口 `20800..20820`、`qos-enable: false`、`retries: 0`、`nacos.config.enabled: false` 防密文入 Nacos；`alop-iam` & `alop-tenant` 声明 `metadata.secure: "true"`）；
+- **6 大核心跨服务链路迁移 Dubbo 3 Triple（双模式平滑切换）**：
+  - `OrganizationDataScopeRpcService`（`alop-organization:20802` → `alop-spring-boot-starter-datascope` 自动覆盖全部下游业务服务）
+  - `WorkflowApprovalRpcService`（`alop-workflow:20804` → `alop-operations`）
+  - `AssetReservationVerifyRpcService`（`alop-asset:20805` → `alop-reservation` 权威价与冲突组校验）
+  - `ReservationCommitRpcService`（`alop-reservation:20806` → `alop-agreement` 签约 Saga 预订提交/查单/补偿释放）
+  - `PaymentInternalRpcService`（`alop-payment:20811` → `alop-finance` 退款查单/押金出款、`alop-ap` 应付提现；严守无 `markPaymentSuccess`、Sentinel 降级/超时恒映射 `UNKNOWN`、鉴权失败抛 `INTERNAL_AUTH_FAILED`）
+  - `FinanceInternalRpcService`（`alop-finance:20812` → `alop-invoice` 额度预占/释放、`alop-agreement` 关单门禁、`alop-payment` 押金出款回写）
+  - 所有消费端均绑定 `retries = 0`（严禁对资金/预订提交操作盲目重试）与 `alop.rpc.enabled` 双模式开关（关闭时自动回退既有 HTTP `/internal/**` 适配器，既有内部端点全部保留）。
+- **全 21 服务推广、部署交付与 32 容器真实联调排障（`3988baa6`）**：
+  - 全部 21 个下游服务统一接入 `alop-spring-boot-starter-sentinel` + `alop-spring-boot-starter-rpc` 与标准化 Nacos/Sentinel/Dubbo 配置（确定性 Triple 端口 `20800..20820`、`qos-enable: false`、`retries: 0`、`register-mode: all`、`dubbo.application.protocol: tri`、`nacos.config.enabled: false` 防密文入 Nacos；`alop-iam` & `alop-tenant` 声明 `metadata.secure: "true"`）；
+  - 真实 32 容器联调捕获并修复 4 项关键运行期问题：① 移除 `dubbo-bom:3.3.8` 解决 Prometheus `1.7.0`/`1.3.6` 冲突；② 为双构造器 `OrganizationDataScopeRpcServiceImpl` 补齐 `@Autowired`；③ `register-mode: all` + `application.protocol: tri` 解决并行冷启动 `No provider available`；④ RPC `record` 列表字段由 `List.copyOf` 统一改为 `new ArrayList<>(...)` 解决 FastJSON2 JSONB 反序列化 `TYPED_ANY -110` 报错；
   - [docker-compose.local.yml](../../deployment/docker-compose/docker-compose.local.yml) 与 [docker-compose.full.yml](../../deployment/docker-compose/docker-compose.full.yml) 新增 `nacos`（`v2.5.1`，`8848`/`9848`）与 `sentinel-dashboard`（`1.8.8`，`8858`）；[start_local_stack.py](../../scripts/start_local_stack.py) 新增 `--nacos-rpc` 一键拉起并调用 [seed_nacos_sentinel_rules.py](../../scripts/seed_nacos_sentinel_rules.py) 发布 [deployment/nacos/sentinel-rules/](../../deployment/nacos/sentinel-rules/) 非密文 JSON 规则；
-  - 新增 [deployment/k8s/nacos-sentinel.yaml](../../deployment/k8s/nacos-sentinel.yaml)、同步 21 服务 K8s `dubbo-tri` 端口、`configmap-common.yaml`、`secrets.example.yaml` / `external-secrets.example.yaml`（全部 `CHANGE_ME`）及 `prometheus-alerts.yaml`（Sentinel/RPC 告警组），并在 [verify_closed_loops.py](../../scripts/verify_closed_loops.py) 新增 Loop 10 `L10-NacosSentinelRpc`。
+  - 新增 [deployment/k8s/nacos-sentinel.yaml](../../deployment/k8s/nacos-sentinel.yaml)、同步 21 服务 K8s `dubbo-tri` 端口、`configmap-common.yaml`、`secrets.example.yaml` / `external-secrets.example.yaml`（全部 `CHANGE_ME`）及 `prometheus-alerts.yaml`（Sentinel/RPC 告警组）；
+  - **实测结果（`alop-local-e2e`，32/32 容器 healthy）**：`verify_closed_loops.py --nacos-url http://127.0.0.1:8848` **`51/51 PASSED, 0 FAILED`**——Nacos `ALOP_GROUP` `22/22` 服务在线 + `iamSecure=True, tenantSecure=True`、`DEFAULT_GROUP` `12` 项 Dubbo 3 记录（6 核心服务 + 6 接口级 Provider）、动态推送 `gw-flow` 实时触发网关 `429 RATE_LIMITED` 并恢复、L1 DataScope（`alice=ALL(29), manager=ORG_AND_SUB(4, [6002, 6005])`）/ L6 审批 / L7 发票额度 / L8 `docker kill alop-finance` 租约接管 / L9 支付-退款-开票沙箱全部经真实 Dubbo 3 Triple 跑通。
 
 ---
 

@@ -1,8 +1,11 @@
 package cc.ivera.alop.agreement.infrastructure.config;
 
+import cc.ivera.alop.agreement.application.saga.ReservationCommitPort;
 import cc.ivera.alop.agreement.application.service.FinanceCloseReadinessPort;
 import cc.ivera.alop.agreement.infrastructure.client.DubboFinanceCloseReadinessAdapter;
+import cc.ivera.alop.agreement.infrastructure.client.DubboReservationCommitClient;
 import cc.ivera.alop.finance.api.rpc.FinanceInternalRpcService;
+import cc.ivera.alop.reservation.api.rpc.ReservationCommitRpcService;
 import org.apache.dubbo.config.annotation.DubboReference;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -15,8 +18,16 @@ public class AgreementRpcConsumerConfiguration {
   @DubboReference(version = "1.0.0", group = "alop", retries = 0, timeout = 3000, check = false)
   private FinanceInternalRpcService financeInternalRpcService;
 
+  @DubboReference(version = "1.0.0", group = "alop", retries = 0, timeout = 3000, check = false)
+  private ReservationCommitRpcService reservationCommitRpcService;
+
   @Bean
   FinanceCloseReadinessPort dubboFinanceCloseReadinessPort() {
     return new DubboFinanceCloseReadinessAdapter(financeInternalRpcService);
+  }
+
+  @Bean
+  ReservationCommitPort dubboReservationCommitPort() {
+    return new DubboReservationCommitClient(reservationCommitRpcService);
   }
 }

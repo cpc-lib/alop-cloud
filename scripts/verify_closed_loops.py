@@ -1695,6 +1695,7 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok: str, nacos_url: str) -> None
         ("alop-organization", 20802),
         ("alop-workflow", 20804),
         ("alop-asset", 20805),
+        ("alop-reservation", 20806),
         ("alop-payment", 20811),
         ("alop-finance", 20812),
     ]
@@ -1710,7 +1711,7 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok: str, nacos_url: str) -> None
             open_ports.append(f"{svc}:{port}")
     record(
         loop,
-        "Dubbo 3 Triple RPC provider ports listening across core 5 providers",
+        "Dubbo 3 Triple RPC provider ports listening across core 6 providers",
         len(open_ports) == len(rpc_checks),
         f"listening={open_ports}",
     )

@@ -53,6 +53,8 @@ import org.apache.ibatis.session.SqlSessionFactory;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -249,6 +251,8 @@ public class AgreementServiceConfiguration {
   }
 
   @Bean
+  @ConditionalOnProperty(prefix = "alop.rpc", name = "enabled", havingValue = "false", matchIfMissing = true)
+  @ConditionalOnMissingBean(ReservationCommitPort.class)
   ReservationCommitPort reservationCommitPort(
       @Value("${alop.agreement.reservation.base-url:http://alop-reservation:48102}") String baseUrl,
       @Value("${alop.internal.auth-token:}") String internalAuthToken) {
