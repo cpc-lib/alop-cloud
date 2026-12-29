@@ -2,6 +2,7 @@ package cc.ivera.alop.finance.api.rpc;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -58,7 +59,7 @@ public interface FinanceInternalRpcService {
       String errorMessage) implements Serializable {
 
     public AgreementCloseReadinessReply {
-      blockers = blockers == null ? List.of() : List.copyOf(blockers);
+      blockers = blockers == null ? new ArrayList<>() : new ArrayList<>(blockers);
     }
 
     public static AgreementCloseReadinessReply success(
@@ -70,7 +71,7 @@ public interface FinanceInternalRpcService {
 
     public static AgreementCloseReadinessReply failure(int httpStatus, String code, String message) {
       return new AgreementCloseReadinessReply(
-          false, 0L, 0L, false, 0L, 0L, List.of(), httpStatus, code, message);
+          false, 0L, 0L, false, 0L, 0L, new ArrayList<>(), httpStatus, code, message);
     }
   }
 

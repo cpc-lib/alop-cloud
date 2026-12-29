@@ -2,6 +2,7 @@ package cc.ivera.alop.asset.api.rpc;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -23,7 +24,7 @@ public interface AssetReservationVerifyRpcService {
       List<VerifyReservationItemDto> items) implements Serializable {
 
     public VerifyReservationRequest {
-      items = items == null ? List.of() : List.copyOf(items);
+      items = items == null ? new ArrayList<>() : new ArrayList<>(items);
     }
   }
 
@@ -36,7 +37,7 @@ public interface AssetReservationVerifyRpcService {
 
     public VerifiedReservationItemDto {
       conflictPeerResourceIds = conflictPeerResourceIds == null
-          ? List.of() : List.copyOf(conflictPeerResourceIds);
+          ? new ArrayList<>() : new ArrayList<>(conflictPeerResourceIds);
     }
   }
 
@@ -48,7 +49,7 @@ public interface AssetReservationVerifyRpcService {
       String errorMessage) implements Serializable {
 
     public VerifyReservationReply {
-      items = items == null ? List.of() : List.copyOf(items);
+      items = items == null ? new ArrayList<>() : new ArrayList<>(items);
     }
 
     public static VerifyReservationReply success(List<VerifiedReservationItemDto> items) {
@@ -56,7 +57,7 @@ public interface AssetReservationVerifyRpcService {
     }
 
     public static VerifyReservationReply failure(int httpStatus, String code, String message) {
-      return new VerifyReservationReply(false, List.of(), httpStatus, code, message);
+      return new VerifyReservationReply(false, new ArrayList<>(), httpStatus, code, message);
     }
   }
 }

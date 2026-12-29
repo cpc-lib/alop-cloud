@@ -150,11 +150,13 @@ def run_loop_1_security_datascope_catalog(alice_tok: str, manager_tok: str) -> N
     m_scope = rm.get("data", {}).get("effectiveScope")
     a_cnt = len(ra.get("data", {}).get("items", []))
     m_cnt = len(rm.get("data", {}).get("items", []))
+    m_orgs = sorted(rm.get("data", {}).get("allowedOrgIds", []))
     record(
         loop,
         "DataScope alice vs manager",
-        ca == 200 and cm == 200 and a_scope == "ALL" and m_scope != "ALL" and m_cnt <= a_cnt,
-        f"alice={a_scope}({a_cnt}), manager={m_scope}({m_cnt})",
+        ca == 200 and cm == 200 and a_scope == "ALL" and m_scope == "ORG_AND_SUB"
+        and m_orgs == [6002, 6005] and 4 <= m_cnt < a_cnt,
+        f"alice={a_scope}({a_cnt}), manager={m_scope}({m_cnt}, orgs={m_orgs})",
     )
 
     cb, rb = req("GET", f"{GW}/api/admin/v1/crm/customers?limit=50", token=alice_tok)
@@ -850,7 +852,7 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
             },
             token=alice_tok,
         )
-        app_id = r_apply.get("data", {}).get("applicationId")
+        app_id = (r_apply.get("data") or {}).get("applicationId")
         item_cnt = int(mysql_query(
             "alop_invoice",
             f"SELECT COUNT(1) FROM invoice_application_item WHERE application_id = {app_id or 0};",
@@ -1627,8 +1629,8 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok: str, nacos_url: str) -> None
 
     record(
         loop,
-        "Nacos readiness + ALOP_GROUP service registration + IAM/Tenant mTLS secure=true metadata",
-        nacos_ok and registered_count >= 10 and iam_secure and tenant_secure,
+        "Nacos readiness + ALOP_GROUP 22/22 service registration + IAM/Tenant mTLS secure=true metadata",
+        nacos_ok and registered_count >= 22 and iam_secure and tenant_secure,
         f"ready={nacos_ok}, registered={registered_count}, iamSecure={iam_secure}, tenantSecure={tenant_secure}",
     )
 
@@ -1699,7 +1701,7 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(alice_tok: str, nacos_url: str) -> None
     open_ports = []
     for svc, port in rpc_checks:
         proc = subprocess.run(
-            ["docker", "exec", f"{PROJECT_NAME}-{svc}-1", "sh", "-c", f"nc -z 127.0.0.1 {port}"],
+            ["docker", "exec", f"alop-local-e2e-{svc}-1", "sh", "-c", f"nc -z 127.0.0.1 {port}"],
             capture_output=True,
             text=True,
             check=False,

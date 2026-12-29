@@ -90,7 +90,7 @@ services:
       timeout: 3s
       retries: 20
   nacos:
-    image: nacos/nacos-server:v2.5.1
+    image: ${ALOP_LOCAL_NACOS_IMAGE:-nacos/nacos-server:v2.5.1}
     environment:
       MODE: standalone
       NACOS_AUTH_ENABLE: 'false'
@@ -107,7 +107,7 @@ services:
       timeout: 5s
       retries: 30
   sentinel-dashboard:
-    image: bladex/sentinel-dashboard:1.8.8
+    image: ${ALOP_LOCAL_SENTINEL_IMAGE:-bladex/sentinel-dashboard:1.8.8}
     environment:
       JAVA_OPTS: -Xms128m -Xmx256m -Dserver.port=8858 -Dcsp.sentinel.dashboard.server=localhost:8858 -Dproject.name=sentinel-dashboard
     ports:
@@ -158,6 +158,7 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
       ALOP_DUBBO_PORT: '20800'
+      SPRING_CLOUD_NACOS_DISCOVERY_IP: alop-tenant
     command:
     - java
     - -jar
@@ -219,6 +220,7 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848}
       ALOP_DUBBO_PORT: '20801'
+      SPRING_CLOUD_NACOS_DISCOVERY_IP: alop-iam
     command:
     - java
     - -jar
@@ -516,10 +518,10 @@ services:
       SPRING_RABBITMQ_PORT: '5672'
       ALOP_FINANCE_CONSUMER_ENABLED: 'true'
       ALOP_OUTBOX_RELAY_ENABLED: 'true'
-      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_LOCAL_SAGA_RECOVERY_ENABLED:-false}
-      ALOP_SAGA_RECOVERY_POLL_DELAY_MS: ${ALOP_LOCAL_SAGA_RECOVERY_POLL_DELAY_MS:-30000}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_LOCAL_SAGA_RECOVERY_ENABLED:-true}
+      ALOP_SAGA_RECOVERY_POLL_DELAY_MS: ${ALOP_LOCAL_SAGA_RECOVERY_POLL_DELAY_MS:-3000}
       ALOP_SAGA_RECOVERY_LEASE_SECONDS: ${ALOP_LOCAL_SAGA_RECOVERY_LEASE_SECONDS:-60}
-      ALOP_OBSERVABILITY_DB_GAUGES_DELAY_MS: ${ALOP_LOCAL_DB_GAUGES_DELAY_MS:-30000}
+      ALOP_OBSERVABILITY_DB_GAUGES_DELAY_MS: ${ALOP_LOCAL_DB_GAUGES_DELAY_MS:-2000}
       ALOP_PAYMENT_INTERNAL_BASE_URL: http://alop-payment:48111
       ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_LOCAL_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
       ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_LOCAL_INTERNAL_ZONE_ENABLED:-false}

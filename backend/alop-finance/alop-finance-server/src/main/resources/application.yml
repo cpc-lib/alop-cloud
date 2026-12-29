@@ -108,6 +108,7 @@ dubbo:
   application:
     name: ${spring.application.name}
     qos-enable: false
+    protocol: tri
     serialize-check-status: WARN
   protocol:
     name: tri
@@ -115,7 +116,7 @@ dubbo:
     prefer-serialization: fastjson2,hessian2
   registry:
     address: ${DUBBO_REGISTRY_ADDRESS:N/A}
-    register-mode: instance
+    register-mode: all
   consumer:
     retries: 0
     timeout: ${ALOP_DUBBO_TIMEOUT_MS:3000}

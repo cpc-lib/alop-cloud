@@ -40,8 +40,12 @@ class AlopDubboRpcTest {
 
   private static final String STRONG_TOKEN = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-  public record EchoReply(long tenantId, String message, String seenToken, String seenTraceId)
-      implements Serializable {}
+  public record EchoReply(long tenantId, String message, String seenToken, String seenTraceId, List<Long> orgIds)
+      implements Serializable {
+    public EchoReply {
+      orgIds = orgIds == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(orgIds);
+    }
+  }
 
   public interface SampleEchoRpcService {
     EchoReply echo(long tenantId, String message);
@@ -176,7 +180,8 @@ class AlopDubboRpcTest {
         tenantId,
         "TRIPLE:" + message,
         RpcContext.getServerAttachment().getAttachment(RpcContextKeys.INTERNAL_TOKEN),
-        MDC.get(RpcContextKeys.MDC_TRACE_ID));
+        MDC.get(RpcContextKeys.MDC_TRACE_ID),
+        List.of(6002L, 6005L));
 
     DubboBootstrap bootstrap = DubboBootstrap.newInstance();
     try {
@@ -211,6 +216,7 @@ class AlopDubboRpcTest {
       assertEquals("TRIPLE:ping", reply.message());
       assertNull(reply.seenToken(), "x-internal-token must be stripped before provider handler");
       assertEquals("trace-triple-42", reply.seenTraceId());
+      assertEquals(List.of(6002L, 6005L), reply.orgIds());
 
       // 2. Sentinel FlowRule QPS=0 on consumer RPC interface -> blocks with BusinessException(RATE_LIMITED)
       FlowRule blockRule = new FlowRule(SampleEchoRpcService.class.getName());

@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.util.Objects;
 import org.apache.dubbo.config.annotation.DubboService;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * Dubbo 3 Triple provider exposing {@link OrganizationDataScopeRpcService} for cross-service
@@ -19,6 +20,7 @@ public class OrganizationDataScopeRpcServiceImpl implements OrganizationDataScop
   private final OrganizationDataScopeService service;
   private final Clock clock;
 
+  @Autowired
   public OrganizationDataScopeRpcServiceImpl(OrganizationDataScopeService service) {
     this(service, Clock.systemUTC());
   }

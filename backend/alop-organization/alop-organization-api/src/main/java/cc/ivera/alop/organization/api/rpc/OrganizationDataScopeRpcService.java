@@ -1,6 +1,7 @@
 package cc.ivera.alop.organization.api.rpc;
 
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -25,8 +26,8 @@ public interface OrganizationDataScopeRpcService {
       String errorMessage) implements Serializable {
 
     public DataScopeResolveReply {
-      allowedOrgIds = allowedOrgIds == null ? List.of() : List.copyOf(allowedOrgIds);
-      allowedTeamIds = allowedTeamIds == null ? List.of() : List.copyOf(allowedTeamIds);
+      allowedOrgIds = allowedOrgIds == null ? new ArrayList<>() : new ArrayList<>(allowedOrgIds);
+      allowedTeamIds = allowedTeamIds == null ? new ArrayList<>() : new ArrayList<>(allowedTeamIds);
     }
 
     public static DataScopeResolveReply success(List<Long> orgIds, List<Long> teamIds) {
@@ -34,7 +35,7 @@ public interface OrganizationDataScopeRpcService {
     }
 
     public static DataScopeResolveReply failure(String code, String message) {
-      return new DataScopeResolveReply(false, List.of(), List.of(), code, message);
+      return new DataScopeResolveReply(false, new ArrayList<>(), new ArrayList<>(), code, message);
     }
   }
 }
