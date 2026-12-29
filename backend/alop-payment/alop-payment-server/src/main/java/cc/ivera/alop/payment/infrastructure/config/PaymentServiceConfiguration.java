@@ -4,6 +4,7 @@ import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
+import cc.ivera.alop.payment.application.service.DepositWithdrawSyncPort;
 import cc.ivera.alop.payment.application.service.PaymentLifecycleService;
 import cc.ivera.alop.payment.application.service.PaymentService;
 import cc.ivera.alop.payment.application.service.WithdrawOrderService;
@@ -64,6 +65,7 @@ public class PaymentServiceConfiguration {
   WithdrawOrderService withdrawOrderService(
       SqlSessionFactory sqlSessionFactory,
       SnowflakeIdGenerator ids,
+      ObjectProvider<DepositWithdrawSyncPort> rpcDepositWithdrawSyncPortProvider,
       @Value("${alop.finance.internal-base-url:}") String financeBaseUrl,
       @Value("${alop.internal.auth-token:}") String internalAuthToken) {
     WithdrawOrderService svc = new WithdrawOrderService(
@@ -76,7 +78,9 @@ public class PaymentServiceConfiguration {
             AlipayUniTransferAdapter.failClosed("ALIPAY_REFUND"),
             AlipayUniTransferAdapter.failClosed("ALIPAY_TRANSFER"),
             new BankFallbackPayoutAdapter()));
-    svc.setDepositWithdrawSyncPort(new HttpDepositWithdrawSyncAdapter(financeBaseUrl, internalAuthToken));
+    DepositWithdrawSyncPort rpcPort = rpcDepositWithdrawSyncPortProvider.getIfAvailable();
+    svc.setDepositWithdrawSyncPort(
+        rpcPort != null ? rpcPort : new HttpDepositWithdrawSyncAdapter(financeBaseUrl, internalAuthToken));
     return svc;
   }
 }

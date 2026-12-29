@@ -14,6 +14,7 @@ import cc.ivera.alop.agreement.application.sale.SalePresaleService;
 import cc.ivera.alop.agreement.application.service.AgreementExtensionsService;
 import cc.ivera.alop.agreement.application.service.AgreementLifecycleService;
 import cc.ivera.alop.agreement.application.service.AgreementRenewalAndHandoverService;
+import cc.ivera.alop.agreement.application.service.FinanceCloseReadinessPort;
 import cc.ivera.alop.agreement.infrastructure.client.HttpFinanceCloseReadinessAdapter;
 import cc.ivera.alop.agreement.domain.repository.AgreementChangeRepository;
 import cc.ivera.alop.agreement.domain.repository.AgreementItemRepository;
@@ -81,6 +82,7 @@ public class AgreementServiceConfiguration {
       JdbcOutboxStore outboxStore,
       ObjectProvider<InternalEventContext.Provider> internalContextProvider,
       JdbcAuditLogWriter agreementAuditLogWriter,
+      ObjectProvider<FinanceCloseReadinessPort> rpcCloseReadinessPortProvider,
       @Value("${alop.agreement.finance-close-gate.enabled:false}") boolean financeGateEnabled,
       @Value("${alop.finance.internal-base-url:}") String financeBaseUrl,
       @Value("${alop.internal.auth-token:}") String internalAuthToken) {
@@ -88,8 +90,9 @@ public class AgreementServiceConfiguration {
         sqlSessionFactory, ids::nextId, Clock.systemUTC(), outboxStore,
         internalContextProvider.getIfAvailable(), agreementAuditLogWriter);
     if (financeGateEnabled) {
+      FinanceCloseReadinessPort rpcPort = rpcCloseReadinessPortProvider.getIfAvailable();
       svc.setFinanceCloseReadinessPort(
-          new HttpFinanceCloseReadinessAdapter(financeBaseUrl, internalAuthToken));
+          rpcPort != null ? rpcPort : new HttpFinanceCloseReadinessAdapter(financeBaseUrl, internalAuthToken));
     }
     return svc;
   }

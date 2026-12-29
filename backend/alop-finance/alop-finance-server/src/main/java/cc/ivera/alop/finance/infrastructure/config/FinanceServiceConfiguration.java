@@ -5,6 +5,7 @@ import cc.ivera.alop.finance.application.query.FinanceQueryHandler;
 import cc.ivera.alop.finance.application.service.EscrowBankInstructionService;
 import cc.ivera.alop.finance.application.service.FinanceAllocationService;
 import cc.ivera.alop.finance.application.service.FinanceEnterpriseService;
+import cc.ivera.alop.finance.application.service.FinancePaymentWithdrawPort;
 import cc.ivera.alop.finance.application.service.ReconciliationCenterService;
 import cc.ivera.alop.finance.domain.service.FinanceDomainService;
 import cc.ivera.alop.finance.infrastructure.integration.FinanceClientAdapter;
@@ -66,12 +67,15 @@ public class FinanceServiceConfiguration {
       JdbcOutboxStore outboxStore,
       ObjectProvider<InternalEventContext.Provider> contextProvider,
       JdbcAuditLogWriter financeAuditLogWriter,
+      ObjectProvider<FinancePaymentWithdrawPort> rpcPaymentWithdrawPortProvider,
       @Value("${alop.payment.internal-base-url:}") String paymentBaseUrl,
       @Value("${alop.internal.auth-token:}") String internalAuthToken) {
     FinanceEnterpriseService service = new FinanceEnterpriseService(
         sqlSessionFactory, ids::nextId, Clock.systemUTC(), outboxStore,
         contextProvider.getIfAvailable(), financeAuditLogWriter);
-    service.setPaymentWithdrawPort(new HttpFinancePaymentWithdrawAdapter(paymentBaseUrl, internalAuthToken));
+    FinancePaymentWithdrawPort rpcPort = rpcPaymentWithdrawPortProvider.getIfAvailable();
+    service.setPaymentWithdrawPort(
+        rpcPort != null ? rpcPort : new HttpFinancePaymentWithdrawAdapter(paymentBaseUrl, internalAuthToken));
     return service;
   }
 

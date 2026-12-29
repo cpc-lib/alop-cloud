@@ -3,6 +3,7 @@ package cc.ivera.alop.operations.infrastructure.config;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.common.workflow.HttpWorkflowApprovalAdapter;
+import cc.ivera.alop.framework.common.workflow.WorkflowApprovalPort;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
 import cc.ivera.alop.operations.application.command.OperationsCommandHandler;
 import cc.ivera.alop.operations.application.query.OperationsQueryHandler;
@@ -46,6 +47,7 @@ public class OperationsServiceConfiguration {
       SnowflakeIdGenerator operationsIdGenerator,
       JdbcOutboxStore operationsOutboxStore,
       ObjectProvider<InternalEventContext.Provider> contextProvider,
+      ObjectProvider<WorkflowApprovalPort> rpcWorkflowApprovalPortProvider,
       @Value("${alop.operations.quote-approval-gate.enabled:false}") boolean quoteApprovalGateEnabled,
       @Value("${alop.workflow.internal-base-url:http://alop-workflow:48104}") String workflowBaseUrl,
       @Value("${alop.internal.auth-token:}") String internalAuthToken) {
@@ -56,7 +58,9 @@ public class OperationsServiceConfiguration {
         operationsOutboxStore,
         contextProvider.getIfAvailable());
     if (quoteApprovalGateEnabled) {
-      svc.setWorkflowApprovalPort(new HttpWorkflowApprovalAdapter(workflowBaseUrl, internalAuthToken));
+      WorkflowApprovalPort rpcPort = rpcWorkflowApprovalPortProvider.getIfAvailable();
+      svc.setWorkflowApprovalPort(
+          rpcPort != null ? rpcPort : new HttpWorkflowApprovalAdapter(workflowBaseUrl, internalAuthToken));
     }
     return svc;
   }

@@ -23,6 +23,16 @@
     </dependency>
     <dependency>
       <groupId>cc.ivera.alop</groupId>
+      <artifactId>alop-spring-boot-starter-rpc</artifactId>
+      <version>${revision}</version>
+    </dependency>
+    <dependency>
+      <groupId>cc.ivera.alop</groupId>
+      <artifactId>alop-payment-api</artifactId>
+      <version>${revision}</version>
+    </dependency>
+    <dependency>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-spring-boot-starter-audit</artifactId>
       <version>${revision}</version>
     </dependency>

@@ -4,6 +4,7 @@ import cc.ivera.alop.framework.audit.JdbcAuditLogWriter;
 import cc.ivera.alop.framework.common.id.SnowflakeIdGenerator;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.outbox.JdbcOutboxStore;
+import cc.ivera.alop.invoice.application.service.InvoiceQuotaReservationPort;
 import cc.ivera.alop.invoice.application.service.InvoiceService;
 import cc.ivera.alop.invoice.infrastructure.integration.HttpFinanceInvoiceQuotaAdapter;
 import cc.ivera.alop.invoice.infrastructure.integration.nuonuo.NuonuoCallbackKeyResolver;
@@ -93,6 +94,7 @@ public class InvoiceServiceConfiguration {
       ObjectProvider<InternalEventContext.Provider> contextProvider,
       NuonuoPdfFetcher nuonuoPdfFetcher,
       NuonuoCallbackKeyResolver nuonuoSecretResolver,
+      ObjectProvider<InvoiceQuotaReservationPort> rpcQuotaPortProvider,
       @Value("${alop.invoice.nuonuo.endpoint:https://sdk.nuonuo.com/open/v1/services}") String nuonuoEndpoint,
       @Value("${alop.invoice.nuonuo.app-key:}") String platformAppKey,
       @Value("${alop.invoice.nuonuo.fallback-local-pdf:true}") boolean fallbackLocalPdf,
@@ -113,7 +115,11 @@ public class InvoiceServiceConfiguration {
         nuonuoSecretResolver,
         Clock.systemUTC());
     svc.configureNuonuoIntegration(nuonuoAdapter, nuonuoPdfFetcher, fallbackLocalPdf);
-    svc.setQuotaReservationPort(new HttpFinanceInvoiceQuotaAdapter(financeInternalBaseUrl, internalAuthToken));
+    InvoiceQuotaReservationPort rpcQuotaPort = rpcQuotaPortProvider.getIfAvailable();
+    svc.setQuotaReservationPort(
+        rpcQuotaPort != null
+            ? rpcQuotaPort
+            : new HttpFinanceInvoiceQuotaAdapter(financeInternalBaseUrl, internalAuthToken));
     return svc;
   }
 
