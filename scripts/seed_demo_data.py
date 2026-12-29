@@ -81,7 +81,13 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4058, 'finance:deposit:view', 'View Security Deposits', 'finance'),
   (4059, 'finance:deposit:settle', 'Settle Security Deposits', 'finance'),
   (4060, 'finance:deposit:refund', 'Refund Security Deposits', 'finance'),
-  (4061, 'billing:utility-tariff:manage', 'Manage Utility Tariffs', 'billing');
+  (4061, 'billing:utility-tariff:manage', 'Manage Utility Tariffs', 'billing'),
+  (4062, 'payment:view', 'View Payment Orders', 'payment'),
+  (4063, 'payment:create', 'Create Payment Orders', 'payment'),
+  (4064, 'payment:refund:apply', 'Apply Payment Refunds', 'payment'),
+  (4065, 'payment:query-provider', 'Query Payment Provider', 'payment'),
+  (4066, 'finance:manual-collection', 'Manual Collection & Allocation', 'finance'),
+  (4067, 'finance:receivable:view', 'View Finance Receivables', 'finance');
 
 INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4041), (3001, 4042), (3001, 4043), (3001, 4044), (3001, 4045),
@@ -89,8 +95,11 @@ INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4050), (3001, 4051), (3001, 4052), (3001, 4053),
   (3001, 4054), (3001, 4055), (3001, 4056), (3001, 4057),
   (3001, 4058), (3001, 4059), (3001, 4060), (3001, 4061),
+  (3001, 4062), (3001, 4063), (3001, 4064), (3001, 4065), (3001, 4066), (3001, 4067),
   (3011, 4058), (3011, 4059), (3011, 4060), (3011, 4061),
+  (3011, 4062), (3011, 4063), (3011, 4064), (3011, 4065), (3011, 4066), (3011, 4067),
   (3012, 4008), (3012, 4055), (3012, 4058), (3012, 4059), (3012, 4060), (3012, 4061),
+  (3012, 4062), (3012, 4064), (3012, 4065), (3012, 4067),
   (3013, 4058);
 
 INSERT IGNORE INTO tenant_user_membership (id, tenant_id, user_id, employee_no, display_name, status, version) VALUES

@@ -8,6 +8,10 @@ Verifies the 5 core end-to-end loops against a running local Compose stack
   Loop 3: Agreement renewal linkage, 90-day prelisting guard, bidding, publish/cancel MQ -> ES & Asset projection
   Loop 4: Renewal deposit carryover (INCREASED_TOP_UP / DECREASED_REFUNDABLE / UNCHANGED), cross-customer guard & top-up receipt
   Loop 5: Tax rate lookup, Payment callback fail-closed HMAC check, Deposit status & 30-container health
+  Loop 6: Repair quote internal approval gate, RabbitMQ -> Billing/AP back-write & C-portal checkout
+  Loop 7: E-Invoice C-portal apply -> sync quota reserve -> Nuonuo PDF -> red-flush release
+  Loop 8: Saga fault injection, Reconciliation Center discrepancy API/Prometheus & live docker kill lease-takeover drill
+  Loop 9: Strong-token /internal/** zone guard & Payment -> HMAC callback -> Collection -> Refund -> Invoice sandbox
 
 Usage:
   python scripts/verify_closed_loops.py
@@ -17,7 +21,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import json
+import os
 import subprocess
 import sys
 import time
@@ -27,7 +34,11 @@ from dataclasses import dataclass
 
 GW = "http://127.0.0.1:48080"
 ES = "http://127.0.0.1:49200"
+FINANCE_DIRECT = "http://127.0.0.1:48112"
+PAYMENT_DIRECT = "http://127.0.0.1:48111"
+ORG_DIRECT = "http://127.0.0.1:48102"
 MYSQL_CONTAINER = "alop-local-e2e-mysql-1"
+FINANCE_CONTAINER = "alop-local-e2e-alop-finance-1"
 MYSQL_USER = "root"
 MYSQL_PASS = "root123456"
 DEMO_PWD = "DemoPass#2026"
@@ -1084,9 +1095,508 @@ def run_loop_7_invoice_lifecycle(alice_tok: str, manager_tok: str) -> None:
             )
 
 
+def req_signed_callback(url: str, raw_body: bytes, secret: str | None = None, signature_override: str | None = None) -> tuple[int, dict]:
+    hdrs = {"Content-Type": "application/json"}
+    if signature_override is not None:
+        hdrs["X-Callback-Signature"] = signature_override
+    elif secret:
+        hdrs["X-Callback-Signature"] = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    r = urllib.request.Request(url, data=raw_body, headers=hdrs, method="POST")
+    try:
+        with urllib.request.urlopen(r, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            return resp.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8")
+        try:
+            return e.code, (json.loads(raw) if raw else {})
+        except Exception:
+            return e.code, {"raw": raw}
+
+
+def req_internal(
+    method: str,
+    url: str,
+    body: dict | None = None,
+    internal_token: str | None = None,
+    tenant_id: str | None = "100",
+) -> tuple[int, dict]:
+    hdrs = {"Content-Type": "application/json"}
+    if tenant_id is not None:
+        hdrs["X-Tenant-Id"] = tenant_id
+    if internal_token is not None:
+        hdrs["X-Internal-Token"] = internal_token
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    r = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(r, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            return resp.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8")
+        try:
+            return e.code, (json.loads(raw) if raw else {})
+        except Exception:
+            return e.code, {"raw": raw}
+
+
+def wait_container_healthy(container: str, timeout_sec: int = 60) -> bool:
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        res = subprocess.run(
+            ["docker", "inspect", "--format", "{{.State.Health.Status}}", container],
+            capture_output=True, text=True, check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip() == "healthy":
+            return True
+        time.sleep(1.5)
+    return False
+
+
+def run_loop_8_saga_discrepancy_and_kill_drill(alice_tok: str, run_kill_drill: bool) -> None:
+    loop = "L8-SagaDrill"
+    unk_res_id = 989981
+    unk_saga_id = 989982
+    unk_step_id = 989983
+    kill_pay_id = 989984
+    kill_ref_id = 989985
+    kill_res_id = 989986
+    kill_tgt_id = 989987
+    kill_saga_id = 989988
+    try:
+        # 1. Inject UNKNOWN-parked Saga + stale (30m) RESERVED refund_amount_reservation
+        mysql_exec(
+            "alop_finance",
+            f"DELETE FROM reconciliation_exception WHERE tenant_id = 100 AND exception_no LIKE 'REX-SAGA-%';"
+            f"DELETE FROM saga_step WHERE tenant_id = 100 AND saga_id IN ({unk_saga_id}, {kill_saga_id});"
+            f"DELETE FROM saga_instance WHERE tenant_id = 100 AND id IN ({unk_saga_id}, {kill_saga_id});"
+            f"DELETE FROM refund_reservation_target WHERE tenant_id = 100 AND refund_reservation_id IN ({unk_res_id}, {kill_res_id});"
+            f"DELETE FROM refund_amount_reservation WHERE tenant_id = 100 AND id IN ({unk_res_id}, {kill_res_id});"
+            f"INSERT INTO refund_amount_reservation "
+            f"(id, tenant_id, reservation_no, refund_request_id, payment_order_id, original_payment_transaction_id, customer_id, "
+            f"currency, requested_amount, reserved_amount, confirmed_amount, status, expire_at, version, created_at, updated_at) "
+            f"VALUES ({unk_res_id}, 100, 'RR-DRILL-UNK', 'RF-DRILL-UNK', 989980, 989980, 1001, 'CNY', 120.00, 120.00, 0.00, 'RESERVED', "
+            f"DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 2 HOUR), 0, DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 30 MINUTE), UTC_TIMESTAMP(3));"
+            f"INSERT INTO saga_instance "
+            f"(id, tenant_id, saga_type, saga_key, status, payload, attempt_count, last_error, next_retry_at, claim_token, lease_until, version, created_at, updated_at) "
+            f"VALUES ({unk_saga_id}, 100, 'finance.refund.reconcile', 'RF-DRILL-UNK', 'MANUAL_INTERVENTION', "
+            f"'{{\"tenantId\":100,\"refundRequestId\":\"RF-DRILL-UNK\",\"reservationNo\":\"RR-DRILL-UNK\",\"resolvedOutcome\":null}}', "
+            f"1, 'Payment refund outcome UNKNOWN for RF-DRILL-UNK', NULL, NULL, NULL, 1, DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 30 MINUTE), UTC_TIMESTAMP(3));"
+            f"INSERT INTO saga_step "
+            f"(id, tenant_id, saga_id, step_name, step_seq, status, attempt_count, last_error, executed_at) "
+            f"VALUES ({unk_step_id}, 100, {unk_saga_id}, 'query_payment_refund', 1, 'UNKNOWN', 1, 'Provider timeout UNKNOWN', "
+            f"DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 30 MINUTE));",
+        )
+
+        # 2. Reconciliation Center Saga Discrepancy preview + check + Agreement close gate
+        cg, rg = req("GET", f"{GW}/api/admin/v1/reconciliation/saga-discrepancies?staleThresholdMinutes=15&limit=50", token=alice_tok)
+        dg = rg.get("data") or {}
+        cc, rc = req("POST", f"{GW}/api/admin/v1/reconciliation/saga-discrepancies/check", {"staleThresholdMinutes": 15, "limit": 50}, token=alice_tok)
+        dc = rc.get("data") or {}
+        cgate, rgate = req("GET", f"{GW}/api/admin/v1/reconciliation/agreements/988001/close-readiness", token=alice_tok)
+        dgate = rgate.get("data") or {}
+        rec_nos = dc.get("recordedExceptionNos") or []
+        ok_recon = (
+            cg == 200 and dg.get("healthy") is False
+            and (dg.get("manualInterventionCount") or 0) >= 1
+            and (dg.get("unknownStepCount") or 0) >= 1
+            and (dg.get("unreconciledRefundReservationCount") or 0) >= 1
+            and cc == 200
+            and f"REX-SAGA-{unk_saga_id}-MANUAL_INTERVENTION" in rec_nos
+            and f"REX-SAGA-REFUND-{unk_res_id}" in rec_nos
+            and cgate == 200 and dgate.get("ready") is False
+            and "OPEN_CRITICAL_RECONCILIATION_EXCEPTIONS" in (dgate.get("blockers") or [])
+        )
+        record(
+            loop,
+            "Saga discrepancy report + CRITICAL exception persist + close-readiness block",
+            ok_recon,
+            f"get={cg}(manual={dg.get('manualInterventionCount')},unk={dg.get('unknownStepCount')},unrec={dg.get('unreconciledRefundReservationCount')}), check={cc}({len(rec_nos)} ex), closeReady={dgate.get('ready')}",
+        )
+
+        # 3. Prometheus gauge check inside alop-finance actuator (when Saga recovery/metrics poller is enabled)
+        prom_ok = False
+        prom_detail = "skipped"
+        if run_kill_drill:
+            for _ in range(8):
+                pr = subprocess.run(
+                    ["docker", "exec", FINANCE_CONTAINER, "wget", "-qO-", "http://127.0.0.1:48090/actuator/prometheus"],
+                    capture_output=True, text=True, check=False,
+                )
+                if pr.returncode == 0:
+                    lines = pr.stdout.splitlines()
+                    man_line = next((ln for ln in lines if ln.startswith("alop_saga_backlog{") and 'status="MANUAL_INTERVENTION"' in ln), "")
+                    unr_line = next((ln for ln in lines if ln.startswith("alop_saga_discrepancy_refund_reservation_unreconciled{")), "")
+                    man_val = float(man_line.rsplit(" ", 1)[-1]) if man_line else -1.0
+                    unr_val = float(unr_line.rsplit(" ", 1)[-1]) if unr_line else -1.0
+                    prom_detail = f"manualGauge={man_val}, unreconciledGauge={unr_val}"
+                    if man_val >= 1.0 and unr_val >= 1.0:
+                        prom_ok = True
+                        break
+                time.sleep(1.5)
+            record(loop, "Finance Prometheus Saga discrepancy gauges >= 1", prom_ok, prom_detail)
+
+        # 4. Live docker kill + expired-lease takeover drill (alop-finance SIGKILL -> restart -> steals expired lease & queries alop-payment over strong-token internal zone)
+        if run_kill_drill:
+            mysql_exec(
+                "alop_payment",
+                f"DELETE FROM refund_order WHERE tenant_id = 100 AND id = {kill_ref_id};"
+                f"DELETE FROM payment_order WHERE tenant_id = 100 AND id = {kill_pay_id};"
+                f"INSERT INTO payment_order (id, tenant_id, payment_no, customer_id, channel, currency, amount, status, idempotency_key, version, created_at, updated_at) "
+                f"VALUES ({kill_pay_id}, 100, 'PAY-DRILL-KILL', 1001, 'WECHAT', 'CNY', 150.00, 'SUCCEEDED', 'IDEM-DRILL-KILL', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3));"
+                f"INSERT INTO refund_order (id, tenant_id, refund_no, payment_order_id, original_transaction_id, refund_amount, status, reason, provider_refund_no, version, created_at, updated_at) "
+                f"VALUES ({kill_ref_id}, 100, 'RF-DRILL-KILL', {kill_pay_id}, 0, 150.00, 'SUCCESS', 'SIGKILL lease takeover drill', 'WXRF-DRILL-KILL', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3));",
+            )
+            mysql_exec(
+                "alop_finance",
+                f"INSERT INTO refund_amount_reservation "
+                f"(id, tenant_id, reservation_no, refund_request_id, payment_order_id, original_payment_transaction_id, customer_id, "
+                f"currency, requested_amount, reserved_amount, confirmed_amount, status, expire_at, version, created_at, updated_at) "
+                f"VALUES ({kill_res_id}, 100, 'RR-DRILL-KILL', 'RF-DRILL-KILL', {kill_pay_id}, 0, 1001, 'CNY', 150.00, 150.00, 0.00, 'RESERVED', "
+                f"DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 2 HOUR), 0, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3));"
+                f"INSERT INTO refund_reservation_target (id, tenant_id, refund_reservation_id, target_type, target_id, reserved_amount, created_at) "
+                f"VALUES ({kill_tgt_id}, 100, {kill_res_id}, 'ALLOCATION', 984101, 150.00, UTC_TIMESTAMP(3));"
+                f"INSERT INTO saga_instance "
+                f"(id, tenant_id, saga_type, saga_key, status, payload, attempt_count, last_error, next_retry_at, claim_token, lease_until, version, created_at, updated_at) "
+                f"VALUES ({kill_saga_id}, 100, 'finance.refund.reconcile', 'RF-DRILL-KILL', 'RUNNING', "
+                f"'{{\"tenantId\":100,\"refundRequestId\":\"RF-DRILL-KILL\",\"reservationNo\":\"RR-DRILL-KILL\",\"resolvedOutcome\":null}}', "
+                f"0, NULL, NULL, 'killed-worker-before-sigkill', DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 5 MINUTE), 1, DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 6 MINUTE), DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 5 MINUTE));",
+            )
+            kill_res = subprocess.run(["docker", "kill", FINANCE_CONTAINER], capture_output=True, text=True, check=False)
+            start_res = subprocess.run(["docker", "start", FINANCE_CONTAINER], capture_output=True, text=True, check=False)
+            healthy = wait_container_healthy(FINANCE_CONTAINER, timeout_sec=60)
+
+            saga_state = ""
+            res_state = ""
+            step_states = ""
+            if healthy:
+                for _ in range(18):
+                    saga_state = mysql_query(
+                        "alop_finance",
+                        f"SELECT CONCAT(status,'|',COALESCE(claim_token,'NONE'),'|',version) FROM saga_instance WHERE tenant_id = 100 AND id = {kill_saga_id};",
+                    )
+                    res_state = mysql_query(
+                        "alop_finance",
+                        f"SELECT CONCAT(status,'|',confirmed_amount) FROM refund_amount_reservation WHERE tenant_id = 100 AND id = {kill_res_id};",
+                    )
+                    if saga_state.startswith("COMPLETED|") and res_state == "CONFIRMED|150.00":
+                        break
+                    time.sleep(1.5)
+                step_states = mysql_query(
+                    "alop_finance",
+                    f"SELECT GROUP_CONCAT(CONCAT(step_name,'=',status) ORDER BY step_seq SEPARATOR ',') FROM saga_step WHERE tenant_id = 100 AND saga_id = {kill_saga_id};",
+                )
+            # Confirm UNKNOWN-parked Saga was NEVER blindly retried across kill/restart!
+            unk_after = mysql_query(
+                "alop_finance",
+                f"SELECT CONCAT(status,'|',attempt_count,'|',version) FROM saga_instance WHERE tenant_id = 100 AND id = {unk_saga_id};",
+            )
+            ok_kill = (
+                kill_res.returncode == 0 and start_res.returncode == 0 and healthy
+                and saga_state.startswith("COMPLETED|")
+                and res_state == "CONFIRMED|150.00"
+                and step_states == "query_payment_refund=SUCCEEDED,apply_reservation_outcome=SUCCEEDED"
+                and unk_after == "MANUAL_INTERVENTION|1|1"
+            )
+            record(
+                loop,
+                "Live SIGKILL alop-finance -> restart steals expired lease -> CONFIRMED (UNKNOWN untouched)",
+                ok_kill,
+                f"healthy={healthy}, saga={saga_state}, reservation={res_state}, steps={step_states}, unknownUnchanged={unk_after}",
+            )
+    finally:
+        mysql_exec(
+            "alop_finance",
+            f"DELETE FROM reconciliation_exception WHERE tenant_id = 100 AND exception_no LIKE 'REX-SAGA-%';"
+            f"DELETE FROM saga_step WHERE tenant_id = 100 AND saga_id IN ({unk_saga_id}, {kill_saga_id});"
+            f"DELETE FROM saga_instance WHERE tenant_id = 100 AND id IN ({unk_saga_id}, {kill_saga_id});"
+            f"DELETE FROM refund_reservation_target WHERE tenant_id = 100 AND refund_reservation_id IN ({unk_res_id}, {kill_res_id});"
+            f"DELETE FROM refund_amount_reservation WHERE tenant_id = 100 AND id IN ({unk_res_id}, {kill_res_id});",
+        )
+        mysql_exec(
+            "alop_payment",
+            f"DELETE FROM refund_order WHERE tenant_id = 100 AND id = {kill_ref_id};"
+            f"DELETE FROM payment_order WHERE tenant_id = 100 AND id = {kill_pay_id};",
+        )
+
+
+def run_loop_9_strong_token_and_payment_refund_invoice_sandbox(
+    alice_tok: str, internal_token: str, payment_cb_secret: str
+) -> None:
+    loop = "L9-Sandbox"
+    if not internal_token or len(internal_token) < 32:
+        record(loop, "Strong-token internal zone & sandbox", False, "Missing >=32-char ALOP_LOCAL_INTERNAL_AUTH_TOKEN")
+        return
+    if not payment_cb_secret:
+        record(loop, "Strong-token internal zone & sandbox", False, "Missing ALOP_LOCAL_PAYMENT_CALLBACK_SECRET")
+        return
+
+    # 1. Strong-token /internal/** zone guard enforcement (missing token 403, wrong token 403, missing tenant 403, valid 200)
+    org_body = {"tenantId": 100, "membershipId": 5013, "orgId": 6002, "scopeType": "ORG_AND_SUB"}
+    c_no_tok, r_no_tok = req_internal("POST", f"{ORG_DIRECT}/internal/organization/v1/data-scope/resolve", org_body, internal_token=None, tenant_id="100")
+    c_bad_tok, r_bad_tok = req_internal("POST", f"{ORG_DIRECT}/internal/organization/v1/data-scope/resolve", org_body, internal_token="f" * 64, tenant_id="100")
+    c_no_ten, r_no_ten = req_internal("POST", f"{ORG_DIRECT}/internal/organization/v1/data-scope/resolve", org_body, internal_token=internal_token, tenant_id=None)
+    c_ok_org, r_ok_org = req_internal("POST", f"{ORG_DIRECT}/internal/organization/v1/data-scope/resolve", org_body, internal_token=internal_token, tenant_id="100")
+    c_fin_no, _ = req_internal("GET", f"{FINANCE_DIRECT}/internal/finance/v1/agreements/988001/close-readiness?tenantId=100", internal_token=None, tenant_id="100")
+    c_fin_ok, r_fin_ok = req_internal("GET", f"{FINANCE_DIRECT}/internal/finance/v1/agreements/988001/close-readiness?tenantId=100", internal_token=internal_token, tenant_id="100")
+    ok_guard = (
+        c_no_tok == 403 and r_no_tok.get("code") == "INTERNAL_TOKEN_REQUIRED"
+        and c_bad_tok == 403 and r_bad_tok.get("code") == "INTERNAL_TOKEN_REQUIRED"
+        and c_no_ten == 403 and r_no_ten.get("code") == "INTERNAL_TENANT_REQUIRED"
+        and c_ok_org == 200 and sorted(r_ok_org.get("allowedOrgIds") or []) == [6002, 6005]
+        and c_fin_no == 403 and c_fin_ok == 200
+        and ((r_fin_ok.get("data") or {}).get("agreementId") == 988001 or r_fin_ok.get("agreementId") == 988001)
+    )
+    record(
+        loop,
+        "Strong-token /internal/** guard (403 no-tok/bad-tok/no-tenant, 200 valid)",
+        ok_guard,
+        f"noTok={c_no_tok}/{r_no_tok.get('code')}, badTok={c_bad_tok}, noTenant={c_no_ten}/{r_no_ten.get('code')}, orgOk={c_ok_org}({r_ok_org.get('allowedOrgIds')}), fin={c_fin_no}/{c_fin_ok}",
+    )
+
+    # 2. Full Payment -> HMAC-SHA256 Callback -> RabbitMQ Finance Collection -> Allocation -> Partial Refund -> Invoice Quota -> Blue Invoice -> Nuonuo PDF -> Red-Flush
+    ts = int(time.time())
+    pay_no = f"PAY-SBX-{ts}"
+    trade_no = f"WX-SBX-{ts}"
+    sbx_recv_id = 989991
+    pay_order_id = None
+    tx_id = None
+    col_id = None
+    alloc_id = None
+    refund_no = None
+    app_id = None
+    inv_id = None
+    try:
+        # 2a. Create payment order (¥500.00)
+        c_po, r_po = req(
+            "POST",
+            f"{GW}/api/admin/v1/payments",
+            {
+                "paymentNo": pay_no,
+                "customerId": 1001,
+                "channel": "WECHAT",
+                "currency": "CNY",
+                "amount": 500.00,
+                "idempotencyKey": f"IDEM-SBX-{ts}",
+            },
+            token=alice_tok,
+        )
+        pay_order_id = (r_po.get("data") or {}).get("id")
+
+        # 2b. Unsigned / bad HMAC blocked 403; valid HMAC-SHA256 succeeds & replays idempotently
+        pay_cb_bytes = json.dumps({
+            "paymentNo": pay_no,
+            "channelTradeNo": trade_no,
+            "amount": 500.00,
+            "currency": "CNY",
+            "signatureValid": True,
+        }).encode("utf-8")
+        c_cb_bad, _ = req_signed_callback(f"{GW}/api/callback/v1/payments/wechat", pay_cb_bytes, signature_override="deadbeef")
+        c_cb_ok, r_cb_ok = req_signed_callback(f"{GW}/api/callback/v1/payments/wechat", pay_cb_bytes, secret=payment_cb_secret)
+        c_cb_dup, r_cb_dup = req_signed_callback(f"{GW}/api/callback/v1/payments/wechat", pay_cb_bytes, secret=payment_cb_secret)
+        c_po_get, r_po_get = req("GET", f"{GW}/api/admin/v1/payments/{pay_no}", token=alice_tok)
+        tx_id_str = mysql_query("alop_payment", f"SELECT id FROM payment_transaction WHERE tenant_id = 100 AND channel_trade_no = '{trade_no}' LIMIT 1;")
+        tx_id = int(tx_id_str) if tx_id_str else None
+        record(
+            loop,
+            "Sandbox Payment order -> HMAC-SHA256 callback SUCCEEDED + idempotent replay",
+            c_po == 200 and c_cb_bad == 403 and c_cb_ok == 200 and r_cb_ok.get("result") == "SUCCEEDED"
+            and c_cb_dup == 200 and r_cb_dup.get("result") == "IDEMPOTENT_REPLAY"
+            and c_po_get == 200 and (r_po_get.get("data") or {}).get("status") == "SUCCEEDED" and bool(tx_id),
+            f"create={c_po}, badSig={c_cb_bad}, cb={c_cb_ok}/{r_cb_ok.get('result')}, replay={c_cb_dup}/{r_cb_dup.get('result')}, txId={tx_id}",
+        )
+
+        # 2c. Payment Outbox -> RabbitMQ -> Finance collection_record -> Allocate against sandbox receivable
+        if tx_id:
+            for _ in range(15):
+                col_row = mysql_query(
+                    "alop_finance",
+                    f"SELECT CONCAT(id,'|',status,'|',amount) FROM collection_record "
+                    f"WHERE tenant_id = 100 AND source_type = 'PAYMENT_TRANSACTION' AND source_id = {tx_id} LIMIT 1;",
+                )
+                if col_row:
+                    col_id = int(col_row.split("|")[0])
+                    break
+                time.sleep(1)
+        mysql_exec(
+            "alop_finance",
+            f"DELETE FROM payment_allocation WHERE tenant_id = 100 AND receivable_id = {sbx_recv_id};"
+            f"DELETE FROM receivable WHERE tenant_id = 100 AND id = {sbx_recv_id};"
+            f"INSERT INTO receivable (id, tenant_id, receivable_no, customer_id, agreement_id, bill_id, charge_type, due_date, "
+            f"original_amount, adjustment_amount, receivable_amount, allocated_amount, outstanding_amount, status, version, created_at, updated_at) "
+            f"VALUES ({sbx_recv_id}, 100, 'AR-SBX-{ts}', 1001, 988001, {sbx_recv_id}, 'RENT', CURDATE(), 500.00, 0.00, 500.00, 0.00, 500.00, 'OPEN', 0, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3));",
+        )
+        c_alloc, r_alloc = (
+            req(
+                "POST",
+                f"{GW}/api/admin/v1/finance/allocations",
+                {
+                    "collectionId": col_id,
+                    "collectionVersion": 0,
+                    "receivableId": sbx_recv_id,
+                    "receivableVersion": 0,
+                    "amount": 500.00,
+                    "currency": "CNY",
+                },
+                token=alice_tok,
+            )
+            if col_id
+            else (0, {})
+        )
+        alloc_id = (r_alloc.get("data") or {}).get("allocationId")
+        record(
+            loop,
+            "Payment Outbox -> RabbitMQ -> Finance collection_record -> allocation ¥500",
+            bool(col_id) and c_alloc == 200 and bool(alloc_id),
+            f"collectionId={col_id}, allocate={c_alloc}, allocationId={alloc_id}",
+        )
+
+        # 2d. Partial Refund (¥100.00) -> HMAC-SHA256 refund callback -> Strong-token internal refund status CONFIRMED
+        c_rf, r_rf = req(
+            "POST",
+            f"{GW}/api/admin/v1/payments/{pay_no}/refunds",
+            {"amount": 100.00, "reasonCode": "SANDBOX", "reason": "强Token沙箱部分退款"},
+            token=alice_tok,
+        )
+        refund_no = (r_rf.get("data") or {}).get("refundNo")
+        rf_cb_bytes = json.dumps({
+            "refundNo": refund_no,
+            "providerRefundNo": f"WXRF-SBX-{ts}",
+            "amount": 100.00,
+            "signatureValid": True,
+        }).encode("utf-8")
+        c_rf_cb, r_rf_cb = (
+            req_signed_callback(f"{GW}/api/callback/v1/refunds/wechat", rf_cb_bytes, secret=payment_cb_secret)
+            if refund_no
+            else (0, {})
+        )
+        c_rf_int, r_rf_int = (
+            req_internal(
+                "GET",
+                f"{PAYMENT_DIRECT}/internal/v1/payments/refunds/{refund_no}/status",
+                internal_token=internal_token,
+                tenant_id="100",
+            )
+            if refund_no
+            else (0, {})
+        )
+        record(
+            loop,
+            "Sandbox Refund ¥100 -> HMAC-SHA256 refund callback -> strong-token internal CONFIRMED",
+            c_rf == 200 and bool(refund_no) and c_rf_cb == 200 and r_rf_cb.get("result") == "SUCCESS"
+            and c_rf_int == 200 and r_rf_int.get("outcome") == "CONFIRMED",
+            f"refund={c_rf}/{refund_no}, cb={c_rf_cb}/{r_rf_cb.get('result')}, internalStatus={c_rf_int}/{r_rf_int.get('outcome')}",
+        )
+
+        # 2e. Invoice remaining ¥400.00 on sandbox allocationId -> strong-token sync quota reserve -> issue blue invoice -> Nuonuo PDF -> red-flush release
+        if alloc_id:
+            c_app, r_app = req(
+                "POST",
+                f"{GW}/api/app/v1/invoices/applications",
+                {
+                    "applicationNo": f"INVAPP-SBX-{ts}",
+                    "invoiceType": "VAT_NORMAL",
+                    "title": "沙箱全链路开票抬头",
+                    "requestedAmount": 400.00,
+                    "items": [{"allocationId": alloc_id, "amount": 400.00}],
+                },
+                token=alice_tok,
+            )
+            app_id = (r_app.get("data") or {}).get("applicationId")
+            c_iss, r_iss = (
+                req("POST", f"{GW}/api/admin/v1/invoice-applications/{app_id}/issue", {"version": 0, "provider": "MOCK_NUONUO"}, token=alice_tok)
+                if app_id
+                else (0, {})
+            )
+            inv_id = (r_iss.get("data") or {}).get("invoiceId")
+            c_pdf, h_pdf, b_pdf = (
+                req_raw_with_headers("GET", f"{GW}/api/app/v1/invoices/{inv_id}/pdf", token=alice_tok)
+                if inv_id
+                else (0, {}, b"")
+            )
+            c_red, _ = (
+                req("POST", f"{GW}/api/admin/v1/invoices/{inv_id}/red-flush?version=0&redInvoiceNo=RED-SBX-{inv_id}", token=alice_tok)
+                if inv_id
+                else (0, {})
+            )
+            q_rel = ""
+            if app_id and c_red == 200:
+                for _ in range(12):
+                    q_rel = mysql_query(
+                        "alop_finance",
+                        f"SELECT status FROM invoice_quota_reservation WHERE tenant_id = 100 AND invoice_application_id = {app_id} LIMIT 1;",
+                    )
+                    if q_rel == "RELEASED":
+                        break
+                    time.sleep(1)
+            record(
+                loop,
+                "Sandbox Invoice ¥400 (strong-token quota reserve -> blue invoice -> %PDF-1.4 -> red-flush release)",
+                c_app == 200 and bool(app_id) and c_iss == 200 and bool(inv_id)
+                and c_pdf == 200 and b_pdf.startswith(b"%PDF-1.4")
+                and c_red == 200 and q_rel == "RELEASED",
+                f"apply={c_app}/{app_id}, issue={c_iss}/{inv_id}, pdf={c_pdf}({len(b_pdf)}B), redFlush={c_red}, quota={q_rel}",
+            )
+    finally:
+        if inv_id:
+            mysql_exec(
+                "alop_notification",
+                f"DELETE FROM mq_inbox WHERE event_id IN (SELECT business_event_id FROM notification_message WHERE business_type = 'INVOICE' AND business_id = {inv_id});"
+                f"DELETE FROM notification_message WHERE business_type = 'INVOICE' AND business_id = {inv_id};",
+            )
+            mysql_exec(
+                "alop_invoice",
+                f"DELETE FROM mq_outbox WHERE aggregate_id = '{inv_id}' OR payload LIKE '%\"invoiceId\":{inv_id}%';"
+                f"DELETE FROM audit_log WHERE business_type = 'INVOICE' AND business_id = {inv_id};"
+                f"DELETE FROM invoice_relation WHERE source_invoice_id = {inv_id};"
+                f"DELETE FROM invoice_provider_file WHERE invoice_id = {inv_id};"
+                f"DELETE FROM invoice_item WHERE invoice_id = {inv_id};"
+                f"DELETE FROM invoice WHERE id = {inv_id};",
+            )
+        if app_id:
+            mysql_exec(
+                "alop_finance",
+                f"DELETE FROM invoice_quota_reservation WHERE tenant_id = 100 AND invoice_application_id = {app_id};",
+            )
+            mysql_exec(
+                "alop_invoice",
+                f"DELETE FROM mq_outbox WHERE aggregate_id = '{app_id}' OR payload LIKE '%\"applicationId\":{app_id}%';"
+                f"DELETE FROM invoice_application_item WHERE application_id = {app_id};"
+                f"DELETE FROM invoice_application WHERE id = {app_id};",
+            )
+        if alloc_id or col_id:
+            mysql_exec(
+                "alop_finance",
+                f"DELETE FROM accounting_line WHERE entry_id IN (SELECT id FROM accounting_entry WHERE tenant_id = 100 AND business_id = {alloc_id or 0});"
+                f"DELETE FROM accounting_entry WHERE tenant_id = 100 AND business_id = {alloc_id or 0};"
+                f"DELETE FROM payment_allocation WHERE tenant_id = 100 AND (id = {alloc_id or 0} OR receivable_id = {sbx_recv_id});"
+                f"DELETE FROM collection_record WHERE tenant_id = 100 AND id = {col_id or 0};"
+                f"DELETE FROM receivable WHERE tenant_id = 100 AND id = {sbx_recv_id};"
+                f"DELETE FROM mq_outbox WHERE tenant_id = 100 AND aggregate_id = '{col_id or 0}';"
+                f"DELETE FROM mq_inbox WHERE tenant_id = 100 AND consumer_group = 'alop-finance.payment-succeeded';",
+            )
+        else:
+            mysql_exec("alop_finance", f"DELETE FROM receivable WHERE tenant_id = 100 AND id = {sbx_recv_id};")
+        if pay_order_id or pay_no:
+            mysql_exec(
+                "alop_payment",
+                f"DELETE FROM audit_log WHERE tenant_id = 100 AND business_type = 'REFUND_ORDER' AND business_id IN (SELECT id FROM refund_order WHERE tenant_id = 100 AND payment_order_id = {pay_order_id or 0});"
+                f"DELETE FROM refund_transaction WHERE tenant_id = 100 AND refund_order_id IN (SELECT id FROM refund_order WHERE tenant_id = 100 AND payment_order_id = {pay_order_id or 0});"
+                f"DELETE FROM refund_order WHERE tenant_id = 100 AND payment_order_id = {pay_order_id or 0};"
+                f"DELETE FROM payment_callback_log WHERE tenant_id = 100 AND payment_no = '{pay_no}';"
+                f"DELETE FROM mq_outbox WHERE tenant_id = 100 AND aggregate_id = '{pay_order_id or 0}';"
+                f"DELETE FROM payment_transaction WHERE tenant_id = 100 AND payment_order_id = {pay_order_id or 0};"
+                f"DELETE FROM payment_order WHERE tenant_id = 100 AND payment_no = '{pay_no}';",
+            )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-docker-health", action="store_true")
+    parser.add_argument("--skip-saga-kill-drill", action="store_true")
+    parser.add_argument("--skip-sandbox", action="store_true")
+    parser.add_argument("--internal-token", default=os.environ.get("ALOP_LOCAL_INTERNAL_AUTH_TOKEN", ""))
+    parser.add_argument("--payment-callback-secret", default=os.environ.get("ALOP_LOCAL_PAYMENT_CALLBACK_SECRET", ""))
     args = parser.parse_args()
 
     alice_tok = login("alice")
@@ -1100,6 +1610,11 @@ def main() -> int:
     run_loop_5_tax_callback_health(alice_tok, not args.skip_docker_health)
     run_loop_6_repair_quote_and_verify(alice_tok, manager_tok)
     run_loop_7_invoice_lifecycle(alice_tok, manager_tok)
+    run_loop_8_saga_discrepancy_and_kill_drill(alice_tok, not args.skip_saga_kill_drill)
+    if not args.skip_sandbox and args.internal_token and args.payment_callback_secret:
+        run_loop_9_strong_token_and_payment_refund_invoice_sandbox(
+            alice_tok, args.internal_token, args.payment_callback_secret
+        )
 
     passed = sum(1 for r in RESULTS if r.passed)
     failed = len(RESULTS) - passed

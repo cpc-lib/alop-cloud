@@ -276,6 +276,12 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4006, 'agreement:create', 'Create Agreement', 'agreement'),
   (4007, 'billing:property-fee:manage', 'Manage Billing', 'billing'),
   (4061, 'billing:utility-tariff:manage', 'Manage Utility Tariffs', 'billing'),
+  (4062, 'payment:view', 'View Payment Orders', 'payment'),
+  (4063, 'payment:create', 'Create Payment Orders', 'payment'),
+  (4064, 'payment:refund:apply', 'Apply Payment Refunds', 'payment'),
+  (4065, 'payment:query-provider', 'Query Payment Provider', 'payment'),
+  (4066, 'finance:manual-collection', 'Manual Collection & Allocation', 'finance'),
+  (4067, 'finance:receivable:view', 'View Finance Receivables', 'finance'),
   (4008, 'tax:rule:view', 'View Tax Rules', 'tax'),
   (4009, 'organization:team:manage', 'Manage Org & Teams', 'organization'),
   (4010, 'tenant:user:manage', 'Manage Tenant Users', 'iam'),
@@ -314,6 +320,7 @@ INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4046), (3001, 4047), (3001, 4048), (3001, 4049),
   (3001, 4050), (3001, 4051), (3001, 4052), (3001, 4053),
   (3001, 4061),
+  (3001, 4062), (3001, 4063), (3001, 4064), (3001, 4065), (3001, 4066), (3001, 4067),
   (3002, 4001);
 INSERT IGNORE INTO user_role (tenant_id, membership_id, role_id) VALUES
   (100, 5001, 3001),
