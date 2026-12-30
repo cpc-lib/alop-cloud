@@ -91,6 +91,11 @@ public interface ReconciliationCenterMapper {
       @Param("status") String status,
       @Param("startedAt") LocalDateTime startedAt);
 
+  int claimReconciliationBatchForRerun(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("startedAt") LocalDateTime startedAt);
+
   int updateReconciliationBatchResult(
       @Param("tenantId") long tenantId,
       @Param("id") long id,

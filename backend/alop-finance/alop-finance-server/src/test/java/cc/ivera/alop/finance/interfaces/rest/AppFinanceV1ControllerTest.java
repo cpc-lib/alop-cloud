@@ -69,7 +69,7 @@ class AppFinanceV1ControllerTest {
       st.execute("""
           CREATE TABLE payment_allocation (
             id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, collection_id BIGINT NOT NULL,
-            receivable_id BIGINT NOT NULL, allocation_amount DECIMAL(18,2) NOT NULL,
+            receivable_id BIGINT NOT NULL, allocation_amount DECIMAL(18,2) NOT NULL, reserved_invoice_amount DECIMAL(18,2) NOT NULL DEFAULT 0, reserved_refund_amount DECIMAL(18,2) NOT NULL DEFAULT 0,
             allocation_type VARCHAR(32) NOT NULL, operator_id BIGINT NULL,
             allocated_at TIMESTAMP NOT NULL, status VARCHAR(32) NOT NULL
           )
@@ -91,8 +91,8 @@ class AppFinanceV1ControllerTest {
       st.execute("INSERT INTO receivable VALUES (301, 100, 'AR-RENT-01', 1001, 9901, 801, 'RENT', DATE '2026-12-01', 5520.00, 0, 5520.00, 5520.00, 0, 'SETTLED', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
       st.execute("INSERT INTO receivable VALUES (302, 100, 'AR-DEP-TOPUP-9901', 1001, 9901, -9901, 'DEPOSIT_TOP_UP', DATE '2026-12-01', 2000.00, 0, 2000.00, 2000.00, 0, 'SETTLED', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
       st.execute("INSERT INTO collection_record VALUES (401, 100, 'COL-01', 1001, 'ONLINE', 'PAYMENT', 501, 'CNY', 7520.00, 7520.00, 0, CURRENT_TIMESTAMP, 'ALLOCATED', 0)");
-      st.execute("INSERT INTO payment_allocation VALUES (601, 100, 401, 301, 5520.00, 'AUTO', 1001, CURRENT_TIMESTAMP, 'POSTED')");
-      st.execute("INSERT INTO payment_allocation VALUES (602, 100, 401, 302, 2000.00, 'AUTO', 1001, CURRENT_TIMESTAMP, 'POSTED')");
+      st.execute("INSERT INTO payment_allocation (id, tenant_id, collection_id, receivable_id, allocation_amount, allocation_type, operator_id, allocated_at, status) VALUES (601, 100, 401, 301, 5520.00, 'AUTO', 1001, CURRENT_TIMESTAMP, 'POSTED')");
+      st.execute("INSERT INTO payment_allocation (id, tenant_id, collection_id, receivable_id, allocation_amount, allocation_type, operator_id, allocated_at, status) VALUES (602, 100, 401, 302, 2000.00, 'AUTO', 1001, CURRENT_TIMESTAMP, 'POSTED')");
       st.execute("INSERT INTO invoice_quota_reservation VALUES (701, 100, 601, 901, 1000.00, 'RESERVED', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
     }
 

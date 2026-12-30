@@ -4,6 +4,8 @@ import cc.ivera.alop.finance.application.service.CollectionCreatedEventPublisher
 import cc.ivera.alop.finance.infrastructure.persistence.entity.ReceivableRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.mapper.FinanceMapper;
+import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.inbox.JdbcInboxDeduplicator;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
@@ -250,21 +252,24 @@ public class PaymentSucceededConsumer {
       BigDecimal newAvail = available.add(target.amount()).setScale(2, RoundingMode.HALF_UP);
       String nextStatus = newAvail.compareTo(required) >= 0 ? "HELD" : "TOP_UP_REQUIRED";
       int ver = acct.getVersion() == null ? 0 : acct.getVersion();
-      if (mapper.creditSecurityDeposit(tenantId, acct.getId(), ver, required, target.amount(), nextStatus, paidAtDt) == 1) {
-        mapper.insertSecurityDepositTransaction(
-            idGenerator.getAsLong(), tenantId, acct.getId(), "TOP_UP_RECEIPT", "PAYMENT_TRANSACTION",
-            txId, target.amount(), currency,
-            "在线支付续租押金补差到账（支付单 " + paymentNo + "）", idemKey, customerId, paidAtDt);
+      if (mapper.creditSecurityDeposit(tenantId, acct.getId(), ver, required, target.amount(), nextStatus, paidAtDt) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      mapper.insertSecurityDepositTransaction(
+          idGenerator.getAsLong(), tenantId, acct.getId(), "TOP_UP_RECEIPT", "PAYMENT_TRANSACTION",
+          txId, target.amount(), currency,
+          "在线支付续租押金补差到账（支付单 " + paymentNo + "）", idemKey, customerId, paidAtDt);
       // Also settle matching AR-DEP-TOPUP-{agreementId} receivable via Collection -> Allocation -> Receivable
       ReceivableRowEntity recv = mapper.findReceivableByNo(tenantId, "AR-DEP-TOPUP-" + target.agreementId());
       if (recv != null && recv.getCustomerId() != null && recv.getCustomerId() == customerId
           && recv.getOutstandingAmount() != null && recv.getOutstandingAmount().compareTo(BigDecimal.ZERO) > 0) {
         BigDecimal allocAmt = target.amount().min(recv.getOutstandingAmount()).setScale(2, RoundingMode.HALF_UP);
         int recvVer = recv.getVersion() == null ? 0 : recv.getVersion();
-        if (allocAmt.signum() > 0
-            && mapper.allocateCollectionRecord(tenantId, collectionId, collectionVersion, allocAmt) == 1
-            && mapper.allocateReceivable(tenantId, recv.getId(), recvVer, allocAmt, paidAtDt) == 1) {
+        if (allocAmt.signum() > 0) {
+          if (mapper.allocateCollectionRecord(tenantId, collectionId, collectionVersion, allocAmt) != 1
+              || mapper.allocateReceivable(tenantId, recv.getId(), recvVer, allocAmt, paidAtDt) != 1) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
           mapper.insertPaymentAllocation(
               idGenerator.getAsLong(), tenantId, collectionId, recv.getId(), allocAmt, customerId, paidAtDt);
           collectionVersion++;

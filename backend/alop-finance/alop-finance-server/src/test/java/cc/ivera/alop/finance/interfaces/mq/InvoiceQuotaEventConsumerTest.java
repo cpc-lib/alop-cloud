@@ -37,9 +37,9 @@ class InvoiceQuotaEventConsumerTest {
     try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
       st.execute("CREATE ALIAS IF NOT EXISTS UTC_TIMESTAMP AS 'java.sql.Timestamp utcTs(int scale) { return new java.sql.Timestamp(System.currentTimeMillis()); }'");
       st.execute("CREATE TABLE mq_inbox (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, consumer_group VARCHAR(128) NOT NULL, event_id VARCHAR(64) NOT NULL, aggregate_version BIGINT NULL, status VARCHAR(32) NOT NULL, processed_at TIMESTAMP NULL, UNIQUE KEY uk_inbox(tenant_id, consumer_group, event_id))");
-      st.execute("CREATE TABLE payment_allocation (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, collection_id BIGINT NOT NULL, receivable_id BIGINT NOT NULL, allocation_amount DECIMAL(18,2) NOT NULL, allocation_type VARCHAR(32) NOT NULL, operator_id BIGINT NULL, allocated_at TIMESTAMP NOT NULL, status VARCHAR(32) NOT NULL)");
+      st.execute("CREATE TABLE payment_allocation (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, collection_id BIGINT NOT NULL, receivable_id BIGINT NOT NULL, allocation_amount DECIMAL(18,2) NOT NULL, reserved_invoice_amount DECIMAL(18,2) NOT NULL DEFAULT 0, reserved_refund_amount DECIMAL(18,2) NOT NULL DEFAULT 0, allocation_type VARCHAR(32) NOT NULL, operator_id BIGINT NULL, allocated_at TIMESTAMP NOT NULL, status VARCHAR(32) NOT NULL, version INT NOT NULL DEFAULT 0)");
       st.execute("CREATE TABLE invoice_quota_reservation (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, allocation_id BIGINT NOT NULL, invoice_application_id BIGINT NOT NULL, reserved_amount DECIMAL(18,2) NOT NULL, status VARCHAR(32) NOT NULL, version INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL, UNIQUE KEY uk_quota_app(tenant_id, invoice_application_id))");
-      st.execute("INSERT INTO payment_allocation VALUES (984101, 100, 984001, 984201, 5520.00, 'MANUAL', 1001, CURRENT_TIMESTAMP, 'POSTED')");
+      st.execute("INSERT INTO payment_allocation (id, tenant_id, collection_id, receivable_id, allocation_amount, allocation_type, operator_id, allocated_at, status) VALUES (984101, 100, 984001, 984201, 5520.00, 'MANUAL', 1001, CURRENT_TIMESTAMP, 'POSTED')");
     }
     DataSource compatDs = mysqlDupProxy(ds);
     Method factory = InternalEventContext.class.getDeclaredMethod("provider", String.class);

@@ -347,6 +347,10 @@ public class BillingService {
         if (existingPlanId == null) {
           mapper.insertBillingPlan(planId, tenantId, agreementId, agreementSnapshotVersion, now);
         } else {
+          if (mapper.claimBillingPlanForRebuild(tenantId, planId, now) != 1) {
+            session.rollback();
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
           mapper.deleteBillingPlanItems(tenantId, planId);
         }
 
@@ -362,6 +366,9 @@ public class BillingService {
               startDate.atStartOfDay(), endDate.atStartOfDay(), startDate, planned,
               "{\"ruleId\":" + ruleId + ",\"snapshotVersion\":" + agreementSnapshotVersion + "}");
           ruleCount++;
+        }
+        if (existingPlanId != null) {
+          mapper.finalizeBillingPlanActive(tenantId, planId, now);
         }
         session.commit();
         committed = true;
@@ -474,44 +481,69 @@ public class BillingService {
     String pricingMode = tariffMode.trim().toUpperCase();
     String normCurrency = currency.trim().toUpperCase();
     String unitCode = utilityType.contains("WATER") ? "M3" : "KWH";
-    long planId = idGenerator.getAsLong();
-
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      boolean committed = false;
-      try {
-        BillingMapper mapper = session.getMapper(BillingMapper.class);
-        int nextVer = mapper.nextUtilityTariffPlanVersion(tenantId, code);
-        mapper.insertUtilityTariffPlan(
-            planId, tenantId, code, code, utilityType, pricingMode, normCurrency, unitCode, nextVer,
-            toUtc(effFrom), effectiveTo == null ? null : toUtc(effectiveTo), toUtc(now));
-        if ("TIERED".equals(pricingMode) && tiers != null) {
-          BigDecimal prevBound = BigDecimal.ZERO;
-          int idx = 1;
-          for (TariffTierCmd tier : tiers) {
+    for (int attempt = 0; attempt < 3; attempt++) {
+      long planId = idGenerator.getAsLong();
+      try (SqlSession session = sqlSessionFactory.openSession(false)) {
+        boolean committed = false;
+        try {
+          BillingMapper mapper = session.getMapper(BillingMapper.class);
+          int nextVer = mapper.nextUtilityTariffPlanVersion(tenantId, code);
+          mapper.insertUtilityTariffPlan(
+              planId, tenantId, code, code, utilityType, pricingMode, normCurrency, unitCode, nextVer,
+              toUtc(effFrom), effectiveTo == null ? null : toUtc(effectiveTo), toUtc(now));
+          if ("TIERED".equals(pricingMode) && tiers != null) {
+            BigDecimal prevBound = BigDecimal.ZERO;
+            int idx = 1;
+            for (TariffTierCmd tier : tiers) {
+              mapper.insertUtilityTariffTier(
+                  idGenerator.getAsLong(), tenantId, planId, idx++, prevBound, tier.upperBound(), null, tier.unitPrice());
+              prevBound = tier.upperBound() != null ? tier.upperBound() : prevBound;
+            }
+          } else if ("TIME_OF_USE".equals(pricingMode) && timeOfUseRates != null) {
+            int idx = 1;
+            for (TouRateCmd rate : timeOfUseRates) {
+              mapper.insertUtilityTariffTier(
+                  idGenerator.getAsLong(), tenantId, planId, idx++, BigDecimal.ZERO, null, rate.periodCode(), rate.unitPrice());
+            }
+          } else if (flatUnitPrice != null) {
             mapper.insertUtilityTariffTier(
-                idGenerator.getAsLong(), tenantId, planId, idx++, prevBound, tier.upperBound(), null, tier.unitPrice());
-            prevBound = tier.upperBound() != null ? tier.upperBound() : prevBound;
+                idGenerator.getAsLong(), tenantId, planId, 1, BigDecimal.ZERO, null, "FLAT", flatUnitPrice);
           }
-        } else if ("TIME_OF_USE".equals(pricingMode) && timeOfUseRates != null) {
-          int idx = 1;
-          for (TouRateCmd rate : timeOfUseRates) {
-            mapper.insertUtilityTariffTier(
-                idGenerator.getAsLong(), tenantId, planId, idx++, BigDecimal.ZERO, null, rate.periodCode(), rate.unitPrice());
+          session.commit();
+          committed = true;
+          return new UtilityTariffPlanView(
+              planId, tenantId, code, utilityType, pricingMode, normCurrency, unitCode, nextVer, "ACTIVE");
+        } catch (RuntimeException ex) {
+          if (!committed) {
+            session.rollback();
           }
-        } else if (flatUnitPrice != null) {
-          mapper.insertUtilityTariffTier(
-              idGenerator.getAsLong(), tenantId, planId, 1, BigDecimal.ZERO, null, "FLAT", flatUnitPrice);
-        }
-        session.commit();
-        committed = true;
-        return new UtilityTariffPlanView(
-            planId, tenantId, code, utilityType, pricingMode, normCurrency, unitCode, nextVer, "ACTIVE");
-      } finally {
-        if (!committed) {
-          session.rollback();
+          if (isDuplicateKey(ex)) {
+            if (attempt == 2) {
+              throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+            }
+            continue;
+          }
+          throw ex;
+        } finally {
+          if (!committed) {
+            session.rollback();
+          }
         }
       }
     }
+    throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    for (Throwable t = ex; t != null; t = t.getCause()) {
+      if (t instanceof SQLException sqlEx) {
+        if (sqlEx.getErrorCode() == 1062 || "23505".equals(sqlEx.getSQLState())
+            || "23000".equals(sqlEx.getSQLState())) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static String escapeJson(String s) {

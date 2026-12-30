@@ -214,6 +214,18 @@
     VALUES (#{id}, #{tenantId}, #{agreementId}, #{planVersion}, 'ACTIVE', #{generatedAt})
   </insert>
 
+  <update id="claimBillingPlanForRebuild">
+    UPDATE billing_plan
+    SET status = 'REBUILDING', generated_at = #{generatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{billingPlanId} AND status != 'REBUILDING'
+  </update>
+
+  <update id="finalizeBillingPlanActive">
+    UPDATE billing_plan
+    SET status = 'ACTIVE', generated_at = #{generatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{billingPlanId}
+  </update>
+
   <delete id="deleteBillingPlanItems">
     DELETE FROM billing_plan_item
     WHERE tenant_id = #{tenantId} AND billing_plan_id = #{billingPlanId}

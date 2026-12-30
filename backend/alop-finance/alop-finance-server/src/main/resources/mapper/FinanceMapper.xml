@@ -46,10 +46,13 @@
     <result column="collection_id" property="collectionId"/>
     <result column="receivable_id" property="receivableId"/>
     <result column="allocation_amount" property="allocationAmount"/>
+    <result column="reserved_invoice_amount" property="reservedInvoiceAmount"/>
+    <result column="reserved_refund_amount" property="reservedRefundAmount"/>
     <result column="allocation_type" property="allocationType"/>
     <result column="operator_id" property="operatorId"/>
     <result column="allocated_at" property="allocatedAt"/>
     <result column="status" property="status"/>
+    <result column="version" property="version"/>
   </resultMap>
 
   <resultMap id="SecurityDepositRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.SecurityDepositRowEntity">
@@ -114,6 +117,7 @@
     <result column="invoice_application_id" property="invoiceApplicationId"/>
     <result column="reserved_amount" property="reservedAmount"/>
     <result column="status" property="status"/>
+    <result column="version" property="version"/>
   </resultMap>
 
   <resultMap id="ReconciliationBatchRowMap" type="cc.ivera.alop.finance.infrastructure.persistence.entity.ReconciliationBatchRowEntity">
@@ -282,15 +286,52 @@
   </select>
 
   <select id="findPaymentAllocation" resultMap="PaymentAllocationRowMap">
-    SELECT collection_id, receivable_id, allocation_amount, status
+    SELECT collection_id, receivable_id, allocation_amount,
+           reserved_invoice_amount, reserved_refund_amount, status, version
     FROM payment_allocation
     WHERE tenant_id = #{tenantId} AND id = #{allocationId}
   </select>
 
   <update id="markPaymentAllocationReversed">
     UPDATE payment_allocation
-    SET status = 'REVERSED'
-    WHERE tenant_id = #{tenantId} AND id = #{allocationId} AND status = 'POSTED'
+    SET status = 'REVERSED',
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{allocationId}
+      AND status = 'POSTED'
+      AND reserved_invoice_amount = 0
+      AND reserved_refund_amount = 0
+  </update>
+
+  <update id="reserveAllocationInvoiceQuota">
+    UPDATE payment_allocation
+    SET reserved_invoice_amount = reserved_invoice_amount + #{amount},
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{allocationId}
+      AND status = 'POSTED'
+      AND allocation_amount - reserved_invoice_amount - reserved_refund_amount &gt;= #{amount}
+  </update>
+
+  <update id="releaseAllocationInvoiceQuota">
+    UPDATE payment_allocation
+    SET reserved_invoice_amount = CASE WHEN reserved_invoice_amount &gt;= #{amount} THEN reserved_invoice_amount - #{amount} ELSE 0 END,
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{allocationId}
+  </update>
+
+  <update id="reserveAllocationRefundAmount">
+    UPDATE payment_allocation
+    SET reserved_refund_amount = reserved_refund_amount + #{amount},
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{allocationId}
+      AND status = 'POSTED'
+      AND allocation_amount - reserved_refund_amount - reserved_invoice_amount &gt;= #{amount}
+  </update>
+
+  <update id="releaseAllocationRefundAmount">
+    UPDATE payment_allocation
+    SET reserved_refund_amount = CASE WHEN reserved_refund_amount &gt;= #{amount} THEN reserved_refund_amount - #{amount} ELSE 0 END,
+        version = version + 1
+    WHERE tenant_id = #{tenantId} AND id = #{allocationId}
   </update>
 
   <insert id="insertAllocationReversal">
@@ -419,7 +460,7 @@
   </select>
 
   <select id="findInvoiceQuotaReservationByAppId" resultMap="InvoiceQuotaReservationRowMap">
-    SELECT id, allocation_id, invoice_application_id, reserved_amount, status
+    SELECT id, allocation_id, invoice_application_id, reserved_amount, status, version
     FROM invoice_quota_reservation
     WHERE tenant_id = #{tenantId} AND invoice_application_id = #{invoiceApplicationId}
   </select>
@@ -451,7 +492,8 @@
         updated_at = #{now}
     WHERE tenant_id = #{tenantId}
       AND invoice_application_id = #{invoiceApplicationId}
-      AND status != #{targetStatus}
+      AND status = #{expectedStatus}
+      AND version = #{expectedVersion}
   </update>
 
   <select id="findReconciliationBatch" resultMap="ReconciliationBatchRowMap">
@@ -541,11 +583,13 @@
     UPDATE security_deposit_account
     SET deducted_amount = deducted_amount + #{deductionTotal},
         refunded_amount = refunded_amount + #{refundAmt},
-        available_balance = #{newBalance},
+        available_balance = available_balance - #{deductionTotal} - #{refundAmt},
         status = #{nextStatus},
         version = version + 1,
         updated_at = #{now}
-    WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{expectedVersion}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND version = #{expectedVersion}
+      AND available_balance &gt;= #{deductionTotal} + #{refundAmt}
   </update>
 
   <update id="deductSecurityDeposit">
@@ -577,6 +621,70 @@
         updated_at = #{now}
     WHERE tenant_id = #{tenantId} AND id = #{id}
       AND version = #{expectedVersion}
+      AND status != 'CLOSED'
+  </update>
+
+  <update id="reserveDepositWithdrawFromAvailable">
+    UPDATE security_deposit_account
+    SET reserved_refund_amount = reserved_refund_amount + #{amount},
+        available_balance = available_balance - #{amount},
+        status = 'REFUNDING',
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND version = #{expectedVersion}
+      AND status != 'CLOSED'
+      AND available_balance &gt;= #{amount}
+  </update>
+
+  <update id="reserveDepositWithdrawFromRefunded">
+    UPDATE security_deposit_account
+    SET reserved_refund_amount = reserved_refund_amount + #{amount},
+        status = 'REFUNDING',
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND version = #{expectedVersion}
+      AND status = 'REFUNDED'
+      AND refunded_amount - reserved_refund_amount &gt;= #{amount}
+  </update>
+
+  <update id="releaseDepositWithdrawReservation">
+    UPDATE security_deposit_account
+    SET available_balance = CASE WHEN #{restoreToAvailable} THEN available_balance + LEAST(reserved_refund_amount, #{amount}) ELSE available_balance END,
+        reserved_refund_amount = CASE WHEN reserved_refund_amount &gt;= #{amount} THEN reserved_refund_amount - #{amount} ELSE 0 END,
+        status = #{restoreStatus},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND status != 'CLOSED'
+      AND reserved_refund_amount &gt;= #{amount}
+  </update>
+
+  <update id="applyDepositWithdrawSucceeded">
+    UPDATE security_deposit_account
+    SET refunded_amount = CASE WHEN #{creditRefunded} THEN refunded_amount + #{amount} ELSE refunded_amount END,
+        reserved_refund_amount = CASE WHEN #{deductReserved} THEN CASE WHEN reserved_refund_amount &gt;= #{amount} THEN reserved_refund_amount - #{amount} ELSE 0 END ELSE reserved_refund_amount END,
+        available_balance = CASE WHEN #{deductAvailable} THEN available_balance - #{amount} ELSE available_balance END,
+        status = #{nextStatus},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND version = #{expectedVersion}
+      AND status != 'CLOSED'
+      AND (NOT #{deductAvailable} OR available_balance &gt;= #{amount})
+  </update>
+
+  <update id="applyDepositWithdrawFailed">
+    UPDATE security_deposit_account
+    SET available_balance = CASE WHEN #{restoreToAvailable} THEN available_balance + LEAST(reserved_refund_amount, #{amount}) ELSE available_balance END,
+        reserved_refund_amount = CASE WHEN reserved_refund_amount &gt;= #{amount} THEN reserved_refund_amount - #{amount} ELSE 0 END,
+        status = 'REFUND_FAILED',
+        version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId} AND id = #{id}
+      AND version = #{expectedVersion}
+      AND status != 'CLOSED'
   </update>
 
   <insert id="insertSecurityDepositAccount">
@@ -740,9 +848,9 @@
         allocated_amount = #{allocatedAmount},
         outstanding_amount = #{outstandingAmount},
         status = #{status},
-        version = #{expectedVersion},
+        version = #{newVersion},
         updated_at = #{now}
-    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{expectedVersion}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{expectedVersion} AND version &lt; #{newVersion}
   </update>
 
   <select id="findCollectionDetailById" resultMap="CollectionRecordRowMap">
@@ -763,8 +871,8 @@
     SET allocated_amount = #{allocatedAmount},
         unallocated_amount = #{unallocatedAmount},
         status = #{status},
-        version = #{expectedVersion}
-    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{expectedVersion}
+        version = #{newVersion}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{expectedVersion} AND version &lt; #{newVersion}
   </update>
 
   <select id="findRefundReservationDetailByNo" resultMap="RefundReservationRowMap">
@@ -787,10 +895,10 @@
     UPDATE refund_amount_reservation
     SET confirmed_amount = #{confirmedAmount},
         status = #{status},
-        version = #{expectedVersion},
+        version = #{newVersion},
         updated_at = #{now}
     WHERE tenant_id = #{tenantId} AND id = #{id}
-      AND status = 'RESERVED' AND version &lt; #{expectedVersion}
+      AND status = 'RESERVED' AND version = #{expectedVersion} AND version &lt; #{newVersion}
   </update>
 
   <update id="updateSecurityDepositState">
@@ -801,9 +909,9 @@
         reserved_refund_amount = #{reservedRefundAmount},
         available_balance = #{availableBalance},
         status = #{status},
-        version = #{expectedVersion},
+        version = #{newVersion},
         updated_at = CURRENT_TIMESTAMP
-    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{expectedVersion}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{expectedVersion} AND version &lt; #{newVersion}
   </update>
 
   <select id="findUnidentifiedCollectionDetail" resultMap="UnidentifiedCollectionRowMap">
@@ -832,9 +940,9 @@
         claimed_by = #{claimedBy},
         claimed_at = #{claimedAt},
         claim_reason = #{claimReason},
-        version = #{expectedVersion},
+        version = #{newVersion},
         updated_at = #{now}
-    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{expectedVersion}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{expectedVersion} AND version &lt; #{newVersion}
   </update>
 
   <select id="findReconciliationBatchById" resultMap="ReconciliationBatchRowMap">

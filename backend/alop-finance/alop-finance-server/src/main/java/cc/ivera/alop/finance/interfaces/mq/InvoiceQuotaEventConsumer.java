@@ -1,6 +1,7 @@
 package cc.ivera.alop.finance.interfaces.mq;
 
 import cc.ivera.alop.finance.infrastructure.persistence.entity.InvoiceQuotaReservationRowEntity;
+import cc.ivera.alop.finance.infrastructure.persistence.entity.PaymentAllocationRowEntity;
 import cc.ivera.alop.finance.infrastructure.persistence.mapper.FinanceMapper;
 import cc.ivera.alop.framework.common.messaging.InternalEventContext;
 import cc.ivera.alop.framework.inbox.JdbcInboxDeduplicator;
@@ -206,27 +207,49 @@ public class InvoiceQuotaEventConsumer {
           if (existing == null && allocationId > 0 && amount.compareTo(BigDecimal.ZERO) > 0) {
             BigDecimal capped = capToAvailableQuota(mapper, tenantId, allocationId, amount);
             if (capped.compareTo(BigDecimal.ZERO) > 0) {
-              mapper.insertInvoiceQuotaReservationWithStatus(
-                  idGenerator.getAsLong(), tenantId, allocationId, applicationId, capped, "RESERVED", nowUtc);
+              PaymentAllocationRowEntity alloc = mapper.findPaymentAllocation(tenantId, allocationId);
+              if (alloc == null || mapper.reserveAllocationInvoiceQuota(tenantId, allocationId, capped) == 1) {
+                mapper.insertInvoiceQuotaReservationWithStatus(
+                    idGenerator.getAsLong(), tenantId, allocationId, applicationId, capped, "RESERVED", nowUtc);
+              } else {
+                throw new IllegalStateException("Concurrent invoice quota conflict for allocation " + allocationId);
+              }
             }
           }
         }
         case EVENT_INVOICE_ISSUED -> {
           if (existing != null) {
-            if (!"RELEASED".equals(existing.getStatus()) && !"COMMITTED".equals(existing.getStatus())) {
-              mapper.updateInvoiceQuotaReservationStatus(tenantId, applicationId, "COMMITTED", nowUtc);
+            if ("RESERVED".equals(existing.getStatus())) {
+              int ver = existing.getVersion() == null ? 0 : existing.getVersion();
+              if (mapper.updateInvoiceQuotaReservationStatus(
+                  tenantId, applicationId, "RESERVED", ver, "COMMITTED", nowUtc) != 1) {
+                throw new IllegalStateException("Concurrent invoice quota transition conflict for app " + applicationId);
+              }
             }
           } else if (allocationId > 0 && amount.compareTo(BigDecimal.ZERO) > 0) {
             BigDecimal capped = capToAvailableQuota(mapper, tenantId, allocationId, amount);
             if (capped.compareTo(BigDecimal.ZERO) > 0) {
-              mapper.insertInvoiceQuotaReservationWithStatus(
-                  idGenerator.getAsLong(), tenantId, allocationId, applicationId, capped, "COMMITTED", nowUtc);
+              PaymentAllocationRowEntity alloc = mapper.findPaymentAllocation(tenantId, allocationId);
+              if (alloc == null || mapper.reserveAllocationInvoiceQuota(tenantId, allocationId, capped) == 1) {
+                mapper.insertInvoiceQuotaReservationWithStatus(
+                    idGenerator.getAsLong(), tenantId, allocationId, applicationId, capped, "COMMITTED", nowUtc);
+              } else {
+                throw new IllegalStateException("Concurrent invoice quota conflict for allocation " + allocationId);
+              }
             }
           }
         }
         case EVENT_INVOICE_RED_FLUSHED -> {
-          if (existing != null && !"RELEASED".equals(existing.getStatus())) {
-            mapper.updateInvoiceQuotaReservationStatus(tenantId, applicationId, "RELEASED", nowUtc);
+          if (existing != null
+              && ("RESERVED".equals(existing.getStatus()) || "COMMITTED".equals(existing.getStatus()))) {
+            int ver = existing.getVersion() == null ? 0 : existing.getVersion();
+            int updated = mapper.updateInvoiceQuotaReservationStatus(
+                tenantId, applicationId, existing.getStatus(), ver, "RELEASED", nowUtc);
+            if (updated == 1 && existing.getAllocationId() != null && existing.getReservedAmount() != null) {
+              mapper.releaseAllocationInvoiceQuota(tenantId, existing.getAllocationId(), existing.getReservedAmount());
+            } else if (updated != 1) {
+              throw new IllegalStateException("Concurrent invoice quota red-flush conflict for app " + applicationId);
+            }
           }
         }
         default -> {

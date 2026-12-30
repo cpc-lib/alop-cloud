@@ -24,6 +24,7 @@ public class CollectionRecord {
   public Instant collectionDate;
   public CollectionStatus status;
   public int version;
+  public transient int persistedVersion;
 
   public static CollectionRecord create(
       long id, long tenantId, String collectionNo, long customerId, String collectionType,
@@ -49,6 +50,7 @@ public class CollectionRecord {
     c.currency = normCurrency; c.amount = scale(amount);
     c.allocatedAmount = scale(BigDecimal.ZERO); c.unallocatedAmount = scale(amount);
     c.collectionDate = collectionDate; c.status = CollectionStatus.OPEN; c.version = 0;
+    c.persistedVersion = 0;
     return c;
   }
 
@@ -62,7 +64,7 @@ public class CollectionRecord {
     c.collectionType = collectionType; c.sourceType = sourceType; c.sourceId = sourceId;
     c.currency = currency; c.amount = scale(amount); c.allocatedAmount = scale(allocatedAmount);
     c.unallocatedAmount = scale(unallocatedAmount); c.collectionDate = collectionDate;
-    c.status = status; c.version = version;
+    c.status = status; c.version = version; c.persistedVersion = version;
     return c;
   }
 

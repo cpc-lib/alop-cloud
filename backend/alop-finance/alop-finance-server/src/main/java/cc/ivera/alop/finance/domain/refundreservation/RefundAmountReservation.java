@@ -25,6 +25,7 @@ public class RefundAmountReservation {
   public RefundReservationStatus status;
   public Instant expireAt;
   public int version;
+  public transient int persistedVersion;
   public final List<RefundReservationTarget> targets = new ArrayList<>();
 
   public static RefundAmountReservation reserve(
@@ -59,7 +60,7 @@ public class RefundAmountReservation {
     r.currency = currency == null ? "CNY" : currency.trim().toUpperCase();
     r.requestedAmount = scale(requestedAmount); r.reservedAmount = scale(reservedAmount);
     r.confirmedAmount = scale(BigDecimal.ZERO); r.status = RefundReservationStatus.RESERVED;
-    r.expireAt = expireAt; r.version = 0; r.targets.addAll(targets);
+    r.expireAt = expireAt; r.version = 0; r.persistedVersion = 0; r.targets.addAll(targets);
     return r;
   }
 
@@ -74,7 +75,7 @@ public class RefundAmountReservation {
     r.originalPaymentTransactionId = originalPaymentTransactionId; r.customerId = customerId;
     r.currency = currency; r.requestedAmount = scale(requestedAmount);
     r.reservedAmount = scale(reservedAmount); r.confirmedAmount = scale(confirmedAmount);
-    r.status = status; r.expireAt = expireAt; r.version = version;
+    r.status = status; r.expireAt = expireAt; r.version = version; r.persistedVersion = version;
     if (targets != null) r.targets.addAll(targets);
     return r;
   }

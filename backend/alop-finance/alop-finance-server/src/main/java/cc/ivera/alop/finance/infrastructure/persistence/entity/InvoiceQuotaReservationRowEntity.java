@@ -9,6 +9,7 @@ public class InvoiceQuotaReservationRowEntity {
   private Long invoiceApplicationId;
   private BigDecimal reservedAmount;
   private String status;
+  private Integer version;
 
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
@@ -20,4 +21,6 @@ public class InvoiceQuotaReservationRowEntity {
   public void setReservedAmount(BigDecimal reservedAmount) { this.reservedAmount = reservedAmount; }
   public String getStatus() { return status; }
   public void setStatus(String status) { this.status = status; }
+  public Integer getVersion() { return version; }
+  public void setVersion(Integer version) { this.version = version; }
 }

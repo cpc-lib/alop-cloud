@@ -22,6 +22,7 @@ public class SecurityDepositAccount {
   public BigDecimal availableBalance;
   public SecurityDepositStatus status;
   public int version;
+  public transient int persistedVersion;
 
   public static SecurityDepositAccount create(
       long id, long tenantId, long agreementId, long customerId, String currency, BigDecimal requiredAmount) {
@@ -42,6 +43,7 @@ public class SecurityDepositAccount {
     a.availableBalance = scale(BigDecimal.ZERO);
     a.status = SecurityDepositStatus.REQUIRED;
     a.version = 0;
+    a.persistedVersion = 0;
     return a;
   }
 
@@ -56,6 +58,7 @@ public class SecurityDepositAccount {
     a.receivedAmount = scale(receivedAmount); a.deductedAmount = scale(deductedAmount);
     a.refundedAmount = scale(refundedAmount); a.reservedRefundAmount = scale(reservedRefundAmount);
     a.availableBalance = scale(availableBalance); a.status = status; a.version = version;
+    a.persistedVersion = version;
     return a;
   }
 

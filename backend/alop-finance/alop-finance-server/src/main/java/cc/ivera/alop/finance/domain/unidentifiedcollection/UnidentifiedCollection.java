@@ -25,6 +25,7 @@ public class UnidentifiedCollection {
   public Instant claimedAt;
   public String claimReason;
   public int version;
+  public transient int persistedVersion;
 
   public static UnidentifiedCollection create(
       long id, long tenantId, String sourceType, long sourceId, String payerNameRaw,
@@ -43,7 +44,7 @@ public class UnidentifiedCollection {
     u.sourceId = sourceId; u.payerNameRaw = payerNameRaw;
     u.currency = currency == null ? "CNY" : currency.trim().toUpperCase();
     u.amount = scale(amount); u.receivedAt = receivedAt;
-    u.status = UnidentifiedCollectionStatus.OPEN; u.version = 0;
+    u.status = UnidentifiedCollectionStatus.OPEN; u.version = 0; u.persistedVersion = 0;
     return u;
   }
 
@@ -58,6 +59,7 @@ public class UnidentifiedCollection {
     u.receivedAt = receivedAt; u.status = status; u.claimedCustomerId = claimedCustomerId;
     u.claimedAgreementId = claimedAgreementId; u.resultingCollectionId = resultingCollectionId;
     u.claimedBy = claimedBy; u.claimedAt = claimedAt; u.claimReason = claimReason; u.version = version;
+    u.persistedVersion = version;
     return u;
   }
 

@@ -106,9 +106,7 @@ public class FinanceCommandHandler {
         .orElseThrow(() -> new BusinessException(FinanceErrors.NOT_FOUND));
     PaymentAllocation allocation = domainService.allocate(
         ids.getAsLong(), collection, receivable, cmd.amount(), cmd.currency(), cmd.operatorId(), now);
-    collections.save(collection);
-    receivables.save(receivable);
-    allocations.insert(allocation);
+    allocations.saveAllocationAtomically(collection, receivable, allocation, collections, receivables);
     publisher.publish(List.of(new AllocationCreatedEvent(
         allocation.id, allocation.tenantId, allocation.collectionId, allocation.receivableId,
         allocation.allocationAmount, now)));
@@ -125,9 +123,7 @@ public class FinanceCommandHandler {
         .orElseThrow(() -> new BusinessException(FinanceErrors.NOT_FOUND));
     AllocationReversal reversal = domainService.reverse(
         ids.getAsLong(), allocation, collection, receivable, cmd.reason(), cmd.operatorId(), now);
-    collections.save(collection);
-    receivables.save(receivable);
-    allocations.reverse(allocation, reversal);
+    allocations.reverseAllocationAtomically(allocation, reversal, collection, receivable, collections, receivables);
     publisher.publish(List.of(new AllocationReversedEvent(
         reversal.id(), reversal.tenantId(), reversal.originalAllocationId(),
         reversal.reversalAmount(), reversal.reason(), now)));

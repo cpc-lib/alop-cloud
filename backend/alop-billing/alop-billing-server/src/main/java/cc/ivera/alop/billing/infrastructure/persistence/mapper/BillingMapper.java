@@ -109,6 +109,16 @@ public interface BillingMapper {
       @Param("planVersion") int planVersion,
       @Param("generatedAt") LocalDateTime generatedAt);
 
+  int claimBillingPlanForRebuild(
+      @Param("tenantId") long tenantId,
+      @Param("billingPlanId") long billingPlanId,
+      @Param("generatedAt") LocalDateTime generatedAt);
+
+  int finalizeBillingPlanActive(
+      @Param("tenantId") long tenantId,
+      @Param("billingPlanId") long billingPlanId,
+      @Param("generatedAt") LocalDateTime generatedAt);
+
   int deleteBillingPlanItems(
       @Param("tenantId") long tenantId,
       @Param("billingPlanId") long billingPlanId);

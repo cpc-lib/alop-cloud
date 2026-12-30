@@ -259,9 +259,31 @@ public interface FinanceMapper {
       @Param("status") String status,
       @Param("now") LocalDateTime now);
 
+  int reserveAllocationInvoiceQuota(
+      @Param("tenantId") long tenantId,
+      @Param("allocationId") long allocationId,
+      @Param("amount") BigDecimal amount);
+
+  int releaseAllocationInvoiceQuota(
+      @Param("tenantId") long tenantId,
+      @Param("allocationId") long allocationId,
+      @Param("amount") BigDecimal amount);
+
+  int reserveAllocationRefundAmount(
+      @Param("tenantId") long tenantId,
+      @Param("allocationId") long allocationId,
+      @Param("amount") BigDecimal amount);
+
+  int releaseAllocationRefundAmount(
+      @Param("tenantId") long tenantId,
+      @Param("allocationId") long allocationId,
+      @Param("amount") BigDecimal amount);
+
   int updateInvoiceQuotaReservationStatus(
       @Param("tenantId") long tenantId,
       @Param("invoiceApplicationId") long invoiceApplicationId,
+      @Param("expectedStatus") String expectedStatus,
+      @Param("expectedVersion") int expectedVersion,
       @Param("targetStatus") String targetStatus,
       @Param("now") LocalDateTime now);
 
@@ -348,6 +370,47 @@ public interface FinanceMapper {
       @Param("id") long id,
       @Param("expectedVersion") int expectedVersion,
       @Param("nextStatus") String nextStatus,
+      @Param("now") LocalDateTime now);
+
+  int reserveDepositWithdrawFromAvailable(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("amount") BigDecimal amount,
+      @Param("now") LocalDateTime now);
+
+  int reserveDepositWithdrawFromRefunded(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("amount") BigDecimal amount,
+      @Param("now") LocalDateTime now);
+
+  int releaseDepositWithdrawReservation(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("amount") BigDecimal amount,
+      @Param("restoreToAvailable") boolean restoreToAvailable,
+      @Param("restoreStatus") String restoreStatus,
+      @Param("now") LocalDateTime now);
+
+  int applyDepositWithdrawSucceeded(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("amount") BigDecimal amount,
+      @Param("creditRefunded") boolean creditRefunded,
+      @Param("deductReserved") boolean deductReserved,
+      @Param("deductAvailable") boolean deductAvailable,
+      @Param("nextStatus") String nextStatus,
+      @Param("now") LocalDateTime now);
+
+  int applyDepositWithdrawFailed(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("amount") BigDecimal amount,
+      @Param("restoreToAvailable") boolean restoreToAvailable,
       @Param("now") LocalDateTime now);
 
   int insertSecurityDepositAccount(
@@ -456,6 +519,7 @@ public interface FinanceMapper {
       @Param("tenantId") long tenantId,
       @Param("id") long id,
       @Param("expectedVersion") int expectedVersion,
+      @Param("newVersion") int newVersion,
       @Param("originalAmount") BigDecimal originalAmount,
       @Param("adjustmentAmount") BigDecimal adjustmentAmount,
       @Param("receivableAmount") BigDecimal receivableAmount,
@@ -476,6 +540,7 @@ public interface FinanceMapper {
       @Param("tenantId") long tenantId,
       @Param("id") long id,
       @Param("expectedVersion") int expectedVersion,
+      @Param("newVersion") int newVersion,
       @Param("allocatedAmount") BigDecimal allocatedAmount,
       @Param("unallocatedAmount") BigDecimal unallocatedAmount,
       @Param("status") String status);
@@ -492,6 +557,7 @@ public interface FinanceMapper {
       @Param("tenantId") long tenantId,
       @Param("id") long id,
       @Param("expectedVersion") int expectedVersion,
+      @Param("newVersion") int newVersion,
       @Param("confirmedAmount") BigDecimal confirmedAmount,
       @Param("status") String status,
       @Param("now") LocalDateTime now);
@@ -500,6 +566,7 @@ public interface FinanceMapper {
       @Param("tenantId") long tenantId,
       @Param("id") long id,
       @Param("expectedVersion") int expectedVersion,
+      @Param("newVersion") int newVersion,
       @Param("receivedAmount") BigDecimal receivedAmount,
       @Param("deductedAmount") BigDecimal deductedAmount,
       @Param("refundedAmount") BigDecimal refundedAmount,
@@ -527,6 +594,7 @@ public interface FinanceMapper {
       @Param("tenantId") long tenantId,
       @Param("id") long id,
       @Param("expectedVersion") int expectedVersion,
+      @Param("newVersion") int newVersion,
       @Param("status") String status,
       @Param("claimedCustomerId") Long claimedCustomerId,
       @Param("claimedAgreementId") Long claimedAgreementId,

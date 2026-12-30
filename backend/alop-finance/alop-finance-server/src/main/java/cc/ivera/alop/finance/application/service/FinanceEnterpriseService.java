@@ -394,6 +394,10 @@ public class FinanceEnterpriseService {
             .subtract(defaultZero(acct.getAvailableBalance())).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
         return new DepositTopUpReceiptResult(mapDeposit(acct), BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP), rem, true);
       }
+      int actualVer = acct.getVersion() == null ? 0 : acct.getVersion();
+      if (actualVer != expectedVersion) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
       BigDecimal required = defaultZero(acct.getRequiredAmount()).setScale(2, RoundingMode.HALF_UP);
       BigDecimal newAvail = defaultZero(acct.getAvailableBalance()).add(normAmt).setScale(2, RoundingMode.HALF_UP);
       BigDecimal remShortfall = required.subtract(newAvail).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
@@ -465,11 +469,23 @@ public class FinanceEnterpriseService {
             depositAccountId, withdrawNo.trim(), acct.getStatus(), "DUPLICATE", true);
       }
       int expectedVer = acct.getVersion() == null ? 0 : acct.getVersion();
-      BigDecimal available = acct.getAvailableBalance() == null ? BigDecimal.ZERO : acct.getAvailableBalance();
+      BigDecimal available = defaultZero(acct.getAvailableBalance());
+      BigDecimal reserved = defaultZero(acct.getReservedRefundAmount());
+      BigDecimal received = defaultZero(acct.getReceivedAmount());
+      BigDecimal deducted = defaultZero(acct.getDeductedAmount());
+      BigDecimal refunded = defaultZero(acct.getRefundedAmount());
+      // True when reservation was carved out of available_balance (received - deducted - refunded - available > 0).
+      boolean reservedFromAvailable = received.subtract(deducted).subtract(refunded).subtract(available)
+          .compareTo(BigDecimal.ZERO) > 0;
       String txType;
       String nextStatus;
       String auditAction;
       String reason;
+
+      if ("CLOSED".equals(acct.getStatus())) {
+        return new WithdrawStatusSyncResult(
+            depositAccountId, withdrawNo.trim(), "CLOSED", "ALREADY_CLOSED", true);
+      }
 
       switch (normStatus) {
         case "SUCCEEDED" -> {
@@ -477,16 +493,21 @@ public class FinanceEnterpriseService {
           auditAction = "DEPOSIT_WITHDRAW_SUCCEEDED";
           reason = "出款单 " + withdrawNo + " 已出款成功"
               + (providerBillNo != null && !providerBillNo.isBlank() ? "（渠道单号 " + providerBillNo + "）" : "");
-          if (normAmount.compareTo(BigDecimal.ZERO) > 0 && available.compareTo(normAmount) >= 0) {
-            nextStatus = available.subtract(normAmount).compareTo(BigDecimal.ZERO) == 0 ? "CLOSED" : "REFUNDING";
-            if (mapper.refundSecurityDeposit(tenantId, depositAccountId, expectedVer, normAmount, nextStatus, nowDt) != 1) {
-              throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-            }
-          } else {
-            nextStatus = "CLOSED";
-            if (mapper.updateSecurityDepositStatus(tenantId, depositAccountId, expectedVer, nextStatus, nowDt) != 1) {
-              throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-            }
+          boolean deductReserved = reserved.compareTo(BigDecimal.ZERO) > 0;
+          boolean creditRefunded = deductReserved && reservedFromAvailable;
+          boolean deductAvailable = !deductReserved && normAmount.compareTo(BigDecimal.ZERO) > 0
+              && available.compareTo(normAmount) >= 0;
+          if (deductAvailable) {
+            creditRefunded = true;
+          }
+          BigDecimal remainingAvail = deductAvailable ? available.subtract(normAmount) : available;
+          BigDecimal remainingRes = deductReserved ? reserved.subtract(normAmount).max(BigDecimal.ZERO) : reserved;
+          nextStatus = (remainingAvail.compareTo(BigDecimal.ZERO) == 0 && remainingRes.compareTo(BigDecimal.ZERO) == 0)
+              ? "CLOSED" : "REFUNDING";
+          if (mapper.applyDepositWithdrawSucceeded(
+              tenantId, depositAccountId, expectedVer, normAmount,
+              creditRefunded, deductReserved, deductAvailable, nextStatus, nowDt) != 1) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
           }
         }
         case "FAILED" -> {
@@ -495,14 +516,15 @@ public class FinanceEnterpriseService {
           nextStatus = "REFUND_FAILED";
           reason = "出款单 " + withdrawNo + " 出款失败"
               + (failReason != null && !failReason.isBlank() ? "：" + failReason : "");
-          if (mapper.updateSecurityDepositStatus(tenantId, depositAccountId, expectedVer, nextStatus, nowDt) != 1) {
+          if (mapper.applyDepositWithdrawFailed(
+              tenantId, depositAccountId, expectedVer, normAmount, reservedFromAvailable, nowDt) != 1) {
             throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
           }
         }
         default -> {
           txType = "UNKNOWN".equals(normStatus) ? "REFUND_UNKNOWN" : "REFUND_PROCESSING";
           auditAction = "DEPOSIT_WITHDRAW_" + normStatus;
-          nextStatus = "CLOSED".equals(acct.getStatus()) ? "CLOSED" : "REFUNDING";
+          nextStatus = "REFUNDING";
           reason = "出款单 " + withdrawNo + " 状态更新为 " + normStatus
               + (failReason != null && !failReason.isBlank() ? "：" + failReason : "");
           if (!nextStatus.equals(acct.getStatus())) {
@@ -558,37 +580,77 @@ public class FinanceEnterpriseService {
       throw new IllegalArgumentException("payeeAccount is required for BANK_FALLBACK");
     }
 
-    SecurityDepositAccountView account = getSecurityDepositByAgreement(tenantId, agreementId);
-    BigDecimal available = account.availableBalance() == null ? BigDecimal.ZERO : account.availableBalance();
-    BigDecimal refunded = account.refundedAmount() == null ? BigDecimal.ZERO : account.refundedAmount();
-    BigDecimal maxAllowed = available.compareTo(BigDecimal.ZERO) > 0 ? available : refunded;
-    if (maxAllowed.compareTo(BigDecimal.ZERO) <= 0) {
-      throw new BusinessException(DEPOSIT_REFUND_AMOUNT_ZERO);
-    }
-    BigDecimal amount = (amountOverride != null ? amountOverride : maxAllowed).setScale(2, RoundingMode.HALF_UP);
-    if (amount.compareTo(BigDecimal.ZERO) <= 0) {
-      throw new IllegalArgumentException("withdraw amount must be positive");
-    }
-    if (amount.compareTo(maxAllowed) > 0) {
-      throw new BusinessException(INSUFFICIENT_DEPOSIT_BALANCE);
-    }
+    Instant reserveNow = clock.instant();
+    LocalDateTime reserveNowDt = toUtc(reserveNow);
+    record ReservedDepositCtx(
+        SecurityDepositAccountView account, BigDecimal amount, boolean fromAvailable, String prevStatus) {}
 
+    ReservedDepositCtx reservedCtx = inLocalTransaction((mapper, conn) -> {
+      SecurityDepositRowEntity acctRow = mapper.findSecurityDepositByAgreement(tenantId, agreementId);
+      if (acctRow == null) {
+        throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
+      }
+      SecurityDepositAccountView account = mapDeposit(acctRow);
+      BigDecimal available = defaultZero(account.availableBalance());
+      BigDecimal refunded = defaultZero(account.refundedAmount());
+      BigDecimal alreadyReserved = defaultZero(acctRow.getReservedRefundAmount());
+      boolean fromAvailable = available.compareTo(BigDecimal.ZERO) > 0;
+      BigDecimal maxAllowed = fromAvailable
+          ? available
+          : ("REFUNDED".equals(account.status()) ? refunded.subtract(alreadyReserved).max(BigDecimal.ZERO) : BigDecimal.ZERO);
+      if (maxAllowed.compareTo(BigDecimal.ZERO) <= 0) {
+        throw new BusinessException(DEPOSIT_REFUND_AMOUNT_ZERO);
+      }
+      BigDecimal amount = (amountOverride != null ? amountOverride : maxAllowed).setScale(2, RoundingMode.HALF_UP);
+      if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+        throw new IllegalArgumentException("withdraw amount must be positive");
+      }
+      if (amount.compareTo(maxAllowed) > 0) {
+        throw new BusinessException(INSUFFICIENT_DEPOSIT_BALANCE);
+      }
+      int updated = fromAvailable
+          ? mapper.reserveDepositWithdrawFromAvailable(tenantId, account.id(), account.version(), amount, reserveNowDt)
+          : mapper.reserveDepositWithdrawFromRefunded(tenantId, account.id(), account.version(), amount, reserveNowDt);
+      if (updated != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      return new ReservedDepositCtx(account, amount, fromAvailable, account.status());
+    });
+
+    SecurityDepositAccountView account = reservedCtx.account();
+    BigDecimal amount = reservedCtx.amount();
     String withdrawNo = "WD-DEP-" + agreementId + "-V" + account.version();
-    FinancePaymentWithdrawPort.CreateDepositWithdrawRes bridgeRes = port.createWithdrawOrder(
-        new FinancePaymentWithdrawPort.CreateDepositWithdrawReq(
-            tenantId,
-            actorUserId,
-            withdrawNo,
-            account.id(),
-            normChannel,
-            "TENANT_DIRECT",
-            normCredentialRef,
-            amount,
-            account.currency(),
-            payeeName,
-            payeeAccount,
-            payeeBankName,
-            null));
+    FinancePaymentWithdrawPort.CreateDepositWithdrawRes bridgeRes;
+    try {
+      bridgeRes = port.createWithdrawOrder(
+          new FinancePaymentWithdrawPort.CreateDepositWithdrawReq(
+              tenantId,
+              actorUserId,
+              withdrawNo,
+              account.id(),
+              normChannel,
+              "TENANT_DIRECT",
+              normCredentialRef,
+              amount,
+              account.currency(),
+              payeeName,
+              payeeAccount,
+              payeeBankName,
+              null));
+    } catch (RuntimeException ex) {
+      // Compensate local deposit reservation when downstream clearly rejected creation (never leave funds stuck).
+      try {
+        LocalDateTime compDt = toUtc(clock.instant());
+        inLocalTransaction((mapper, conn) -> {
+          mapper.releaseDepositWithdrawReservation(
+              tenantId, account.id(), amount, reservedCtx.fromAvailable(), reservedCtx.prevStatus(), compDt);
+          return null;
+        });
+      } catch (SQLException | RuntimeException compEx) {
+        ex.addSuppressed(compEx);
+      }
+      throw ex;
+    }
 
     if (auditLogWriter != null) {
       Instant now = clock.instant();
@@ -631,6 +693,9 @@ public class FinanceEnterpriseService {
         throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
       }
       SecurityDepositAccountView account = mapDeposit(acctRow);
+      if (account.version() != expectedVersion) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
       BigDecimal deductionTotal = BigDecimal.ZERO;
       if (deductions != null) {
         for (DepositDeductionItemCmd item : deductions) {
@@ -712,6 +777,9 @@ public class FinanceEnterpriseService {
         throw new BusinessException(FinanceAllocationService.FINANCE_NOT_FOUND);
       }
       SecurityDepositAccountView account = mapDeposit(acctRow);
+      if (account.version() != expectedVersion) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
       BigDecimal newBalance = account.availableBalance().subtract(amount);
       String nextStatus = "DEDUCT".equals(txType)
           ? "PARTIALLY_DEDUCTED"

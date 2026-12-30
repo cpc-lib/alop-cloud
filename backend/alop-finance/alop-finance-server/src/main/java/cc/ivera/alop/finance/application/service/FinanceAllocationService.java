@@ -421,16 +421,27 @@ public class FinanceAllocationService {
         String resNo = "RR-" + resId;
         List<RefundReservationTargetView> targets = new ArrayList<>();
         if (allocationIds != null && !allocationIds.isEmpty()) {
+          List<Long> sortedAllocIds = allocationIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
           BigDecimal remainingToReserve = requestedAmount;
-          for (Long allocId : allocationIds) {
+          for (Long allocId : sortedAllocIds) {
             if (remainingToReserve.compareTo(BigDecimal.ZERO) <= 0) break;
-            BigDecimal allocatedAmt = mapper.findPostedAllocationAmount(tenantId, allocId);
-            if (allocatedAmt == null) allocatedAmt = BigDecimal.ZERO;
-            BigDecimal alreadyReserved = mapper.sumActiveRefundReservedForAllocation(tenantId, allocId);
-            if (alreadyReserved == null) alreadyReserved = BigDecimal.ZERO;
-            BigDecimal avail = allocatedAmt.subtract(alreadyReserved).max(BigDecimal.ZERO);
+            PaymentAllocationRowEntity alloc = mapper.findPaymentAllocation(tenantId, allocId);
+            if (alloc == null || !"POSTED".equals(alloc.getStatus())) {
+              continue;
+            }
+            BigDecimal allocatedAmt = alloc.getAllocationAmount() == null ? BigDecimal.ZERO : alloc.getAllocationAmount();
+            BigDecimal invReserved = alloc.getReservedInvoiceAmount() == null ? BigDecimal.ZERO : alloc.getReservedInvoiceAmount();
+            BigDecimal refReserved = alloc.getReservedRefundAmount() == null ? BigDecimal.ZERO : alloc.getReservedRefundAmount();
+            BigDecimal sumActive = mapper.sumActiveRefundReservedForAllocation(tenantId, allocId);
+            if (sumActive == null) sumActive = BigDecimal.ZERO;
+            BigDecimal effectiveRefReserved = refReserved.max(sumActive);
+            BigDecimal avail = allocatedAmt.subtract(effectiveRefReserved).subtract(invReserved).max(BigDecimal.ZERO);
             BigDecimal take = avail.min(remainingToReserve);
             if (take.compareTo(BigDecimal.ZERO) > 0) {
+              if (mapper.reserveAllocationRefundAmount(tenantId, allocId, take) != 1) {
+                session.rollback();
+                throw new BusinessException(INSUFFICIENT_REFUNDABLE_AMOUNT);
+              }
               targets.add(new RefundReservationTargetView("ALLOCATION", allocId, take));
               remainingToReserve = remainingToReserve.subtract(take);
             }
@@ -443,12 +454,29 @@ public class FinanceAllocationService {
           targets.add(new RefundReservationTargetView("CUSTOMER_ADVANCE", paymentOrderId, requestedAmount));
         }
 
-        mapper.insertRefundAmountReservation(
-            resId, tenantId, resNo, normReqId, paymentOrderId, originalPaymentTransactionId,
-            customerId, resolvedCurrency, requestedAmount, requestedAmount, nowDt);
-        for (RefundReservationTargetView t : targets) {
-          mapper.insertRefundReservationTarget(
-              idGenerator.getAsLong(), tenantId, resId, t.targetType(), t.targetId(), t.reservedAmount(), nowDt);
+        try {
+          mapper.insertRefundAmountReservation(
+              resId, tenantId, resNo, normReqId, paymentOrderId, originalPaymentTransactionId,
+              customerId, resolvedCurrency, requestedAmount, requestedAmount, nowDt);
+          for (RefundReservationTargetView t : targets) {
+            mapper.insertRefundReservationTarget(
+                idGenerator.getAsLong(), tenantId, resId, t.targetType(), t.targetId(), t.reservedAmount(), nowDt);
+          }
+        } catch (RuntimeException dupEx) {
+          if (isDuplicateKey(dupEx)) {
+            session.rollback();
+            try (SqlSession reloadSession = sqlSessionFactory.openSession(true)) {
+              FinanceMapper rm = reloadSession.getMapper(FinanceMapper.class);
+              RefundReservationRowEntity raced = rm.findRefundReservationByRequestId(tenantId, normReqId);
+              if (raced != null) {
+                return new RefundReservationView(
+                    raced.getReservationNo(), raced.getReservedAmount(),
+                    raced.getCurrency(), raced.getStatus(),
+                    loadRefundTargets(rm, tenantId, raced.getId()));
+              }
+            }
+          }
+          throw dupEx;
         }
         session.commit();
         committed = true;
@@ -509,10 +537,18 @@ public class FinanceAllocationService {
               tenantId, id, version, normalizeMoney(effectiveConfirmed), nowDt)
           : mapper.releaseRefundReservation(tenantId, id, version, nowDt);
       if (updated != 1) {
+        session.rollback();
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      List<RefundReservationTargetView> targets = loadRefundTargets(mapper, tenantId, id);
+      if ("RELEASED".equals(targetStatus)) {
+        targets.stream()
+            .filter(t -> "ALLOCATION".equals(t.targetType()) && t.reservedAmount() != null)
+            .sorted((a, b) -> Long.compare(a.targetId(), b.targetId()))
+            .forEach(t -> mapper.releaseAllocationRefundAmount(tenantId, t.targetId(), t.reservedAmount()));
+      }
       RefundReservationView view = new RefundReservationView(
-          reservationNo, reservedAmt, currency, targetStatus, loadRefundTargets(mapper, tenantId, id));
+          reservationNo, reservedAmt, currency, targetStatus, targets);
       session.commit();
       return view;
     }
@@ -537,9 +573,13 @@ public class FinanceAllocationService {
       }
       BigDecimal allocated = alloc.getAllocationAmount();
       String status = alloc.getStatus();
-      BigDecimal reserved = mapper.sumInvoiceQuotaReserved(tenantId, allocationId);
-      if (reserved == null) reserved = BigDecimal.ZERO;
-      BigDecimal avail = "POSTED".equals(status) ? allocated.subtract(reserved).max(BigDecimal.ZERO) : BigDecimal.ZERO;
+      BigDecimal sumQuota = mapper.sumInvoiceQuotaReserved(tenantId, allocationId);
+      if (sumQuota == null) sumQuota = BigDecimal.ZERO;
+      BigDecimal allocInvReserved = alloc.getReservedInvoiceAmount() == null ? BigDecimal.ZERO : alloc.getReservedInvoiceAmount();
+      BigDecimal allocRefReserved = alloc.getReservedRefundAmount() == null ? BigDecimal.ZERO : alloc.getReservedRefundAmount();
+      BigDecimal reserved = sumQuota.max(allocInvReserved);
+      BigDecimal avail = "POSTED".equals(status)
+          ? allocated.subtract(reserved).subtract(allocRefReserved).max(BigDecimal.ZERO) : BigDecimal.ZERO;
       return new InvoiceEligibilityView(allocationId, avail.compareTo(BigDecimal.ZERO) > 0, allocated, reserved, avail);
     }
   }
@@ -549,23 +589,56 @@ public class FinanceAllocationService {
     if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
       throw new IllegalArgumentException("amount must be positive");
     }
+    BigDecimal normAmount = normalizeMoney(amount);
     LocalDateTime nowDt = toUtc(clock.instant());
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-      InvoiceQuotaReservationRowEntity existing = mapper.findInvoiceQuotaReservationByAppId(tenantId, invoiceApplicationId);
-      if (existing != null) {
-        return new InvoiceQuotaReservationView(
-            existing.getId(), existing.getAllocationId(),
-            existing.getInvoiceApplicationId(),
-            existing.getReservedAmount(), existing.getStatus());
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      boolean committed = false;
+      try {
+        FinanceMapper mapper = session.getMapper(FinanceMapper.class);
+        InvoiceQuotaReservationRowEntity existing = mapper.findInvoiceQuotaReservationByAppId(tenantId, invoiceApplicationId);
+        if (existing != null) {
+          session.rollback();
+          return new InvoiceQuotaReservationView(
+              existing.getId(), existing.getAllocationId(),
+              existing.getInvoiceApplicationId(),
+              existing.getReservedAmount(), existing.getStatus());
+        }
+        // Atomic CAS on parent payment_allocation serializes concurrent quota/refund/reversal operations lock-freely.
+        if (mapper.reserveAllocationInvoiceQuota(tenantId, allocationId, normAmount) != 1) {
+          PaymentAllocationRowEntity alloc = mapper.findPaymentAllocation(tenantId, allocationId);
+          session.rollback();
+          if (alloc == null) {
+            throw new BusinessException(FINANCE_NOT_FOUND);
+          }
+          throw new BusinessException(INVOICE_QUOTA_EXCEEDED);
+        }
+        long id = idGenerator.getAsLong();
+        try {
+          mapper.insertInvoiceQuotaReservation(id, tenantId, allocationId, invoiceApplicationId, normAmount, nowDt);
+        } catch (RuntimeException dupEx) {
+          if (isDuplicateKey(dupEx)) {
+            session.rollback();
+            try (SqlSession reloadSession = sqlSessionFactory.openSession(true)) {
+              InvoiceQuotaReservationRowEntity raced = reloadSession.getMapper(FinanceMapper.class)
+                  .findInvoiceQuotaReservationByAppId(tenantId, invoiceApplicationId);
+              if (raced != null) {
+                return new InvoiceQuotaReservationView(
+                    raced.getId(), raced.getAllocationId(),
+                    raced.getInvoiceApplicationId(),
+                    raced.getReservedAmount(), raced.getStatus());
+              }
+            }
+          }
+          throw dupEx;
+        }
+        session.commit();
+        committed = true;
+        return new InvoiceQuotaReservationView(id, allocationId, invoiceApplicationId, normAmount, "RESERVED");
+      } finally {
+        if (!committed) {
+          session.rollback();
+        }
       }
-      InvoiceEligibilityView elig = checkInvoiceEligibility(tenantId, allocationId);
-      if (elig.availableAmount().compareTo(amount) < 0) {
-        throw new BusinessException(INVOICE_QUOTA_EXCEEDED);
-      }
-      long id = idGenerator.getAsLong();
-      mapper.insertInvoiceQuotaReservation(id, tenantId, allocationId, invoiceApplicationId, amount, nowDt);
-      return new InvoiceQuotaReservationView(id, allocationId, invoiceApplicationId, amount, "RESERVED");
     }
   }
 
@@ -576,22 +649,60 @@ public class FinanceAllocationService {
   public InvoiceQuotaReservationView releaseInvoiceQuota(long tenantId, long invoiceApplicationId)
       throws SQLException {
     LocalDateTime nowDt = toUtc(clock.instant());
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      FinanceMapper mapper = session.getMapper(FinanceMapper.class);
-      InvoiceQuotaReservationRowEntity existing = mapper.findInvoiceQuotaReservationByAppId(tenantId, invoiceApplicationId);
-      if (existing == null) {
-        return new InvoiceQuotaReservationView(0L, 0L, invoiceApplicationId, BigDecimal.ZERO, "RELEASED");
-      }
-      if ("RESERVED".equals(existing.getStatus())) {
-        mapper.updateInvoiceQuotaReservationStatus(tenantId, invoiceApplicationId, "RELEASED", nowDt);
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      boolean committed = false;
+      try {
+        FinanceMapper mapper = session.getMapper(FinanceMapper.class);
+        InvoiceQuotaReservationRowEntity existing = mapper.findInvoiceQuotaReservationByAppId(tenantId, invoiceApplicationId);
+        if (existing == null) {
+          session.rollback();
+          return new InvoiceQuotaReservationView(0L, 0L, invoiceApplicationId, BigDecimal.ZERO, "RELEASED");
+        }
+        if ("RESERVED".equals(existing.getStatus())) {
+          int ver = existing.getVersion() == null ? 0 : existing.getVersion();
+          int updated = mapper.updateInvoiceQuotaReservationStatus(
+              tenantId, invoiceApplicationId, "RESERVED", ver, "RELEASED", nowDt);
+          if (updated == 1) {
+            if (existing.getAllocationId() != null && existing.getReservedAmount() != null) {
+              mapper.releaseAllocationInvoiceQuota(tenantId, existing.getAllocationId(), existing.getReservedAmount());
+            }
+            session.commit();
+            committed = true;
+            return new InvoiceQuotaReservationView(
+                existing.getId(), existing.getAllocationId(),
+                existing.getInvoiceApplicationId(), existing.getReservedAmount(), "RELEASED");
+          }
+          // Lost CAS (e.g. concurrently committed by invoice issue); reload and return actual state without releasing.
+          InvoiceQuotaReservationRowEntity latest = mapper.findInvoiceQuotaReservationByAppId(tenantId, invoiceApplicationId);
+          session.rollback();
+          if (latest != null) {
+            return new InvoiceQuotaReservationView(
+                latest.getId(), latest.getAllocationId(),
+                latest.getInvoiceApplicationId(), latest.getReservedAmount(), latest.getStatus());
+          }
+        }
+        session.rollback();
         return new InvoiceQuotaReservationView(
             existing.getId(), existing.getAllocationId(),
-            existing.getInvoiceApplicationId(), existing.getReservedAmount(), "RELEASED");
+            existing.getInvoiceApplicationId(), existing.getReservedAmount(), existing.getStatus());
+      } finally {
+        if (!committed) {
+          session.rollback();
+        }
       }
-      return new InvoiceQuotaReservationView(
-          existing.getId(), existing.getAllocationId(),
-          existing.getInvoiceApplicationId(), existing.getReservedAmount(), existing.getStatus());
     }
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    for (Throwable t = ex; t != null; t = t.getCause()) {
+      if (t instanceof SQLException sqlEx) {
+        if (sqlEx.getErrorCode() == 1062 || "23505".equals(sqlEx.getSQLState())
+            || "23000".equals(sqlEx.getSQLState())) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   public ReconciliationBatchView runReconciliationBatch(long tenantId, String channel, LocalDate statementDate)

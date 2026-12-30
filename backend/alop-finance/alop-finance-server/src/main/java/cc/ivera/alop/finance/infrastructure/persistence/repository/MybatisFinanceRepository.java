@@ -116,12 +116,13 @@ public class MybatisFinanceRepository
             receivable.dueDate, receivable.originalAmount, toLdt(receivable.createdAt));
       }
       int updated = m.updateReceivableState(receivable.tenantId, receivable.id,
-          receivable.version, receivable.originalAmount, receivable.adjustmentAmount,
-          receivable.receivableAmount, receivable.allocatedAmount, receivable.outstandingAmount,
-          receivable.status.name(), toLdt(receivable.updatedAt));
+          receivable.persistedVersion, receivable.version, receivable.originalAmount,
+          receivable.adjustmentAmount, receivable.receivableAmount, receivable.allocatedAmount,
+          receivable.outstandingAmount, receivable.status.name(), toLdt(receivable.updatedAt));
       if (updated != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      receivable.persistedVersion = receivable.version;
       return updated;
     });
   }
@@ -154,11 +155,12 @@ public class MybatisFinanceRepository
             toLdt(collection.collectionDate), collection.status.name());
       }
       int updated = m.updateCollectionState(collection.tenantId, collection.id,
-          collection.version, collection.allocatedAmount, collection.unallocatedAmount,
-          collection.status.name());
+          collection.persistedVersion, collection.version, collection.allocatedAmount,
+          collection.unallocatedAmount, collection.status.name());
       if (updated != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      collection.persistedVersion = collection.version;
       return updated;
     });
   }
@@ -204,6 +206,61 @@ public class MybatisFinanceRepository
   }
 
   @Override
+  public void saveAllocationAtomically(
+      CollectionRecord collection, Receivable receivable, PaymentAllocation allocation,
+      CollectionRepository collections, ReceivableRepository receivables) {
+    write(m -> {
+      if (m.updateCollectionState(collection.tenantId, collection.id,
+          collection.persistedVersion, collection.version, collection.allocatedAmount,
+          collection.unallocatedAmount, collection.status.name()) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      if (m.updateReceivableState(receivable.tenantId, receivable.id,
+          receivable.persistedVersion, receivable.version, receivable.originalAmount,
+          receivable.adjustmentAmount, receivable.receivableAmount, receivable.allocatedAmount,
+          receivable.outstandingAmount, receivable.status.name(), toLdt(receivable.updatedAt)) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      m.insertPaymentAllocation(allocation.id, allocation.tenantId, allocation.collectionId,
+          allocation.receivableId, allocation.allocationAmount,
+          allocation.operatorId == null ? 0L : allocation.operatorId, toLdt(allocation.allocatedAt));
+      collection.persistedVersion = collection.version;
+      receivable.persistedVersion = receivable.version;
+      return 1;
+    });
+  }
+
+  @Override
+  public void reverseAllocationAtomically(
+      PaymentAllocation allocation, AllocationReversal reversal,
+      CollectionRecord collection, Receivable receivable,
+      CollectionRepository collections, ReceivableRepository receivables) {
+    write(m -> {
+      // CAS-mark allocation REVERSED first so concurrent reversals cannot double-credit collection/receivable.
+      if (m.markPaymentAllocationReversed(allocation.tenantId, allocation.id) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      m.insertAllocationReversal(reversal.id(), reversal.tenantId(),
+          reversal.originalAllocationId(), reversal.reversalAmount(), reversal.reason(),
+          reversal.operatorId(), toLdt(reversal.reversedAt()));
+      if (m.updateCollectionState(collection.tenantId, collection.id,
+          collection.persistedVersion, collection.version, collection.allocatedAmount,
+          collection.unallocatedAmount, collection.status.name()) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      if (m.updateReceivableState(receivable.tenantId, receivable.id,
+          receivable.persistedVersion, receivable.version, receivable.originalAmount,
+          receivable.adjustmentAmount, receivable.receivableAmount, receivable.allocatedAmount,
+          receivable.outstandingAmount, receivable.status.name(), toLdt(receivable.updatedAt)) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      collection.persistedVersion = collection.version;
+      receivable.persistedVersion = receivable.version;
+      return 1;
+    });
+  }
+
+  @Override
   public Optional<RefundAmountReservation> findByNo(long tenantId, String reservationNo) {
     return read(m -> {
       RefundReservationRowEntity row = m.findRefundReservationDetailByNo(tenantId, reservationNo);
@@ -237,10 +294,12 @@ public class MybatisFinanceRepository
         return 1;
       }
       int updated = m.updateRefundReservationState(reservation.tenantId, reservation.id,
-          reservation.version, reservation.confirmedAmount, reservation.status.name(), now);
+          reservation.persistedVersion, reservation.version, reservation.confirmedAmount,
+          reservation.status.name(), now);
       if (updated != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      reservation.persistedVersion = reservation.version;
       return updated;
     });
   }
@@ -260,12 +319,14 @@ public class MybatisFinanceRepository
   @Override
   public void save(SecurityDepositAccount account) {
     write(m -> {
-      int updated = m.updateSecurityDepositState(account.tenantId, account.id, account.version,
-          account.receivedAmount, account.deductedAmount, account.refundedAmount,
-          account.reservedRefundAmount, account.availableBalance, account.status.name());
+      int updated = m.updateSecurityDepositState(account.tenantId, account.id,
+          account.persistedVersion, account.version, account.receivedAmount, account.deductedAmount,
+          account.refundedAmount, account.reservedRefundAmount, account.availableBalance,
+          account.status.name());
       if (updated != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      account.persistedVersion = account.version;
       return updated;
     });
   }
@@ -288,12 +349,13 @@ public class MybatisFinanceRepository
             collection.status.name(), now);
       }
       int updated = m.updateUnidentifiedCollectionState(collection.tenantId, collection.id,
-          collection.version, collection.status.name(), collection.claimedCustomerId,
-          collection.claimedAgreementId, collection.resultingCollectionId, collection.claimedBy,
-          toLdt(collection.claimedAt), collection.claimReason, now);
+          collection.persistedVersion, collection.version, collection.status.name(),
+          collection.claimedCustomerId, collection.claimedAgreementId, collection.resultingCollectionId,
+          collection.claimedBy, toLdt(collection.claimedAt), collection.claimReason, now);
       if (updated != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      collection.persistedVersion = collection.version;
       return updated;
     });
   }

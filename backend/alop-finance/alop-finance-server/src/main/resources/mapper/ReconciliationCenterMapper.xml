@@ -257,6 +257,13 @@
     )
   </insert>
 
+  <update id="claimReconciliationBatchForRerun">
+    UPDATE reconciliation_batch
+    SET status = 'MATCHING',
+        started_at = COALESCE(started_at, #{startedAt})
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND status = 'EXCEPTION'
+  </update>
+
   <update id="updateReconciliationBatchResult">
     UPDATE reconciliation_batch
     SET status = #{status},

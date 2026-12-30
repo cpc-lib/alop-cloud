@@ -818,6 +818,10 @@ public class ReconciliationCenterService {
           if (startedAt == null) {
             startedAt = now;
           }
+          if (mapper.claimReconciliationBatchForRerun(tenantId, batchId, startedAt) != 1) {
+            session.rollback();
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
           mapper.deleteReconciliationItemsByBatch(tenantId, batchId);
         } else {
           batchId = idGenerator.getAsLong();
@@ -1145,10 +1149,32 @@ public class ReconciliationCenterService {
       return existing.getId();
     }
     long id = idGenerator.getAsLong();
-    mapper.insertReconciliationException(
-        id, tenantId, exceptionNo, exceptionType, severity, businessType, businessId,
-        channelPayload, localPayload, "OPEN");
-    return id;
+    try {
+      mapper.insertReconciliationException(
+          id, tenantId, exceptionNo, exceptionType, severity, businessType, businessId,
+          channelPayload, localPayload, "OPEN");
+      return id;
+    } catch (RuntimeException ex) {
+      if (isDuplicateKey(ex)) {
+        ReconciliationExceptionEntity raced = mapper.findReconciliationExceptionByNo(tenantId, exceptionNo);
+        if (raced != null) {
+          return raced.getId();
+        }
+      }
+      throw ex;
+    }
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    for (Throwable t = ex; t != null; t = t.getCause()) {
+      if (t instanceof java.sql.SQLException sqlEx) {
+        if (sqlEx.getErrorCode() == 1062 || "23505".equals(sqlEx.getSQLState())
+            || "23000".equals(sqlEx.getSQLState())) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static CollectionRecordRowEntity findMatchingLocal(

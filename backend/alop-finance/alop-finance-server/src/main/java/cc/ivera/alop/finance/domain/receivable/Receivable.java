@@ -27,6 +27,7 @@ public class Receivable {
   public BigDecimal outstandingAmount;
   public ReceivableStatus status;
   public int version;
+  public transient int persistedVersion;
   public Instant createdAt;
   public Instant updatedAt;
 
@@ -57,6 +58,7 @@ public class Receivable {
     r.outstandingAmount = normalized;
     r.status = ReceivableStatus.OPEN;
     r.version = 0;
+    r.persistedVersion = 0;
     r.createdAt = now;
     r.updatedAt = now;
     return r;
@@ -74,6 +76,7 @@ public class Receivable {
     r.originalAmount = scale(originalAmount); r.adjustmentAmount = scale(adjustmentAmount);
     r.receivableAmount = scale(receivableAmount); r.allocatedAmount = scale(allocatedAmount);
     r.outstandingAmount = scale(outstandingAmount); r.status = status; r.version = version;
+    r.persistedVersion = version;
     r.createdAt = createdAt; r.updatedAt = updatedAt;
     return r;
   }

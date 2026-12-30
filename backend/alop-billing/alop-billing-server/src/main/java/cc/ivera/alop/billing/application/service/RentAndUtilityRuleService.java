@@ -512,57 +512,71 @@ public class RentAndUtilityRuleService {
       validateTouCmds(cmd.timeOfUseRates());
     }
 
-    long planId = idGenerator.getAsLong();
-    List<TariffTierDetailView> savedTiers = new ArrayList<>();
-    try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      boolean committed = false;
-      try {
-        BillingMapper mapper = session.getMapper(BillingMapper.class);
-        int nextVer = mapper.nextUtilityTariffPlanVersion(tenantId, code);
-        mapper.insertUtilityTariffPlan(
-            planId, tenantId, code, name, utilityType, pricingMode, currency, unitCode, nextVer,
-            toUtc(effFrom), cmd.effectiveTo() == null ? null : toUtc(cmd.effectiveTo()), toUtc(now));
+    for (int attempt = 0; attempt < 3; attempt++) {
+      long planId = idGenerator.getAsLong();
+      List<TariffTierDetailView> savedTiers = new ArrayList<>();
+      try (SqlSession session = sqlSessionFactory.openSession(false)) {
+        boolean committed = false;
+        try {
+          BillingMapper mapper = session.getMapper(BillingMapper.class);
+          int nextVer = mapper.nextUtilityTariffPlanVersion(tenantId, code);
+          mapper.insertUtilityTariffPlan(
+              planId, tenantId, code, name, utilityType, pricingMode, currency, unitCode, nextVer,
+              toUtc(effFrom), cmd.effectiveTo() == null ? null : toUtc(cmd.effectiveTo()), toUtc(now));
 
-        if ("TIERED".equals(pricingMode)) {
-          BigDecimal prevBound = BigDecimal.ZERO;
-          int idx = 1;
-          for (BillingService.TariffTierCmd t : cmd.tiers()) {
+          if ("TIERED".equals(pricingMode)) {
+            BigDecimal prevBound = BigDecimal.ZERO;
+            int idx = 1;
+            for (BillingService.TariffTierCmd t : cmd.tiers()) {
+              mapper.insertUtilityTariffTier(
+                  idGenerator.getAsLong(), tenantId, planId, idx, prevBound, t.upperBound(), null, t.unitPrice());
+              savedTiers.add(new TariffTierDetailView(idx, prevBound, t.upperBound(), null, t.unitPrice()));
+              prevBound = t.upperBound() != null ? t.upperBound() : prevBound;
+              idx++;
+            }
+          } else if ("TIME_OF_USE".equals(pricingMode)) {
+            int idx = 1;
+            for (BillingService.TouRateCmd rate : cmd.timeOfUseRates()) {
+              String bucket = rate.periodCode().trim().toUpperCase();
+              mapper.insertUtilityTariffTier(
+                  idGenerator.getAsLong(), tenantId, planId, idx, BigDecimal.ZERO, null, bucket, rate.unitPrice());
+              savedTiers.add(new TariffTierDetailView(idx, BigDecimal.ZERO, null, bucket, rate.unitPrice()));
+              idx++;
+            }
+          } else {
             mapper.insertUtilityTariffTier(
-                idGenerator.getAsLong(), tenantId, planId, idx, prevBound, t.upperBound(), null, t.unitPrice());
-            savedTiers.add(new TariffTierDetailView(idx, prevBound, t.upperBound(), null, t.unitPrice()));
-            prevBound = t.upperBound() != null ? t.upperBound() : prevBound;
-            idx++;
+                idGenerator.getAsLong(), tenantId, planId, 1, BigDecimal.ZERO, null, "FLAT", cmd.flatUnitPrice());
+            savedTiers.add(new TariffTierDetailView(1, BigDecimal.ZERO, null, "FLAT", cmd.flatUnitPrice()));
           }
-        } else if ("TIME_OF_USE".equals(pricingMode)) {
-          int idx = 1;
-          for (BillingService.TouRateCmd rate : cmd.timeOfUseRates()) {
-            String bucket = rate.periodCode().trim().toUpperCase();
-            mapper.insertUtilityTariffTier(
-                idGenerator.getAsLong(), tenantId, planId, idx, BigDecimal.ZERO, null, bucket, rate.unitPrice());
-            savedTiers.add(new TariffTierDetailView(idx, BigDecimal.ZERO, null, bucket, rate.unitPrice()));
-            idx++;
+
+          mapper.insertUtilityTariffPolicyExt(
+              planId, tenantId, multiplier, lossPct, allocMethod, minCharge, peakHoursDesc, remark, toUtc(now));
+
+          session.commit();
+          committed = true;
+          return new UtilityTariffDetailView(
+              planId, tenantId, code, name, utilityType, pricingMode, currency, unitCode, nextVer,
+              "ACTIVE", effFrom, cmd.effectiveTo(), multiplier, lossPct, allocMethod, minCharge,
+              peakHoursDesc, remark, now, savedTiers);
+        } catch (RuntimeException ex) {
+          if (!committed) {
+            session.rollback();
           }
-        } else {
-          mapper.insertUtilityTariffTier(
-              idGenerator.getAsLong(), tenantId, planId, 1, BigDecimal.ZERO, null, "FLAT", cmd.flatUnitPrice());
-          savedTiers.add(new TariffTierDetailView(1, BigDecimal.ZERO, null, "FLAT", cmd.flatUnitPrice()));
-        }
-
-        mapper.insertUtilityTariffPolicyExt(
-            planId, tenantId, multiplier, lossPct, allocMethod, minCharge, peakHoursDesc, remark, toUtc(now));
-
-        session.commit();
-        committed = true;
-        return new UtilityTariffDetailView(
-            planId, tenantId, code, name, utilityType, pricingMode, currency, unitCode, nextVer,
-            "ACTIVE", effFrom, cmd.effectiveTo(), multiplier, lossPct, allocMethod, minCharge,
-            peakHoursDesc, remark, now, savedTiers);
-      } finally {
-        if (!committed) {
-          session.rollback();
+          if (isDuplicateKey(ex)) {
+            if (attempt == 2) {
+              throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+            }
+            continue;
+          }
+          throw ex;
+        } finally {
+          if (!committed) {
+            session.rollback();
+          }
         }
       }
     }
+    throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
   }
 
   public UtilityTariffDetailView updateTariffPlanStatus(
@@ -901,6 +915,18 @@ public class RentAndUtilityRuleService {
 
   private static LocalDateTime toUtc(Instant instant) {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    for (Throwable t = ex; t != null; t = t.getCause()) {
+      if (t instanceof SQLException sqlEx) {
+        if (sqlEx.getErrorCode() == 1062 || "23505".equals(sqlEx.getSQLState())
+            || "23000".equals(sqlEx.getSQLState())) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static Instant toInstant(LocalDateTime ldt) {
