@@ -23,6 +23,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
@@ -40,6 +41,7 @@ public class OrganizationCommandHandler {
   private final LongSupplier idGenerator;
   private final Clock clock;
   private final Consumer<DomainEvent> eventSink;
+  private final ConcurrentHashMap<Long, Object> tenantTreeMonitors = new ConcurrentHashMap<>();
 
   public OrganizationCommandHandler(
       OrganizationUnitRepository orgRepository,
@@ -61,35 +63,39 @@ public class OrganizationCommandHandler {
 
   public OrganizationUnitDto handle(CreateOrganizationCommand cmd) {
     Objects.requireNonNull(cmd, "cmd must not be null");
-    OrganizationUnit parent = null;
-    if (cmd.parentId() != null) {
-      parent = orgRepository.findById(cmd.tenantId(), cmd.parentId())
-          .orElseThrow(() -> new OrganizationDomainException(OrganizationErrorCode.ORG_PARENT_NOT_FOUND));
+    synchronized (tenantTreeMonitors.computeIfAbsent(cmd.tenantId(), ignored -> new Object())) {
+      OrganizationUnit parent = null;
+      if (cmd.parentId() != null) {
+        parent = orgRepository.findById(cmd.tenantId(), cmd.parentId())
+            .orElseThrow(() -> new OrganizationDomainException(OrganizationErrorCode.ORG_PARENT_NOT_FOUND));
+      }
+      OrganizationUnit created = hierarchyService.createUnit(
+          idGenerator.getAsLong(), cmd.tenantId(), parent, cmd.orgCode(), cmd.orgName(), cmd.orgType());
+      orgRepository.save(created);
+      return OrganizationDtoAssembler.toDto(created);
     }
-    OrganizationUnit created = hierarchyService.createUnit(
-        idGenerator.getAsLong(), cmd.tenantId(), parent, cmd.orgCode(), cmd.orgName(), cmd.orgType());
-    orgRepository.save(created);
-    return OrganizationDtoAssembler.toDto(created);
   }
 
   public OrganizationUnitDto handle(MoveOrganizationCommand cmd) {
     Objects.requireNonNull(cmd, "cmd must not be null");
-    OrganizationUnit unit = orgRepository.findById(cmd.tenantId(), cmd.orgUnitId())
-        .orElseThrow(() -> new OrganizationDomainException(OrganizationErrorCode.ORG_NOT_FOUND));
-    OrganizationUnit newParent = null;
-    if (cmd.newParentId() != null) {
-      newParent = orgRepository.findById(cmd.tenantId(), cmd.newParentId())
-          .orElseThrow(() -> new OrganizationDomainException(OrganizationErrorCode.ORG_PARENT_NOT_FOUND));
+    synchronized (tenantTreeMonitors.computeIfAbsent(cmd.tenantId(), ignored -> new Object())) {
+      OrganizationUnit unit = orgRepository.findById(cmd.tenantId(), cmd.orgUnitId())
+          .orElseThrow(() -> new OrganizationDomainException(OrganizationErrorCode.ORG_NOT_FOUND));
+      OrganizationUnit newParent = null;
+      if (cmd.newParentId() != null) {
+        newParent = orgRepository.findById(cmd.tenantId(), cmd.newParentId())
+            .orElseThrow(() -> new OrganizationDomainException(OrganizationErrorCode.ORG_PARENT_NOT_FOUND));
+      }
+      List<OrganizationUnit> tenantUnits = orgRepository.listByTenant(cmd.tenantId());
+      OrganizationHierarchyDomainService.MoveResult result =
+          hierarchyService.moveUnit(unit, newParent, tenantUnits, clock.instant());
+      orgRepository.save(result.movedUnit());
+      for (OrganizationUnit rebased : result.rebasedDescendants()) {
+        orgRepository.save(rebased);
+      }
+      eventSink.accept(result.event());
+      return OrganizationDtoAssembler.toDto(result.movedUnit());
     }
-    List<OrganizationUnit> tenantUnits = orgRepository.listByTenant(cmd.tenantId());
-    OrganizationHierarchyDomainService.MoveResult result =
-        hierarchyService.moveUnit(unit, newParent, tenantUnits, clock.instant());
-    orgRepository.save(result.movedUnit());
-    for (OrganizationUnit rebased : result.rebasedDescendants()) {
-      orgRepository.save(rebased);
-    }
-    eventSink.accept(result.event());
-    return OrganizationDtoAssembler.toDto(result.movedUnit());
   }
 
   public ManagementTeamDto handle(CreateTeamCommand cmd) {

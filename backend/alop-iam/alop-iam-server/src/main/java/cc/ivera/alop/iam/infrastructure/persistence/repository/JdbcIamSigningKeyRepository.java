@@ -87,6 +87,36 @@ public class JdbcIamSigningKeyRepository implements IamSigningKeyRepository {
     return updated == 1;
   }
 
+  @Override
+  public boolean rotateActiveKeyAtomically(
+      IamSigningKeyRecord newActiveKey, String previousKid, int previousExpectedVersion)
+      throws SQLException {
+    return IamMapperSupport.inTransaction(sqlSessionFactory, (session, mapper) -> {
+      if (previousKid != null) {
+        int demoted = mapper.compareAndUpdateSigningKeyStatus(
+            previousKid,
+            IamSigningKeyRecord.STATUS_ACTIVE,
+            previousExpectedVersion,
+            IamSigningKeyRecord.STATUS_VERIFY_ONLY);
+        if (demoted != 1) {
+          session.rollback();
+          return false;
+        }
+      }
+      mapper.insertSigningKey(
+          newActiveKey.kid(),
+          newActiveKey.algorithm(),
+          newActiveKey.publicKeyPem(),
+          newActiveKey.privateKeyCiphertext(),
+          newActiveKey.status(),
+          toTimestamp(newActiveKey.createdAt() != null ? newActiveKey.createdAt() : Instant.now()),
+          toTimestamp(newActiveKey.activatedAt()),
+          toTimestamp(newActiveKey.retiredAt()),
+          newActiveKey.version());
+      return true;
+    });
+  }
+
   private static IamSigningKeyRecord mapRow(IamSigningKeyEntity entity) {
     return new IamSigningKeyRecord(
         entity.getKid(),

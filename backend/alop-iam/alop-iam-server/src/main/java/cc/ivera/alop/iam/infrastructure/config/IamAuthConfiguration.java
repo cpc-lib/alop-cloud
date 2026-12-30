@@ -63,6 +63,12 @@ public class IamAuthConfiguration {
   private static final Duration MAX_TIMEOUT = Duration.ofSeconds(5);
 
   @Bean
+  @ConditionalOnMissingBean(SnowflakeIdGenerator.class)
+  SnowflakeIdGenerator iamIdGenerator(@Value("${alop.iam.worker-id:23}") long workerId) {
+    return new SnowflakeIdGenerator(workerId);
+  }
+
+  @Bean
   AuthRepository authRepository(DataSource dataSource) {
     return new JdbcAuthRepository(dataSource);
   }
@@ -78,10 +84,10 @@ public class IamAuthConfiguration {
       AuthRepository authRepository,
       DataSource dataSource,
       JdbcAuditLogWriter iamAuditLogWriter,
-      @Value("${alop.iam.worker-id:23}") long workerId) {
+      SnowflakeIdGenerator iamIdGenerator) {
     return new TenantRbacService(
         rbacRepository, authRepository, new BCryptPasswordEncoder(),
-        new SnowflakeIdGenerator(workerId)::nextId, dataSource, iamAuditLogWriter);
+        iamIdGenerator::nextId, dataSource, iamAuditLogWriter);
   }
 
   @Bean
@@ -131,8 +137,8 @@ public class IamAuthConfiguration {
   }
 
   @Bean
-  JdbcAuditLogWriter iamAuditLogWriter(@Value("${alop.iam.worker-id:23}") long workerId) {
-    return new JdbcAuditLogWriter(new SnowflakeIdGenerator(workerId)::nextId);
+  JdbcAuditLogWriter iamAuditLogWriter(SnowflakeIdGenerator iamIdGenerator) {
+    return new JdbcAuditLogWriter(iamIdGenerator::nextId);
   }
 
   @Bean
@@ -213,9 +219,9 @@ public class IamAuthConfiguration {
   PasswordCredentialRepository passwordCredentialRepository(
       DataSource dataSource,
       JdbcAuditLogWriter iamAuditLogWriter,
-      @Value("${alop.iam.worker-id:23}") long workerId) {
+      SnowflakeIdGenerator iamIdGenerator) {
     return new JdbcPasswordCredentialRepository(
-        dataSource, new SnowflakeIdGenerator(workerId)::nextId, iamAuditLogWriter);
+        dataSource, iamIdGenerator::nextId, iamAuditLogWriter);
   }
 
   @Bean

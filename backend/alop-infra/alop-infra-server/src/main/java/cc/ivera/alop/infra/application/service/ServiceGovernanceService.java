@@ -1,6 +1,7 @@
 package cc.ivera.alop.infra.application.service;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.common.error.ErrorDefinition;
 import cc.ivera.alop.infra.api.enums.AuditCategory;
 import cc.ivera.alop.infra.domain.audit.AuditEntry;
@@ -15,10 +16,13 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -395,7 +399,8 @@ public class ServiceGovernanceService {
       throw new BusinessException(INVALID_SENTINEL_RULE_VALUE);
     }
 
-    SentinelRuleGroupItem current = fetchSingleSentinelRuleGroup(meta);
+    FetchedRuleGroup fetched = fetchSingleSentinelRuleGroupWithMd5(meta);
+    SentinelRuleGroupItem current = fetched.group();
     if (!current.loaded() || current.redactedForSecurity()) {
       throw new BusinessException(SENTINEL_RULE_NOT_FOUND);
     }
@@ -450,8 +455,11 @@ public class ServiceGovernanceService {
       throw new BusinessException(SENTINEL_RULE_SECRET_REJECTED);
     }
 
-    boolean ok = publishConfigToNacos(meta.dataId(), updatedJson);
-    if (!ok) {
+    PublishOutcome outcome = publishConfigToNacosCas(meta.dataId(), updatedJson, fetched.casMd5());
+    if (outcome == PublishOutcome.CAS_CONFLICT) {
+      throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+    }
+    if (outcome != PublishOutcome.PUBLISHED) {
       throw new BusinessException(NACOS_PUBLISH_FAILED);
     }
 
@@ -485,26 +493,51 @@ public class ServiceGovernanceService {
     }
   }
 
-  private boolean publishConfigToNacos(String dataId, String content) {
+  private enum PublishOutcome {
+    PUBLISHED,
+    CAS_CONFLICT,
+    FAILED
+  }
+
+  private record FetchedRuleGroup(SentinelRuleGroupItem group, String casMd5) {}
+
+  private PublishOutcome publishConfigToNacosCas(String dataId, String content, String casMd5) {
     try {
       StringBuilder form = new StringBuilder();
       form.append("dataId=").append(enc(dataId))
           .append("&group=").append(enc(sentinelGroup))
           .append("&content=").append(enc(content))
           .append("&type=json");
+      if (casMd5 != null && !casMd5.isBlank()) {
+        form.append("&casMd5=").append(enc(casMd5));
+      }
       if (!nacosNamespace.isEmpty() && !"public".equalsIgnoreCase(nacosNamespace)) {
         form.append("&tenant=").append(enc(nacosNamespace));
       }
-      HttpRequest req = HttpRequest.newBuilder(URI.create(nacosBaseUrl + "/nacos/v1/cs/configs"))
+      HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(nacosBaseUrl + "/nacos/v1/cs/configs"))
           .timeout(Duration.ofSeconds(4))
-          .header("Content-Type", "application/x-www-form-urlencoded")
-          .POST(HttpRequest.BodyPublishers.ofString(form.toString(), StandardCharsets.UTF_8))
-          .build();
-      HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-      return resp != null && resp.statusCode() == 200
-          && resp.body() != null && "true".equalsIgnoreCase(resp.body().trim());
+          .header("Content-Type", "application/x-www-form-urlencoded");
+      if (casMd5 != null && !casMd5.isBlank()) {
+        reqBuilder.header("casMd5", casMd5);
+      }
+      HttpResponse<String> resp = httpClient.send(
+          reqBuilder.POST(HttpRequest.BodyPublishers.ofString(form.toString(), StandardCharsets.UTF_8)).build(),
+          HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+      if (resp == null) {
+        return PublishOutcome.FAILED;
+      }
+      String body = resp.body() == null ? "" : resp.body().trim();
+      if (resp.statusCode() == 409
+          || (resp.statusCode() == 200 && "false".equalsIgnoreCase(body))
+          || body.toLowerCase().contains("cas")
+          || body.toLowerCase().contains("md5")) {
+        return PublishOutcome.CAS_CONFLICT;
+      }
+      return resp.statusCode() == 200 && "true".equalsIgnoreCase(body)
+          ? PublishOutcome.PUBLISHED
+          : PublishOutcome.FAILED;
     } catch (Exception ex) {
-      return false;
+      return PublishOutcome.FAILED;
     }
   }
 
@@ -609,6 +642,10 @@ public class ServiceGovernanceService {
   }
 
   private SentinelRuleGroupItem fetchSingleSentinelRuleGroup(KnownSentinelRuleFile meta) {
+    return fetchSingleSentinelRuleGroupWithMd5(meta).group();
+  }
+
+  private FetchedRuleGroup fetchSingleSentinelRuleGroupWithMd5(KnownSentinelRuleFile meta) {
     StringBuilder url = new StringBuilder(nacosBaseUrl)
         .append("/nacos/v1/cs/configs?dataId=").append(enc(meta.dataId()))
         .append("&group=").append(enc(sentinelGroup));
@@ -617,20 +654,39 @@ public class ServiceGovernanceService {
     }
     HttpResponse<String> resp = get(url.toString());
     if (resp == null || resp.statusCode() != 200 || resp.body() == null || resp.body().isBlank()) {
-      return new SentinelRuleGroupItem(
-          meta.dataId(), sentinelGroup, meta.ruleCategory(), meta.label(),
-          false, false, 0, List.of(), "[]");
+      return new FetchedRuleGroup(
+          new SentinelRuleGroupItem(
+              meta.dataId(), sentinelGroup, meta.ruleCategory(), meta.label(),
+              false, false, 0, List.of(), "[]"),
+          null);
     }
-    String raw = resp.body().trim();
+    String rawBody = resp.body();
+    String casMd5 = resp.headers().firstValue("Content-MD5")
+        .filter(s -> !s.isBlank())
+        .orElseGet(() -> md5Hex(rawBody));
+    String raw = rawBody.trim();
     if (FORBIDDEN_SECRET_PATTERN.matcher(raw).find()) {
-      return new SentinelRuleGroupItem(
-          meta.dataId(), sentinelGroup, meta.ruleCategory(), meta.label(),
-          false, true, 0, List.of(), "[]");
+      return new FetchedRuleGroup(
+          new SentinelRuleGroupItem(
+              meta.dataId(), sentinelGroup, meta.ruleCategory(), meta.label(),
+              false, true, 0, List.of(), "[]"),
+          casMd5);
     }
     List<SentinelRuleEntry> entries = parseRuleEntries(meta.ruleCategory(), raw);
-    return new SentinelRuleGroupItem(
-        meta.dataId(), sentinelGroup, meta.ruleCategory(), meta.label(),
-        true, false, entries.size(), entries, raw);
+    return new FetchedRuleGroup(
+        new SentinelRuleGroupItem(
+            meta.dataId(), sentinelGroup, meta.ruleCategory(), meta.label(),
+            true, false, entries.size(), entries, raw),
+        casMd5);
+  }
+
+  private static String md5Hex(String raw) {
+    try {
+      MessageDigest md = MessageDigest.getInstance("MD5");
+      return HexFormat.of().formatHex(md.digest(raw.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException ex) {
+      throw new IllegalStateException("MD5 unavailable", ex);
+    }
   }
 
   private List<SentinelRuleEntry> parseRuleEntries(String category, String rawJson) {

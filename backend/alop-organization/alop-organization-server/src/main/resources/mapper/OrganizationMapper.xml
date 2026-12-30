@@ -134,4 +134,23 @@
     LIMIT 1
   </select>
 
+  <select id="findTreeVersion" resultType="java.lang.Long">
+    SELECT version
+    FROM organization_tree_version
+    WHERE tenant_id = #{tenantId}
+  </select>
+
+  <insert id="insertTreeVersionIgnore">
+    INSERT IGNORE INTO organization_tree_version (tenant_id, version, updated_at)
+    VALUES (#{tenantId}, 0, #{updatedAt})
+  </insert>
+
+  <update id="bumpTreeVersionCas">
+    UPDATE organization_tree_version
+    SET version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND version = #{expectedVersion}
+  </update>
+
 </mapper>

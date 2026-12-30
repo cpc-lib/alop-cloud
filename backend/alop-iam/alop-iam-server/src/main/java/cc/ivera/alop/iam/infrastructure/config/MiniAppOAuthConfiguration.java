@@ -27,13 +27,15 @@ public class MiniAppOAuthConfiguration {
   @ConditionalOnMissingBean(ExternalIdentityBindingResolver.class)
   ExternalIdentityBindingResolver externalIdentityBindingResolver(
       ObjectProvider<DataSource> dataSourceProvider,
+      ObjectProvider<SnowflakeIdGenerator> iamIdGeneratorProvider,
       @Value("${alop.iam.worker-id:23}") long workerId) {
     DataSource ds = dataSourceProvider.getIfAvailable();
     if (ds == null) {
       return ExternalIdentityBindingResolver.unbound();
     }
+    SnowflakeIdGenerator ids = iamIdGeneratorProvider.getIfAvailable(() -> new SnowflakeIdGenerator(workerId));
     return new JdbcExternalIdentityBindingResolver(
-        ds, new SnowflakeIdGenerator(workerId)::nextId, Clock.systemUTC());
+        ds, ids::nextId, Clock.systemUTC());
   }
 
   @Bean

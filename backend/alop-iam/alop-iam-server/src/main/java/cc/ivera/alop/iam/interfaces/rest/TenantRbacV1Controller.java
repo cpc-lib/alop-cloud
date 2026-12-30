@@ -137,7 +137,7 @@ public class TenantRbacV1Controller {
       @RequestBody UpdateRoleReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
-      service.updateRole(actor, roleId, req.roleName(), req.status(), req.permissionIds());
+      service.updateRole(actor, roleId, req.roleName(), req.status(), req.permissionIds(), req.version());
       return null;
     });
   }

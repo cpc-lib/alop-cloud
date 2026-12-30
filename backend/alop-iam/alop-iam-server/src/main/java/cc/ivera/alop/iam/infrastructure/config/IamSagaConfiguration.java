@@ -34,8 +34,10 @@ public class IamSagaConfiguration {
 
   @Bean
   @ConditionalOnMissingBean(SagaStore.class)
-  SagaStore iamSagaStore(@Value("${alop.iam.worker-id:3}") long workerId) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+  SagaStore iamSagaStore(
+      ObjectProvider<SnowflakeIdGenerator> iamIdGeneratorProvider,
+      @Value("${alop.iam.worker-id:23}") long workerId) {
+    SnowflakeIdGenerator ids = iamIdGeneratorProvider.getIfAvailable(() -> new SnowflakeIdGenerator(workerId));
     return new JdbcSagaStore(ids::nextId, Clock.systemUTC());
   }
 

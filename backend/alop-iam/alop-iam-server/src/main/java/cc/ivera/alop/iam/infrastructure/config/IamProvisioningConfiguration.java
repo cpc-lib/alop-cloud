@@ -15,6 +15,7 @@ import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.annotation.EnableRabbit;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,12 +26,15 @@ public class IamProvisioningConfiguration {
     @Bean
     TenantProvisioningConsumer tenantProvisioningConsumer(DataSource dataSource,
             InternalEventContext.Provider provider,
-            @Value("${alop.iam.worker-id}") long workerId,
+            ObjectProvider<SnowflakeIdGenerator> iamIdGeneratorProvider,
+            @Value("${alop.iam.worker-id:23}") long workerId,
             @Value("${alop.iam.provisioning.group:alop-iam.tenant-provisioning}") String group) {
-        SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+        SnowflakeIdGenerator ids = iamIdGeneratorProvider.getIfAvailable(() -> new SnowflakeIdGenerator(workerId));
         TenantProvisioningService service = new TenantProvisioningService(
-                new JdbcTenantProvisioningRepository(dataSource, ids::nextId), new JdbcOutboxStore(), ids::nextId, provider);
-        return new TenantProvisioningConsumer(dataSource, new JdbcInboxDeduplicator(ids), provider, service, group);
+                new JdbcTenantProvisioningRepository(dataSource, ids::nextId),
+                new JdbcOutboxStore(), ids::nextId, provider);
+        return new TenantProvisioningConsumer(
+                dataSource, new JdbcInboxDeduplicator(ids), provider, service, group);
     }
 
     @Bean

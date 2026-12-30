@@ -129,8 +129,17 @@ public class JdbcTenantRbacRepository implements TenantRbacRepository {
   @Override
   public boolean updateRole(long tenantId, long roleId, String roleName, String status, List<Long> permissionIds)
       throws SQLException {
+    return updateRole(tenantId, roleId, roleName, status, permissionIds, null);
+  }
+
+  @Override
+  public boolean updateRole(
+      long tenantId, long roleId, String roleName, String status, List<Long> permissionIds,
+      Integer expectedVersion) throws SQLException {
     return IamMapperSupport.inTransaction(sqlSessionFactory, (session, mapper) -> {
-      int updated = mapper.updateRole(roleId, tenantId, roleName, status);
+      int updated = expectedVersion != null
+          ? mapper.updateRoleCas(roleId, tenantId, roleName, status, expectedVersion)
+          : mapper.updateRole(roleId, tenantId, roleName, status);
       if (updated != 1) {
         session.rollback();
         return false;

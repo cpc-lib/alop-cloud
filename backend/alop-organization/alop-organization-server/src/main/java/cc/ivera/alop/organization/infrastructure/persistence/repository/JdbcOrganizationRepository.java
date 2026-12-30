@@ -1,5 +1,7 @@
 package cc.ivera.alop.organization.infrastructure.persistence.repository;
 
+import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.framework.mybatis.MybatisSqlSessionFactoryHelper;
 import cc.ivera.alop.organization.infrastructure.persistence.entity.OrganizationUnitRowEntity;
 import cc.ivera.alop.organization.infrastructure.persistence.mapper.OrganizationMapper;
@@ -43,6 +45,83 @@ public class JdbcOrganizationRepository {
       session.getMapper(OrganizationMapper.class).insertOrgUnit(
           unit.id(), unit.tenantId(), unit.parentId(), unit.orgCode(), unit.orgName(),
           unit.orgType(), unit.path(), unit.levelNo(), unit.status());
+    }
+  }
+
+  /**
+   * Atomically creates an organization unit under {@code organization_tree_version} optimistic CAS
+   * so parent {@code path} resolution and child insert share a single serialized local transaction
+   * without {@code SELECT ... FOR UPDATE}.
+   */
+  public OrgUnit createOrgUnitAtomically(
+      long id, long tenantId, Long parentId, String orgCode, String orgName, String orgType, Instant now)
+      throws SQLException {
+    LocalDateTime nowUtc = toUtc(now != null ? now : Instant.now());
+    for (int attempt = 0; attempt < 5; attempt++) {
+      Long expectedTreeVer = readOrInitTreeVersion(tenantId, nowUtc);
+      try (SqlSession session = sqlSessionFactory.openSession(false)) {
+        boolean committed = false;
+        try {
+          OrganizationMapper mapper = session.getMapper(OrganizationMapper.class);
+          if (expectedTreeVer != null
+              && mapper.bumpTreeVersionCas(tenantId, expectedTreeVer, nowUtc) != 1) {
+            session.rollback();
+            continue;
+          }
+          String path;
+          int levelNo;
+          if (parentId == null) {
+            path = "/" + id;
+            levelNo = 1;
+          } else {
+            OrganizationUnitRowEntity parent = mapper.findOrgUnit(tenantId, parentId);
+            if (parent == null) {
+              throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+            }
+            path = parent.getPath() + "/" + id;
+            levelNo = (parent.getLevelNo() == null ? 0 : parent.getLevelNo()) + 1;
+          }
+          OrgUnit unit = new OrgUnit(id, tenantId, parentId, orgCode, orgName, orgType, path, levelNo, "ACTIVE");
+          mapper.insertOrgUnit(
+              unit.id(), unit.tenantId(), unit.parentId(), unit.orgCode(), unit.orgName(),
+              unit.orgType(), unit.path(), unit.levelNo(), unit.status());
+          session.commit();
+          committed = true;
+          return unit;
+        } finally {
+          if (!committed) {
+            session.rollback();
+          }
+        }
+      }
+    }
+    throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+  }
+
+  private Long readOrInitTreeVersion(long tenantId, LocalDateTime nowUtc) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      OrganizationMapper mapper = session.getMapper(OrganizationMapper.class);
+      Long v = mapper.findTreeVersion(tenantId);
+      if (v != null) {
+        return v;
+      }
+      mapper.insertTreeVersionIgnore(tenantId, nowUtc);
+      return mapper.findTreeVersion(tenantId);
+    } catch (RuntimeException ex) {
+      String msg = ex.getMessage();
+      Throwable cur = ex;
+      while (cur != null) {
+        if (cur instanceof SQLException sqlEx
+            && ("42S02".equals(sqlEx.getSQLState()) || sqlEx.getErrorCode() == 1146 || sqlEx.getErrorCode() == 42102)) {
+          return null;
+        }
+        cur = cur.getCause();
+      }
+      if (msg != null && (msg.contains("doesn't exist") || msg.contains("not found")
+          || msg.contains("ORGANIZATION_TREE_VERSION"))) {
+        return null;
+      }
+      throw ex;
     }
   }
 

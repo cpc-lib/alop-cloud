@@ -204,6 +204,14 @@
      WHERE id = #{roleId} AND tenant_id = #{tenantId}
   </update>
 
+  <update id="updateRoleCas">
+    UPDATE role
+       SET role_name = COALESCE(#{roleName,jdbcType=VARCHAR}, role_name),
+           status = COALESCE(#{status,jdbcType=VARCHAR}, status),
+           version = version + 1
+     WHERE id = #{roleId} AND tenant_id = #{tenantId} AND version = #{expectedVersion}
+  </update>
+
   <delete id="deleteRolePermissions">
     DELETE FROM role_permission WHERE role_id = #{roleId}
   </delete>

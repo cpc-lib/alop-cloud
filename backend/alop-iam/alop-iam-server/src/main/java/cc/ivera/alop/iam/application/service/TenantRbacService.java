@@ -147,10 +147,19 @@ public class TenantRbacService {
   public void updateRole(
       TenantContext actor, long roleId, String roleName, String status, List<Long> permissionIds)
       throws SQLException {
+    updateRole(actor, roleId, roleName, status, permissionIds, null);
+  }
+
+  public void updateRole(
+      TenantContext actor, long roleId, String roleName, String status, List<Long> permissionIds,
+      Integer expectedVersion) throws SQLException {
     requirePermission(actor, "iam:role:update");
-    boolean ok = rbacRepository.updateRole(actor.tenantId(), roleId, roleName, status, permissionIds);
+    boolean ok = rbacRepository.updateRole(
+        actor.tenantId(), roleId, roleName, status, permissionIds, expectedVersion);
     if (!ok) {
-      throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+      throw new BusinessException(expectedVersion != null
+          ? CommonErrors.OPTIMISTIC_LOCK_CONFLICT
+          : CommonErrors.TENANT_ACCESS_DENIED);
     }
     appendAudit(actor, "IAM_ROLE", roleId, "ROLE_UPDATED", null,
         "{\"roleName\":\"" + safeJson(roleName) + "\",\"status\":\"" + safeJson(status)

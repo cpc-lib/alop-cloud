@@ -8,6 +8,7 @@ import cc.ivera.alop.infra.domain.repository.AuditLogRepository;
 import cc.ivera.alop.infra.domain.repository.IntegrationTaskRepository;
 import cc.ivera.alop.infra.infrastructure.geo.AmapWebServiceGeoAdapter;
 import cc.ivera.alop.infra.infrastructure.geo.RedisGeoCacheStore;
+import cc.ivera.alop.infra.infrastructure.geo.RedisGeoQuotaStore;
 import cc.ivera.alop.infra.infrastructure.geo.TenantAwareGeoCredentialResolver;
 import cc.ivera.alop.infra.infrastructure.persistence.repository.MyBatisAuditLogRepository;
 import cc.ivera.alop.infra.infrastructure.persistence.repository.MyBatisIntegrationTaskRepository;
@@ -95,7 +96,8 @@ public class InfraServiceConfiguration {
           credentialResolver,
           clock,
           Duration.ofDays(7),
-          new RedisGeoCacheStore(redisTemplate, mapper, clock));
+          new RedisGeoCacheStore(redisTemplate, mapper, clock),
+          new RedisGeoQuotaStore(redisTemplate));
     }
     return new GeoCodingService(adapter, credentialResolver, clock);
   }

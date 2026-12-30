@@ -50,4 +50,24 @@
     )
   </insert>
 
+  <select id="findGuardVersion" resultType="java.lang.Long">
+    SELECT version
+    FROM membership_dept_guard
+    WHERE tenant_id = #{tenantId} AND membership_id = #{membershipId}
+  </select>
+
+  <insert id="insertGuardIgnore">
+    INSERT IGNORE INTO membership_dept_guard (tenant_id, membership_id, version, updated_at)
+    VALUES (#{tenantId}, #{membershipId}, 0, #{updatedAt})
+  </insert>
+
+  <update id="bumpGuardVersionCas">
+    UPDATE membership_dept_guard
+    SET version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND membership_id = #{membershipId}
+      AND version = #{expectedVersion}
+  </update>
+
 </mapper>

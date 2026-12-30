@@ -22,4 +22,19 @@ public interface MembershipDepartmentMapper {
       @Param("membershipId") long membershipId);
 
   int insert(MembershipDepartmentRowEntity entity);
+
+  Long findGuardVersion(
+      @Param("tenantId") long tenantId,
+      @Param("membershipId") long membershipId);
+
+  int insertGuardIgnore(
+      @Param("tenantId") long tenantId,
+      @Param("membershipId") long membershipId,
+      @Param("updatedAt") java.time.LocalDateTime updatedAt);
+
+  int bumpGuardVersionCas(
+      @Param("tenantId") long tenantId,
+      @Param("membershipId") long membershipId,
+      @Param("expectedVersion") long expectedVersion,
+      @Param("updatedAt") java.time.LocalDateTime updatedAt);
 }

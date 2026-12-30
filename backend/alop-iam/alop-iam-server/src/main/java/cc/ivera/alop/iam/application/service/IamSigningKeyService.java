@@ -48,6 +48,31 @@ public class IamSigningKeyService {
    * and persists it as ACTIVE.
    */
   public IamSigningKeyRecord generateAndStoreActiveKey(String optionalKid) throws SQLException {
+    IamSigningKeyRecord record = buildNewActiveKeyRecord(optionalKid);
+    repository.insert(record);
+    return record;
+  }
+
+  /**
+   * Rotates the active signing key without SELECT ... FOR UPDATE:
+   * generates the RSA key pair outside DB TX, then atomically demotes the previous ACTIVE key
+   * to VERIFY_ONLY (optimistic CAS) and inserts the new ACTIVE key inside ONE local transaction.
+   * On CAS miss the transaction rolls back so dual ACTIVE keys can never persist.
+   */
+  public IamSigningKeyRecord rotateActiveKey(String newKid) throws SQLException {
+    Optional<IamSigningKeyRecord> previous = repository.findLatestActive();
+    IamSigningKeyRecord candidate = buildNewActiveKeyRecord(newKid);
+    String prevKid = previous.map(IamSigningKeyRecord::kid).orElse(null);
+    int prevVersion = previous.map(IamSigningKeyRecord::version).orElse(0);
+    boolean rotated = repository.rotateActiveKeyAtomically(candidate, prevKid, prevVersion);
+    if (!rotated) {
+      throw new IllegalStateException(
+          "Optimistic lock conflict while demoting previous signing key: " + prevKid);
+    }
+    return candidate;
+  }
+
+  private IamSigningKeyRecord buildNewActiveKeyRecord(String optionalKid) {
     String kid = (optionalKid != null && !optionalKid.isBlank())
         ? optionalKid.trim()
         : "iam-rs256-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
@@ -55,30 +80,10 @@ public class IamSigningKeyService {
     String publicPem = toPublicPem((RSAPublicKey) keyPair.getPublic());
     String ciphertext = cipher.encrypt(keyPair.getPrivate().getEncoded(), kid, ALGORITHM_RS256);
     Instant now = Instant.now();
-    IamSigningKeyRecord record = new IamSigningKeyRecord(
+    return new IamSigningKeyRecord(
         kid, ALGORITHM_RS256, publicPem, ciphertext,
         IamSigningKeyRecord.STATUS_ACTIVE, now, now, null, 0
     );
-    repository.insert(record);
-    return record;
-  }
-
-  /**
-   * Rotates the active signing key without SELECT ... FOR UPDATE:
-   * inserts a new ACTIVE key, then demotes the previous ACTIVE key to VERIFY_ONLY via optimistic CAS.
-   */
-  public IamSigningKeyRecord rotateActiveKey(String newKid) throws SQLException {
-    Optional<IamSigningKeyRecord> previous = repository.findLatestActive();
-    IamSigningKeyRecord created = generateAndStoreActiveKey(newKid);
-    if (previous.isPresent()) {
-      IamSigningKeyRecord prev = previous.get();
-      boolean demoted = repository.compareAndUpdateStatus(
-          prev.kid(), IamSigningKeyRecord.STATUS_ACTIVE, prev.version(), IamSigningKeyRecord.STATUS_VERIFY_ONLY);
-      if (!demoted) {
-        throw new IllegalStateException("Optimistic lock conflict while demoting previous signing key: " + prev.kid());
-      }
-    }
-    return created;
   }
 
   /**

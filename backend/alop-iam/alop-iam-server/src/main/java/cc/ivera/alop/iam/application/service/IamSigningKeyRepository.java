@@ -16,4 +16,24 @@ public interface IamSigningKeyRepository {
 
   boolean compareAndUpdateStatus(String kid, String expectedStatus, int expectedVersion, String newStatus)
       throws SQLException;
+
+  /**
+   * Atomically demotes {@code previousKid} ({@code ACTIVE -> VERIFY_ONLY} under optimistic CAS)
+   * and inserts {@code newActiveKey} in a single local transaction so concurrent rotations can
+   * never leave two {@code ACTIVE} signing keys persisted.
+   */
+  default boolean rotateActiveKeyAtomically(
+      IamSigningKeyRecord newActiveKey, String previousKid, int previousExpectedVersion)
+      throws SQLException {
+    if (previousKid != null) {
+      boolean demoted = compareAndUpdateStatus(
+          previousKid, IamSigningKeyRecord.STATUS_ACTIVE, previousExpectedVersion,
+          IamSigningKeyRecord.STATUS_VERIFY_ONLY);
+      if (!demoted) {
+        return false;
+      }
+    }
+    insert(newActiveKey);
+    return true;
+  }
 }

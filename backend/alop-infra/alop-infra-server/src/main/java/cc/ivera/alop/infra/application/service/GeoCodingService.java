@@ -13,23 +13,62 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.util.Iterator;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 /**
  * Multi-tenant geocoding orchestration with:
  * - Global shared cache (cache hits do NOT consume tenant quota)
  * - Pluggable distributed cache store (Redis in multi-replica prod, in-memory default/fallback)
- * - Per-tenant monthly quota counter (soft degradation when exceeded)
+ * - Pluggable distributed monthly quota store (Redis atomic Lua in prod, lock-free CAS in-memory fallback)
+ * - Single-flight cold-key miss coalescing so concurrent cache misses share one upstream call & quota unit
  * - Default PLATFORM_MANAGED mode with extensible TENANT_DIRECT credential resolver
  */
 public class GeoCodingService {
 
   private static final int MAX_CACHE_ENTRIES = 10_000;
   private static final Duration POI_CACHE_TTL = Duration.ofDays(30);
+
+  /** Pluggable atomic monthly quota store (Redis Lua in multi-replica prod; CAS in-memory default). */
+  public interface GeoQuotaStore {
+    boolean tryConsume(String quotaKey, int monthlyQuota);
+    long currentUsage(String quotaKey);
+  }
+
+  public static final class InMemoryGeoQuotaStore implements GeoQuotaStore {
+    private final ConcurrentHashMap<String, AtomicLong> usageCounters = new ConcurrentHashMap<>();
+
+    @Override
+    public boolean tryConsume(String quotaKey, int monthlyQuota) {
+      if (monthlyQuota <= 0) {
+        return true;
+      }
+      AtomicLong counter = usageCounters.computeIfAbsent(quotaKey, k -> new AtomicLong(0));
+      while (true) {
+        long cur = counter.get();
+        if (cur >= monthlyQuota) {
+          return false;
+        }
+        if (counter.compareAndSet(cur, cur + 1)) {
+          return true;
+        }
+      }
+    }
+
+    @Override
+    public long currentUsage(String quotaKey) {
+      AtomicLong counter = usageCounters.get(quotaKey);
+      return counter == null ? 0L : counter.get();
+    }
+  }
 
   public record GeoUsageView(
       long tenantId,
@@ -45,16 +84,20 @@ public class GeoCodingService {
   private final Clock clock;
   private final Duration cacheTtl;
   private final GeoCacheStore cacheStore;
+  private final GeoQuotaStore quotaStore;
 
-  private final ConcurrentHashMap<String, AtomicLong> usageCounters = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, CompletableFuture<GeoResult>> inFlightGeo = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, CompletableFuture<PoiAroundResult>> inFlightPoi = new ConcurrentHashMap<>();
 
   public GeoCodingService(GeoCodingPort port, GeoCredentialResolver credentialResolver, Clock clock) {
-    this(port, credentialResolver, clock, Duration.ofDays(7), new InMemoryGeoCacheStore(clock));
+    this(port, credentialResolver, clock, Duration.ofDays(7),
+        new InMemoryGeoCacheStore(clock), new InMemoryGeoQuotaStore());
   }
 
   public GeoCodingService(
       GeoCodingPort port, GeoCredentialResolver credentialResolver, Clock clock, Duration cacheTtl) {
-    this(port, credentialResolver, clock, cacheTtl, new InMemoryGeoCacheStore(clock));
+    this(port, credentialResolver, clock, cacheTtl,
+        new InMemoryGeoCacheStore(clock), new InMemoryGeoQuotaStore());
   }
 
   public GeoCodingService(
@@ -63,11 +106,22 @@ public class GeoCodingService {
       Clock clock,
       Duration cacheTtl,
       GeoCacheStore cacheStore) {
+    this(port, credentialResolver, clock, cacheTtl, cacheStore, new InMemoryGeoQuotaStore());
+  }
+
+  public GeoCodingService(
+      GeoCodingPort port,
+      GeoCredentialResolver credentialResolver,
+      Clock clock,
+      Duration cacheTtl,
+      GeoCacheStore cacheStore,
+      GeoQuotaStore quotaStore) {
     this.port = Objects.requireNonNull(port, "port must not be null");
     this.credentialResolver = Objects.requireNonNull(credentialResolver, "credentialResolver must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
     this.cacheTtl = cacheTtl == null ? Duration.ofDays(7) : cacheTtl;
     this.cacheStore = cacheStore == null ? new InMemoryGeoCacheStore(clock) : cacheStore;
+    this.quotaStore = quotaStore == null ? new InMemoryGeoQuotaStore() : quotaStore;
   }
 
   public GeoResult geocode(long tenantId, String address, String city) {
@@ -89,15 +143,20 @@ public class GeoCodingService {
       return GeoResult.notConfigured(mode);
     }
     ResolvedCredential cred = credOpt.get();
-    if (cred.mode() == GeoMode.PLATFORM_MANAGED && !consumeQuota(tenantId, cred.monthlyQuota())) {
-      return GeoResult.quotaExceeded(mode, currentUsage(tenantId), cred.monthlyQuota());
-    }
-
-    GeoResult result = port.geocode(cred.apiKey(), cred.mode(), normAddr, normCity);
-    if (result.status() == GeoStatus.OK) {
-      cacheStore.putGeo(cacheKey, result, cacheTtl);
-    }
-    return result;
+    return executeSingleFlight(inFlightGeo, cacheKey, () -> {
+      Optional<GeoResult> rechecked = cacheStore.getGeo(cacheKey);
+      if (rechecked.isPresent()) {
+        return rechecked.get().asCacheHit(mode);
+      }
+      if (cred.mode() == GeoMode.PLATFORM_MANAGED && !consumeQuota(tenantId, cred.monthlyQuota())) {
+        return GeoResult.quotaExceeded(mode, currentUsage(tenantId), cred.monthlyQuota());
+      }
+      GeoResult result = port.geocode(cred.apiKey(), cred.mode(), normAddr, normCity);
+      if (result.status() == GeoStatus.OK) {
+        cacheStore.putGeo(cacheKey, result, cacheTtl);
+      }
+      return result;
+    }, r -> r.status() == GeoStatus.OK ? r.asCacheHit(mode) : r);
   }
 
   public GeoResult reverseGeocode(long tenantId, double latitude, double longitude, int radiusMeters) {
@@ -118,15 +177,20 @@ public class GeoCodingService {
       return GeoResult.notConfigured(mode);
     }
     ResolvedCredential cred = credOpt.get();
-    if (cred.mode() == GeoMode.PLATFORM_MANAGED && !consumeQuota(tenantId, cred.monthlyQuota())) {
-      return GeoResult.quotaExceeded(mode, currentUsage(tenantId), cred.monthlyQuota());
-    }
-
-    GeoResult result = port.reverseGeocode(cred.apiKey(), cred.mode(), latitude, longitude, radiusMeters);
-    if (result.status() == GeoStatus.OK) {
-      cacheStore.putGeo(cacheKey, result, cacheTtl);
-    }
-    return result;
+    return executeSingleFlight(inFlightGeo, cacheKey, () -> {
+      Optional<GeoResult> rechecked = cacheStore.getGeo(cacheKey);
+      if (rechecked.isPresent()) {
+        return rechecked.get().asCacheHit(mode);
+      }
+      if (cred.mode() == GeoMode.PLATFORM_MANAGED && !consumeQuota(tenantId, cred.monthlyQuota())) {
+        return GeoResult.quotaExceeded(mode, currentUsage(tenantId), cred.monthlyQuota());
+      }
+      GeoResult result = port.reverseGeocode(cred.apiKey(), cred.mode(), latitude, longitude, radiusMeters);
+      if (result.status() == GeoStatus.OK) {
+        cacheStore.putGeo(cacheKey, result, cacheTtl);
+      }
+      return result;
+    }, r -> r.status() == GeoStatus.OK ? r.asCacheHit(mode) : r);
   }
 
   public PoiAroundResult poiAround(
@@ -148,15 +212,50 @@ public class GeoCodingService {
       return PoiAroundResult.notConfigured(mode, normCat);
     }
     ResolvedCredential cred = credOpt.get();
-    if (cred.mode() == GeoMode.PLATFORM_MANAGED && !consumeQuota(tenantId, cred.monthlyQuota())) {
-      return PoiAroundResult.quotaExceeded(mode, normCat, currentUsage(tenantId), cred.monthlyQuota());
-    }
+    return executeSingleFlight(inFlightPoi, cacheKey, () -> {
+      Optional<PoiAroundResult> rechecked = cacheStore.getPoi(cacheKey);
+      if (rechecked.isPresent()) {
+        return rechecked.get().asCacheHit(mode);
+      }
+      if (cred.mode() == GeoMode.PLATFORM_MANAGED && !consumeQuota(tenantId, cred.monthlyQuota())) {
+        return PoiAroundResult.quotaExceeded(mode, normCat, currentUsage(tenantId), cred.monthlyQuota());
+      }
+      PoiAroundResult result = port.searchAround(cred.apiKey(), cred.mode(), latitude, longitude, normCat, radiusMeters);
+      if (result.status() == GeoStatus.OK) {
+        cacheStore.putPoi(cacheKey, result, POI_CACHE_TTL);
+      }
+      return result;
+    }, r -> r.status() == GeoStatus.OK ? r.asCacheHit(mode) : r);
+  }
 
-    PoiAroundResult result = port.searchAround(cred.apiKey(), cred.mode(), latitude, longitude, normCat, radiusMeters);
-    if (result.status() == GeoStatus.OK) {
-      cacheStore.putPoi(cacheKey, result, POI_CACHE_TTL);
+  private static <T> T executeSingleFlight(
+      ConcurrentHashMap<String, CompletableFuture<T>> map,
+      String key,
+      Supplier<T> loader,
+      java.util.function.UnaryOperator<T> followerTransform) {
+    CompletableFuture<T> mine = new CompletableFuture<>();
+    CompletableFuture<T> existing = map.putIfAbsent(key, mine);
+    if (existing != null) {
+      try {
+        T shared = existing.join();
+        return followerTransform.apply(shared);
+      } catch (CompletionException ce) {
+        if (ce.getCause() instanceof RuntimeException re) {
+          throw re;
+        }
+        throw ce;
+      }
     }
-    return result;
+    try {
+      T result = loader.get();
+      mine.complete(result);
+      return result;
+    } catch (Throwable t) {
+      mine.completeExceptionally(t);
+      throw t;
+    } finally {
+      map.remove(key, mine);
+    }
   }
 
   public GeoUsageView getUsage(long tenantId) {
@@ -173,21 +272,11 @@ public class GeoCodingService {
   }
 
   private boolean consumeQuota(long tenantId, int monthlyQuota) {
-    if (monthlyQuota <= 0) {
-      return true;
-    }
-    AtomicLong counter = usageCounters.computeIfAbsent(quotaKey(tenantId), k -> new AtomicLong(0));
-    long next = counter.incrementAndGet();
-    if (next > monthlyQuota) {
-      counter.decrementAndGet();
-      return false;
-    }
-    return true;
+    return quotaStore.tryConsume(quotaKey(tenantId), monthlyQuota);
   }
 
   private long currentUsage(long tenantId) {
-    AtomicLong counter = usageCounters.get(quotaKey(tenantId));
-    return counter == null ? 0L : counter.get();
+    return quotaStore.currentUsage(quotaKey(tenantId));
   }
 
   private String quotaKey(long tenantId) {
@@ -217,7 +306,8 @@ public class GeoCodingService {
         return Optional.empty();
       }
       if (clock.instant().isAfter(entry.expiresAt())) {
-        cache.remove(key);
+        // 2-arg remove prevents evicting a fresh entry written concurrently under the same key.
+        cache.remove(key, entry);
         return Optional.empty();
       }
       return Optional.of(entry.result());
@@ -225,10 +315,11 @@ public class GeoCodingService {
 
     @Override
     public void putGeo(String key, GeoResult result, Duration ttl) {
+      Instant now = clock.instant();
       if (cache.size() >= MAX_CACHE_ENTRIES) {
-        cache.clear();
+        evictExpiredOrBounded(cache, now, e -> now.isAfter(e.expiresAt()));
       }
-      cache.put(key, new CacheEntry(result, clock.instant().plus(ttl)));
+      cache.put(key, new CacheEntry(result, now.plus(ttl)));
     }
 
     @Override
@@ -238,7 +329,7 @@ public class GeoCodingService {
         return Optional.empty();
       }
       if (clock.instant().isAfter(entry.expiresAt())) {
-        poiCache.remove(key);
+        poiCache.remove(key, entry);
         return Optional.empty();
       }
       return Optional.of(entry.result());
@@ -246,10 +337,31 @@ public class GeoCodingService {
 
     @Override
     public void putPoi(String key, PoiAroundResult result, Duration ttl) {
+      Instant now = clock.instant();
       if (poiCache.size() >= MAX_CACHE_ENTRIES) {
-        poiCache.clear();
+        evictExpiredOrBounded(poiCache, now, e -> now.isAfter(e.expiresAt()));
       }
-      poiCache.put(key, new PoiCacheEntry(result, clock.instant().plus(ttl)));
+      poiCache.put(key, new PoiCacheEntry(result, now.plus(ttl)));
+    }
+
+    private static <V> void evictExpiredOrBounded(
+        ConcurrentHashMap<String, V> map, Instant now, java.util.function.Predicate<V> expired) {
+      int removed = 0;
+      for (Map.Entry<String, V> e : map.entrySet()) {
+        if (expired.test(e.getValue()) && map.remove(e.getKey(), e.getValue())) {
+          removed++;
+        }
+      }
+      if (map.size() >= MAX_CACHE_ENTRIES && removed < 100) {
+        int dropTarget = Math.max(100, MAX_CACHE_ENTRIES / 10);
+        Iterator<Map.Entry<String, V>> it = map.entrySet().iterator();
+        while (it.hasNext() && dropTarget > 0) {
+          Map.Entry<String, V> e = it.next();
+          if (map.remove(e.getKey(), e.getValue())) {
+            dropTarget--;
+          }
+        }
+      }
     }
 
     @Override

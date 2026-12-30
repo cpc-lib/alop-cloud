@@ -112,6 +112,13 @@ public interface IamMapper {
       @Param("roleName") String roleName,
       @Param("status") String status);
 
+  int updateRoleCas(
+      @Param("roleId") long roleId,
+      @Param("tenantId") long tenantId,
+      @Param("roleName") String roleName,
+      @Param("status") String status,
+      @Param("expectedVersion") int expectedVersion);
+
   int deleteRolePermissions(@Param("roleId") long roleId);
 
   int insertRolePermission(

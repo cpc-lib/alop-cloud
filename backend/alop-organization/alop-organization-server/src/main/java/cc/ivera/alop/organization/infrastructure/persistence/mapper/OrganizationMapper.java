@@ -94,4 +94,15 @@ public interface OrganizationMapper {
       @Param("resourceId") long resourceId,
       @Param("permissionCode") String permissionCode,
       @Param("now") LocalDateTime now);
+
+  Long findTreeVersion(@Param("tenantId") long tenantId);
+
+  int insertTreeVersionIgnore(
+      @Param("tenantId") long tenantId,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
+  int bumpTreeVersionCas(
+      @Param("tenantId") long tenantId,
+      @Param("expectedVersion") long expectedVersion,
+      @Param("updatedAt") LocalDateTime updatedAt);
 }

@@ -48,23 +48,9 @@ public class OrganizationDataScopeService {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
     long id = idGenerator.getAsLong();
-    String path;
-    int levelNo;
-    if (parentId == null) {
-      path = "/" + id;
-      levelNo = 1;
-    } else {
-      JdbcOrganizationRepository.OrgUnit parent = repository.findOrgUnit(tenantId, parentId)
-          .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
-      path = parent.path() + "/" + id;
-      levelNo = parent.levelNo() + 1;
-    }
-    JdbcOrganizationRepository.OrgUnit unit = new JdbcOrganizationRepository.OrgUnit(
-        id, tenantId, parentId, orgCode.trim(), orgName.trim(),
-        orgType != null && !orgType.isBlank() ? orgType.trim() : "DEPARTMENT",
-        path, levelNo, "ACTIVE");
-    repository.insertOrgUnit(unit);
-    return unit;
+    String resolvedType = orgType != null && !orgType.isBlank() ? orgType.trim() : "DEPARTMENT";
+    return repository.createOrgUnitAtomically(
+        id, tenantId, parentId, orgCode.trim(), orgName.trim(), resolvedType, Instant.now());
   }
 
   public List<JdbcOrganizationRepository.OrgUnit> listOrganizationTree(long tenantId) throws SQLException {

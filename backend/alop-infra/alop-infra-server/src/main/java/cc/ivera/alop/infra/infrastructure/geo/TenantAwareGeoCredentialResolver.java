@@ -7,6 +7,7 @@ import cc.ivera.alop.infra.domain.geo.GeoCodingModels.GeoMode;
 import cc.ivera.alop.infra.domain.geo.GeoCodingModels.ResolvedCredential;
 import cc.ivera.alop.infra.infrastructure.persistence.entity.TenantGeoConfigRowEntity;
 import cc.ivera.alop.infra.infrastructure.persistence.mapper.TenantGeoConfigMapper;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -136,27 +137,45 @@ public class TenantAwareGeoCredentialResolver implements GeoCredentialResolver {
     LocalDateTime now = LocalDateTime.now(clock.withZone(ZoneOffset.UTC));
 
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
-      TenantGeoConfigMapper mapper = session.getMapper(TenantGeoConfigMapper.class);
-      TenantGeoConfigRowEntity existing = mapper.findByTenantId(tenantId);
-      if (existing == null) {
-        TenantGeoConfigRowEntity row = new TenantGeoConfigRowEntity();
-        row.setId(idGenerator.getAsLong());
-        row.setTenantId(tenantId);
-        row.setMode(mode.name());
-        row.setProvider("AMAP");
-        row.setCredentialRef(credRef);
-        row.setMonthlyQuota(quota);
-        row.setStatus(status);
-        row.setUpdatedAt(now);
-        mapper.insert(row);
-      } else {
-        int expected = cmd.expectedVersion() != null ? cmd.expectedVersion() : existing.getVersion();
-        int updated = mapper.updateCas(tenantId, mode.name(), "AMAP", credRef, quota, status, expected, now);
-        if (updated != 1) {
-          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      boolean committed = false;
+      try {
+        TenantGeoConfigMapper mapper = session.getMapper(TenantGeoConfigMapper.class);
+        TenantGeoConfigRowEntity existing = mapper.findByTenantId(tenantId);
+        if (existing == null) {
+          TenantGeoConfigRowEntity row = new TenantGeoConfigRowEntity();
+          row.setId(idGenerator.getAsLong());
+          row.setTenantId(tenantId);
+          row.setMode(mode.name());
+          row.setProvider("AMAP");
+          row.setCredentialRef(credRef);
+          row.setMonthlyQuota(quota);
+          row.setStatus(status);
+          row.setUpdatedAt(now);
+          try {
+            mapper.insert(row);
+          } catch (RuntimeException dupEx) {
+            if (isDuplicateKey(dupEx)) {
+              throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+            }
+            throw dupEx;
+          }
+        } else {
+          if (cmd.expectedVersion() == null) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+          int updated = mapper.updateCas(
+              tenantId, mode.name(), "AMAP", credRef, quota, status, cmd.expectedVersion(), now);
+          if (updated != 1) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+        }
+        session.commit();
+        committed = true;
+      } finally {
+        if (!committed) {
+          session.rollback();
         }
       }
-      session.commit();
     }
     return getConfig(tenantId);
   }
@@ -195,5 +214,25 @@ public class TenantAwareGeoCredentialResolver implements GeoCredentialResolver {
       return GeoMode.TENANT_DIRECT;
     }
     return GeoMode.PLATFORM_MANAGED;
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    Throwable cur = ex;
+    while (cur != null) {
+      if (cur instanceof SQLException sqlEx) {
+        String state = sqlEx.getSQLState();
+        int code = sqlEx.getErrorCode();
+        if ("23000".equals(state) || "23505".equals(state) || code == 1062 || code == 23505) {
+          return true;
+        }
+      }
+      String msg = cur.getMessage();
+      if (msg != null && (msg.contains("Duplicate entry") || msg.contains("Unique index")
+          || msg.contains("UNIQUE constraint") || msg.contains("23505"))) {
+        return true;
+      }
+      cur = cur.getCause();
+    }
+    return false;
   }
 }

@@ -55,6 +55,12 @@ public interface TenantRbacRepository {
   boolean updateRole(long tenantId, long roleId, String roleName, String status, List<Long> permissionIds)
       throws SQLException;
 
+  default boolean updateRole(
+      long tenantId, long roleId, String roleName, String status, List<Long> permissionIds,
+      Integer expectedVersion) throws SQLException {
+    return updateRole(tenantId, roleId, roleName, status, permissionIds);
+  }
+
   List<PermissionRecord> listAllPermissions() throws SQLException;
 
   long addTenantMembership(long membershipId, long tenantId, long userId, Long primaryOrgId, List<Long> roleIds)
