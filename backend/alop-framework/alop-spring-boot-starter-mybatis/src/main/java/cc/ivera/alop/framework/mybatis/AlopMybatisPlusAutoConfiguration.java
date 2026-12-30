@@ -1,6 +1,7 @@
 package cc.ivera.alop.framework.mybatis;
 
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusPropertiesCustomizer;
+import com.baomidou.mybatisplus.autoconfigure.SqlSessionFactoryBeanCustomizer;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -11,9 +12,11 @@ import org.springframework.context.annotation.Bean;
 /**
  * Shared MyBatis-Plus + XML auto-configuration for ALOP Cloud microservices.
  * Standardizes XML mapper discovery ({@code classpath*:mapper/**}{@code /*.xml}),
- * underscore-to-camelCase mapping, and optimistic locking ({@code @Version}).
+ * underscore-to-camelCase mapping, optimistic locking ({@code @Version}), and
+ * {@link AlopTransactionFactory} so explicit {@code openSession(false)} calls
+ * always run inside a real ACID local transaction even outside {@code @Transactional}.
  */
-@AutoConfiguration
+@AutoConfiguration(beforeName = "com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration")
 @ConditionalOnClass({MybatisPlusInterceptor.class, MybatisPlusPropertiesCustomizer.class})
 public class AlopMybatisPlusAutoConfiguration {
 
@@ -37,5 +40,10 @@ public class AlopMybatisPlusAutoConfiguration {
         properties.getConfiguration().setMapUnderscoreToCamelCase(true);
       }
     };
+  }
+
+  @Bean
+  public SqlSessionFactoryBeanCustomizer alopTransactionFactoryCustomizer() {
+    return factoryBean -> factoryBean.setTransactionFactory(new AlopTransactionFactory());
   }
 }
