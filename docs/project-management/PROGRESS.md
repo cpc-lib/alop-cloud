@@ -15,7 +15,7 @@
 | **真实中间件 Docker IT** | `python scripts/verify_rabbit_mysql_docker.py`（MySQL 8.4 + RabbitMQ 3.13 + Redis 7） | **13/13 IT 类 / 50/50 PASS**（含 `DurableSagaFaultInjectionIT` 3/3，临时容器零残留；启动 Docker Desktop 后可随时复跑） |
 | **Nacos + Sentinel + Dubbo 3 + 强 Token 13 大全业务闭环（空库冷启动）** | `start_local_stack.py --nacos-rpc` → `seed_demo_data.py` → `verify_closed_loops.py --nacos-url http://127.0.0.1:8848`（`alop-local-e2e` **32/32 容器 healthy**） | **65/65 PASSED, 0 FAILED**（L1–L13 全绿：覆盖全部 22 服务核心与次级业务域，新增 L11 业主托管分成全链路、L12 预售认购/网签/面积差/佣金/5-Gate 过户/C 端进度与 SoD 退房、L13 供应商多单批量请款与出款回执全闭环） |
 | **三端前端生产构建** | `alop-admin-web` (`tsc --noEmit && vite build`) + `alop-miniapp` (`build:h5` & `build:mp-weixin`) | **3/3 全部 PASS**（最新 `alop-admin-web` `12.46s`；零 `./`/`../` 跨目录相对导入，5173/5174 真机浏览器 E2E 零 5xx/控制台报错） |
-| **上线前静态门禁（K8s / Nacos / 红线审计）** | `python scripts/verify_production_readiness.py`（含 PyYAML Schema/Secret 校验 + `seed_nacos_sentinel_rules.py --dry-run`） | **`GO_LIVE_GATE: ALL CHECKS PASSED`**（`SPEC_EXIT=0`、`k8s_docs=68`、`dubbo_ports=21/21`、`nacos_ns=alop`、`gov_alerts=4/4`、`secret_parity=36/36`、5 份 Nacos JSON 零密文、前端 0 相对导入、Mapper XML 0 悲观锁 / 0 `Map resultType` / 0 MySQL `SET` 求值隐患） |
+| **上线前静态门禁（K8s / Nacos / RBAC / 红线审计）** | `python scripts/verify_production_readiness.py`（含 PyYAML Schema/Secret/Gate 校验 + `seed_nacos_sentinel_rules.py --dry-run` + 全仓 `@RequirePermission` 对账） | **`GO_LIVE_GATE: ALL CHECKS PASSED`**（`SPEC_EXIT=0`、`k8s_docs=68`、`dubbo_ports=21/21`、`nacos_ns=alop`、`gov_alerts=4/4`、`secret_parity=36/36`、HR/报价审批门禁双开、`RBAC 75/75` 权限全覆盖、5 份 Nacos JSON 零密文、前端 0 相对导入、Mapper XML 0 悲观锁 / 0 `Map resultType` / 0 MySQL `SET` 求值隐患） |
 | **冻结基线与代码门禁** | `git diff --exit-code -- spec/alop-v7.0/`、前端 `@/` 别名、Mapper/Controller/RPC 零无类型 `Map` | **全部通过（`SPEC_EXIT=0`）** |
 
 ---
@@ -64,6 +64,19 @@
   - [ApOwnerConsole.tsx](../../alop-admin-web/src/features/ap/ApOwnerConsole.tsx) 新增应付多选批量请款、**「批量请款单台账」**（一键填入出款桥）与**「业主结算批次台账」**（行内审批转 AP），并修复 [finance.ts](../../alop-admin-web/src/api/finance.ts) `approveSettlement` 误将 `version` 放在 JSON body 而非 `?version=` 查询参数的契约缺陷；
   - [SalesPresaleConsole.tsx](../../alop-admin-web/src/features/sales/SalesPresaleConsole.tsx) 与 [sales.ts](../../alop-admin-web/src/api/sales.ts) 补齐付款里程碑加载与单期结清、按揭放款登记、渠道佣金计提生效（自动转 AP）；[alop-miniapp/src/pages/sales/list.vue](../../alop-miniapp/src/pages/sales/list.vue) 补齐 `NOT_SUBMITTED` / `REJECTED` / `REVOKED` 备案状态中文文案；
   - 沉淀仓库级上线静态门禁 [scripts/verify_production_readiness.py](../../scripts/verify_production_readiness.py)，单命令校验冻结基线 `spec/alop-v7.0/`、K8s 68 份清单与 `36/36` `secretKeyRef` 双向一致性、Nacos 5 份 Sentinel JSON 零密文、双端 0 相对导入及后端 Mapper XML 0 悲观锁 / 0 `Map resultType` / 0 MySQL `SET` 从左到右求值隐患。
+
+### 非资金辅助域全闭环优化（L14–L17）与平台级契约/RBAC 补洞（2026-12-29）
+- **CRM 全生命周期闭环加固（L14，`alop-crm` + `alop-gateway` + `alop-admin-web`）**：
+  - 修复 `CrmV1Controller.convertLead` 未校验/更新 `crm_lead` 状态的漏洞，在 [CrmCustomerService.java](../../backend/alop-crm/alop-crm-server/src/main/java/cc/ivera/alop/crm/application/service/CrmCustomerService.java) 实现单事务原子 CAS 转化（缺失 `404`、重复转化 `409`）；新增 `advanceOpportunityStage` 按冻结 `crm/STATE-MACHINE.md` 严控商机阶段流转（`LOST` 必填原因、支持重开）并同事务写入 `opportunity_stage_history`；新增 `listLeads` / `listOpportunities` / `completeViewing`（并在网关补齐 `/api/admin/v1/viewings/**` 路由）；[CrmReservationConsole.tsx](../../alop-admin-web/src/features/crm/CrmReservationConsole.tsx) 补齐线索转化、商机流转与报价单全链路操作。
+- **HR 请假审批门禁全环境启用（L15，`alop-operations` ↔ `alop-workflow`）**：
+  - 在 `docker-compose.local.yml`、`docker-compose.full.yml`、`deployment/k8s/services.yaml` 为 `alop-operations` 统一开启 `ALOP_OPERATIONS_HR_LEAVE_APPROVAL_GATE_ENABLED=true`（纳入 `verify_production_readiness.py` 门禁守护），使员工请假提交实机经 Dubbo 3 `WorkflowApprovalRpcService` 驱动 `hr-leave-approval` 并强制 SoD 自审拦截（`403`）与审批流前置拦截（`409`）。
+- **文件中心（RustFS）↔ 集成运维跨服务闭环与 4 处前端真实缺陷修复（L16，`alop-file` + `alop-integration` + `alop-admin-web`）**：
+  - [IntegrationTaskService.java](../../backend/alop-integration/alop-integration-server/src/main/java/cc/ivera/alop/integration/application/service/IntegrationTaskService.java) 与 [IntegrationV1Controller.java](../../backend/alop-integration/alop-integration-server/src/main/java/cc/ivera/alop/integration/interfaces/rest/IntegrationV1Controller.java) 补齐 `POST /tasks`（`OPEN` + 审计）、`GET /exports`、`POST /exports/{id}/complete`（绑定 `fileId`）、`GET /imports`、`POST /imports/{id}/complete`（行统计校验与终态推进）并统一显式本地事务边界；
+  - 修复前端 4 处真实契约缺陷：① [IntegrationFileConsole.tsx](../../alop-admin-web/src/features/integration/IntegrationFileConsole.tsx) 修正任务状态枚举（`OPEN`/`WAITING_MANUAL` 替代 `PENDING`/`MANUAL_REQUIRED`）与审计表字段（`action` 替代 `actionCode`）；② [integrationFile.ts](../../alop-admin-web/src/api/integrationFile.ts) 与 [ResourceMediaStudio.tsx](../../alop-admin-web/src/features/asset/ResourceMediaStudio.tsx) 修正 `PresignedUrl` 返回契约（去掉不存在的 `configured` 判断，使图片直传 RustFS 真正生效）；③ [NotificationTenantConsole.tsx](../../alop-admin-web/src/features/notification/NotificationTenantConsole.tsx) 解析后端 `channelJson` 字符串修复「触达通道」列恒显 `-` 的问题；④ [seed_demo_data.py](../../scripts/seed_demo_data.py) 自动初始化 RustFS 私有桶 `alop-assets`。
+- **通知定向投递 + 平台全量 75/75 `@RequirePermission` 补齐 + L14–L17 自动化编排（L17）**：
+  - `alop-notification` 扩展 `EnqueueNotificationReq` 支持可选 `recipientRefId` 定向入队 C 端站内信；
+  - 审计并补齐 `seed_demo_data.py` 缺失的 22 项 `@RequirePermission`（`4070..4091`，覆盖 CRM 报价、通知中心、未识别收款、水电抄表、车位与商户管理），并在 `verify_production_readiness.py` 固化 **`75/75` RBAC 权限种子对账门禁**；
+  - [verify_closed_loops.py](../../scripts/verify_closed_loops.py) 扩充 **Loops 14–17（共 17 大闭环 / 75 项断言）**；35 模块受影响后端回归 **`263/263 PASS`**（`0 Failures / 0 Errors`）、`alop-admin-web` `9.77s` 构建 PASS、`verify_production_readiness.py` 全绿（因当前本机 Docker Desktop 未运行，Loops 14–17 实机 32 容器重放待启动 Docker 后执行）。
 
 ---
 

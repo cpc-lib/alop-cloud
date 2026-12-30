@@ -18,6 +18,8 @@ Verifies in a single fast command (no Docker required):
   5. Zero pessimistic locks (SELECT ... FOR UPDATE / LOCK IN SHARE MODE), zero
      untyped Map resultTypes, and zero MySQL left-to-right SET status=CASE WHEN
      ordering bugs in backend/**/mapper/*.xml.
+  6. 100% of @RequirePermission codes in backend *Controller.java are seeded in
+     scripts/start_local_stack.py + scripts/seed_demo_data.py.
 
 Usage:
   python scripts/verify_production_readiness.py
@@ -54,6 +56,8 @@ def check_k8s_manifests() -> None:
     infra_gw_url = False
     owner_outbox = False
     owner_consumer = False
+    ops_quote_gate = False
+    ops_hr_leave_gate = False
     nacos_ns = None
     sentinel_alerts: list[str] = []
     referenced_secret_keys: set[str] = set()
@@ -101,6 +105,16 @@ def check_k8s_manifests() -> None:
                             and e.get("name") == "ALOP_OWNER_SETTLEMENT_CONSUMER_ENABLED"
                         ):
                             owner_consumer = str(e.get("value")).lower() == "true"
+                        if (
+                            c.get("name") == "alop-operations"
+                            and e.get("name") == "ALOP_OPERATIONS_QUOTE_APPROVAL_GATE_ENABLED"
+                        ):
+                            ops_quote_gate = str(e.get("value")).lower() == "true"
+                        if (
+                            c.get("name") == "alop-operations"
+                            and e.get("name") == "ALOP_OPERATIONS_HR_LEAVE_APPROVAL_GATE_ENABLED"
+                        ):
+                            ops_hr_leave_gate = str(e.get("value")).lower() == "true"
             if kind == "PrometheusRule":
                 for g in (d.get("spec") or {}).get("groups", []):
                     if g.get("name") == "alop.governance.sentinel_rpc":
@@ -110,6 +124,7 @@ def check_k8s_manifests() -> None:
     assert dubbo_ports == 21, f"Expected 21 StatefulSet dubbo-tri ports, got {dubbo_ports}"
     assert infra_gw_url, "alop-infra missing ALOP_GOVERNANCE_GATEWAY_ACTUATOR_URL"
     assert owner_outbox and owner_consumer, "alop-owner-settlement missing Outbox/Consumer flags"
+    assert ops_quote_gate and ops_hr_leave_gate, "alop-operations missing quote/HR leave approval gate flags"
     assert len(sentinel_alerts) == 4, f"Expected 4 governance alerts, got {sentinel_alerts}"
 
     missing_in_example = sorted(referenced_secret_keys - example_secret_keys)
@@ -184,12 +199,29 @@ def check_backend_mapper_safety() -> None:
     print("[PASS] Backend Mapper XML audit: 0 pessimistic locks, 0 Map resultTypes, 0 MySQL SET ordering hazards")
 
 
+def check_rbac_permission_seeding() -> None:
+    perm_re = re.compile(r'@RequirePermission\(\s*"([^"]+)"\s*\)')
+    seed_re = re.compile(r"\(\d{4},\s*'([a-z0-9:_-]+)'")
+    code_perms: set[str] = set()
+    for p in (ROOT / "backend").rglob("*Controller.java"):
+        if "target" in p.parts:
+            continue
+        code_perms.update(perm_re.findall(p.read_text(encoding="utf-8", errors="ignore")))
+    seeded: set[str] = set()
+    for rel in ("scripts/start_local_stack.py", "scripts/seed_demo_data.py"):
+        seeded.update(seed_re.findall((ROOT / rel).read_text(encoding="utf-8", errors="ignore")))
+    missing = sorted(code_perms - seeded)
+    assert not missing, f"Controller @RequirePermission codes missing from RBAC seed scripts: {missing}"
+    print(f"[PASS] RBAC permission seeding parity: {len(code_perms)}/{len(code_perms)} controller permissions seeded")
+
+
 def main() -> int:
     check_frozen_spec()
     check_k8s_manifests()
     check_nacos_rules_dry_run()
     check_frontend_imports()
     check_backend_mapper_safety()
+    check_rbac_permission_seeding()
     print("\nGO_LIVE_GATE: ALL CHECKS PASSED")
     return 0
 

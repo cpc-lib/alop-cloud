@@ -16,6 +16,10 @@ Verifies the 5 core end-to-end loops against a running local Compose stack
   Loop 11: Owner Settlement (alop-owner-settlement -> RabbitMQ -> alop-ap -> Dubbo 3 -> alop-payment -> RabbitMQ -> AP PAID & Owner Batch SETTLED)
   Loop 12: Sales / Presale (Permit -> Escrow -> CAS Subscription -> Contract -> MQ Billing/AP/Asset -> 5-Gate Title Transfer -> C-Portal & SoD Cancellation)
   Loop 13: AP Supplier Batched Payout & Full Receipt Back-Write (Strong-Token Internal AP -> Multi-Payable Batch -> Dubbo 3 -> SoD Bank Receipt -> Batch PAID & payout_order)
+  Loop 14: CRM Full Lifecycle (Lead -> Atomic CAS Convert -> Ownership Transfer -> Opportunity Stage Machine -> C-Portal Viewing & IDOR -> Quotation -> Reservation -> Internal 360)
+  Loop 15: HR Leave Approval (Dubbo 3 Workflow Gate + SoD Self-Approve 403 + Pre-Workflow 409 + Workflow Approve -> Leave APPROVED + Reject/Cancel) & Ops SLA/Search
+  Loop 16: File Center (RustFS SigV4 Presigned PUT/GET SHA-256 Parity + Virus Quarantine 409 + Bind + Internal) <-> Integration (Import/Export/Task State Machine + 5x Immutable Audit)
+  Loop 17: Notification Center (Rule/Template Variable Gate + Preference CAS + Idempotent Enqueue + C-Portal Unread/Read IDOR + HMAC Callback Anti-Replay)
 
 Usage:
   python scripts/verify_closed_loops.py
@@ -28,6 +32,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import subprocess
@@ -43,6 +48,11 @@ GW = "http://127.0.0.1:48080"
 ES = "http://127.0.0.1:49200"
 FINANCE_DIRECT = "http://127.0.0.1:48112"
 PAYMENT_DIRECT = "http://127.0.0.1:48111"
+CRM_DIRECT = "http://127.0.0.1:48107"
+OPERATIONS_DIRECT = "http://127.0.0.1:48117"
+FILE_DIRECT = "http://127.0.0.1:48119"
+INTEGRATION_DIRECT = "http://127.0.0.1:48120"
+NOTIFICATION_DIRECT = "http://127.0.0.1:48116"
 ORG_DIRECT = "http://127.0.0.1:48102"
 AP_DIRECT = "http://127.0.0.1:48114"
 MYSQL_CONTAINER = "alop-local-e2e-mysql-1"
@@ -2706,6 +2716,851 @@ def run_loop_13_ap_batch_payout(alice_tok: str, auditor_tok: str, internal_token
                 mysql_exec("alop_ap", f"DELETE FROM supplier WHERE tenant_id = 100 AND id = {sid};")
 
 
+def run_loop_14_crm_lifecycle(
+    alice_tok: str, manager_tok: str, tenant_user_tok: str, internal_token: str
+) -> None:
+    loop = "L14-CRM-Lifecycle"
+    ts = int(time.time())
+    lead_id = None
+    cust_id = None
+    opp_id = None
+    viewing_id = None
+    quote_id = None
+    resv_id = None
+    try:
+        # 1. Lead -> 404 missing convert -> Atomic CAS Convert -> 409 duplicate convert -> Owner Transfer CAS (409/200)
+        c_ld, r_ld = req(
+            "POST",
+            f"{GW}/api/admin/v1/leads",
+            {"leadNo": f"LD-E2E-{ts}", "source": "WEB_PORTAL", "name": f"星河科技-{ts}", "ownerUserId": 1001},
+            token=alice_tok,
+        )
+        lead_id = (r_ld.get("data") or {}).get("leadId")
+        c_ll, r_ll = req("GET", f"{GW}/api/admin/v1/leads?status=NEW&limit=20", token=alice_tok)
+        lead_in_new = any(x.get("id") == lead_id for x in (r_ll.get("data") or []))
+
+        c_404, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/leads/99999999/convert",
+            {"customerNo": f"CUS-404-{ts}", "customerType": "ENTERPRISE", "customerName": "Ghost", "ownerUserId": 1001},
+            token=alice_tok,
+        )
+        c_conv, r_conv = req(
+            "POST",
+            f"{GW}/api/admin/v1/leads/{lead_id}/convert",
+            {"customerNo": f"CUS-E2E-{ts}", "customerType": "ENTERPRISE", "customerName": f"星河科技-{ts}", "ownerUserId": 1001},
+            token=alice_tok,
+        )
+        cust_id = ((r_conv.get("data") or {}).get("customer") or {}).get("id")
+        c_dup, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/leads/{lead_id}/convert",
+            {"customerNo": f"CUS-DUP-{ts}", "customerType": "ENTERPRISE", "customerName": "Dup", "ownerUserId": 1001},
+            token=alice_tok,
+        )
+        c_stale_tr, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/customers/{cust_id}/transfer-owner",
+            {"version": 99, "newOwnerId": 1004, "reason": "stale"},
+            token=alice_tok,
+        )
+        c_tr, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/customers/{cust_id}/transfer-owner",
+            {"version": 0, "newOwnerId": 1004, "reason": "E2E rebalance"},
+            token=alice_tok,
+        )
+        c_get, r_get = req("GET", f"{GW}/api/admin/v1/customers/{cust_id}", token=alice_tok)
+        hist_cnt = int(
+            mysql_query("alop_crm", f"SELECT COUNT(*) FROM customer_ownership_history WHERE tenant_id = 100 AND customer_id = {cust_id};")
+            or "0"
+        )
+        ok_1 = (
+            c_ld == 200 and lead_id is not None and c_ll == 200 and lead_in_new
+            and c_404 == 404 and c_conv == 200 and cust_id is not None and c_dup == 409
+            and c_stale_tr == 409 and c_tr == 200
+            and c_get == 200 and (r_get.get("data") or {}).get("ownerUserId") == 1004
+            and hist_cnt >= 1
+        )
+        record(
+            loop,
+            "Lead atomic CAS convert (404/200/409) -> Customer owner transfer CAS & history",
+            ok_1,
+            f"lead={lead_id}, conv={c_conv}, dup={c_dup}, cust={cust_id}, tr={c_tr}, hist={hist_cnt}",
+        )
+
+        # 2. Opportunity stage guard + C-Portal Viewing (IDOR) + Admin Complete Viewing + Quotation (Draft->Sent->Accepted)
+        c_opp, r_opp = req(
+            "POST",
+            f"{GW}/api/admin/v1/opportunities",
+            {
+                "opportunityNo": f"OPP-E2E-{ts}",
+                "customerId": cust_id,
+                "opportunityType": "LEASE",
+                "expectedStart": "2027-02-01T00:00:00Z",
+                "expectedEnd": "2028-02-01T00:00:00Z",
+                "ownerUserId": 1004,
+            },
+            token=alice_tok,
+        )
+        opp_id = (r_opp.get("data") or {}).get("opportunityId")
+        c_bad_skip, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/opportunities/{opp_id}/stage",
+            {"version": 0, "targetStage": "WON", "reason": "skip"},
+            token=alice_tok,
+        )
+        c_bad_lost, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/opportunities/{opp_id}/stage",
+            {"version": 0, "targetStage": "LOST", "reason": ""},
+            token=alice_tok,
+        )
+        c_vw, r_vw = req(
+            "POST",
+            f"{GW}/api/app/v1/viewings",
+            {
+                "opportunityId": opp_id,
+                "appointmentTime": "2027-01-10T10:00:00Z",
+                "advisorId": 1004,
+                "intentionLevel": "MEDIUM",
+                "resourceUnitIds": [9001],
+            },
+            token=tenant_user_tok,
+        )
+        viewing_id = (r_vw.get("data") or {}).get("viewingId")
+        c_vw_me, r_vw_me = req("GET", f"{GW}/api/app/v1/viewings/me", token=tenant_user_tok)
+        c_vw_other, r_vw_other = req("GET", f"{GW}/api/app/v1/viewings/me", token=manager_tok)
+        seen_self = any(v.get("viewingId") == viewing_id for v in (r_vw_me.get("data") or []))
+        leaked_other = any(v.get("viewingId") == viewing_id for v in (r_vw_other.get("data") or []))
+        c_vw_done, r_vw_done = req(
+            "POST",
+            f"{GW}/api/admin/v1/viewings/{viewing_id}/complete",
+            {"customerFeedback": "采光满意", "intentionLevel": "HIGH", "advisorComment": "准备报价"},
+            token=alice_tok,
+        )
+        c_vw_dup, _ = req("POST", f"{GW}/api/admin/v1/viewings/{viewing_id}/complete", {}, token=alice_tok)
+
+        c_qt, r_qt = req(
+            "POST",
+            f"{GW}/api/admin/v1/quotations",
+            {
+                "quotationNo": f"QT-E2E-{ts}",
+                "customerId": cust_id,
+                "opportunityId": opp_id,
+                "validUntil": "2027-01-30T00:00:00Z",
+                "currency": "CNY",
+                "discountAmount": 200.00,
+                "depositAmount": 5000.00,
+                "billingCycleMonths": 1,
+                "items": [{
+                    "resourceUnitId": 9005,
+                    "offeringId": 1,
+                    "startTime": "2027-06-01T00:00:00Z",
+                    "endTime": "2027-07-01T00:00:00Z",
+                    "quantity": 1,
+                    "unitPrice": 3400.00,
+                    "discountAmount": 0.00,
+                }],
+            },
+            token=alice_tok,
+        )
+        quote_id = (r_qt.get("data") or {}).get("quotationId")
+        qv_id = (r_qt.get("data") or {}).get("quotationVersionId")
+        c_qsend, r_qsend = req("POST", f"{GW}/api/admin/v1/quotations/{quote_id}/versions/1/send", token=alice_tok)
+        c_qacc, r_qacc = req("POST", f"{GW}/api/admin/v1/quotations/{quote_id}/versions/1/accept", token=alice_tok)
+        c_qdup, _ = req("POST", f"{GW}/api/admin/v1/quotations/{quote_id}/versions/1/send", token=alice_tok)
+        # C-portal quotation ownership check: tenant_user (1006 != cust_id) must get 404
+        c_qid_idor, _ = req("GET", f"{GW}/api/app/v1/quotations/{quote_id}", token=tenant_user_tok)
+        ok_2 = (
+            c_opp == 200 and opp_id is not None and c_bad_skip == 409 and c_bad_lost == 400
+            and c_vw == 200 and viewing_id is not None and c_vw_me == 200 and seen_self and not leaked_other
+            and c_vw_done == 200 and (r_vw_done.get("data") or {}).get("status") == "COMPLETED" and c_vw_dup == 409
+            and c_qt == 200 and quote_id is not None and float((r_qt.get("data") or {}).get("totalAmount", 0)) == 3200.0
+            and c_qsend == 200 and (r_qsend.get("data") or {}).get("status") == "SENT"
+            and c_qacc == 200 and (r_qacc.get("data") or {}).get("status") == "ACCEPTED"
+            and c_qdup == 409 and c_qid_idor == 404
+        )
+        record(
+            loop,
+            "Opportunity guards (409/400) -> C-Portal Viewing IDOR -> Complete -> Quotation DRAFT->SENT->ACCEPTED",
+            ok_2,
+            f"opp={opp_id}, vw={viewing_id}/done={c_vw_done}, qt={quote_id}, send={c_qsend}, acc={c_qacc}, idor={c_qid_idor}",
+        )
+
+        # 3. Opportunity Stage Advance (QUALIFIED -> QUOTATION -> RESERVATION + history) -> Reservation Hold/Confirm/Cancel -> Internal 360
+        c_st1, r_st1 = req(
+            "POST",
+            f"{GW}/api/admin/v1/opportunities/{opp_id}/stage",
+            {"version": 0, "targetStage": "QUOTATION", "reason": "报价确认"},
+            token=alice_tok,
+        )
+        c_st2, r_st2 = req(
+            "POST",
+            f"{GW}/api/admin/v1/opportunities/{opp_id}/stage",
+            {"version": 1, "targetStage": "RESERVATION", "reason": "进入排期锁房"},
+            token=alice_tok,
+        )
+        stage_hist = int(
+            mysql_query("alop_crm", f"SELECT COUNT(*) FROM opportunity_stage_history WHERE tenant_id = 100 AND opportunity_id = {opp_id};")
+            or "0"
+        )
+        c_rv, r_rv = req(
+            "POST",
+            f"{GW}/api/admin/v1/reservations",
+            {
+                "reservationNo": f"RES-CRM-{ts}",
+                "customerId": cust_id,
+                "quotationVersionId": qv_id or 1,
+                "holdExpireAt": "2027-05-01T00:00:00Z",
+                "items": [{
+                    "resourceUnitId": 9005,
+                    "offeringId": 1,
+                    "startTime": "2027-06-01T00:00:00Z",
+                    "endTime": "2027-07-01T00:00:00Z",
+                    "quotedPrice": 3200.00,
+                    "conflictPeerResourceIds": [],
+                }],
+            },
+            token=alice_tok,
+        )
+        resv_id = (r_rv.get("data") or {}).get("id") or (r_rv.get("data") or {}).get("reservationId")
+        c_rvc, _ = req("POST", f"{GW}/api/admin/v1/reservations/{resv_id}/confirm", {"version": 0}, token=alice_tok)
+        c_rvx, _ = req("POST", f"{GW}/api/admin/v1/reservations/{resv_id}/cancel", {"version": 1, "reason": "E2E cleanup"}, token=alice_tok)
+
+        int_ok = True
+        c_int_no, c_int_ok = 0, 0
+        if internal_token:
+            c_int_no, _ = req_internal("GET", f"{CRM_DIRECT}/internal/crm/v1/customers/{cust_id}/360", internal_token=None, tenant_id="100")
+            c_int_ok, _ = req_internal("GET", f"{CRM_DIRECT}/internal/crm/v1/customers/{cust_id}/360", internal_token=internal_token, tenant_id="100")
+            int_ok = c_int_no == 403 and c_int_ok == 200
+
+        ok_3 = (
+            c_st1 == 200 and (r_st1.get("data") or {}).get("stage") == "QUOTATION"
+            and c_st2 == 200 and (r_st2.get("data") or {}).get("stage") == "RESERVATION"
+            and stage_hist == 2
+            and c_rv == 200 and resv_id is not None and c_rvc == 200 and c_rvx == 200
+            and int_ok
+        )
+        record(
+            loop,
+            "Opportunity stage history -> Reservation link (HELD->CONFIRMED->CANCELLED) -> Internal 360 strong-token",
+            ok_3,
+            f"st1={c_st1}, st2={c_st2}, hist={stage_hist}, resv={resv_id}({c_rv}/{c_rvc}/{c_rvx}), int={c_int_no}/{c_int_ok}",
+        )
+    finally:
+        if resv_id is not None:
+            mysql_exec("alop_reservation", f"DELETE FROM resource_occupancy WHERE tenant_id = 100 AND reservation_id = {resv_id};")
+            mysql_exec("alop_reservation", f"DELETE FROM reservation_item WHERE tenant_id = 100 AND reservation_id = {resv_id};")
+            mysql_exec("alop_reservation", f"DELETE FROM reservation WHERE tenant_id = 100 AND id = {resv_id};")
+        if quote_id is not None:
+            mysql_exec("alop_crm", f"DELETE FROM quotation_item WHERE tenant_id = 100 AND quotation_version_id IN (SELECT id FROM quotation_version WHERE tenant_id = 100 AND quotation_id = {quote_id});")
+            mysql_exec("alop_crm", f"DELETE FROM quotation_version WHERE tenant_id = 100 AND quotation_id = {quote_id};")
+            mysql_exec("alop_crm", f"DELETE FROM quotation WHERE tenant_id = 100 AND id = {quote_id};")
+        if viewing_id is not None:
+            mysql_exec("alop_crm", f"DELETE FROM viewing_resource_relation WHERE tenant_id = 100 AND viewing_id = {viewing_id};")
+            mysql_exec("alop_crm", f"DELETE FROM viewing_appointment WHERE tenant_id = 100 AND id = {viewing_id};")
+        if opp_id is not None:
+            mysql_exec("alop_crm", f"DELETE FROM opportunity_stage_history WHERE tenant_id = 100 AND opportunity_id = {opp_id};")
+            mysql_exec("alop_crm", f"DELETE FROM opportunity WHERE tenant_id = 100 AND id = {opp_id};")
+        if cust_id is not None:
+            mysql_exec("alop_crm", f"DELETE FROM customer_ownership_history WHERE tenant_id = 100 AND customer_id = {cust_id};")
+            mysql_exec("alop_crm", f"DELETE FROM customer WHERE tenant_id = 100 AND id = {cust_id};")
+        if lead_id is not None:
+            mysql_exec("alop_crm", f"DELETE FROM crm_lead WHERE tenant_id = 100 AND id = {lead_id};")
+
+
+def run_loop_15_hr_leave_workflow_and_ops_sla(
+    alice_tok: str, manager_tok: str, internal_token: str
+) -> None:
+    loop = "L15-HRLeave-Workflow-Ops"
+    ts = int(time.time())
+    leave_ok_id = None
+    leave_rej_id = None
+    leave_can_id = None
+    wf_inst_ids: list[str] = []
+    try:
+        # 1. Manager creates short leave -> submits via Dubbo 3 WorkflowApprovalRpcService -> self-approve 403 -> pre-workflow approve 409
+        c_cr, r_cr = req(
+            "POST",
+            f"{GW}/api/admin/v1/hr/leaves",
+            {
+                "requestNo": f"LV-E2E-OK-{ts}",
+                "leaveType": "ANNUAL",
+                "startTime": "2027-03-01T09:00:00Z",
+                "endTime": "2027-03-02T18:00:00Z",
+                "days": 2.0,
+                "reason": "E2E 年假审批闭环验证",
+            },
+            token=manager_tok,
+        )
+        leave_ok_id = (r_cr.get("data") or {}).get("id")
+        c_sub, r_sub = req(
+            "POST",
+            f"{GW}/api/admin/v1/hr/leaves/{leave_ok_id}/submit",
+            {"version": 0},
+            token=manager_tok,
+        )
+        wf_inst_id = (r_sub.get("data") or {}).get("workflowInstanceId")
+        if wf_inst_id:
+            wf_inst_ids.append(wf_inst_id)
+        # Applicant self-approval blocked (SoD 403)
+        c_self, r_self = req(
+            "POST",
+            f"{GW}/api/admin/v1/hr/leaves/{leave_ok_id}/approve",
+            {"version": 1},
+            token=manager_tok,
+        )
+        # Approver before workflow approval blocked (409 HR_LEAVE_WORKFLOW_PENDING)
+        c_pre, r_pre = req(
+            "POST",
+            f"{GW}/api/admin/v1/hr/leaves/{leave_ok_id}/approve",
+            {"version": 1},
+            token=alice_tok,
+        )
+        ok_1 = (
+            c_cr == 200 and leave_ok_id is not None
+            and c_sub == 200 and (r_sub.get("data") or {}).get("status") == "PENDING"
+            and bool(wf_inst_id)
+            and c_self == 403
+            and c_pre == 409 and r_pre.get("code") == "HR_LEAVE_WORKFLOW_PENDING"
+        )
+        record(
+            loop,
+            "HR leave submit -> Dubbo 3 alop-workflow start -> SoD self-approve 403 & pre-workflow gate 409",
+            ok_1,
+            f"leave={leave_ok_id}, wfInst={wf_inst_id}, self={c_self}, preGate={c_pre}/{r_pre.get('code')}",
+        )
+
+        # 2. Complete pending task in alop-workflow -> alice approves leave -> APPROVED
+        c_inst, r_inst = req(
+            "GET",
+            f"{GW}/api/admin/v1/workflow/instances?businessType=HR_LEAVE&businessId={leave_ok_id}",
+            token=alice_tok,
+        )
+        wf_pk = (r_inst.get("data") or {}).get("id")
+        c_pt, r_pt = req("GET", f"{GW}/api/admin/v1/workflow/tasks/pending", token=alice_tok)
+        wf_task = next(
+            (t for t in (r_pt.get("data") or []) if t.get("workflowInstanceId") == wf_pk),
+            None,
+        )
+        c_comp, r_comp = (0, {})
+        if wf_task is not None:
+            c_comp, r_comp = req(
+                "POST",
+                f"{GW}/api/admin/v1/workflow/tasks/{wf_task['id']}/complete",
+                {"decision": "APPROVED", "comment": "E2E 同意请假", "version": wf_task.get("version", 0)},
+                token=alice_tok,
+            )
+        c_app, r_app = req(
+            "POST",
+            f"{GW}/api/admin/v1/hr/leaves/{leave_ok_id}/approve",
+            {"version": 1},
+            token=alice_tok,
+        )
+        c_me, r_me = req("GET", f"{GW}/api/admin/v1/hr/leaves/me?limit=20", token=manager_tok)
+        seen_approved = any(
+            x.get("id") == leave_ok_id and x.get("status") == "APPROVED"
+            for x in ((r_me.get("data") or {}).get("items") or [])
+        )
+        ok_2 = (
+            c_inst == 200 and wf_pk is not None and wf_task is not None
+            and c_comp == 200 and (r_comp.get("data") or {}).get("status") == "APPROVED"
+            and c_app == 200 and (r_app.get("data") or {}).get("status") == "APPROVED"
+            and seen_approved
+        )
+        record(
+            loop,
+            "Workflow task APPROVED -> HR leave gate passes -> APPROVED & visible in /hr/leaves/me",
+            ok_2,
+            f"wfPk={wf_pk}, task={wf_task.get('id') if wf_task else None}, comp={c_comp}, app={c_app}, seen={seen_approved}",
+        )
+
+        # 3. Long leave (>3d) reject + draft cancel + Strong-Token Ops SLA scan + Tenant ES Search
+        c_lr, r_lr = req(
+            "POST",
+            f"{GW}/api/admin/v1/hr/leaves",
+            {
+                "requestNo": f"LV-E2E-REJ-{ts}",
+                "leaveType": "PERSONAL",
+                "startTime": "2027-04-01T09:00:00Z",
+                "endTime": "2027-04-06T18:00:00Z",
+                "days": 5.0,
+                "reason": "长假驳回测试",
+            },
+            token=manager_tok,
+        )
+        leave_rej_id = (r_lr.get("data") or {}).get("id")
+        c_lrs, r_lrs = req("POST", f"{GW}/api/admin/v1/hr/leaves/{leave_rej_id}/submit", {"version": 0}, token=manager_tok)
+        if (r_lrs.get("data") or {}).get("workflowInstanceId"):
+            wf_inst_ids.append((r_lrs.get("data") or {}).get("workflowInstanceId"))
+        c_rej, r_rej = req(
+            "POST",
+            f"{GW}/api/admin/v1/hr/leaves/{leave_rej_id}/reject",
+            {"version": 1, "reason": "项目关键排期暂缓批准"},
+            token=alice_tok,
+        )
+        c_lc, r_lc = req(
+            "POST",
+            f"{GW}/api/admin/v1/hr/leaves",
+            {
+                "requestNo": f"LV-E2E-CAN-{ts}",
+                "leaveType": "SICK",
+                "startTime": "2027-05-01T09:00:00Z",
+                "endTime": "2027-05-01T18:00:00Z",
+                "days": 1.0,
+                "reason": "草稿撤回测试",
+            },
+            token=manager_tok,
+        )
+        leave_can_id = (r_lc.get("data") or {}).get("id")
+        c_can, r_can = req("POST", f"{GW}/api/admin/v1/hr/leaves/{leave_can_id}/cancel", {"version": 0}, token=manager_tok)
+
+        sla_ok = True
+        c_sla_no, c_sla_ok = 0, 0
+        if internal_token:
+            c_sla_no, _ = req_internal("POST", f"{OPERATIONS_DIRECT}/internal/operations/v1/work-orders/sla-scan", {}, internal_token=None, tenant_id="100")
+            c_sla_ok, _ = req_internal("POST", f"{OPERATIONS_DIRECT}/internal/operations/v1/work-orders/sla-scan", {}, internal_token=internal_token, tenant_id="100")
+            sla_ok = c_sla_no == 403 and c_sla_ok == 200
+
+        c_srch, _ = req("GET", f"{GW}/api/admin/v1/search?q={urllib.parse.quote('静安')}", token=alice_tok)
+        ok_3 = (
+            c_lr == 200 and c_lrs == 200 and c_rej == 200 and (r_rej.get("data") or {}).get("status") == "REJECTED"
+            and c_lc == 200 and c_can == 200 and (r_can.get("data") or {}).get("status") == "CANCELLED"
+            and sla_ok and c_srch == 200
+        )
+        record(
+            loop,
+            "Long leave REJECTED + draft CANCELLED + Internal SLA scan (403/200) + Admin ES Search",
+            ok_3,
+            f"rej={c_rej}, can={c_can}, sla={c_sla_no}/{c_sla_ok}, search={c_srch}",
+        )
+    finally:
+        for wid in wf_inst_ids:
+            mysql_exec("alop_workflow", f"DELETE FROM workflow_task WHERE tenant_id = 100 AND workflow_instance_id IN (SELECT id FROM workflow_instance WHERE tenant_id = 100 AND instance_id = '{wid}');")
+            mysql_exec("alop_workflow", f"DELETE FROM workflow_instance WHERE tenant_id = 100 AND instance_id = '{wid}';")
+        for lid in (leave_ok_id, leave_rej_id, leave_can_id):
+            if lid is not None:
+                mysql_exec("alop_operations", f"DELETE FROM hr_leave_request WHERE tenant_id = 100 AND id = {lid};")
+
+
+def _rustfs_presigned_request(method: str, presigned_url: str, body: bytes | None = None, content_type: str | None = None) -> tuple[int, bytes]:
+    parsed = urllib.parse.urlsplit(presigned_url)
+    path_q = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+    host_hdr = parsed.netloc  # Preserve exact SigV4 signed host header (e.g. rustfs:9000)
+    conn = http.client.HTTPConnection("127.0.0.1", 49000, timeout=15)
+    try:
+        hdrs = {"Host": host_hdr}
+        if content_type:
+            hdrs["Content-Type"] = content_type
+        conn.request(method, path_q, body=body, headers=hdrs)
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
+def run_loop_16_file_rustfs_and_integration_lifecycle(
+    alice_tok: str, manager_tok: str, internal_token: str
+) -> None:
+    loop = "L16-File-Integration"
+    ts = int(time.time())
+    bad_file_id = None
+    clean_file_id = None
+    task_id = None
+    exp_id = None
+    imp_id = None
+    try:
+        # 1. File Center: Infected Quarantine (409 on bind/download) + Real RustFS SigV4 PUT/GET SHA-256 parity + Bind + Strong-Token Internal
+        payload = f"ALOP-CLOUD-E2E-FILE-PAYLOAD-{ts}\nline2=verified\n".encode("utf-8")
+        payload_sha = hashlib.sha256(payload).hexdigest()
+
+        c_bi, r_bi = req(
+            "POST",
+            f"{GW}/api/admin/v1/files/initiate",
+            {"bucket": "alop-assets", "originalName": f"virus-{ts}.bin", "contentType": "application/octet-stream", "sizeBytes": 128, "sha256": "deadbeef"},
+            token=alice_tok,
+        )
+        bad_file_id = (r_bi.get("data") or {}).get("id")
+        c_bc, r_bc = req(
+            "POST",
+            f"{GW}/api/admin/v1/files/{bad_file_id}/complete",
+            {"scanResult": "INFECTED", "version": 0},
+            token=alice_tok,
+        )
+        c_bbind, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/files/{bad_file_id}/bind",
+            {"businessType": "ASSET", "businessId": 101, "tag": "BLOCKED"},
+            token=alice_tok,
+        )
+        c_bdl, _ = req("GET", f"{GW}/api/admin/v1/files/{bad_file_id}/presign-download", token=alice_tok)
+
+        c_ci, r_ci = req(
+            "POST",
+            f"{GW}/api/admin/v1/files/initiate",
+            {"bucket": "alop-assets", "originalName": f"meter-batch-{ts}.csv", "contentType": "text/csv", "sizeBytes": len(payload), "sha256": payload_sha},
+            token=alice_tok,
+        )
+        clean_file_id = (r_ci.get("data") or {}).get("id")
+        c_pu, r_pu = req("POST", f"{GW}/api/admin/v1/files/{clean_file_id}/presign-upload?expiresSeconds=600", token=alice_tok)
+        put_url = (r_pu.get("data") or {}).get("url", "")
+        s3_put_status, _ = _rustfs_presigned_request("PUT", put_url, body=payload, content_type="text/csv") if put_url else (0, b"")
+
+        c_cc, r_cc = req(
+            "POST",
+            f"{GW}/api/admin/v1/files/{clean_file_id}/complete",
+            {"scanResult": "CLEAN", "version": 0},
+            token=alice_tok,
+        )
+        c_pd, r_pd = req("GET", f"{GW}/api/admin/v1/files/{clean_file_id}/presign-download?expiresSeconds=300", token=alice_tok)
+        get_url = (r_pd.get("data") or {}).get("url", "")
+        s3_get_status, s3_get_bytes = _rustfs_presigned_request("GET", get_url) if get_url else (0, b"")
+        sha_match = s3_get_status == 200 and hashlib.sha256(s3_get_bytes).hexdigest() == payload_sha
+
+        c_bind, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/files/{clean_file_id}/bind",
+            {"businessType": "ASSET", "businessId": 101, "tag": f"E2E_DOC_{ts}"},
+            token=alice_tok,
+        )
+        c_blist, r_blist = req("GET", f"{GW}/api/admin/v1/files/bindings?businessType=ASSET&businessId=101", token=alice_tok)
+        found_bind = any(b.get("fileId") == clean_file_id for b in (r_blist.get("data") or []))
+
+        f_int_ok = True
+        c_fi_no, c_fi_ok = 0, 0
+        if internal_token:
+            c_fi_no, _ = req_internal("GET", f"{FILE_DIRECT}/internal/v1/files/{clean_file_id}", internal_token=None, tenant_id="100")
+            c_fi_ok, _ = req_internal("GET", f"{FILE_DIRECT}/internal/v1/files/{clean_file_id}", internal_token=internal_token, tenant_id="100")
+            f_int_ok = c_fi_no == 403 and c_fi_ok == 200
+
+        ok_1 = (
+            c_bi == 200 and c_bc == 200 and (r_bc.get("data") or {}).get("status") == "QUARANTINED"
+            and c_bbind == 409 and c_bdl == 409
+            and c_ci == 200 and c_pu == 200 and s3_put_status in (200, 204)
+            and c_cc == 200 and (r_cc.get("data") or {}).get("status") == "AVAILABLE"
+            and c_pd == 200 and sha_match
+            and c_bind == 200 and c_blist == 200 and found_bind and f_int_ok
+        )
+        record(
+            loop,
+            "File quarantine (INFECTED 409) + RustFS SigV4 PUT/GET SHA-256 parity + bind + internal strong-token",
+            ok_1,
+            f"bad={bad_file_id}(bind={c_bbind}/dl={c_bdl}), clean={clean_file_id}, s3Put={s3_put_status}, s3Get={s3_get_status}/sha={sha_match}, bind={found_bind}, int={c_fi_no}/{c_fi_ok}",
+        )
+
+        # 2. Integration: RBAC 403 -> Import/Export linked to clean_file_id -> Task state machine + 5x immutable audits + internal health
+        c_mgr_403, _ = req("GET", f"{GW}/api/admin/v1/integration/tasks", token=manager_tok)
+
+        c_imp, r_imp = req(
+            "POST",
+            f"{GW}/api/admin/v1/integration/imports",
+            {"taskNo": f"IMP-E2E-{ts}", "importType": "METERS_XLSX", "sourceFileId": clean_file_id or 1},
+            token=alice_tok,
+        )
+        imp_id = (r_imp.get("data") or {}).get("id")
+        c_imp_bad, _ = req(
+            "POST",
+            f"{GW}/api/admin/v1/integration/imports/{imp_id}/complete",
+            {"totalRows": 10, "successRows": 8, "failedRows": 5},
+            token=alice_tok,
+        )
+        c_imp_ok, r_imp_ok = req(
+            "POST",
+            f"{GW}/api/admin/v1/integration/imports/{imp_id}/complete",
+            {"totalRows": 12, "successRows": 11, "failedRows": 1},
+            token=alice_tok,
+        )
+        c_exp, r_exp = req(
+            "POST",
+            f"{GW}/api/admin/v1/integration/exports",
+            {"taskNo": f"EXP-E2E-{ts}", "exportType": "BILL_LEDGER_CSV", "requestJson": "{\"period\":\"2026-12\"}"},
+            token=alice_tok,
+        )
+        exp_id = (r_exp.get("data") or {}).get("id")
+        c_exp_ok, r_exp_ok = req(
+            "POST",
+            f"{GW}/api/admin/v1/integration/exports/{exp_id}/complete",
+            {"fileId": clean_file_id or 1},
+            token=alice_tok,
+        )
+
+        c_tk, r_tk = req(
+            "POST",
+            f"{GW}/api/admin/v1/integration/tasks",
+            {
+                "taskType": "OUTBOX_DELIVERY",
+                "businessType": "AGREEMENT",
+                "businessId": 988001,
+                "eventId": f"evt-e2e-{ts}",
+                "lastErrorCode": "TIMEOUT",
+                "lastErrorMessage": "E2E provider timeout",
+            },
+            token=alice_tok,
+        )
+        task_id = (r_tk.get("data") or {}).get("id")
+        c_bad_res, _ = req("POST", f"{GW}/api/admin/v1/integration/tasks/{task_id}/resolve", {"reason": "illegal skip"}, token=alice_tok)
+        c_r1, r_r1 = req("POST", f"{GW}/api/admin/v1/integration/tasks/{task_id}/retry", {"reason": "retry 1"}, token=alice_tok)
+        c_man, r_man = req("POST", f"{GW}/api/admin/v1/integration/tasks/{task_id}/manual-required", {"errorCode": "BANK_ERR", "errorMessage": "manual check"}, token=alice_tok)
+        c_r2, r_r2 = req("POST", f"{GW}/api/admin/v1/integration/tasks/{task_id}/retry", {"reason": "retry 2"}, token=alice_tok)
+        c_res, r_res = req("POST", f"{GW}/api/admin/v1/integration/tasks/{task_id}/resolve", {"reason": "resolved"}, token=alice_tok)
+        c_after, _ = req("POST", f"{GW}/api/admin/v1/integration/tasks/{task_id}/retry", {"reason": "after resolved"}, token=alice_tok)
+        c_aud, r_aud = req("GET", f"{GW}/api/admin/v1/integration/audits?businessType=INTEGRATION_TASK&businessId={task_id}", token=alice_tok)
+        actions = [a.get("action") for a in (r_aud.get("data") or [])]
+
+        i_int_ok = True
+        c_ih_no, c_ih_ok = 0, 0
+        if internal_token:
+            c_ih_no, _ = req_internal("GET", f"{INTEGRATION_DIRECT}/internal/v1/integration/providers/health", internal_token=None, tenant_id="100")
+            c_ih_ok, _ = req_internal("GET", f"{INTEGRATION_DIRECT}/internal/v1/integration/providers/health", internal_token=internal_token, tenant_id="100")
+            i_int_ok = c_ih_no == 403 and c_ih_ok == 200
+
+        ok_2 = (
+            c_mgr_403 == 403
+            and c_imp == 200 and c_imp_bad == 400 and c_imp_ok == 200 and (r_imp_ok.get("data") or {}).get("status") == "PARTIAL_SUCCESS"
+            and c_exp == 200 and c_exp_ok == 200 and (r_exp_ok.get("data") or {}).get("status") == "COMPLETED"
+            and (r_exp_ok.get("data") or {}).get("fileId") == clean_file_id
+            and c_tk == 200 and (r_tk.get("data") or {}).get("status") == "OPEN"
+            and c_bad_res == 409
+            and c_r1 == 200 and (r_r1.get("data") or {}).get("status") == "RETRYING"
+            and c_man == 200 and (r_man.get("data") or {}).get("status") == "WAITING_MANUAL"
+            and c_r2 == 200 and (r_r2.get("data") or {}).get("retryCount") == 2
+            and c_res == 200 and (r_res.get("data") or {}).get("status") == "RESOLVED"
+            and c_after == 409
+            and c_aud == 200 and actions == ["CREATE", "RETRY", "MANUAL_REQUIRED", "RETRY", "RESOLVE"]
+            and i_int_ok
+        )
+        record(
+            loop,
+            "Integration RBAC 403 + File-linked Import/Export + Task state machine (5x immutable audit) + internal health",
+            ok_2,
+            f"mgr={c_mgr_403}, imp={c_imp_ok}, exp={c_exp_ok}, task={task_id}, actions={actions}, int={c_ih_no}/{c_ih_ok}",
+        )
+    finally:
+        if task_id is not None:
+            mysql_exec("alop_integration", f"DELETE FROM audit_log WHERE tenant_id = 100 AND business_type = 'INTEGRATION_TASK' AND business_id = {task_id};")
+            mysql_exec("alop_integration", f"DELETE FROM integration_task WHERE tenant_id = 100 AND id = {task_id};")
+        if exp_id is not None:
+            mysql_exec("alop_integration", f"DELETE FROM audit_log WHERE tenant_id = 100 AND business_type = 'EXPORT_TASK' AND business_id = {exp_id};")
+            mysql_exec("alop_integration", f"DELETE FROM export_task WHERE tenant_id = 100 AND id = {exp_id};")
+        if imp_id is not None:
+            mysql_exec("alop_integration", f"DELETE FROM audit_log WHERE tenant_id = 100 AND business_type = 'IMPORT_TASK' AND business_id = {imp_id};")
+            mysql_exec("alop_integration", f"DELETE FROM import_task WHERE tenant_id = 100 AND id = {imp_id};")
+        for fid in (bad_file_id, clean_file_id):
+            if fid is not None:
+                mysql_exec("alop_file", f"DELETE FROM file_binding WHERE tenant_id = 100 AND file_id = {fid};")
+                mysql_exec("alop_file", f"DELETE FROM file_object WHERE tenant_id = 100 AND id = {fid};")
+
+
+def run_loop_17_notification_multichannel_hmac_and_cportal(
+    alice_tok: str, manager_tok: str, tenant_user_tok: str, notif_secret: str
+) -> None:
+    loop = "L17-Notification-Multichannel"
+    ts = int(time.time())
+    rule_id = None
+    tmpl_id = None
+    prov_id = None
+    msg_id = None
+    deliv_id = None
+    try:
+        # 1. Rule + Template variable gate (409 missing / 200 rendered) + Preference CAS + Idempotent Enqueue (targeting user 1006)
+        rule_code = f"RULE_E2E_{ts}"
+        tmpl_code = f"TPL_E2E_{ts}"
+        c_rl, r_rl = req(
+            "POST",
+            f"{GW}/api/admin/v1/notification-rules",
+            {
+                "ruleCode": rule_code,
+                "businessEventType": "crm.viewing.completed.v1",
+                "category": "OPERATIONAL",
+                "recipientStrategy": "CUSTOMER",
+                "channels": ["IN_APP", "SMS"],
+                "fallbackPolicy": "NONE",
+                "priority": 50,
+            },
+            token=alice_tok,
+        )
+        rule_id = (r_rl.get("data") or {}).get("id")
+        c_tp, r_tp = req(
+            "POST",
+            f"{GW}/api/admin/v1/notification-templates",
+            {
+                "templateCode": tmpl_code,
+                "channel": "IN_APP",
+                "category": "OPERATIONAL",
+                "subjectTemplate": "带看回访-${name}",
+                "bodyTemplate": "尊敬的{{name}}，您预约的{{unit}}已完成带看。",
+                "plainTextTemplate": "带看完成通知",
+            },
+            token=alice_tok,
+        )
+        tmpl_id = (r_tp.get("data") or {}).get("id")
+        c_pv_miss, r_pv_miss = req(
+            "POST",
+            f"{GW}/api/admin/v1/notification-templates/{tmpl_code}/preview",
+            {"channel": "IN_APP", "variables": {"name": "李租客"}},
+            token=alice_tok,
+        )
+        c_pv_ok, r_pv_ok = req(
+            "POST",
+            f"{GW}/api/admin/v1/notification-templates/{tmpl_code}/preview",
+            {"channel": "IN_APP", "variables": {"name": "李租客", "unit": "APT-A802"}},
+            token=alice_tok,
+        )
+        rendered_body = (r_pv_ok.get("data") or {}).get("renderedBody", "")
+
+        c_pf1, r_pf1 = req(
+            "PUT",
+            f"{GW}/api/admin/v1/notification-preferences/CUSTOMER/1006",
+            {"marketingEmailEnabled": False, "marketingSmsEnabled": False, "transactionalEmailEnabled": True, "transactionalSmsEnabled": True, "preferredChannel": "SMS"},
+            token=alice_tok,
+        )
+        c_pf2, r_pf2 = req(
+            "PUT",
+            f"{GW}/api/admin/v1/notification-preferences/CUSTOMER/1006",
+            {"marketingEmailEnabled": False, "marketingSmsEnabled": False, "transactionalEmailEnabled": True, "transactionalSmsEnabled": True, "preferredChannel": "EMAIL"},
+            token=alice_tok,
+        )
+        v1 = (r_pf1.get("data") or {}).get("version", -1)
+        v2 = (r_pf2.get("data") or {}).get("version", -1)
+
+        dedup = f"e2e:notif:{ts}"
+        enq_payload = {
+            "messageNo": f"MSG-E2E-{ts}",
+            "category": "OPERATIONAL",
+            "businessType": "VIEWING",
+            "businessId": 9001,
+            "ruleCode": rule_code,
+            "triggerKey": "VIEWING_COMPLETED",
+            "recipientRefType": "CUSTOMER",
+            "recipientRefId": 1006,
+            "dedupKey": dedup,
+        }
+        c_e1, r_e1 = req("POST", f"{GW}/api/admin/v1/notifications/enqueue", enq_payload, token=alice_tok)
+        c_e2, r_e2 = req("POST", f"{GW}/api/admin/v1/notifications/enqueue", enq_payload, token=alice_tok)
+        msg_id = (r_e1.get("data") or {}).get("messageId")
+        msg_id2 = (r_e2.get("data") or {}).get("messageId")
+
+        ok_1 = (
+            c_rl == 200 and rule_id is not None
+            and c_tp == 200 and tmpl_id is not None
+            and c_pv_miss == 409 and r_pv_miss.get("code") == "NOTIFICATION_TEMPLATE_VARIABLE_MISSING"
+            and c_pv_ok == 200 and "李租客" in rendered_body and "APT-A802" in rendered_body
+            and c_pf1 == 200 and c_pf2 == 200 and v2 == v1 + 1
+            and c_e1 == 200 and c_e2 == 200 and msg_id is not None and msg_id == msg_id2
+        )
+        record(
+            loop,
+            "Notification Rule/Template render gate (409/200) + Preference CAS + Idempotent targeted enqueue",
+            ok_1,
+            f"rule={rule_id}, tpl={tmpl_id}, miss={c_pv_miss}, prefV={v1}->{v2}, msg={msg_id}/{msg_id2}",
+        )
+
+        # 2. C-Portal unread inbox -> cross-user IDOR mark-read 404 -> owner mark-read 200 READ -> vanished from unreadOnly
+        c_un1, r_un1 = req("GET", f"{GW}/api/app/v1/notifications/me?unreadOnly=true", token=tenant_user_tok)
+        in_unread_before = any(m.get("notificationId") == msg_id for m in (r_un1.get("data") or []))
+        c_idor, _ = req("POST", f"{GW}/api/app/v1/notifications/{msg_id}/read", token=manager_tok)
+        c_rd, r_rd = req("POST", f"{GW}/api/app/v1/notifications/{msg_id}/read", token=tenant_user_tok)
+        c_un2, r_un2 = req("GET", f"{GW}/api/app/v1/notifications/me?unreadOnly=true", token=tenant_user_tok)
+        in_unread_after = any(m.get("notificationId") == msg_id for m in (r_un2.get("data") or []))
+
+        # Webhook HMAC anti-replay check (when callback secret is provided)
+        cb_ok = True
+        cb_detail = "cb=skipped"
+        if notif_secret and msg_id is not None:
+            c_pc, r_pc = req(
+                "POST",
+                f"{GW}/api/admin/v1/notification-provider-configs",
+                {
+                    "channel": "SMS",
+                    "providerMode": "PLATFORM_PROVIDER",
+                    "providerCode": "aliyun",
+                    "senderIdentity": "ALOP_E2E",
+                    "credentialRef": "secret://alop/sms/aliyun-e2e",
+                    "callbackSecretRef": "secret://alop/sms/cb",
+                },
+                token=alice_tok,
+            )
+            prov_id = (r_pc.get("data") or {}).get("id")
+            deliv_id = int(ts * 100 + 77)
+            prov_msg_id = f"ALIYUN-E2E-{ts}"
+            mysql_exec(
+                "alop_notification",
+                f"INSERT INTO notification_delivery "
+                f"(id, tenant_id, notification_message_id, channel, template_code, template_version, "
+                f"recipient_type, recipient_address_ciphertext, recipient_address_hash, "
+                f"provider_code, provider_message_id, provider_request_no, status, retry_count, version, created_at, updated_at) "
+                f"VALUES ({deliv_id}, 100, {msg_id}, 'SMS', '{tmpl_code}', 1, "
+                f"'TO', 'enc:13800008888', 'hash-e2e-{ts}', "
+                f"'aliyun', '{prov_msg_id}', 'REQ-E2E-{ts}', 'SENT', 0, 0, NOW(3), NOW(3));",
+            )
+            cb_body = json.dumps({"providerMessageId": prov_msg_id, "status": "DELIVERED"}).encode("utf-8")
+            cb_url = f"{GW}/callbacks/notification/sms/aliyun"
+            c_forged, _ = req_signed_callback(cb_url, cb_body, signature_override="00" * 32)
+
+            now_ts = str(int(time.time()))
+            nonce = f"nonce-e2e-{ts}"
+            sig_input = f"{now_ts}.{nonce}.".encode("utf-8") + cb_body
+            valid_sig = hmac.new(notif_secret.encode("utf-8"), sig_input, hashlib.sha256).hexdigest()
+
+            def _send_cb() -> tuple[int, dict]:
+                r_req = urllib.request.Request(
+                    cb_url,
+                    data=cb_body,
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Callback-Signature": valid_sig,
+                        "X-Callback-Timestamp": now_ts,
+                        "X-Callback-Nonce": nonce,
+                    },
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(r_req, timeout=15) as resp:
+                        raw = resp.read().decode("utf-8")
+                        return resp.status, (json.loads(raw) if raw else {})
+                except urllib.error.HTTPError as e:
+                    raw = e.read().decode("utf-8")
+                    try:
+                        return e.code, (json.loads(raw) if raw else {})
+                    except Exception:
+                        return e.code, {"raw": raw}
+
+            c_cb_ok, r_cb_ok = _send_cb()
+            c_cb_rep, r_cb_rep = _send_cb()
+            cb_ok = (
+                c_forged == 403
+                and c_cb_ok == 200 and r_cb_ok.get("updated") is True and r_cb_ok.get("status") == "DELIVERED"
+                and c_cb_rep == 403 and r_cb_rep.get("code") == "REPLAY_DETECTED"
+            )
+            cb_detail = f"forged={c_forged}, valid={c_cb_ok}/{r_cb_ok.get('updated')}, replay={c_cb_rep}/{r_cb_rep.get('code')}"
+
+        ok_2 = (
+            c_un1 == 200 and in_unread_before
+            and c_idor == 404
+            and c_rd == 200 and (r_rd.get("data") or {}).get("status") == "READ"
+            and c_un2 == 200 and not in_unread_after
+            and cb_ok
+        )
+        record(
+            loop,
+            "C-Portal unread->IDOR 404->READ receipt & Notification HMAC callback (403/200/403 replay)",
+            ok_2,
+            f"before={in_unread_before}, idor={c_idor}, read={c_rd}, after={in_unread_after}, {cb_detail}",
+        )
+    finally:
+        if deliv_id is not None:
+            mysql_exec("alop_notification", f"DELETE FROM notification_delivery WHERE tenant_id = 100 AND id = {deliv_id};")
+        if msg_id is not None:
+            mysql_exec("alop_notification", f"DELETE FROM notification_message WHERE tenant_id = 100 AND id = {msg_id};")
+        if prov_id is not None:
+            mysql_exec("alop_notification", f"DELETE FROM notification_provider_config WHERE tenant_id = 100 AND id = {prov_id};")
+        if tmpl_id is not None:
+            mysql_exec("alop_notification", f"DELETE FROM notification_template WHERE tenant_id = 100 AND id = {tmpl_id};")
+        if rule_id is not None:
+            mysql_exec("alop_notification", f"DELETE FROM notification_rule WHERE tenant_id = 100 AND id = {rule_id};")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-docker-health", action="store_true")
@@ -2713,6 +3568,7 @@ def main() -> int:
     parser.add_argument("--skip-sandbox", action="store_true")
     parser.add_argument("--internal-token", default=os.environ.get("ALOP_LOCAL_INTERNAL_AUTH_TOKEN", ""))
     parser.add_argument("--payment-callback-secret", default=os.environ.get("ALOP_LOCAL_PAYMENT_CALLBACK_SECRET", ""))
+    parser.add_argument("--notification-callback-secret", default=os.environ.get("ALOP_LOCAL_NOTIFICATION_CALLBACK_SECRET", ""))
     parser.add_argument("--nacos-url", default=os.environ.get("ALOP_LOCAL_NACOS_URL", ""))
     parser.add_argument("--nacos-namespace", default=os.environ.get("ALOP_LOCAL_NACOS_NAMESPACE", "alop"))
     args = parser.parse_args()
@@ -2740,6 +3596,12 @@ def main() -> int:
     run_loop_11_owner_settlement(alice_tok, auditor_tok)
     run_loop_12_sales_presale(alice_tok, manager_tok, tenant_user_tok)
     run_loop_13_ap_batch_payout(alice_tok, auditor_tok, args.internal_token)
+    run_loop_14_crm_lifecycle(alice_tok, manager_tok, tenant_user_tok, args.internal_token)
+    run_loop_15_hr_leave_workflow_and_ops_sla(alice_tok, manager_tok, args.internal_token)
+    run_loop_16_file_rustfs_and_integration_lifecycle(alice_tok, manager_tok, args.internal_token)
+    run_loop_17_notification_multichannel_hmac_and_cportal(
+        alice_tok, manager_tok, tenant_user_tok, args.notification_callback_secret
+    )
 
     passed = sum(1 for r in RESULTS if r.passed)
     failed = len(RESULTS) - passed

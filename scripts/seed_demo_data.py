@@ -110,7 +110,29 @@ INSERT IGNORE INTO permission (id, permission_code, permission_name, module_code
   (4066, 'finance:manual-collection', 'Manual Collection & Allocation', 'finance'),
   (4067, 'finance:receivable:view', 'View Finance Receivables', 'finance'),
   (4068, 'ap:payment-request:create', 'Create AP Payment Requests', 'ap'),
-  (4069, 'owner:settlement:view', 'View Owner Settlement Batches', 'owner');
+  (4069, 'owner:settlement:view', 'View Owner Settlement Batches', 'owner'),
+  (4070, 'crm:quotation:create', 'Create and Send CRM Quotations', 'crm'),
+  (4071, 'crm:quotation:approve', 'Accept CRM Quotations', 'crm'),
+  (4072, 'notification:rule:view', 'View Notification Rules & Preferences', 'notification'),
+  (4073, 'notification:rule:manage', 'Manage Notification Rules & Preferences', 'notification'),
+  (4074, 'notification:template:view', 'View & Preview Notification Templates', 'notification'),
+  (4075, 'notification:template:manage', 'Manage Notification Templates', 'notification'),
+  (4076, 'notification:provider:manage', 'Manage Notification Provider Configs', 'notification'),
+  (4077, 'notification:delivery:view', 'View Notification Deliveries', 'notification'),
+  (4078, 'notification:delivery:retry', 'Enqueue & Retry Notification Deliveries', 'notification'),
+  (4079, 'finance:allocation:reverse', 'Reverse Finance Allocations', 'finance'),
+  (4080, 'finance:unidentified:view', 'View Unidentified Receipts', 'finance'),
+  (4081, 'finance:unidentified:claim', 'Claim Unidentified Receipts', 'finance'),
+  (4082, 'finance:unidentified:refund', 'Refund Unidentified Receipts', 'finance'),
+  (4083, 'payment:close', 'Close Payment Orders', 'payment'),
+  (4084, 'payment:merchant:view', 'View Payment Merchants', 'payment'),
+  (4085, 'payment:merchant:manage', 'Manage Payment Merchants', 'payment'),
+  (4086, 'parking:view', 'View Parking Spaces', 'asset'),
+  (4087, 'parking:manage', 'Manage Parking Spaces', 'asset'),
+  (4088, 'utility:meter:manage', 'Manage Utility Meters', 'asset'),
+  (4089, 'utility:reading:submit', 'Submit Utility Meter Readings', 'asset'),
+  (4090, 'utility:reading:verify', 'Verify Utility Meter Readings', 'asset'),
+  (4091, 'utility:reading:correct', 'Correct Utility Meter Readings', 'asset');
 
 INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4015), (3001, 4016), (3001, 4017), (3001, 4018), (3001, 4019),
@@ -121,11 +143,15 @@ INSERT IGNORE INTO role_permission (role_id, permission_id) VALUES
   (3001, 4054), (3001, 4055), (3001, 4056), (3001, 4057),
   (3001, 4058), (3001, 4059), (3001, 4060), (3001, 4061),
   (3001, 4062), (3001, 4063), (3001, 4064), (3001, 4065), (3001, 4066), (3001, 4067), (3001, 4068), (3001, 4069),
+  (3001, 4070), (3001, 4071), (3001, 4072), (3001, 4073), (3001, 4074), (3001, 4075), (3001, 4076), (3001, 4077),
+  (3001, 4078), (3001, 4079), (3001, 4080), (3001, 4081), (3001, 4082), (3001, 4083), (3001, 4084), (3001, 4085),
+  (3001, 4086), (3001, 4087), (3001, 4088), (3001, 4089), (3001, 4090), (3001, 4091),
   (3011, 4058), (3011, 4059), (3011, 4060), (3011, 4061),
   (3011, 4062), (3011, 4063), (3011, 4064), (3011, 4065), (3011, 4066), (3011, 4067),
   (3012, 4008), (3012, 4055), (3012, 4058), (3012, 4059), (3012, 4060), (3012, 4061),
   (3012, 4062), (3012, 4064), (3012, 4065), (3012, 4067), (3012, 4068), (3012, 4069),
-  (3013, 4058);
+  (3012, 4079), (3012, 4080), (3012, 4081), (3012, 4082), (3012, 4084),
+  (3013, 4058), (3013, 4070), (3013, 4086), (3013, 4087), (3013, 4088), (3013, 4089), (3013, 4090);
 
 INSERT IGNORE INTO tenant_user_membership (id, tenant_id, user_id, employee_no, display_name, status, version) VALUES
   (5011, 100, 1002, 'EMP-1002', '林出纳（财务）',   'ACTIVE', 0),
@@ -1042,11 +1068,13 @@ def seed_rustfs_public_media() -> None:
         print("[SEED] Skipping RustFS media upload: static images dir not found.")
         return
 
-    print(f"[SEED] Provisioning RustFS public bucket '{RUSTFS_PUBLIC_BUCKET}' and listing photos...")
+    print(f"[SEED] Provisioning RustFS public bucket '{RUSTFS_PUBLIC_BUCKET}' and private bucket 'alop-assets'...")
     c_bkt, r_bkt = _s3_signed_request("PUT", f"/{RUSTFS_PUBLIC_BUCKET}")
     if c_bkt not in (200, 204, 409):
         print(f"[WARN] RustFS bucket create returned HTTP {c_bkt}: {r_bkt[:160]}")
         return
+    # Private bucket for alop-file presigned uploads/downloads (no anonymous read policy)
+    _s3_signed_request("PUT", "/alop-assets")
 
     policy = json.dumps({
         "Version": "2012-10-17",

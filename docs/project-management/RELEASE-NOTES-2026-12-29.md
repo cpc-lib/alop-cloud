@@ -48,7 +48,12 @@
 - **业主托管分成双向闭环（Loop 11）**：打通 `alop-owner-settlement`（审批写 `owner-settlement.statement.approved.v1` Outbox）→ RabbitMQ → `alop-ap`（Inbox 自动生成 `AP-OSB-*`）→ Dubbo 3 Triple → `alop-payment`（新增 `POST /api/admin/v1/withdraws/{id}/confirm-bank-receipt` SoD 双人银行回单确认并写 `payment.withdraw.succeeded.v1` Outbox）→ RabbitMQ → `alop-ap`（批量核销 `PAID` + `payout_order` 回执并写 `ap.payout.completed.v1`）→ RabbitMQ → `alop-owner-settlement`（批次自动置为 `SETTLED`）。
 - **预售与产权销售全生命周期闭环（Loop 12）**：`SalePresaleV1Controller` 补全定金确认、里程碑查询/结清、按揭放款、佣金计提/生效 6 项端点，端到端贯通 `alop-agreement` → `alop-billing`（`SBILL-*` + 3% 面积补差账单）、`alop-ap`（`AP-COM-*` 佣金应付）、`alop-asset`（5-Gate 过户落 `SOLD` + `asset.resource.sold.v1`）、C 端 `/api/app/v1/sales/progress` IDOR 隔离及 SoD 退房双人复核。
 - **供应商多单批量请款与完整出款回执闭环（Loop 13）**：验证强 Token `/internal/ap/v1/operations/payables`、跨供应商混拼拦 `400`、多笔应付合并请款经 Dubbo 3 桥接 `alop-payment` 双人回单确认后，自动反向批量核销全部应付单并落 `payout_order` 回执与 `audit_log`；同步修复全仓 9 处 MySQL `UPDATE ... SET` 从左到右求值状态缺陷（`ApMapper` / `SalePresaleMapper` / `FinanceMapper`）与 5 个服务的 Spring `SqlSessionFactory` 显式本地事务边界缺陷。
-- **管理端 / 小程序 UI 对齐与静态上线门禁**：管理端补齐出款「登记回单（SoD 双人复核）」弹窗、应付多选批量请款与请款单/业主结算批次台账（同步修复 `approveSettlement` `?version=` 传参）、预售里程碑结清/按揭放款/渠道佣金生效；小程序补齐 `NOT_SUBMITTED`/`REJECTED`/`REVOKED` 备案中文状态；新增 `scripts/verify_production_readiness.py` 固化冻结规范、K8s `36/36` Secret 双向对齐、Nacos 规则、前端 `@/` 导入与 Mapper XML 安全审计。
+- **管理端 / 小程序 UI 对齐与静态上线门禁**：管理端补齐出款「登记回单（SoD 双人复核）」弹窗、应付多选批量请款与请款单/业主结算批次台账（同步修复 `approveSettlement` `?version=` 传参）、预售里程碑结清/按揭放款/渠道佣金生效；小程序补齐 `NOT_SUBMITTED`/`REJECTED`/`REVOKED` 备案中文状态；新增 `scripts/verify_production_readiness.py` 固化冻结规范、K8s `36/36` Secret 双向对齐、Nacos 规则、前端 `@/` 导入、Mapper XML 安全审计与全仓 `75/75` RBAC 权限种子对账。
+- **非资金辅助域深度闭环加固（Loop 14–17）与平台级契约修复**：
+  - `alop-crm` 修复 `convertLead` 原子 CAS 转化并补齐商机阶段推进（含 `opportunity_stage_history`）、带看完成与网关路由；
+  - `alop-operations` 在 Compose / K8s 全环境开启 `ALOP_OPERATIONS_HR_LEAVE_APPROVAL_GATE_ENABLED=true` 贯通 Dubbo 3 请假审批流与 SoD 拦截；
+  - `alop-integration` 补齐任务创建及导入/导出列表与完结闭环（关联 `alop-file` 真实 RustFS `fileId`）；`alop-notification` 支持定向 `recipientRefId` 站内信入队；
+  - 修复 `IntegrationFileConsole` / `ResourceMediaStudio` / `NotificationTenantConsole` 4 处前后端字段/枚举契约缺陷；补齐 `seed_demo_data.py` 22 项缺失权限（`75/75` 全覆盖）与 `alop-assets` 私有桶；`verify_closed_loops.py` 扩充至 **17 大闭环 / 75 项断言**。
 
 ---
 
@@ -61,7 +66,7 @@
 | **32 容器空库冷启动 13 大全链路闭环** | `start_local_stack.py --skip-build --nacos-rpc` → `seed_demo_data.py` → `verify_closed_loops.py --nacos-url http://127.0.0.1:8848` | **32/32 容器 healthy，SUMMARY: `65/65 PASSED, 0 FAILED`**（L1–L13 全绿：覆盖租赁/支付/报修/开票/Saga/强Token/Nacos+Sentinel+Dubbo3/治理审计，以及 **L11 业主托管分成 3/3**、**L12 预售认购过户 6/6**、**L13 供应商多单批量付款回执 2/2**） |
 | **三端前端生产构建** | `alop-admin-web` (`tsc --noEmit && vite build`) + `alop-miniapp` (`build:h5` & `build:mp-weixin`) | **3/3 全部 PASS**（最新 `alop-admin-web` `12.46s`），零跨目录相对导入（`frontend_rel_imports=0`） |
 | **双端真机浏览器 E2E 核验** | `5173` 管理端（含微服务治理控制台 22 服务 / 6 契约 / 13 规则）+ `5174` 用户端 H5 | **0 控制台报错、0 异常 5xx**，实景房源图正常渲染 |
-| **上线前静态门禁（K8s / Nacos / 红线审计）** | `python scripts/verify_production_readiness.py` | **`GO_LIVE_GATE: ALL CHECKS PASSED`**：`SPEC_EXIT=0`、`k8s_docs=68`、`dubbo_ports=21/21`、`nacos_ns=alop`、`gov_alerts=4/4`、`secret_parity=36/36`、5 份 Nacos JSON 零密文、前端 0 相对导入、Mapper XML 0 悲观锁 / 0 `Map resultType` / 0 MySQL `SET` 求值隐患 |
+| **上线前静态门禁（K8s / Nacos / RBAC / 红线审计）** | `python scripts/verify_production_readiness.py` | **`GO_LIVE_GATE: ALL CHECKS PASSED`**：`SPEC_EXIT=0`、`k8s_docs=68`、`dubbo_ports=21/21`、`nacos_ns=alop`、`gov_alerts=4/4`、`secret_parity=36/36`、HR/报价审批门禁双开、`RBAC 75/75` 全覆盖、5 份 Nacos JSON 零密文、前端 0 相对导入、Mapper XML 0 悲观锁 / 0 `Map resultType` / 0 MySQL `SET` 求值隐患 |
 | **冻结基线与代码门禁** | `git diff --exit-code -- spec/alop-v7.0/` | **`SPEC_EXIT=0`** |
 
 ---
