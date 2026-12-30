@@ -29,9 +29,8 @@ public class OperationsServiceConfiguration {
 
   @Bean
   OperationsWorkOrderService operationsWorkOrderService(
-      SqlSessionFactory sqlSessionFactory, @Value("${alop.operations.worker-id:29}") long workerId) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
-    return new OperationsWorkOrderService(sqlSessionFactory, ids::nextId);
+      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator operationsIdGenerator) {
+    return new OperationsWorkOrderService(sqlSessionFactory, operationsIdGenerator::nextId);
   }
 
   @Bean

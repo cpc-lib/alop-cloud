@@ -64,6 +64,8 @@ def check_k8s_manifests() -> None:
     referenced_secret_keys: set[str] = set()
     example_secret_keys: set[str] = set()
     eso_secret_keys: set[str] = set()
+    worker_id_bases: list[tuple[str, int]] = []
+    worker_offset_re = re.compile(r'ALOP_[A-Z_]+_WORKER_ID="\$\(\(ORD \+ (\d+)\)\)"')
 
     k8s_files = sorted(k8s_dir.rglob("*.yaml")) + sorted((ROOT / "deployment" / "k8s-overlays").rglob("*.yaml"))
     for p in k8s_files:
@@ -98,6 +100,11 @@ def check_k8s_manifests() -> None:
             if kind in ("Deployment", "StatefulSet"):
                 containers = ((d.get("spec") or {}).get("template") or {}).get("spec", {}).get("containers", [])
                 for c in containers:
+                    if kind == "StatefulSet" and p.name == "services.yaml":
+                        cmd_txt = " ".join(str(a) for a in ((c.get("command") or []) + (c.get("args") or [])))
+                        m_off = worker_offset_re.search(cmd_txt)
+                        if m_off:
+                            worker_id_bases.append((c.get("name", name), int(m_off.group(1))))
                     for port in c.get("ports") or []:
                         if port.get("name") == "dubbo-tri":
                             dubbo_ports += 1
@@ -153,9 +160,21 @@ def check_k8s_manifests() -> None:
     assert not missing_in_example, f"secretKeyRef missing in secrets.example.yaml: {missing_in_example}"
     assert not missing_in_eso, f"secretKeyRef missing in external-secrets.example.yaml: {missing_in_eso}"
 
+    # Verify 21/21 StatefulSets allocate strictly disjoint Snowflake WORKER_ID stride-32 ranges within [0..1023]
+    assert len(worker_id_bases) == 21, f"Expected 21 StatefulSet WORKER_ID bases, got {len(worker_id_bases)}"
+    sorted_bases = sorted(worker_id_bases, key=lambda kv: kv[1])
+    for idx, (svc_name, base) in enumerate(sorted_bases):
+        assert 0 <= base and base + 31 <= 1023, f"Snowflake WORKER_ID range out of 10-bit bounds for {svc_name}: {base}"
+        if idx > 0:
+            prev_name, prev_base = sorted_bases[idx - 1]
+            assert base - prev_base >= 32, (
+                f"Snowflake WORKER_ID stride overlap between {prev_name} ({prev_base}) and {svc_name} ({base})"
+            )
+
     print(
-        f"[PASS] K8s manifests: docs={docs}, dubbo_ports={dubbo_ports}/21, nacos_ns={nacos_ns}, "
-        f"gov_alerts={len(sentinel_alerts)}/4, secret_parity={len(referenced_secret_keys)}/{len(referenced_secret_keys)}"
+        f"[PASS] K8s manifests: docs={docs}, dubbo_ports={dubbo_ports}/21, worker_strides=21/21(>=32), "
+        f"nacos_ns={nacos_ns}, gov_alerts={len(sentinel_alerts)}/4, "
+        f"secret_parity={len(referenced_secret_keys)}/{len(referenced_secret_keys)}"
     )
 
 

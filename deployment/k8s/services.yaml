@@ -106,7 +106,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_TENANT_WORKER_ID="$((ORD + 1))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_TENANT_WORKER_ID="$((ORD + 32))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -288,7 +288,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_IAM_WORKER_ID="$((ORD + 1))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_IAM_WORKER_ID="$((ORD + 64))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -397,7 +397,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_ORGANIZATION_WORKER_ID="$((ORD + 30))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_ORGANIZATION_WORKER_ID="$((ORD + 96))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -516,7 +516,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_INFRA_WORKER_ID="$((ORD + 24))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_INFRA_WORKER_ID="$((ORD + 128))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -625,7 +625,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_WORKFLOW_WORKER_ID="$((ORD + 35))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_WORKFLOW_WORKER_ID="$((ORD + 160))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -748,7 +748,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_ASSET_WORKER_ID="$((ORD + 16))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_ASSET_WORKER_ID="$((ORD + 192))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -859,7 +859,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_RESERVATION_WORKER_ID="$((ORD + 33))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_RESERVATION_WORKER_ID="$((ORD + 224))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -968,7 +968,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_CRM_WORKER_ID="$((ORD + 19))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_CRM_WORKER_ID="$((ORD + 256))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1089,7 +1089,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_AGREEMENT_WORKER_ID="$((ORD + 14))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_AGREEMENT_WORKER_ID="$((ORD + 288))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1212,7 +1212,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_BILLING_WORKER_ID="$((ORD + 18))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_BILLING_WORKER_ID="$((ORD + 320))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1321,7 +1321,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_TAX_WORKER_ID="$((ORD + 34))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_TAX_WORKER_ID="$((ORD + 352))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1474,7 +1474,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_PAYMENT_WORKER_ID="$((ORD + 11))"; export ALOP_OUTBOX_RELAY_WORKER_ID="$((ORD + 11))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_PAYMENT_WORKER_ID="$((ORD + 384))"; export ALOP_OUTBOX_RELAY_WORKER_ID="$((ORD + 384))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1601,7 +1601,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_FINANCE_WORKER_ID="$((ORD + 12))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_FINANCE_WORKER_ID="$((ORD + 416))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1758,7 +1758,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_INVOICE_WORKER_ID="$((ORD + 26))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_INVOICE_WORKER_ID="$((ORD + 448))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -1887,7 +1887,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_AP_WORKER_ID="$((ORD + 15))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_AP_WORKER_ID="$((ORD + 480))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -2000,7 +2000,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_OWNER_SETTLEMENT_WORKER_ID="$((ORD + 31))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_OWNER_SETTLEMENT_WORKER_ID="$((ORD + 512))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -2140,7 +2140,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_NOTIFICATION_WORKER_ID="$((ORD + 28))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_NOTIFICATION_WORKER_ID="$((ORD + 544))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -2269,7 +2269,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_OPERATIONS_WORKER_ID="$((ORD + 29))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_OPERATIONS_WORKER_ID="$((ORD + 576))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -2391,7 +2391,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_SEARCH_WORKER_ID="$((ORD + 36))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_SEARCH_WORKER_ID="$((ORD + 608))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -2526,7 +2526,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_FILE_WORKER_ID="$((ORD + 21))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_FILE_WORKER_ID="$((ORD + 640))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
@@ -2635,7 +2635,7 @@ spec:
         command:
         - sh
         - -c
-        - ORD="${HOSTNAME##*-}"; export ALOP_INTEGRATION_WORKER_ID="$((ORD + 25))"; exec java $JAVA_OPTS -jar /app/app.jar
+        - ORD="${HOSTNAME##*-}"; export ALOP_INTEGRATION_WORKER_ID="$((ORD + 672))"; exec java $JAVA_OPTS -jar /app/app.jar
       volumes:
       - name: mtls-certs
         secret:
