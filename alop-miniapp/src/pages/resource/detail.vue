@@ -137,9 +137,12 @@ const galleryItems = ref<GalleryItem[]>([])
 const galleryFilter = ref<'ALL' | 'IMAGE' | 'FLOOR_PLAN'>('ALL')
 const currentSlide = ref(0)
 
-const filteredGallery = computed(() => {
-  const fallback = detail.value?.coverUrl || detail.value?.coverImage || heroImage.value
-  const src = galleryItems.value.length > 0 ? galleryItems.value : [{ publicUrl: fallback, mediaType: 'IMAGE', roomTag: 'LIVING', caption: '' }]
+const filteredGallery = computed<GalleryItem[]>(() => {
+  const fallback = String(detail.value?.coverUrl || detail.value?.coverImage || heroImage.value || '')
+  const src: GalleryItem[] =
+    galleryItems.value.length > 0
+      ? galleryItems.value
+      : [{ publicUrl: fallback, mediaType: 'IMAGE', roomTag: 'LIVING', caption: '' }]
   if (galleryFilter.value === 'ALL') return src
   const matched = src.filter((g) => (g.mediaType || 'IMAGE') === galleryFilter.value)
   return matched.length > 0 ? matched : src
