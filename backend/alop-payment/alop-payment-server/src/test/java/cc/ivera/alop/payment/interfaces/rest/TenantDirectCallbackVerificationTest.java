@@ -61,10 +61,12 @@ class TenantDirectCallbackVerificationTest {
       st.execute("""
           CREATE TABLE payment_transaction (
             id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, payment_order_id BIGINT NOT NULL,
-            channel VARCHAR(32) NOT NULL, channel_trade_no VARCHAR(128) NOT NULL,
+            channel VARCHAR(32) NOT NULL, provider_merchant_id VARCHAR(64) NOT NULL DEFAULT '',
+            channel_trade_no VARCHAR(128) NOT NULL,
             transaction_type VARCHAR(32) NOT NULL, amount DECIMAL(18,2) NOT NULL,
             currency CHAR(3) NOT NULL, status VARCHAR(32) NOT NULL,
-            occurred_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, raw_payload_hash VARCHAR(128) NULL
+            occurred_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, raw_payload_hash VARCHAR(128) NULL,
+            UNIQUE (channel, provider_merchant_id, channel_trade_no)
           )
           """);
       st.execute("""

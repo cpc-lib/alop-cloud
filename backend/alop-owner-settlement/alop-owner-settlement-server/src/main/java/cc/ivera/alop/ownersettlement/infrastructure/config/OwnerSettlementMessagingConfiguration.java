@@ -50,9 +50,8 @@ public class OwnerSettlementMessagingConfiguration {
   ApPayoutCompletedConsumer apPayoutCompletedConsumer(
       DataSource dataSource,
       InternalEventContext.Provider internalContextProvider,
-      @Value("${alop.owner-settlement.worker-id:31}") long workerId) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+      SnowflakeIdGenerator ownerSettlementIdGenerator) {
     return new ApPayoutCompletedConsumer(
-        dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, Clock.systemUTC());
+        dataSource, new JdbcInboxDeduplicator(ownerSettlementIdGenerator), internalContextProvider, Clock.systemUTC());
   }
 }

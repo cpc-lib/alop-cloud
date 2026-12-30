@@ -136,6 +136,27 @@
     SELECT version FROM payable WHERE tenant_id = #{tenantId} AND id = #{payableId}
   </select>
 
+  <update id="bumpPayableVersionCas">
+    UPDATE payable
+    SET version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{payableId}
+      AND status IN ('OPEN', 'PARTIAL')
+      AND version = #{expectedVersion}
+  </update>
+
+  <select id="sumActiveRequestedAmountForPayable" resultType="java.math.BigDecimal">
+    SELECT COALESCE(SUM(i.amount), 0)
+    FROM payment_request_item i
+    INNER JOIN payment_request r
+      ON r.tenant_id = i.tenant_id
+     AND r.id = i.payment_request_id
+    WHERE i.tenant_id = #{tenantId}
+      AND i.payable_id = #{payableId}
+      AND r.status IN ('DRAFT', 'SUBMITTED', 'APPROVED', 'PROCESSING', 'UNKNOWN')
+  </select>
+
   <insert id="insertPaymentRequest">
     INSERT INTO payment_request (
       id, tenant_id, request_no, supplier_id, currency, requested_amount,
@@ -164,7 +185,29 @@
         updated_at = #{updatedAt}
     WHERE tenant_id = #{tenantId}
       AND id = #{paymentRequestId}
+      AND status IN ('SUBMITTED', 'APPROVED', 'PROCESSING')
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="claimPaymentRequestForWithdrawCas">
+    UPDATE payment_request
+    SET status = 'PROCESSING',
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{paymentRequestId}
       AND status IN ('SUBMITTED', 'APPROVED')
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="revertPaymentRequestFromProcessingCas">
+    UPDATE payment_request
+    SET status = #{targetStatus},
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{paymentRequestId}
+      AND status = 'PROCESSING'
       AND version = #{expectedVersion}
   </update>
 

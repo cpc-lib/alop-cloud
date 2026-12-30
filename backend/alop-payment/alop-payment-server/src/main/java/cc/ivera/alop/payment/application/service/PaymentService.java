@@ -129,7 +129,7 @@ public class PaymentService {
       try {
         PaymentMapper mapper = session.getMapper(PaymentMapper.class);
         mapper.insertPaymentTransaction(
-            idGenerator.getAsLong(), tenantId, order.id(), channel, channelTradeNo,
+            idGenerator.getAsLong(), tenantId, order.id(), channel, "", channelTradeNo,
             order.amount(), order.currency().trim().toUpperCase(), now, bodyHash);
         int updated = mapper.markPaymentOrderSucceededSimple(tenantId, order.id(), order.version(), now);
         if (updated != 1) {

@@ -192,11 +192,25 @@ public class WithdrawOrderService {
           return toView(existing);
         }
         long id = idGenerator.getAsLong();
-        mapper.insert(
-            id, tenantId, withdrawNo, applicantUserId, sourceType, cmd.sourceId(),
-            channel, merchantMode, trimOrNull(cmd.credentialRef()), amount, currency,
-            trimOrNull(cmd.payeeName()), maskedAccount, trimOrNull(cmd.payeeBankName()),
-            trimOrNull(cmd.originalPaymentNo()), initialStatus, now);
+        try {
+          mapper.insert(
+              id, tenantId, withdrawNo, applicantUserId, sourceType, cmd.sourceId(),
+              channel, merchantMode, trimOrNull(cmd.credentialRef()), amount, currency,
+              trimOrNull(cmd.payeeName()), maskedAccount, trimOrNull(cmd.payeeBankName()),
+              trimOrNull(cmd.originalPaymentNo()), initialStatus, now);
+        } catch (RuntimeException dupEx) {
+          if (isDuplicateKey(dupEx)) {
+            session.rollback();
+            try (SqlSession reload = sqlSessionFactory.openSession(true)) {
+              WithdrawOrderEntity raced = reload.getMapper(WithdrawOrderMapper.class)
+                  .findByWithdrawNo(tenantId, withdrawNo);
+              if (raced != null) {
+                return toView(raced);
+              }
+            }
+          }
+          throw dupEx;
+        }
         WithdrawOrderView view = toView(mapper.findById(tenantId, id));
         session.commit();
         committed = true;
@@ -273,8 +287,9 @@ public class WithdrawOrderService {
     }
 
     String previousStatus = order.status();
-    // Advance to SUBMITTED via optimistic CAS first to prevent double-payout race
-    transition(tenantId, withdrawId, expectedVersion, "SUBMITTED", null, null, reviewerId, now, null, now);
+    // Advance to SUBMITTED via optimistic CAS first (with allowedFromStatuses guard) to prevent double-payout race
+    transition(tenantId, withdrawId, expectedVersion, List.of("FROZEN", "PENDING_REVIEW"),
+        "SUBMITTED", null, null, reviewerId, now, null, now);
 
     PayoutChannelPort.PayoutResult result;
     try {
@@ -294,15 +309,30 @@ public class WithdrawOrderService {
       // Fail-closed 503 means provider/cert is not configured and no payout request left the service.
       if (ex.error().httpStatus() == 503) {
         transition(
-            tenantId, withdrawId, expectedVersion + 1, previousStatus,
+            tenantId, withdrawId, expectedVersion + 1, List.of("SUBMITTED"), previousStatus,
+            null, ex.getMessage(), null, null, null, toUtc(clock.instant()));
+      } else {
+        // Provider transport/protocol ambiguity: park in UNKNOWN so WithdrawUnknownQueryJobScheduler reconciles truth.
+        transition(
+            tenantId, withdrawId, expectedVersion + 1, List.of("SUBMITTED"), "UNKNOWN",
             null, ex.getMessage(), null, null, null, toUtc(clock.instant()));
       }
       throw ex;
     } catch (IllegalArgumentException ex) {
       // Local validation failure before any network call: safely revert out of SUBMITTED.
       transition(
-          tenantId, withdrawId, expectedVersion + 1, previousStatus,
+          tenantId, withdrawId, expectedVersion + 1, List.of("SUBMITTED"), previousStatus,
           null, ex.getMessage(), null, null, null, toUtc(clock.instant()));
+      throw ex;
+    } catch (RuntimeException ex) {
+      // Unexpected timeout / I/O exception: never leave order stranded in SUBMITTED; park in UNKNOWN for reconciliation.
+      try {
+        transition(
+            tenantId, withdrawId, expectedVersion + 1, List.of("SUBMITTED"), "UNKNOWN",
+            null, ex.getMessage(), null, null, null, toUtc(clock.instant()));
+      } catch (RuntimeException transitionEx) {
+        ex.addSuppressed(transitionEx);
+      }
       throw ex;
     }
 
@@ -310,7 +340,7 @@ public class WithdrawOrderService {
     Instant doneInstant = clock.instant();
     LocalDateTime finishedAt = ("SUCCEEDED".equals(outcome) || "FAILED".equals(outcome)) ? toUtc(doneInstant) : null;
     transition(
-        tenantId, withdrawId, expectedVersion + 1, outcome,
+        tenantId, withdrawId, expectedVersion + 1, List.of("SUBMITTED"), outcome,
         result.providerBillNo(), result.failReason(), null, null, finishedAt, toUtc(doneInstant),
         order, reviewerId, doneInstant);
     WithdrawOrderView updated = getOrderOrThrow(tenantId, withdrawId);
@@ -355,7 +385,7 @@ public class WithdrawOrderService {
     Instant nowInstant = clock.instant();
     LocalDateTime now = toUtc(nowInstant);
     transition(
-        tenantId, withdrawId, expectedVersion, "SUCCEEDED",
+        tenantId, withdrawId, expectedVersion, List.of("FROZEN", "PENDING_REVIEW"), "SUCCEEDED",
         cleanReceiptNo, trimOrNull(remark), reviewerId, now, now, now,
         order, reviewerId, nowInstant);
     WithdrawOrderView updated = getOrderOrThrow(tenantId, withdrawId);
@@ -385,7 +415,7 @@ public class WithdrawOrderService {
     LocalDateTime now = toUtc(nowInstant);
     LocalDateTime finishedAt = ("SUCCEEDED".equals(outcome) || "FAILED".equals(outcome)) ? now : null;
     transition(
-        tenantId, withdrawId, expectedVersion, outcome,
+        tenantId, withdrawId, expectedVersion, List.of("UNKNOWN"), outcome,
         result.providerBillNo(), result.failReason(), null, null, finishedAt, now,
         order, order.reviewedBy(), nowInstant);
     WithdrawOrderView updated = getOrderOrThrow(tenantId, withdrawId);
@@ -435,7 +465,7 @@ public class WithdrawOrderService {
     Instant nowInstant = clock.instant();
     LocalDateTime now = toUtc(nowInstant);
     transition(
-        tenantId, withdrawId, expectedVersion, "SUCCEEDED", null, null, null, null, now, now,
+        tenantId, withdrawId, expectedVersion, List.of("WAIT_USER_CONFIRM"), "SUCCEEDED", null, null, null, null, now, now,
         order, order.reviewedBy(), nowInstant);
     WithdrawOrderView updated = getOrderOrThrow(tenantId, withdrawId);
     notifyFinanceIfDepositRefund(tenantId, updated, updated.reviewedBy());
@@ -474,6 +504,7 @@ public class WithdrawOrderService {
       long tenantId,
       long id,
       int expectedVersion,
+      List<String> allowedFromStatuses,
       String targetStatus,
       String providerBillNo,
       String failReason,
@@ -481,7 +512,7 @@ public class WithdrawOrderService {
       LocalDateTime reviewedAt,
       LocalDateTime finishedAt,
       LocalDateTime now) {
-    transition(tenantId, id, expectedVersion, targetStatus, providerBillNo, failReason,
+    transition(tenantId, id, expectedVersion, allowedFromStatuses, targetStatus, providerBillNo, failReason,
         reviewedBy, reviewedAt, finishedAt, now, null, reviewedBy, clock.instant());
   }
 
@@ -489,6 +520,7 @@ public class WithdrawOrderService {
       long tenantId,
       long id,
       int expectedVersion,
+      List<String> allowedFromStatuses,
       String targetStatus,
       String providerBillNo,
       String failReason,
@@ -509,7 +541,7 @@ public class WithdrawOrderService {
           switchedAutoCommit = true;
         }
         int updated = session.getMapper(WithdrawOrderMapper.class).transitionStatus(
-            tenantId, id, expectedVersion, targetStatus,
+            tenantId, id, expectedVersion, allowedFromStatuses, targetStatus,
             providerBillNo, failReason, reviewedBy, reviewedAt, finishedAt, now);
         if (updated != 1) {
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
@@ -660,5 +692,25 @@ public class WithdrawOrderService {
 
   private static LocalDateTime toUtc(Instant instant) {
     return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    Throwable cur = ex;
+    while (cur != null) {
+      if (cur instanceof SQLException sqlEx) {
+        String state = sqlEx.getSQLState();
+        int code = sqlEx.getErrorCode();
+        if ("23000".equals(state) || "23505".equals(state) || code == 1062 || code == 23505) {
+          return true;
+        }
+      }
+      String msg = cur.getMessage();
+      if (msg != null && (msg.contains("Duplicate entry") || msg.contains("Unique index")
+          || msg.contains("UNIQUE constraint") || msg.contains("23505"))) {
+        return true;
+      }
+      cur = cur.getCause();
+    }
+    return false;
   }
 }

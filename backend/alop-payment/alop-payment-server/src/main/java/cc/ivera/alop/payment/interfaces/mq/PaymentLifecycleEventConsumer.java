@@ -64,7 +64,28 @@ public final class PaymentLifecycleEventConsumer {
       return HandlingResult.CLOSED;
     }
     domainService.assertCloseAllowed(order, reasonCode);
-    orderRepository.updateStatusWithVersion(order, 0);
+    boolean closed = orderRepository.updateStatusWithVersion(order, order.version());
+    if (!closed) {
+      PaymentOrder latest = orderRepository.findByTenantAndPaymentNo(tenantId, paymentNo).orElse(null);
+      if (latest == null) {
+        return HandlingResult.IGNORED_NOT_FOUND;
+      }
+      if (latest.status() == PaymentOrderStatus.SUCCESS
+          || latest.status() == PaymentOrderStatus.PARTIALLY_REFUNDED
+          || latest.status() == PaymentOrderStatus.REFUNDED) {
+        return HandlingResult.ORPHAN_PAYMENT_MANUAL_REQUIRED;
+      }
+      if (latest.activeAttempt() != null && latest.activeAttempt().status() == PaymentAttemptStatus.UNKNOWN) {
+        return HandlingResult.DEFERRED_UNKNOWN_ATTEMPT;
+      }
+      if (latest.status() == PaymentOrderStatus.CLOSED) {
+        return HandlingResult.CLOSED;
+      }
+      domainService.assertCloseAllowed(latest, reasonCode);
+      if (!orderRepository.updateStatusWithVersion(latest, latest.version())) {
+        throw new IllegalStateException("Concurrent payment order update prevented closing " + paymentNo);
+      }
+    }
     return HandlingResult.CLOSED;
   }
 }

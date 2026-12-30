@@ -21,6 +21,7 @@ public final class RedFlushApplication {
   private Long redInvoiceId;
   private String redInvoiceNo;
   private int version;
+  private transient RedFlushStatus persistedStatus;
 
   private RedFlushApplication(
       long id,
@@ -72,10 +73,15 @@ public final class RedFlushApplication {
       Long redInvoiceId,
       String redInvoiceNo,
       int version) {
-    return new RedFlushApplication(
+    RedFlushApplication app = new RedFlushApplication(
         id, tenantId, originalInvoiceId, reason, requestedAt,
         status, providerRequestNo, redInvoiceId, redInvoiceNo, version);
+    app.persistedStatus = status;
+    return app;
   }
+
+  public RedFlushStatus persistedStatus() { return persistedStatus; }
+  public void markPersisted(RedFlushStatus persistedStatus) { this.persistedStatus = persistedStatus; }
 
   public long id() { return id; }
   public long tenantId() { return tenantId; }

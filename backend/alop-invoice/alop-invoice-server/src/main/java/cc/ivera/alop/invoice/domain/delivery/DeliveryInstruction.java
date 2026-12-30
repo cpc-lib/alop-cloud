@@ -15,6 +15,8 @@ public final class DeliveryInstruction {
     private final long invoiceId;
     private final Instant requestedAt;
     private DeliveryInstructionStatus status;
+    private int version;
+    private transient int persistedVersion = -1;
 
     private DeliveryInstruction(long id, long tenantId, long invoiceId, Instant requestedAt) {
         if (id <= 0 || tenantId <= 0 || invoiceId <= 0) {
@@ -28,6 +30,7 @@ public final class DeliveryInstruction {
         this.invoiceId = invoiceId;
         this.requestedAt = requestedAt;
         this.status = DeliveryInstructionStatus.CREATED;
+        this.version = 0;
     }
 
     public static DeliveryInstruction created(long id, long tenantId, long invoiceId, Instant requestedAt) {
@@ -40,12 +43,37 @@ public final class DeliveryInstruction {
             long invoiceId,
             Instant requestedAt,
             DeliveryInstructionStatus status) {
+        return reconstitute(id, tenantId, invoiceId, requestedAt, status, 0);
+    }
+
+    public static DeliveryInstruction reconstitute(
+            long id,
+            long tenantId,
+            long invoiceId,
+            Instant requestedAt,
+            DeliveryInstructionStatus status,
+            int version) {
         if (status == null) {
             throw new IllegalArgumentException("status must not be null");
         }
         DeliveryInstruction instruction = new DeliveryInstruction(id, tenantId, invoiceId, requestedAt);
         instruction.status = status;
+        instruction.version = Math.max(0, version);
+        instruction.persistedVersion = instruction.version;
         return instruction;
+    }
+
+    public int version() {
+        return version;
+    }
+
+    public int persistedVersion() {
+        return persistedVersion;
+    }
+
+    public void markPersisted(int persistedVersion) {
+        this.persistedVersion = persistedVersion;
+        this.version = persistedVersion;
     }
 
     public long id() {
@@ -91,6 +119,7 @@ public final class DeliveryInstruction {
             throw new BusinessException(INVALID_STATE);
         }
         status = DeliveryInstructionStatus.FAILED;
+        version++;
     }
 
     public void cancel() {
@@ -98,6 +127,7 @@ public final class DeliveryInstruction {
             throw new BusinessException(INVALID_STATE);
         }
         status = DeliveryInstructionStatus.CANCELLED;
+        version++;
     }
 
     private void move(DeliveryInstructionStatus expected, DeliveryInstructionStatus target) {
@@ -105,5 +135,6 @@ public final class DeliveryInstruction {
             throw new BusinessException(INVALID_STATE);
         }
         status = target;
+        version++;
     }
 }

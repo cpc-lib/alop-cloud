@@ -69,6 +69,16 @@ public interface ApMapper {
 
   Integer findPayableVersion(@Param("tenantId") long tenantId, @Param("payableId") long payableId);
 
+  int bumpPayableVersionCas(
+      @Param("tenantId") long tenantId,
+      @Param("payableId") long payableId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
+  BigDecimal sumActiveRequestedAmountForPayable(
+      @Param("tenantId") long tenantId,
+      @Param("payableId") long payableId);
+
   int insertPaymentRequest(
       @Param("id") long id,
       @Param("tenantId") long tenantId,
@@ -92,6 +102,19 @@ public interface ApMapper {
   int executePaymentRequestCas(
       @Param("tenantId") long tenantId,
       @Param("paymentRequestId") long paymentRequestId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
+  int claimPaymentRequestForWithdrawCas(
+      @Param("tenantId") long tenantId,
+      @Param("paymentRequestId") long paymentRequestId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
+  int revertPaymentRequestFromProcessingCas(
+      @Param("tenantId") long tenantId,
+      @Param("paymentRequestId") long paymentRequestId,
+      @Param("targetStatus") String targetStatus,
       @Param("expectedVersion") int expectedVersion,
       @Param("updatedAt") LocalDateTime updatedAt);
 

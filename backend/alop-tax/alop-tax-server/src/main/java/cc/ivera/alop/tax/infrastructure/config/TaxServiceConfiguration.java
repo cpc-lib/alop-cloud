@@ -16,16 +16,20 @@ import org.springframework.context.annotation.Configuration;
 public class TaxServiceConfiguration {
 
   @Bean
+  SnowflakeIdGenerator taxIdGenerator(@Value("${alop.tax.worker-id:34}") long workerId) {
+    return new SnowflakeIdGenerator(workerId);
+  }
+
+  @Bean
   TaxRuleService taxRuleService(
-      SqlSessionFactory sqlSessionFactory, @Value("${alop.tax.worker-id:34}") long workerId) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
-    return new TaxRuleService(sqlSessionFactory, ids::nextId, Clock.systemUTC(), new JdbcAuditLogWriter(ids::nextId));
+      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator taxIdGenerator) {
+    return new TaxRuleService(
+        sqlSessionFactory, taxIdGenerator::nextId, Clock.systemUTC(), new JdbcAuditLogWriter(taxIdGenerator::nextId));
   }
 
   @Bean
   SaleTaxBundleService saleTaxBundleService(
-      SqlSessionFactory sqlSessionFactory, @Value("${alop.tax.worker-id:34}") long workerId) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
-    return new SaleTaxBundleService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
+      SqlSessionFactory sqlSessionFactory, SnowflakeIdGenerator taxIdGenerator) {
+    return new SaleTaxBundleService(sqlSessionFactory, taxIdGenerator::nextId, Clock.systemUTC());
   }
 }

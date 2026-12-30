@@ -14,6 +14,8 @@ public final class Invoice {
     private final BigDecimal amount;
     private InvoiceStatus status;
     private String providerInvoiceNo;
+    private int version;
+    private transient int persistedVersion = -1;
 
     private Invoice(long id, long tenantId, String applicationNo, BigDecimal amount) {
         if (id <= 0 || tenantId <= 0) {
@@ -30,6 +32,7 @@ public final class Invoice {
         this.applicationNo = applicationNo;
         this.amount = amount.setScale(2);
         this.status = InvoiceStatus.DRAFT;
+        this.version = 0;
     }
 
     public static Invoice draft(long id, long tenantId, String applicationNo, BigDecimal amount) {
@@ -43,9 +46,22 @@ public final class Invoice {
             BigDecimal amount,
             InvoiceStatus status,
             String providerInvoiceNo) {
+        return reconstitute(id, tenantId, applicationNo, amount, status, providerInvoiceNo, 0);
+    }
+
+    public static Invoice reconstitute(
+            long id,
+            long tenantId,
+            String applicationNo,
+            BigDecimal amount,
+            InvoiceStatus status,
+            String providerInvoiceNo,
+            int version) {
         Invoice invoice = new Invoice(id, tenantId, applicationNo, amount);
         invoice.status = Objects.requireNonNull(status, "status");
         invoice.providerInvoiceNo = providerInvoiceNo;
+        invoice.version = Math.max(0, version);
+        invoice.persistedVersion = invoice.version;
         return invoice;
     }
 
@@ -71,6 +87,19 @@ public final class Invoice {
 
     public String providerInvoiceNo() {
         return providerInvoiceNo;
+    }
+
+    public int version() {
+        return version;
+    }
+
+    public int persistedVersion() {
+        return persistedVersion;
+    }
+
+    public void markPersisted(int persistedVersion) {
+        this.persistedVersion = persistedVersion;
+        this.version = persistedVersion;
     }
 
     public void submit() {
@@ -122,5 +151,6 @@ public final class Invoice {
             throw new BusinessException(InvoiceErrors.INVALID_STATE);
         }
         status = Objects.requireNonNull(target, "target");
+        version++;
     }
 }

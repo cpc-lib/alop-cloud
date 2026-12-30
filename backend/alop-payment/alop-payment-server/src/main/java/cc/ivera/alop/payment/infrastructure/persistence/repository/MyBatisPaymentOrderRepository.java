@@ -126,7 +126,8 @@ public final class MyBatisPaymentOrderRepository implements PaymentOrderReposito
     Instant paidAt = row.getPaidAt() == null ? null : row.getPaidAt().toInstant(ZoneOffset.UTC);
     return PaymentOrder.rehydrate(
         row.getId(), row.getTenantId(), row.getPaymentNo(), row.getCustomerId(),
-        scene, new Money(row.getAmount(), row.getCurrency()), expireAt, status, paidAt);
+        scene, new Money(row.getAmount(), row.getCurrency()), expireAt, status, paidAt,
+        row.getVersion() == null ? 0 : row.getVersion());
   }
 
   private static PaymentOrderStatus parseStatus(String raw) {

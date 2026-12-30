@@ -54,6 +54,7 @@ public interface WithdrawOrderMapper {
       @Param("tenantId") long tenantId,
       @Param("id") long id,
       @Param("expectedVersion") int expectedVersion,
+      @Param("allowedFromStatuses") List<String> allowedFromStatuses,
       @Param("targetStatus") String targetStatus,
       @Param("providerBillNo") String providerBillNo,
       @Param("failReason") String failReason,

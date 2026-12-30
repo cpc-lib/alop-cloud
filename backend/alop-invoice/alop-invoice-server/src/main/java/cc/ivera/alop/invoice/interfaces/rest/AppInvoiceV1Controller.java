@@ -68,7 +68,7 @@ public class AppInvoiceV1Controller {
     long tenantId = actor.tenantId();
     long customerId = actor.userId();
     String appNo = (req.applicationNo() != null && !req.applicationNo().isBlank())
-        ? req.applicationNo().trim() : "INVAPP-" + System.currentTimeMillis();
+        ? req.applicationNo().trim() : invoiceService.nextApplicationNo();
     BigDecimal amount = req.requestedAmount();
     if (amount == null && req.items() != null) {
       amount = req.items().stream()

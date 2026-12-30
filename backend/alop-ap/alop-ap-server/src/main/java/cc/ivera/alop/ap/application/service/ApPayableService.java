@@ -22,9 +22,13 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
@@ -73,6 +77,9 @@ public class ApPayableService {
   public record PayoutOrderView(
       String payoutNo, long paymentRequestId, long supplierId,
       String currency, BigDecimal amount, String status, Instant succeededAt) {}
+
+  public record ClaimedWithdrawRequest(
+      long requestId, String previousStatus, int versionAfterClaim) {}
 
   public ApPayableService(DataSource dataSource, LongSupplier idGenerator, Clock clock) {
     this(dataSource, idGenerator, clock, null);
@@ -185,6 +192,32 @@ public class ApPayableService {
       throw new IllegalArgumentException("currency and items must not be empty");
     }
     String resolvedCurrency = currency.trim().toUpperCase(Locale.ROOT);
+    // Sort and merge by payableId asc so multi-payable requests acquire row locks in canonical order.
+    Map<Long, BigDecimal> mergedItems = new TreeMap<>();
+    for (PaymentRequestItemCmd item : items) {
+      if (item == null || item.amount() == null || item.amount().compareTo(BigDecimal.ZERO) <= 0) {
+        throw new IllegalArgumentException("payment item amount must be positive");
+      }
+      mergedItems.merge(item.payableId(), item.amount(), BigDecimal::add);
+    }
+
+    // Read expected payable versions BEFORE opening the write TX so our first UPDATE inside
+    // openSession(false) acquires InnoDB X-locks before MySQL RR establishes its MVCC ReadView.
+    Map<Long, Integer> expectedVersions = new HashMap<>();
+    try (SqlSession readSession = sqlSessionFactory.openSession(true)) {
+      ApMapper readMapper = readSession.getMapper(ApMapper.class);
+      for (Long payableId : mergedItems.keySet()) {
+        PayableRowEntity pre = readMapper.findPayableById(tenantId, payableId);
+        if (pre == null) {
+          throw new BusinessException(AP_NOT_FOUND);
+        }
+        if (!"OPEN".equals(pre.getStatus()) && !"PARTIAL".equals(pre.getStatus())) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        expectedVersions.put(payableId, pre.getVersion() == null ? 0 : pre.getVersion());
+      }
+    }
+
     LocalDateTime now = toUtc(clock.instant());
     long requestId = idGenerator.getAsLong();
     String requestNo = "APR-" + requestId;
@@ -192,13 +225,20 @@ public class ApPayableService {
     try (SqlSession session = sqlSessionFactory.openSession(false)) {
       ApMapper mapper = session.getMapper(ApMapper.class);
       try {
+        // 1. Serialize concurrent requests per payable via optimistic version CAS FIRST in the TX.
+        for (Long payableId : mergedItems.keySet()) {
+          int expectedVersion = expectedVersions.get(payableId);
+          if (mapper.bumpPayableVersionCas(tenantId, payableId, expectedVersion, now) != 1) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+        }
+        // 2. Re-read fresh outstanding and active requested sum under serialized parent row version.
         Long supplierId = null;
         BigDecimal total = BigDecimal.ZERO;
-        for (PaymentRequestItemCmd item : items) {
-          if (item.amount() == null || item.amount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("payment item amount must be positive");
-          }
-          PayableRowEntity row = mapper.findPayableSupplierAndOutstanding(tenantId, item.payableId());
+        for (Map.Entry<Long, BigDecimal> entry : mergedItems.entrySet()) {
+          long payableId = entry.getKey();
+          BigDecimal reqAmount = entry.getValue();
+          PayableRowEntity row = mapper.findPayableSupplierAndOutstanding(tenantId, payableId);
           if (row == null) {
             throw new BusinessException(AP_NOT_FOUND);
           }
@@ -209,20 +249,71 @@ public class ApPayableService {
             throw new IllegalArgumentException("All payables in a payment request must share the same supplier");
           }
           BigDecimal outstanding = row.getOutstandingAmount() == null ? BigDecimal.ZERO : row.getOutstandingAmount();
-          if (outstanding.compareTo(item.amount()) < 0) {
+          BigDecimal alreadyRequested = mapper.sumActiveRequestedAmountForPayable(tenantId, payableId);
+          if (alreadyRequested == null) {
+            alreadyRequested = BigDecimal.ZERO;
+          }
+          if (outstanding.subtract(alreadyRequested).compareTo(reqAmount) < 0) {
             throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
           }
-          total = total.add(item.amount());
+          total = total.add(reqAmount);
         }
         mapper.insertPaymentRequest(requestId, tenantId, requestNo, supplierId, resolvedCurrency, total, now);
-        for (PaymentRequestItemCmd item : items) {
-          mapper.insertPaymentRequestItem(idGenerator.getAsLong(), tenantId, requestId, item.payableId(), item.amount());
+        for (Map.Entry<Long, BigDecimal> entry : mergedItems.entrySet()) {
+          mapper.insertPaymentRequestItem(
+              idGenerator.getAsLong(), tenantId, requestId, entry.getKey(), entry.getValue());
         }
         session.commit();
         return new PaymentRequestView(requestId, tenantId, requestNo, supplierId, resolvedCurrency, total, "SUBMITTED", 0);
       } catch (RuntimeException | Error ex) {
         session.rollback();
         throw ex;
+      }
+    }
+  }
+
+  /**
+   * Optimistically claims a {@code SUBMITTED}/{@code APPROVED} payment request into {@code PROCESSING}
+   * before bridging to {@code alop-payment} withdraw creation so concurrent clicks cannot double-bridge.
+   */
+  public ClaimedWithdrawRequest claimPaymentRequestForWithdraw(long tenantId, long paymentRequestId)
+      throws SQLException {
+    LocalDateTime now = toUtc(clock.instant());
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      ApMapper mapper = session.getMapper(ApMapper.class);
+      try {
+        PaymentRequestRowEntity req = mapper.findPaymentRequest(tenantId, paymentRequestId);
+        if (req == null) {
+          throw new BusinessException(AP_NOT_FOUND);
+        }
+        String status = req.getStatus();
+        int version = req.getVersion() == null ? 0 : req.getVersion();
+        if (!"SUBMITTED".equals(status) && !"APPROVED".equals(status)) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        if (mapper.claimPaymentRequestForWithdrawCas(tenantId, paymentRequestId, version, now) != 1) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        session.commit();
+        return new ClaimedWithdrawRequest(paymentRequestId, status, version + 1);
+      } catch (RuntimeException | Error ex) {
+        session.rollback();
+        throw ex;
+      }
+    }
+  }
+
+  /** Best-effort revert when downstream bridge rejects fail-closed (503/400) before creating a withdraw order. */
+  public void revertPaymentRequestFromProcessing(
+      long tenantId, long paymentRequestId, String targetStatus, int expectedVersion) {
+    LocalDateTime now = toUtc(clock.instant());
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      try {
+        session.getMapper(ApMapper.class).revertPaymentRequestFromProcessingCas(
+            tenantId, paymentRequestId, targetStatus, expectedVersion, now);
+        session.commit();
+      } catch (RuntimeException ex) {
+        session.rollback();
       }
     }
   }
@@ -260,7 +351,10 @@ public class ApPayableService {
         if (mapper.executePaymentRequestCas(tenantId, paymentRequestId, version, nowUtc) != 1) {
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
-        for (PaymentRequestItemRowEntity itemRow : mapper.listPaymentRequestItems(tenantId, paymentRequestId)) {
+        List<PaymentRequestItemRowEntity> sortedItems = mapper.listPaymentRequestItems(tenantId, paymentRequestId).stream()
+            .sorted(Comparator.comparingLong(PaymentRequestItemRowEntity::getPayableId))
+            .toList();
+        for (PaymentRequestItemRowEntity itemRow : sortedItems) {
           long payableId = itemRow.getPayableId();
           BigDecimal amount = itemRow.getAmount() == null ? BigDecimal.ZERO : itemRow.getAmount();
           PayableRowEntity payableBefore = mapper.findPayableById(tenantId, payableId);
@@ -441,7 +535,9 @@ public class ApPayableService {
     if ("EXECUTED".equals(currentStatus)) {
       return false;
     }
-    if (!"SUBMITTED".equals(currentStatus) && !"APPROVED".equals(currentStatus)) {
+    if (!"SUBMITTED".equals(currentStatus)
+        && !"APPROVED".equals(currentStatus)
+        && !"PROCESSING".equals(currentStatus)) {
       return false;
     }
     if (mapper.executePaymentRequestCas(tenantId, paymentRequestId, reqVersion, nowUtc) != 1) {

@@ -1,5 +1,6 @@
 package cc.ivera.alop.ap.interfaces.rest;
 
+import cc.ivera.alop.ap.application.service.ApPayableService;
 import cc.ivera.alop.ap.application.service.PaymentWithdrawBridgePort;
 import cc.ivera.alop.framework.common.error.BusinessException;
 import cc.ivera.alop.framework.common.tenant.TenantContext;
@@ -7,8 +8,11 @@ import cc.ivera.alop.framework.common.web.ApiEnvelope;
 import cc.ivera.alop.framework.datascope.DataScope;
 import cc.ivera.alop.framework.datascope.RequirePermission;
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -31,9 +35,24 @@ public class ApWithdrawBridgeController {
   public static final String TENANT_CONTEXT_ATTR = "alop.tenantContext";
 
   private final PaymentWithdrawBridgePort bridgePort;
+  private final ApPayableService apPayableService;
 
   public ApWithdrawBridgeController(PaymentWithdrawBridgePort bridgePort) {
+    this(bridgePort, (ApPayableService) null);
+  }
+
+  @Autowired
+  public ApWithdrawBridgeController(
+      PaymentWithdrawBridgePort bridgePort,
+      ObjectProvider<ApPayableService> apPayableServiceProvider) {
+    this(bridgePort, apPayableServiceProvider == null ? null : apPayableServiceProvider.getIfAvailable());
+  }
+
+  public ApWithdrawBridgeController(
+      PaymentWithdrawBridgePort bridgePort,
+      ApPayableService apPayableService) {
     this.bridgePort = Objects.requireNonNull(bridgePort, "bridgePort must not be null");
+    this.apPayableService = apPayableService;
   }
 
   public record CreateWithdrawFromApReq(
@@ -56,7 +75,11 @@ public class ApWithdrawBridgeController {
       @RequestBody CreateWithdrawFromApReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     String tid = (traceId != null && !traceId.isBlank()) ? traceId.trim() : UUID.randomUUID().toString();
+    ApPayableService.ClaimedWithdrawRequest claimed = null;
     try {
+      if (apPayableService != null) {
+        claimed = apPayableService.claimPaymentRequestForWithdraw(actor.tenantId(), requestId);
+      }
       String withdrawNo = "AP-WD-" + requestId;
       PaymentWithdrawBridgePort.CreateWithdrawBridgeRes res = bridgePort.createWithdrawOrder(
           new PaymentWithdrawBridgePort.CreateWithdrawBridgeReq(
@@ -75,11 +98,23 @@ public class ApWithdrawBridgeController {
               req.payeeBankName()));
       return ResponseEntity.ok(ApiEnvelope.ok(res, tid));
     } catch (BusinessException ex) {
+      if (claimed != null && apPayableService != null
+          && (ex.error().httpStatus() == 503 || ex.error().httpStatus() == 400)) {
+        apPayableService.revertPaymentRequestFromProcessing(
+            actor.tenantId(), requestId, claimed.previousStatus(), claimed.versionAfterClaim());
+      }
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
     } catch (IllegalArgumentException ex) {
+      if (claimed != null && apPayableService != null) {
+        apPayableService.revertPaymentRequestFromProcessing(
+            actor.tenantId(), requestId, claimed.previousStatus(), claimed.versionAfterClaim());
+      }
       return ResponseEntity.badRequest()
           .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
+    } catch (SQLException ex) {
+      return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+          .body(ApiEnvelope.error("AP_UNAVAILABLE", "AP database unavailable", tid));
     }
   }
 }

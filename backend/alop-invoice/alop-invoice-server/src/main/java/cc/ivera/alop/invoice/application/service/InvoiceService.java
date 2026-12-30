@@ -644,9 +644,19 @@ public class InvoiceService {
       LocalDateTime syncedAt) {
     InvoiceProviderFileRowEntity existing = mapper.findProviderFileByInvoiceId(tenantId, invoiceId);
     if (existing == null) {
-      mapper.insertProviderFile(
-          idGenerator.getAsLong(), tenantId, invoiceId, provider, serialNo,
-          pdfUrl, ofdUrl, xmlUrl, imgUrls, urlSource, syncedAt);
+      try {
+        mapper.insertProviderFile(
+            idGenerator.getAsLong(), tenantId, invoiceId, provider, serialNo,
+            pdfUrl, ofdUrl, xmlUrl, imgUrls, urlSource, syncedAt);
+      } catch (RuntimeException dupEx) {
+        if (isDuplicateKey(dupEx)) {
+          mapper.updateProviderFile(
+              tenantId, invoiceId, provider, serialNo,
+              pdfUrl, ofdUrl, xmlUrl, imgUrls, urlSource, syncedAt);
+        } else {
+          throw dupEx;
+        }
+      }
     } else {
       mapper.updateProviderFile(
           tenantId, invoiceId, provider, serialNo,
@@ -709,8 +719,9 @@ public class InvoiceService {
       if (mapper.issueApplicationCas(tenantId, applicationId, matchVersion) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      long invoiceId = idGenerator.getAsLong();
       String resolvedInvoiceNo = (invoiceNo != null && !invoiceNo.isBlank())
-          ? invoiceNo.trim() : "INV-" + now.toEpochMilli();
+          ? invoiceNo.trim() : "INV-" + invoiceId;
       String resolvedProvider = (provider != null && !provider.isBlank())
           ? provider.trim().toUpperCase(Locale.ROOT) : "NUONUO";
       BigDecimal amount = app.getRequestedAmount() == null
@@ -721,7 +732,6 @@ public class InvoiceService {
       BigDecimal taxAmount = resolvedRate.compareTo(BigDecimal.ZERO) > 0
           ? amount.multiply(resolvedRate).divide(divisor, 2, RoundingMode.HALF_UP)
           : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
-      long invoiceId = idGenerator.getAsLong();
       mapper.insertBlueInvoice(
           invoiceId, tenantId, resolvedInvoiceNo, applicationId,
           resolvedProvider, app.getInvoiceType(), amount, taxAmount, operatorId, nowUtc);
@@ -1019,11 +1029,14 @@ public class InvoiceService {
                 tenantId, 0L, "INVOICE_APP", appId, "INVOICE_APP_" + norm,
                 "{\"status\":\"UNKNOWN\"}", "{\"status\":\"" + norm + "\"}", null, null, now));
           }
-          quotaReservationPort.releaseQuotaBestEffort(tenantId, appId);
         }
         return true;
       });
       if (updatedRow) {
+        if (!"ISSUED".equals(norm)) {
+          // Release quota AFTER the local DB transaction commits so external RPC never blocks TX locks.
+          quotaReservationPort.releaseQuotaBestEffort(tenantId, appId);
+        }
         resolved++;
       }
     }
@@ -1064,31 +1077,33 @@ public class InvoiceService {
         if (succeeded) {
           long redId = idGenerator.getAsLong();
           InvoiceRowEntity orig = mapper.findInvoiceById(tenantId, originalInvoiceId);
-          mapper.redFlushInvoiceWithoutVersion(tenantId, originalInvoiceId, nowUtc);
-          mapper.insertInvoiceRelation(idGenerator.getAsLong(), tenantId, originalInvoiceId, redId);
-          if (auditLogWriter != null) {
-            auditLogWriter.append(conn, AuditLogEntry.simple(
-                tenantId, 0L, "INVOICE", originalInvoiceId, "INVOICE_RED_FLUSH_RECONCILED",
-                "{\"redAppStatus\":\"UNKNOWN\"}",
-                "{\"redAppId\":" + redAppId + ",\"redInvoiceId\":" + redId + ",\"status\":\"RED_FLUSHED\"}",
-                null, null, now));
+          int flushed = mapper.redFlushInvoiceWithoutVersion(tenantId, originalInvoiceId, nowUtc);
+          if (orig == null || flushed == 1) {
+            mapper.insertInvoiceRelation(idGenerator.getAsLong(), tenantId, originalInvoiceId, redId);
+            if (auditLogWriter != null) {
+              auditLogWriter.append(conn, AuditLogEntry.simple(
+                  tenantId, 0L, "INVOICE", originalInvoiceId, "INVOICE_RED_FLUSH_RECONCILED",
+                  "{\"redAppStatus\":\"UNKNOWN\"}",
+                  "{\"redAppId\":" + redAppId + ",\"redInvoiceId\":" + redId + ",\"status\":\"RED_FLUSHED\"}",
+                  null, null, now));
+            }
+            long origAppId = (orig != null && orig.getApplicationId() != null) ? orig.getApplicationId() : 0L;
+            long origCustId = (orig != null && orig.getCustomerId() != null) ? orig.getCustomerId() : 0L;
+            String origInvNo = orig != null ? orig.getInvoiceNo() : "";
+            BigDecimal origAmt = (orig != null && orig.getAmount() != null) ? orig.getAmount() : BigDecimal.ZERO;
+            Long primaryAllocationId = origAppId > 0 ? resolvePrimaryAllocationIdBestEffort(mapper, tenantId, origAppId) : null;
+            enqueueEventIfConfigured(
+                conn, tenantId, "Invoice", Long.toString(originalInvoiceId), 1L,
+                EVENT_INVOICE_RED_FLUSHED,
+                "{\"invoiceId\":" + originalInvoiceId
+                    + ",\"redInvoiceId\":" + redId
+                    + ",\"redInvoiceNo\":\"RED-RECON-" + redId + "\""
+                    + ",\"invoiceNo\":\"" + safeJson(origInvNo) + "\""
+                    + ",\"applicationId\":" + origAppId
+                    + ",\"customerId\":" + origCustId
+                    + ",\"amount\":\"" + origAmt.toPlainString() + "\""
+                    + ",\"allocationId\":" + (primaryAllocationId == null ? "null" : primaryAllocationId) + "}");
           }
-          long origAppId = (orig != null && orig.getApplicationId() != null) ? orig.getApplicationId() : 0L;
-          long origCustId = (orig != null && orig.getCustomerId() != null) ? orig.getCustomerId() : 0L;
-          String origInvNo = orig != null ? orig.getInvoiceNo() : "";
-          BigDecimal origAmt = (orig != null && orig.getAmount() != null) ? orig.getAmount() : BigDecimal.ZERO;
-          Long primaryAllocationId = origAppId > 0 ? resolvePrimaryAllocationIdBestEffort(mapper, tenantId, origAppId) : null;
-          enqueueEventIfConfigured(
-              conn, tenantId, "Invoice", Long.toString(originalInvoiceId), 1L,
-              EVENT_INVOICE_RED_FLUSHED,
-              "{\"invoiceId\":" + originalInvoiceId
-                  + ",\"redInvoiceId\":" + redId
-                  + ",\"redInvoiceNo\":\"RED-RECON-" + redId + "\""
-                  + ",\"invoiceNo\":\"" + safeJson(origInvNo) + "\""
-                  + ",\"applicationId\":" + origAppId
-                  + ",\"customerId\":" + origCustId
-                  + ",\"amount\":\"" + origAmt.toPlainString() + "\""
-                  + ",\"allocationId\":" + (primaryAllocationId == null ? "null" : primaryAllocationId) + "}");
         } else if (auditLogWriter != null) {
           auditLogWriter.append(conn, AuditLogEntry.simple(
               tenantId, 0L, "INVOICE_RED_APP", redAppId, "INVOICE_RED_APP_" + norm,
@@ -1329,6 +1344,30 @@ public class InvoiceService {
 
   private static Instant toInstant(LocalDateTime ldt) {
     return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
+  }
+
+  public String nextApplicationNo() {
+    return "INVAPP-" + idGenerator.getAsLong();
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    Throwable cur = ex;
+    while (cur != null) {
+      if (cur instanceof SQLException sqlEx) {
+        String state = sqlEx.getSQLState();
+        int code = sqlEx.getErrorCode();
+        if ("23000".equals(state) || "23505".equals(state) || code == 1062 || code == 23505) {
+          return true;
+        }
+      }
+      String msg = cur.getMessage();
+      if (msg != null && (msg.contains("Duplicate entry") || msg.contains("Unique index")
+          || msg.contains("UNIQUE constraint") || msg.contains("23505"))) {
+        return true;
+      }
+      cur = cur.getCause();
+    }
+    return false;
   }
 
   private static String sha256Hex(String input) {

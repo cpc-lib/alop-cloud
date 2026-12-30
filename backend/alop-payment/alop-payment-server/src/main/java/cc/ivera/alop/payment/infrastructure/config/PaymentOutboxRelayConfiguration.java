@@ -44,15 +44,14 @@ public class PaymentOutboxRelayConfiguration {
       DataSource dataSource,
       JdbcOutboxStore outboxStore,
       RabbitTemplate rabbitTemplate,
+      SnowflakeIdGenerator paymentIdGenerator,
       @Value("${alop.outbox.relay.exchange:alop.events}") String exchange,
       @Value("${alop.outbox.relay.worker-label:alop-payment-relay}") String workerLabel,
-      @Value("${alop.outbox.relay.worker-id:11}") long workerId,
       @Value("${alop.outbox.relay.batch-size:50}") int batchSize,
       @Value("${alop.outbox.relay.lease-seconds:30}") int leaseSeconds,
       @Value("${alop.outbox.relay.max-retries:8}") int maxRetries,
       @Value("${alop.outbox.relay.retry-delay-seconds:5}") int retryDelaySeconds,
       ObjectProvider<MeterRegistry> meterRegistryProvider) {
-    SnowflakeIdGenerator taskIds = new SnowflakeIdGenerator(workerId);
     MeterRegistry registry = meterRegistryProvider.getIfAvailable();
     Counter pub = registry == null ? null : registry.counter("alop.outbox.relay.events", "service", "alop-payment", "outcome", "published");
     Counter ret = registry == null ? null : registry.counter("alop.outbox.relay.events", "service", "alop-payment", "outcome", "retried");
@@ -61,7 +60,7 @@ public class PaymentOutboxRelayConfiguration {
         dataSource,
         outboxStore,
         claim -> rabbitTemplate.convertAndSend(exchange, claim.eventType(), claim.payloadJson()),
-        taskIds::nextId,
+        paymentIdGenerator::nextId,
         workerLabel,
         batchSize,
         leaseSeconds,

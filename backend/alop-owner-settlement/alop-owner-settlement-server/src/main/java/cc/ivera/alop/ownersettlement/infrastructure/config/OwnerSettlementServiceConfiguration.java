@@ -17,6 +17,12 @@ import org.springframework.context.annotation.Configuration;
 public class OwnerSettlementServiceConfiguration {
 
   @Bean
+  SnowflakeIdGenerator ownerSettlementIdGenerator(
+      @Value("${alop.owner-settlement.worker-id:31}") long workerId) {
+    return new SnowflakeIdGenerator(workerId);
+  }
+
+  @Bean
   JdbcOutboxStore ownerSettlementOutboxStore() {
     return new JdbcOutboxStore();
   }
@@ -24,11 +30,11 @@ public class OwnerSettlementServiceConfiguration {
   @Bean
   OwnerSettlementService ownerSettlementService(
       SqlSessionFactory sqlSessionFactory,
-      @Value("${alop.owner-settlement.worker-id:31}") long workerId,
+      SnowflakeIdGenerator ownerSettlementIdGenerator,
       JdbcOutboxStore ownerSettlementOutboxStore,
       ObjectProvider<InternalEventContext.Provider> internalContextProvider) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
-    OwnerSettlementService service = new OwnerSettlementService(sqlSessionFactory, ids::nextId, Clock.systemUTC());
+    OwnerSettlementService service = new OwnerSettlementService(
+        sqlSessionFactory, ownerSettlementIdGenerator::nextId, Clock.systemUTC());
     service.setOutboxSupport(ownerSettlementOutboxStore, internalContextProvider.getIfAvailable());
     return service;
   }

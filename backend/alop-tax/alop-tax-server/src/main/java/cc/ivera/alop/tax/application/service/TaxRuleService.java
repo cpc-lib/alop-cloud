@@ -135,18 +135,34 @@ public class TaxRuleService {
     }
     Instant effFrom = effectiveFrom != null ? effectiveFrom : clock.instant();
     Instant now = clock.instant();
-    long id = idGenerator.getAsLong();
     String cleanJuris = jurisdictionCode.trim();
     String cleanCat = taxCategoryCode.trim();
     String cleanMode = taxMode.trim();
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      TaxMapper mapper = session.getMapper(TaxMapper.class);
-      int nextVersion = mapper.nextRuleVersionNo(tenantId, cleanJuris, cleanCat);
-      mapper.insertRule(
-          id, tenantId, cleanJuris, cleanCat, cleanMode, taxRate,
-          toUtc(effFrom), toUtc(effectiveTo), nextVersion, "DRAFT", toUtc(now));
-      return new TaxRuleRecord(id, tenantId, cleanJuris, cleanCat, cleanMode, taxRate, effFrom, effectiveTo, nextVersion, "DRAFT");
+    for (int attempt = 0; attempt < 3; attempt++) {
+      long id = idGenerator.getAsLong();
+      try (SqlSession session = sqlSessionFactory.openSession(false)) {
+        try {
+          TaxMapper mapper = session.getMapper(TaxMapper.class);
+          int nextVersion = mapper.nextRuleVersionNo(tenantId, cleanJuris, cleanCat);
+          mapper.insertRule(
+              id, tenantId, cleanJuris, cleanCat, cleanMode, taxRate,
+              toUtc(effFrom), toUtc(effectiveTo), nextVersion, "DRAFT", toUtc(now));
+          session.commit();
+          return new TaxRuleRecord(
+              id, tenantId, cleanJuris, cleanCat, cleanMode, taxRate, effFrom, effectiveTo, nextVersion, "DRAFT");
+        } catch (RuntimeException ex) {
+          session.rollback();
+          if (isDuplicateKey(ex) && attempt < 2) {
+            continue;
+          }
+          if (isDuplicateKey(ex)) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+          throw ex;
+        }
+      }
     }
+    throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
   }
 
   public TaxRuleRecord publishDraftRule(long tenantId, long ruleId, Integer expectedVersion) throws SQLException {
@@ -227,5 +243,25 @@ public class TaxRuleService {
 
   private static Instant toInstant(LocalDateTime ldt) {
     return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    Throwable cur = ex;
+    while (cur != null) {
+      if (cur instanceof SQLException sqlEx) {
+        String state = sqlEx.getSQLState();
+        int code = sqlEx.getErrorCode();
+        if ("23000".equals(state) || "23505".equals(state) || code == 1062 || code == 23505) {
+          return true;
+        }
+      }
+      String msg = cur.getMessage();
+      if (msg != null && (msg.contains("Duplicate entry") || msg.contains("Unique index")
+          || msg.contains("UNIQUE constraint") || msg.contains("23505"))) {
+        return true;
+      }
+      cur = cur.getCause();
+    }
+    return false;
   }
 }

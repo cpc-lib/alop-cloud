@@ -36,9 +36,8 @@ public class TaxSagaConfiguration {
 
   @Bean
   @ConditionalOnMissingBean(SagaStore.class)
-  SagaStore taxSagaStore(@Value("${alop.tax.worker-id:34}") long workerId) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
-    return new JdbcSagaStore(ids::nextId, Clock.systemUTC());
+  SagaStore taxSagaStore(SnowflakeIdGenerator taxIdGenerator) {
+    return new JdbcSagaStore(taxIdGenerator::nextId, Clock.systemUTC());
   }
 
   @Bean

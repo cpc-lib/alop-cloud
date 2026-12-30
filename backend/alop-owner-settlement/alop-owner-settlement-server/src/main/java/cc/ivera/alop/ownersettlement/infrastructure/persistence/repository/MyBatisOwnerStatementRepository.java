@@ -88,6 +88,7 @@ public class MyBatisOwnerStatementRepository implements OwnerStatementRepository
       int existingVersion = existing.getVersion() == null ? 0 : existing.getVersion();
       int updated;
       int expectedVersion;
+      boolean timestampBump = false;
       if (statement.version() == existingVersion
           && existing.getStatus().equals(statement.status().name())) {
         expectedVersion = existingVersion;
@@ -96,6 +97,7 @@ public class MyBatisOwnerStatementRepository implements OwnerStatementRepository
             statement.id(),
             expectedVersion,
             toDateTime(statement.updatedAt()));
+        timestampBump = true;
       } else {
         expectedVersion = statement.version() - 1;
         updated = mapper.updateStatementCas(
@@ -111,6 +113,9 @@ public class MyBatisOwnerStatementRepository implements OwnerStatementRepository
             true,
             "Optimistic lock conflict updating owner_statement id=" + statement.id()
                 + ", expectedVersion=" + expectedVersion);
+      }
+      if (timestampBump) {
+        statement.recordVersionIncrement();
       }
       mapper.updateBatchItemTrace(
           statement.tenantId(),

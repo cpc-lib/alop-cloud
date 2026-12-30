@@ -119,11 +119,24 @@ public interface PaymentMapper {
       @Param("version") int version,
       @Param("updatedAt") LocalDateTime updatedAt);
 
+  int bumpPaymentOrderForAttemptCas(
+      @Param("tenantId") long tenantId,
+      @Param("orderId") long orderId,
+      @Param("version") int version,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
+  int bumpPaymentOrderForRefundCas(
+      @Param("tenantId") long tenantId,
+      @Param("orderId") long orderId,
+      @Param("version") int version,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
   int insertPaymentTransaction(
       @Param("id") long id,
       @Param("tenantId") long tenantId,
       @Param("paymentOrderId") long paymentOrderId,
       @Param("channel") String channel,
+      @Param("providerMerchantId") String providerMerchantId,
       @Param("channelTradeNo") String channelTradeNo,
       @Param("amount") BigDecimal amount,
       @Param("currency") String currency,
@@ -172,6 +185,8 @@ public interface PaymentMapper {
       @Param("id") long id,
       @Param("tenantId") long tenantId,
       @Param("refundOrderId") long refundOrderId,
+      @Param("channel") String channel,
+      @Param("merchantConfigId") long merchantConfigId,
       @Param("providerRefundNo") String providerRefundNo,
       @Param("amount") BigDecimal amount,
       @Param("occurredAt") LocalDateTime occurredAt);

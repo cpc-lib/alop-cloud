@@ -35,7 +35,7 @@ public class OwnerSettlementOutboxRelayConfiguration {
       DataSource dataSource,
       JdbcOutboxStore ownerSettlementOutboxStore,
       RabbitTemplate rabbitTemplate,
-      @Value("${alop.owner-settlement.worker-id:31}") long workerId,
+      SnowflakeIdGenerator ownerSettlementIdGenerator,
       @Value("${alop.outbox.relay.exchange:alop.events}") String exchange,
       @Value("${alop.outbox.relay.worker-label:alop-owner-settlement-relay}") String workerLabel,
       @Value("${alop.outbox.relay.batch-size:50}") int batchSize,
@@ -43,7 +43,6 @@ public class OwnerSettlementOutboxRelayConfiguration {
       @Value("${alop.outbox.relay.max-retries:8}") int maxRetries,
       @Value("${alop.outbox.relay.retry-delay-seconds:5}") int retryDelaySeconds,
       ObjectProvider<MeterRegistry> meterRegistryProvider) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
     MeterRegistry registry = meterRegistryProvider.getIfAvailable();
     Counter pub = registry == null ? null : registry.counter("alop.outbox.relay.events", "service", "alop-owner-settlement", "outcome", "published");
     Counter ret = registry == null ? null : registry.counter("alop.outbox.relay.events", "service", "alop-owner-settlement", "outcome", "retried");
@@ -52,7 +51,7 @@ public class OwnerSettlementOutboxRelayConfiguration {
         dataSource,
         ownerSettlementOutboxStore,
         claim -> rabbitTemplate.convertAndSend(exchange, claim.eventType(), claim.payloadJson()),
-        ids::nextId,
+        ownerSettlementIdGenerator::nextId,
         workerLabel,
         batchSize,
         leaseSeconds,

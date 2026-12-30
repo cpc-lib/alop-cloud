@@ -203,6 +203,7 @@ public final class OwnerStatement {
   public OwnerPayableLink payableLink() { return payableLink; }
   public String decisionReason() { return decisionReason; }
   public int version() { return version; }
+  public void recordVersionIncrement() { this.version++; }
   public Instant createdAt() { return createdAt; }
   public Instant updatedAt() { return updatedAt; }
 }

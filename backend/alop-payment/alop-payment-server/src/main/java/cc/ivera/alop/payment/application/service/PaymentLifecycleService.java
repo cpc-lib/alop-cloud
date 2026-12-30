@@ -186,20 +186,34 @@ public class PaymentLifecycleService {
         PaymentMapper mapper = session.getMapper(PaymentMapper.class);
         long orderId = idGenerator.getAsLong();
         String paymentNo = "PAY-" + orderId;
-        mapper.insertPaymentOrder(
-            orderId, tenantId, paymentNo, customerId, channel, "CNY", total,
-            "PAYING", expireDt, resolvedIdem, nowDt, nowDt);
-        for (BusinessTargetCmd t : targets) {
-          mapper.insertBusinessRelation(
-              idGenerator.getAsLong(), tenantId, orderId,
-              t.businessType().trim().toUpperCase(), t.businessId(),
-              t.expectedAmount() != null ? t.expectedAmount() : BigDecimal.ZERO);
+        try {
+          mapper.insertPaymentOrder(
+              orderId, tenantId, paymentNo, customerId, channel, "CNY", total,
+              "PAYING", expireDt, resolvedIdem, nowDt, nowDt);
+          for (BusinessTargetCmd t : targets) {
+            mapper.insertBusinessRelation(
+                idGenerator.getAsLong(), tenantId, orderId,
+                t.businessType().trim().toUpperCase(), t.businessId(),
+                t.expectedAmount() != null ? t.expectedAmount() : BigDecimal.ZERO);
+          }
+          AttemptView attempt = insertAttempt(mapper, tenantId, orderId, channel, paymentMethod.trim(), expireAt, now);
+          session.commit();
+          committed = true;
+          return new PaymentOrderDetailView(
+              paymentNo, customerId, total, "CNY", "PAYING", "NORMAL", expireAt, attempt, targets);
+        } catch (RuntimeException dupEx) {
+          if (isDuplicateKey(dupEx)) {
+            session.rollback();
+            try (SqlSession reloadSession = sqlSessionFactory.openSession(true)) {
+              String racedNo = reloadSession.getMapper(PaymentMapper.class)
+                  .findPaymentNoByIdempotencyKey(tenantId, resolvedIdem);
+              if (racedNo != null) {
+                return getPaymentDetail(tenantId, racedNo);
+              }
+            }
+          }
+          throw dupEx;
         }
-        AttemptView attempt = insertAttempt(mapper, tenantId, orderId, channel, paymentMethod.trim(), expireAt, now);
-        session.commit();
-        committed = true;
-        return new PaymentOrderDetailView(
-            paymentNo, customerId, total, "CNY", "PAYING", "NORMAL", expireAt, attempt, targets);
       } finally {
         if (!committed) {
           session.rollback();
@@ -257,15 +271,26 @@ public class PaymentLifecycleService {
     String channel = resolveChannel(paymentMethod);
     Instant now = clock.instant();
     Instant expireAt = now.plusSeconds(1800);
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      PaymentMapper mapper = session.getMapper(PaymentMapper.class);
-      PaymentOrderRowEntity order = mapper.findPaymentOrderByTenantAndNo(tenantId, paymentNo);
+    LocalDateTime nowDt = toUtc(now);
+    long orderId;
+    int expectedVersion;
+    try (SqlSession readSession = sqlSessionFactory.openSession(true)) {
+      PaymentOrderRowEntity order = readSession.getMapper(PaymentMapper.class)
+          .findPaymentOrderByTenantAndNo(tenantId, paymentNo);
       if (order == null) {
         throw new BusinessException(PAYMENT_NOT_FOUND);
       }
-      long orderId = order.getId();
+      orderId = order.getId();
+      expectedVersion = order.getVersion() == null ? 0 : order.getVersion();
       String status = order.getStatus();
       if ("SUCCEEDED".equals(status) || "SUCCESS".equals(status) || "CLOSED".equals(status) || "UNKNOWN".equals(status)) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+    }
+    return inLocalTransaction(session -> {
+      PaymentMapper mapper = session.getMapper(PaymentMapper.class);
+      // CAS-bump payment_order version FIRST to serialize concurrent attempts and closePayment lock-freely.
+      if (mapper.bumpPaymentOrderForAttemptCas(tenantId, orderId, expectedVersion, nowDt) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
       PaymentAttemptRowEntity currentAttempt = mapper.findLatestPaymentAttempt(tenantId, orderId);
@@ -277,12 +302,8 @@ public class PaymentLifecycleService {
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
       }
-      Long resolvedTenant = mapper.findTenantIdByOrderId(orderId);
-      if (resolvedTenant == null) {
-        throw new BusinessException(PAYMENT_NOT_FOUND);
-      }
-      return insertAttempt(mapper, resolvedTenant, orderId, channel, paymentMethod.trim(), expireAt, now);
-    }
+      return insertAttempt(mapper, tenantId, orderId, channel, paymentMethod.trim(), expireAt, now);
+    });
   }
 
   public PaymentOrderDetailView queryPaymentProvider(long tenantId, String paymentNo) throws SQLException {
@@ -441,7 +462,7 @@ public class PaymentLifecycleService {
     long orderId;
     BigDecimal orderAmt;
     String currency;
-    long origTxId;
+    int expectedOrderVersion;
     try (SqlSession readSession = sqlSessionFactory.openSession(true)) {
       PaymentMapper mapper = readSession.getMapper(PaymentMapper.class);
       PaymentOrderRowEntity order = mapper.findPaymentOrderByTenantAndNo(tenantId, paymentNo);
@@ -451,24 +472,30 @@ public class PaymentLifecycleService {
       orderId = order.getId();
       orderAmt = order.getAmount();
       currency = order.getCurrency();
+      expectedOrderVersion = order.getVersion() == null ? 0 : order.getVersion();
       String orderStatus = order.getStatus();
       if (!"SUCCEEDED".equals(orderStatus) && !"SUCCESS".equals(orderStatus)) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-      }
-      Long txIdObj = mapper.findLatestSucceededTransactionId(tenantId, orderId);
-      origTxId = txIdObj != null ? txIdObj : 0L;
-      BigDecimal alreadyRefunded = mapper.sumActiveRefundAmount(tenantId, orderId);
-      if (alreadyRefunded == null) alreadyRefunded = BigDecimal.ZERO;
-      if (alreadyRefunded.add(amount).compareTo(orderAmt) > 0) {
-        throw new BusinessException(REFUND_EXCEEDS_PAID);
       }
     }
 
     long refundId = idGenerator.getAsLong();
     String refundNo = "REF-" + refundId;
     Instant now = clock.instant();
+    LocalDateTime nowDt = toUtc(now);
     return inLocalTransaction(session -> {
       PaymentMapper mapper = session.getMapper(PaymentMapper.class);
+      // CAS-bump parent payment_order version FIRST so InnoDB serializes concurrent refunds before MVCC ReadView.
+      if (mapper.bumpPaymentOrderForRefundCas(tenantId, orderId, expectedOrderVersion, nowDt) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      Long txIdObj = mapper.findLatestSucceededTransactionId(tenantId, orderId);
+      long origTxId = txIdObj != null ? txIdObj : 0L;
+      BigDecimal alreadyRefunded = mapper.sumActiveRefundAmount(tenantId, orderId);
+      if (alreadyRefunded == null) alreadyRefunded = BigDecimal.ZERO;
+      if (alreadyRefunded.add(amount).compareTo(orderAmt) > 0) {
+        throw new BusinessException(REFUND_EXCEEDS_PAID);
+      }
       mapper.insertRefundOrder(refundId, tenantId, refundNo, orderId, origTxId, amount, reason.trim());
       if (auditLogWriter != null) {
         auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
@@ -660,28 +687,59 @@ public class PaymentLifecycleService {
           "paymentNo=" + paymentNo + ", expected=" + orderCurrency + ", actual=" + normCurrency, nowDt);
       throw new BusinessException(PAYMENT_CURRENCY_MISMATCH);
     }
-    return inLocalTransaction(session -> {
-      PaymentMapper mapper = session.getMapper(PaymentMapper.class);
-      long txId = idGenerator.getAsLong();
-      mapper.insertPaymentTransaction(
-          txId, tenantId, orderId, normChannel, channelTradeNo,
-          orderAmount, orderCurrency.trim().toUpperCase(), nowDt, bodyHash);
-      int transitioned = "CLOSED".equals(status)
-          ? mapper.markPaymentOrderLateSucceeded(tenantId, orderId, version, nowDt)
-          : mapper.markPaymentOrderSucceeded(tenantId, orderId, version, nowDt);
-      if (transitioned != 1) {
-        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+    String resolvedProviderMerchantId = callbackMerchantId != null ? callbackMerchantId.trim() : "";
+    try {
+      return inLocalTransaction(session -> {
+        PaymentMapper mapper = session.getMapper(PaymentMapper.class);
+        String effectiveProviderMerchantId = resolvedProviderMerchantId;
+        if (effectiveProviderMerchantId.isEmpty()) {
+          PaymentAttemptRowEntity att = mapper.findLatestPaymentAttempt(tenantId, orderId);
+          long mcId = (att == null || att.getMerchantConfigId() == null) ? 0L : att.getMerchantConfigId();
+          if (mcId > 0) {
+            TenantPaymentMerchantRowEntity mc = mapper.findMerchantByTenantAndId(tenantId, mcId);
+            if (mc != null && mc.getMerchantId() != null) {
+              effectiveProviderMerchantId = mc.getMerchantId().trim();
+            }
+          }
+        }
+        long txId = idGenerator.getAsLong();
+        mapper.insertPaymentTransaction(
+            txId, tenantId, orderId, normChannel, effectiveProviderMerchantId, channelTradeNo,
+            orderAmount, orderCurrency.trim().toUpperCase(), nowDt, bodyHash);
+        int transitioned = "CLOSED".equals(status)
+            ? mapper.markPaymentOrderLateSucceeded(tenantId, orderId, version, nowDt)
+            : mapper.markPaymentOrderSucceeded(tenantId, orderId, version, nowDt);
+        if (transitioned != 1) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        if (outboxStore != null && internalContextProvider != null) {
+          enqueuePaymentSucceeded(
+              session, mapper, tenantId, orderId, version + 1, paymentNo, txId,
+              normChannel, channelTradeNo, customerId, orderAmount, orderCurrency.trim().toUpperCase(), now);
+        }
+        mapper.insertCallbackLog(
+            idGenerator.getAsLong(), tenantId, normChannel, paymentNo,
+            bodyHash != null ? bodyHash : "PAYMENT", 1, "SUCCEEDED", nowDt);
+        return Map.of("ack", "SUCCESS", "result", "SUCCEEDED", "paymentNo", paymentNo);
+      });
+    } catch (RuntimeException dupEx) {
+      if (isDuplicateKey(dupEx)) {
+        try (SqlSession reload = sqlSessionFactory.openSession(true)) {
+          PaymentTransactionRowEntity racedTx = reload.getMapper(PaymentMapper.class)
+              .findPaymentTransactionByTrade(normChannel, channelTradeNo);
+          if (racedTx != null) {
+            if (racedTx.getTenantId() != tenantId || racedTx.getPaymentOrderId() != orderId) {
+              logCb(tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true,
+                  "REJECTED_PROVIDER_TRADE_CONFLICT", nowDt);
+              throw new BusinessException(PAYMENT_PROVIDER_TRADE_CONFLICT);
+            }
+            logCb(tenantId, normChannel, "PAYMENT", paymentNo, bodyHash, true, "IDEMPOTENT_REPLAY", nowDt);
+            return Map.of("ack", "SUCCESS", "result", "IDEMPOTENT_REPLAY", "paymentNo", paymentNo);
+          }
+        }
       }
-      if (outboxStore != null && internalContextProvider != null) {
-        enqueuePaymentSucceeded(
-            session, mapper, tenantId, orderId, version + 1, paymentNo, txId,
-            normChannel, channelTradeNo, customerId, orderAmount, orderCurrency.trim().toUpperCase(), now);
-      }
-      mapper.insertCallbackLog(
-          idGenerator.getAsLong(), tenantId, normChannel, paymentNo,
-          bodyHash != null ? bodyHash : "PAYMENT", 1, "SUCCEEDED", nowDt);
-      return Map.of("ack", "SUCCESS", "result", "SUCCEEDED", "paymentNo", paymentNo);
-    });
+      throw dupEx;
+    }
   }
 
   public Map<String, Object> handleRefundCallback(
@@ -719,24 +777,50 @@ public class PaymentLifecycleService {
           "refundNo=" + refundNo + ", expected=" + expectedRefundAmount + ", actual=" + amount, nowDt);
       throw new BusinessException(PAYMENT_AMOUNT_MISMATCH);
     }
-    return inLocalTransaction(session -> {
-      PaymentMapper mapper = session.getMapper(PaymentMapper.class);
-      mapper.insertRefundTransaction(
-          idGenerator.getAsLong(), tenantId, refundId, providerRefundNo, expectedRefundAmount, nowDt);
-      if (mapper.markRefundOrderSucceeded(tenantId, refundId, providerRefundNo, version) != 1) {
-        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+    long resolvedPaymentOrderId;
+    try (SqlSession readSession = sqlSessionFactory.openSession(true)) {
+      RefundOrderRowEntity r = readSession.getMapper(PaymentMapper.class).findRefundByNo(refundNo);
+      resolvedPaymentOrderId = (r != null && r.getPaymentOrderId() != null) ? r.getPaymentOrderId() : 0L;
+    }
+    try {
+      return inLocalTransaction(session -> {
+        PaymentMapper mapper = session.getMapper(PaymentMapper.class);
+        long merchantConfigId = 0L;
+        if (resolvedPaymentOrderId > 0) {
+          PaymentAttemptRowEntity att = mapper.findLatestPaymentAttempt(tenantId, resolvedPaymentOrderId);
+          if (att != null && att.getMerchantConfigId() != null) {
+            merchantConfigId = att.getMerchantConfigId();
+          }
+        }
+        mapper.insertRefundTransaction(
+            idGenerator.getAsLong(), tenantId, refundId, normChannel, merchantConfigId,
+            providerRefundNo, expectedRefundAmount, nowDt);
+        if (mapper.markRefundOrderSucceeded(tenantId, refundId, providerRefundNo, version) != 1) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        if (auditLogWriter != null) {
+          auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
+              tenantId, 0L, "REFUND_ORDER", refundId, "REFUND_SUCCEEDED",
+              "{\"status\":\"" + safeJson(status) + "\",\"version\":" + version + "}",
+              "{\"status\":\"SUCCESS\",\"refundNo\":\"" + safeJson(refundNo)
+                  + "\",\"providerRefundNo\":\"" + safeJson(providerRefundNo)
+                  + "\",\"amount\":\"" + expectedRefundAmount.toPlainString() + "\"}",
+              null, null, now));
+        }
+        return Map.of("ack", "SUCCESS", "result", "SUCCESS", "refundNo", refundNo);
+      });
+    } catch (RuntimeException dupEx) {
+      if (isDuplicateKey(dupEx)) {
+        try (SqlSession reload = sqlSessionFactory.openSession(true)) {
+          RefundOrderRowEntity latest = reload.getMapper(PaymentMapper.class).findRefundByNo(refundNo);
+          if (latest != null && "SUCCESS".equals(latest.getStatus())) {
+            return Map.of("ack", "SUCCESS", "result", "IDEMPOTENT_REPLAY", "refundNo", refundNo);
+          }
+        }
+        throw new BusinessException(PAYMENT_PROVIDER_TRADE_CONFLICT);
       }
-      if (auditLogWriter != null) {
-        auditLogWriter.append(session.getConnection(), AuditLogEntry.simple(
-            tenantId, 0L, "REFUND_ORDER", refundId, "REFUND_SUCCEEDED",
-            "{\"status\":\"" + safeJson(status) + "\",\"version\":" + version + "}",
-            "{\"status\":\"SUCCESS\",\"refundNo\":\"" + safeJson(refundNo)
-                + "\",\"providerRefundNo\":\"" + safeJson(providerRefundNo)
-                + "\",\"amount\":\"" + expectedRefundAmount.toPlainString() + "\"}",
-            null, null, now));
-      }
-      return Map.of("ack", "SUCCESS", "result", "SUCCESS", "refundNo", refundNo);
-    });
+      throw dupEx;
+    }
   }
 
   private void enqueuePaymentSucceeded(
@@ -875,13 +959,37 @@ public class PaymentLifecycleService {
       long tenantId, String channel, String merchantMode, String merchantId, String appId,
       String credentialRef, String certificateRef, Instant effectiveFrom, Instant effectiveTo,
       long escrowAccountId, long createdBy) throws SQLException {
-    PaymentMerchantView created = createMerchant(
-        tenantId, channel, merchantMode, merchantId, appId, credentialRef, certificateRef,
-        effectiveFrom, effectiveTo, createdBy);
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      session.getMapper(PaymentMapper.class).markMerchantAsEscrow(tenantId, created.id(), escrowAccountId);
+    if (channel == null || merchantMode == null || merchantId == null || credentialRef == null) {
+      throw new IllegalArgumentException("channel, merchantMode, merchantId, credentialRef are required");
     }
-    return created;
+    long id = idGenerator.getAsLong();
+    Instant now = clock.instant();
+    Instant effFrom = effectiveFrom != null ? effectiveFrom : now;
+    String normChannel = channel.trim().toUpperCase();
+    String normMode = merchantMode.trim().toUpperCase();
+    String normMerchantId = merchantId.trim();
+    return inLocalTransaction(session -> {
+      PaymentMapper mapper = session.getMapper(PaymentMapper.class);
+      mapper.insertMerchant(
+          id, tenantId, normChannel, normMode, normMerchantId, appId, credentialRef.trim(), certificateRef,
+          toUtc(effFrom), effectiveTo == null ? null : toUtc(effectiveTo),
+          createdBy, toUtc(now), toUtc(now));
+      mapper.markMerchantAsEscrow(tenantId, id, escrowAccountId);
+      return new PaymentMerchantView(
+          id, normChannel, normMode, maskMerchantId(normMerchantId), appId, "ACTIVE", effFrom, effectiveTo);
+    });
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    for (Throwable t = ex; t != null; t = t.getCause()) {
+      if (t instanceof SQLException sqlEx) {
+        if (sqlEx.getErrorCode() == 1062 || "23505".equals(sqlEx.getSQLState())
+            || "23000".equals(sqlEx.getSQLState())) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static long resolveActiveMerchantConfigId(

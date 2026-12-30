@@ -36,9 +36,8 @@ public class OwnerSettlementSagaConfiguration {
 
   @Bean
   @ConditionalOnMissingBean(SagaStore.class)
-  SagaStore ownerSettlementSagaStore(@Value("${alop.owner-settlement.worker-id:31}") long workerId) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
-    return new JdbcSagaStore(ids::nextId, Clock.systemUTC());
+  SagaStore ownerSettlementSagaStore(SnowflakeIdGenerator ownerSettlementIdGenerator) {
+    return new JdbcSagaStore(ownerSettlementIdGenerator::nextId, Clock.systemUTC());
   }
 
   @Bean

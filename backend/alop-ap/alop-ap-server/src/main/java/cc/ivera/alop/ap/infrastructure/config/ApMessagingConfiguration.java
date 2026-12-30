@@ -54,10 +54,9 @@ public class ApMessagingConfiguration {
   SaleCommissionEligibleConsumer saleCommissionEligibleConsumer(
       DataSource dataSource,
       InternalEventContext.Provider internalContextProvider,
-      @Value("${alop.ap.worker-id:15}") long workerId) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+      SnowflakeIdGenerator apIdGenerator) {
     return new SaleCommissionEligibleConsumer(
-        dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, ids::nextId, Clock.systemUTC());
+        dataSource, new JdbcInboxDeduplicator(apIdGenerator), internalContextProvider, apIdGenerator::nextId, Clock.systemUTC());
   }
 
   @Bean("workOrderApPayableQueue")
@@ -79,14 +78,13 @@ public class ApMessagingConfiguration {
   WorkOrderApPayableConsumer workOrderApPayableConsumer(
       DataSource dataSource,
       InternalEventContext.Provider internalContextProvider,
-      @Value("${alop.ap.worker-id:15}") long workerId,
+      SnowflakeIdGenerator apIdGenerator,
       ObjectProvider<JdbcOutboxStore> outboxStoreProvider) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
     return new WorkOrderApPayableConsumer(
         dataSource,
-        new JdbcInboxDeduplicator(ids),
+        new JdbcInboxDeduplicator(apIdGenerator),
         internalContextProvider,
-        ids::nextId,
+        apIdGenerator::nextId,
         Clock.systemUTC(),
         outboxStoreProvider.getIfAvailable());
   }
@@ -110,10 +108,9 @@ public class ApMessagingConfiguration {
   OwnerSettlementBatchApprovedConsumer ownerSettlementBatchApprovedConsumer(
       DataSource dataSource,
       InternalEventContext.Provider internalContextProvider,
-      @Value("${alop.ap.worker-id:15}") long workerId) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+      SnowflakeIdGenerator apIdGenerator) {
     return new OwnerSettlementBatchApprovedConsumer(
-        dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, ids::nextId, Clock.systemUTC());
+        dataSource, new JdbcInboxDeduplicator(apIdGenerator), internalContextProvider, apIdGenerator::nextId, Clock.systemUTC());
   }
 
   @Bean("withdrawSucceededQueue")
@@ -136,9 +133,8 @@ public class ApMessagingConfiguration {
       DataSource dataSource,
       InternalEventContext.Provider internalContextProvider,
       ApPayableService apPayableService,
-      @Value("${alop.ap.worker-id:15}") long workerId) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
+      SnowflakeIdGenerator apIdGenerator) {
     return new WithdrawSucceededConsumer(
-        dataSource, new JdbcInboxDeduplicator(ids), internalContextProvider, apPayableService);
+        dataSource, new JdbcInboxDeduplicator(apIdGenerator), internalContextProvider, apPayableService);
   }
 }

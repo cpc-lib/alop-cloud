@@ -80,39 +80,46 @@ public final class MyBatisInvoiceRepositories {
       LocalDateTime issuedAt = invoice.status() == InvoiceStatus.ISSUED ? now : null;
       try (SqlSession session = sqlSessionFactory.openSession(false)) {
         InvoiceDomainMapper mapper = session.getMapper(InvoiceDomainMapper.class);
-        Integer currentVersion = mapper.findInvoiceVersion(invoice.tenantId(), invoice.id());
-        if (currentVersion == null) {
-          mapper.insertInvoice(
-              invoice.id(),
-              invoice.tenantId(),
-              invoice.applicationNo(),
-              invoice.id(),
-              DEFAULT_PROVIDER,
-              invoice.providerInvoiceNo(),
-              DEFAULT_INVOICE_TYPE,
-              BLUE_INVOICE,
-              invoice.amount(),
-              BigDecimal.ZERO.setScale(2),
-              invoice.status().name(),
-              issuedAt,
-              0,
-              now);
-        } else {
-          int updated =
-              mapper.updateInvoiceCas(
-                  invoice.tenantId(),
-                  invoice.id(),
-                  currentVersion,
-                  invoice.status().name(),
-                  invoice.providerInvoiceNo(),
-                  issuedAt,
-                  now);
-          if (updated != 1) {
-            session.rollback();
-            throw new BusinessException(InvoiceErrors.INVALID_STATE);
+        int expectedVersion = invoice.persistedVersion();
+        if (expectedVersion < 0) {
+          Integer existingVersion = mapper.findInvoiceVersion(invoice.tenantId(), invoice.id());
+          if (existingVersion == null) {
+            mapper.insertInvoice(
+                invoice.id(),
+                invoice.tenantId(),
+                invoice.applicationNo(),
+                invoice.id(),
+                DEFAULT_PROVIDER,
+                invoice.providerInvoiceNo(),
+                DEFAULT_INVOICE_TYPE,
+                BLUE_INVOICE,
+                invoice.amount(),
+                BigDecimal.ZERO.setScale(2),
+                invoice.status().name(),
+                issuedAt,
+                0,
+                now);
+            session.commit();
+            invoice.markPersisted(0);
+            return;
           }
+          expectedVersion = existingVersion;
+        }
+        int updated =
+            mapper.updateInvoiceCas(
+                invoice.tenantId(),
+                invoice.id(),
+                expectedVersion,
+                invoice.status().name(),
+                invoice.providerInvoiceNo(),
+                issuedAt,
+                now);
+        if (updated != 1) {
+          session.rollback();
+          throw new BusinessException(InvoiceErrors.INVALID_STATE);
         }
         session.commit();
+        invoice.markPersisted(expectedVersion + 1);
       }
     }
 
@@ -337,34 +344,40 @@ public final class MyBatisInvoiceRepositories {
       Objects.requireNonNull(redFlushApplication, "redFlushApplication");
       try (SqlSession session = sqlSessionFactory.openSession(false)) {
         InvoiceDomainMapper mapper = session.getMapper(InvoiceDomainMapper.class);
-        RedFlushApplicationRowEntity existing =
-            mapper.findRedFlushById(redFlushApplication.tenantId(), redFlushApplication.id());
-        if (existing == null) {
-          mapper.insertRedFlush(
-              redFlushApplication.id(),
-              redFlushApplication.tenantId(),
-              "RF-" + redFlushApplication.id(),
-              redFlushApplication.originalInvoiceId(),
-              redFlushApplication.reason(),
-              BigDecimal.ZERO.setScale(2),
-              redFlushApplication.status().name(),
-              redFlushApplication.providerRequestNo(),
-              toUtc(redFlushApplication.requestedAt()));
-        } else {
-          String expectedStatus = existing.getStatus();
-          int updated =
-              mapper.updateRedFlushStatusCas(
-                  redFlushApplication.tenantId(),
-                  redFlushApplication.id(),
-                  expectedStatus,
-                  redFlushApplication.status().name(),
-                  redFlushApplication.providerRequestNo());
-          if (updated != 1) {
-            session.rollback();
-            throw new BusinessException(InvoiceErrors.INVALID_STATE);
+        RedFlushStatus expectedStatus = redFlushApplication.persistedStatus();
+        if (expectedStatus == null) {
+          RedFlushApplicationRowEntity existing =
+              mapper.findRedFlushById(redFlushApplication.tenantId(), redFlushApplication.id());
+          if (existing == null) {
+            mapper.insertRedFlush(
+                redFlushApplication.id(),
+                redFlushApplication.tenantId(),
+                "RF-" + redFlushApplication.id(),
+                redFlushApplication.originalInvoiceId(),
+                redFlushApplication.reason(),
+                BigDecimal.ZERO.setScale(2),
+                redFlushApplication.status().name(),
+                redFlushApplication.providerRequestNo(),
+                toUtc(redFlushApplication.requestedAt()));
+            session.commit();
+            redFlushApplication.markPersisted(redFlushApplication.status());
+            return;
           }
+          expectedStatus = RedFlushStatus.valueOf(existing.getStatus());
+        }
+        int updated =
+            mapper.updateRedFlushStatusCas(
+                redFlushApplication.tenantId(),
+                redFlushApplication.id(),
+                expectedStatus.name(),
+                redFlushApplication.status().name(),
+                redFlushApplication.providerRequestNo());
+        if (updated != 1) {
+          session.rollback();
+          throw new BusinessException(InvoiceErrors.INVALID_STATE);
         }
         session.commit();
+        redFlushApplication.markPersisted(redFlushApplication.status());
       }
     }
 
@@ -477,37 +490,44 @@ public final class MyBatisInvoiceRepositories {
       LocalDateTime sentAt = isSentStatus(instruction.status()) ? now : null;
       try (SqlSession session = sqlSessionFactory.openSession(false)) {
         InvoiceDomainMapper mapper = session.getMapper(InvoiceDomainMapper.class);
-        Integer currentVersion =
-            mapper.findDeliveryVersion(instruction.tenantId(), instruction.id());
-        if (currentVersion == null) {
-          mapper.insertDelivery(
-              instruction.id(),
-              instruction.tenantId(),
-              instruction.invoiceId(),
-              instruction.invoiceId(),
-              DELIVERY_TYPE_EMAIL,
-              DELIVERY_SOURCE_MANUAL_RESEND,
-              DELIVERY_TEMPLATE_CODE,
-              "",
-              instruction.status().name(),
-              toUtc(instruction.requestedAt()),
-              0,
-              now);
-        } else {
-          int updated =
-              mapper.updateDeliveryCas(
-                  instruction.tenantId(),
-                  instruction.id(),
-                  currentVersion,
-                  instruction.status().name(),
-                  sentAt,
-                  now);
-          if (updated != 1) {
-            session.rollback();
-            throw new BusinessException(InvoiceErrors.INVALID_STATE);
+        int expectedVersion = instruction.persistedVersion();
+        if (expectedVersion < 0) {
+          Integer existingVersion =
+              mapper.findDeliveryVersion(instruction.tenantId(), instruction.id());
+          if (existingVersion == null) {
+            mapper.insertDelivery(
+                instruction.id(),
+                instruction.tenantId(),
+                instruction.invoiceId(),
+                instruction.invoiceId(),
+                DELIVERY_TYPE_EMAIL,
+                DELIVERY_SOURCE_MANUAL_RESEND,
+                DELIVERY_TEMPLATE_CODE,
+                "",
+                instruction.status().name(),
+                toUtc(instruction.requestedAt()),
+                0,
+                now);
+            session.commit();
+            instruction.markPersisted(0);
+            return;
           }
+          expectedVersion = existingVersion;
+        }
+        int updated =
+            mapper.updateDeliveryCas(
+                instruction.tenantId(),
+                instruction.id(),
+                expectedVersion,
+                instruction.status().name(),
+                sentAt,
+                now);
+        if (updated != 1) {
+          session.rollback();
+          throw new BusinessException(InvoiceErrors.INVALID_STATE);
         }
         session.commit();
+        instruction.markPersisted(expectedVersion + 1);
       }
     }
 
@@ -575,7 +595,8 @@ public final class MyBatisInvoiceRepositories {
         row.getInvoiceNo(),
         row.getAmount(),
         InvoiceStatus.valueOf(row.getStatus()),
-        row.getProviderInvoiceId());
+        row.getProviderInvoiceId(),
+        row.getVersion() == null ? 0 : row.getVersion());
   }
 
   private static InvoiceApplicationRecord toApplication(InvoiceApplicationRowEntity row) {
@@ -626,7 +647,8 @@ public final class MyBatisInvoiceRepositories {
         row.getTenantId(),
         row.getInvoiceId(),
         toInstant(row.getRequestedAt()),
-        DeliveryInstructionStatus.valueOf(row.getStatus()));
+        DeliveryInstructionStatus.valueOf(row.getStatus()),
+        row.getVersion() == null ? 0 : row.getVersion());
   }
 
   private static LocalDateTime toUtc(Instant instant) {

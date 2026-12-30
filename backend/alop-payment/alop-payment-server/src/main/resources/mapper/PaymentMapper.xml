@@ -199,12 +199,26 @@
       AND status IN ('PENDING', 'UNKNOWN') AND version = #{version}
   </update>
 
+  <update id="bumpPaymentOrderForAttemptCas">
+    UPDATE payment_order
+    SET version = version + 1, updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{orderId}
+      AND status IN ('CREATED', 'PENDING', 'PAYING') AND version = #{version}
+  </update>
+
+  <update id="bumpPaymentOrderForRefundCas">
+    UPDATE payment_order
+    SET version = version + 1, updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId} AND id = #{orderId}
+      AND status IN ('SUCCEEDED', 'SUCCESS') AND version = #{version}
+  </update>
+
   <insert id="insertPaymentTransaction">
     INSERT INTO payment_transaction (
-      id, tenant_id, payment_order_id, channel, channel_trade_no,
+      id, tenant_id, payment_order_id, channel, provider_merchant_id, channel_trade_no,
       transaction_type, amount, currency, status, occurred_at, raw_payload_hash
     ) VALUES (
-      #{id}, #{tenantId}, #{paymentOrderId}, #{channel}, #{channelTradeNo},
+      #{id}, #{tenantId}, #{paymentOrderId}, #{channel}, #{providerMerchantId}, #{channelTradeNo},
       'PAY', #{amount}, #{currency}, 'SUCCEEDED', #{occurredAt}, #{rawPayloadHash}
     )
   </insert>
@@ -236,7 +250,7 @@
     SELECT COALESCE(SUM(refund_amount), 0)
     FROM refund_order
     WHERE tenant_id = #{tenantId} AND payment_order_id = #{paymentOrderId}
-      AND status IN ('PENDING_APPROVAL', 'APPROVED', 'PROCESSING', 'SUCCESS')
+      AND status IN ('PENDING_APPROVAL', 'APPROVED', 'PROCESSING', 'UNKNOWN', 'SUCCESS')
   </select>
 
   <insert id="insertRefundOrder">
@@ -279,9 +293,9 @@
 
   <insert id="insertRefundTransaction">
     INSERT INTO refund_transaction (
-      id, tenant_id, refund_order_id, provider_refund_no, amount, status, occurred_at
+      id, tenant_id, refund_order_id, channel, merchant_config_id, provider_refund_no, amount, status, occurred_at
     ) VALUES (
-      #{id}, #{tenantId}, #{refundOrderId}, #{providerRefundNo}, #{amount}, 'SUCCESS', #{occurredAt}
+      #{id}, #{tenantId}, #{refundOrderId}, #{channel}, #{merchantConfigId}, #{providerRefundNo}, #{amount}, 'SUCCESS', #{occurredAt}
     )
   </insert>
 

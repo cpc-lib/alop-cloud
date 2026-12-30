@@ -120,7 +120,7 @@ public class TaxRulePublicationSaga {
   }
 
   public SagaDefinition recoveryDefinition() {
-    return buildDefinition(new ArrayList<>(), new AtomicReference<>(), new AtomicReference<>(), new AtomicReference<>());
+    return buildDefinition(null, new AtomicReference<>(), new AtomicReference<>(), new AtomicReference<>());
   }
 
   public static String publicationSagaKey(long ruleId, int versionNo) {
@@ -149,7 +149,9 @@ public class TaxRulePublicationSaga {
                         p.supersedeRuleId(), p.supersedeVersionNo(), p.supersedeReason()),
                     TaxRuleStatus.SUPERSEDED);
                 supersededRef.set(superseded);
-                steps.add(SagaStep.SUPERSEDE_PREDECESSOR);
+                if (steps != null) {
+                  steps.add(SagaStep.SUPERSEDE_PREDECESSOR);
+                }
                 return SagaStepResult.completed();
               } catch (BusinessException ex) {
                 domainErr.set(ex);
@@ -173,7 +175,9 @@ public class TaxRulePublicationSaga {
                     p.actorTenantId(), p.platformAdmin(), p.targetTenantId(),
                     p.publishRuleId(), p.publishVersionNo(), p.publishReason()));
                 publishedRef.set(published);
-                steps.add(SagaStep.PUBLISH_NEW_RULE);
+                if (steps != null) {
+                  steps.add(SagaStep.PUBLISH_NEW_RULE);
+                }
                 return SagaStepResult.completed();
               } catch (BusinessException ex) {
                 domainErr.set(ex);

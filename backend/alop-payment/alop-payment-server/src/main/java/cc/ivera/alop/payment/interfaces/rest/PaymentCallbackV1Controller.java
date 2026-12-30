@@ -239,6 +239,7 @@ public class PaymentCallbackV1Controller {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(CallbackResponse.error(ex.error().code(), ex.getMessage()));
     } catch (SQLException | RuntimeException ex) {
+      releaseNonceBestEffort(nonce);
       recordCallback("payment", "dependency_error");
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(CallbackResponse.error("PAYMENT_UNAVAILABLE", "Callback dependency unavailable"));
@@ -292,6 +293,7 @@ public class PaymentCallbackV1Controller {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(CallbackResponse.error(ex.error().code(), ex.getMessage()));
     } catch (SQLException | RuntimeException ex) {
+      releaseNonceBestEffort(nonce);
       recordCallback("refund", "dependency_error");
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(CallbackResponse.error("PAYMENT_UNAVAILABLE", "Callback dependency unavailable"));
@@ -322,6 +324,17 @@ public class PaymentCallbackV1Controller {
       return binding.filter(MerchantCallbackBinding::isTenantDirect);
     } catch (Exception ignored) {
       return Optional.empty();
+    }
+  }
+
+  private void releaseNonceBestEffort(String nonce) {
+    String trimmed = nonce == null ? "" : nonce.trim();
+    if (!trimmed.isEmpty()) {
+      try {
+        replayGuard.release(trimmed);
+      } catch (RuntimeException ignored) {
+        // Never mask 503 response on replay-store outage.
+      }
     }
   }
 

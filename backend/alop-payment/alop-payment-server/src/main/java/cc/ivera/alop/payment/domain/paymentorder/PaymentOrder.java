@@ -23,6 +23,7 @@ public final class PaymentOrder {
   private PaymentTransaction paidTransaction;
   private Instant paidAt;
   private Money refundedAmount;
+  private int version;
 
   private PaymentOrder(long id, long tenantId, String paymentNo, long customerId, PaymentScene paymentScene,
       Money amount, Instant expireAt) {
@@ -54,10 +55,21 @@ public final class PaymentOrder {
   public static PaymentOrder rehydrate(long id, long tenantId, String paymentNo, long customerId,
       PaymentScene paymentScene, Money amount, Instant expireAt, PaymentOrderStatus status,
       Instant paidAt) {
+    return rehydrate(id, tenantId, paymentNo, customerId, paymentScene, amount, expireAt, status, paidAt, 0);
+  }
+
+  public static PaymentOrder rehydrate(long id, long tenantId, String paymentNo, long customerId,
+      PaymentScene paymentScene, Money amount, Instant expireAt, PaymentOrderStatus status,
+      Instant paidAt, int version) {
     PaymentOrder order = new PaymentOrder(id, tenantId, paymentNo, customerId, paymentScene, amount, expireAt);
     order.status = status == null ? PaymentOrderStatus.CREATED : status;
     order.paidAt = paidAt;
+    order.version = Math.max(0, version);
     return order;
+  }
+
+  public int version() {
+    return version;
   }
 
   public void startAttempt(PaymentAttempt attempt) {

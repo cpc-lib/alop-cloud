@@ -103,5 +103,11 @@
         version = version + 1,
         updated_at = #{now}
     WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{expectedVersion}
+      <if test="allowedFromStatuses != null and allowedFromStatuses.size() > 0">
+        AND status IN
+        <foreach collection="allowedFromStatuses" item="st" open="(" separator="," close=")">
+          #{st}
+        </foreach>
+      </if>
   </update>
 </mapper>

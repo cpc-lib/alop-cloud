@@ -185,7 +185,9 @@ public class PayoutExecutionSagaCoordinator {
                 PayoutOrder order = PayoutOrder.initiated(
                     p.payoutNo(), request.id(), p.channel(), p.providerRequestNo(), request.requestedAmount());
                 order.startProcessing();
-                payoutOrderRepository.save(order, 0);
+                if (!payoutOrderRepository.save(order, 0)) {
+                  return SagaStepResult.retryableFailure("AP_PAYOUT_ORDER_OPTIMISTIC_CONFLICT");
+                }
                 return SagaStepResult.completed();
               } catch (ApDomainException ex) {
                 domainErr.set(ex);
@@ -200,7 +202,9 @@ public class PayoutExecutionSagaCoordinator {
                     if (order.reservationHeld()) {
                       int v = order.version();
                       order.markFailed(now);
-                      payoutOrderRepository.save(order, v);
+                      if (!payoutOrderRepository.save(order, v)) {
+                        throw new IllegalStateException("CAS conflict compensating AP payoutOrder " + order.payoutNo());
+                      }
                     }
                   });
               paymentRequestRepository.findById(p.tenantId(), p.requestId())
@@ -208,7 +212,9 @@ public class PayoutExecutionSagaCoordinator {
                     if (req.status().name().equals("PROCESSING")) {
                       int v = req.version();
                       req.markFailed();
-                      paymentRequestRepository.save(req, v);
+                      if (!paymentRequestRepository.save(req, v)) {
+                        throw new IllegalStateException("CAS conflict compensating AP paymentRequest " + req.id());
+                      }
                     }
                   });
             }),
@@ -228,10 +234,28 @@ public class PayoutExecutionSagaCoordinator {
                   || response.result() == PayoutProviderPort.ProviderResult.UNKNOWN) {
                 int orderVersion = order.version();
                 order.markUnknown(now);
-                payoutOrderRepository.save(order, orderVersion);
+                if (!payoutOrderRepository.save(order, orderVersion)) {
+                  payoutOrderRepository.findByProviderRequestNo(p.tenantId(), p.providerRequestNo())
+                      .ifPresent(fresh -> {
+                        if (!fresh.status().name().equals("UNKNOWN")) {
+                          int fv = fresh.version();
+                          fresh.markUnknown(now);
+                          payoutOrderRepository.save(fresh, fv);
+                        }
+                      });
+                }
                 int nextReqVersion = request.version();
                 request.markUnknown();
-                paymentRequestRepository.save(request, nextReqVersion);
+                if (!paymentRequestRepository.save(request, nextReqVersion)) {
+                  paymentRequestRepository.findById(p.tenantId(), p.requestId())
+                      .ifPresent(fresh -> {
+                        if (!fresh.status().name().equals("UNKNOWN")) {
+                          int fv = fresh.version();
+                          fresh.markUnknown();
+                          paymentRequestRepository.save(fresh, fv);
+                        }
+                      });
+                }
                 eventPublisher.publish(new PayoutUnknownEvent(
                     UUID.randomUUID().toString(), p.tenantId(), order.payoutNo(), request.id(),
                     order.channel(), order.providerRequestNo(), order.amount(), now));
@@ -265,18 +289,28 @@ public class PayoutExecutionSagaCoordinator {
               if (!order.status().name().equals("SUCCESS")) {
                 int orderVersion = order.version();
                 order.markSuccess(now);
-                payoutOrderRepository.save(order, orderVersion);
+                if (!payoutOrderRepository.save(order, orderVersion)) {
+                  return SagaStepResult.retryableFailure("AP_PAYOUT_ORDER_SETTLE_CAS_CONFLICT");
+                }
               }
               if (!request.status().name().equals("PAID") && !request.status().name().equals("SUCCESS")) {
                 int nextReqVersion = request.version();
                 request.markSuccess();
-                paymentRequestRepository.save(request, nextReqVersion);
+                if (!paymentRequestRepository.save(request, nextReqVersion)) {
+                  return SagaStepResult.retryableFailure("AP_PAYMENT_REQUEST_SETTLE_CAS_CONFLICT");
+                }
               }
               PayoutTransaction tx = executionDomainService.applyConfirmedPayout(
                   idGenerator.getAsLong(), request, order, payablesById,
                   p.providerMerchantId(), p.channelTradeNo(), now);
-              for (Payable payable : payablesById.values()) {
-                payableRepository.save(payable, payable.version() - 1);
+              List<Payable> sortedPayables = payablesById.values().stream()
+                  .sorted(java.util.Comparator.comparingLong(Payable::id))
+                  .toList();
+              for (Payable payable : sortedPayables) {
+                if (!payableRepository.save(payable, payable.version() - 1)) {
+                  return SagaStepResult.retryableFailure(
+                      "AP_PAYABLE_SETTLE_CAS_CONFLICT:payableId=" + payable.id());
+                }
               }
               txRef.set(tx);
               eventPublisher.publish(new PayoutSucceededEvent(

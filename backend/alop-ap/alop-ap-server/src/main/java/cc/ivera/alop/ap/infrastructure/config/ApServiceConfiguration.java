@@ -21,6 +21,12 @@ import org.springframework.context.annotation.Configuration;
 public class ApServiceConfiguration {
 
   @Bean
+  @ConditionalOnMissingBean(SnowflakeIdGenerator.class)
+  SnowflakeIdGenerator apIdGenerator(@Value("${alop.ap.worker-id:15}") long workerId) {
+    return new SnowflakeIdGenerator(workerId);
+  }
+
+  @Bean
   JdbcOutboxStore apOutboxStore() {
     return new JdbcOutboxStore();
   }
@@ -28,12 +34,11 @@ public class ApServiceConfiguration {
   @Bean
   ApPayableService apPayableService(
       SqlSessionFactory sqlSessionFactory,
-      @Value("${alop.ap.worker-id:15}") long workerId,
+      SnowflakeIdGenerator apIdGenerator,
       JdbcOutboxStore apOutboxStore,
       ObjectProvider<InternalEventContext.Provider> internalContextProvider) {
-    SnowflakeIdGenerator ids = new SnowflakeIdGenerator(workerId);
     ApPayableService service = new ApPayableService(
-        sqlSessionFactory, ids::nextId, Clock.systemUTC(), new JdbcAuditLogWriter(ids::nextId));
+        sqlSessionFactory, apIdGenerator::nextId, Clock.systemUTC(), new JdbcAuditLogWriter(apIdGenerator::nextId));
     service.setOutboxSupport(apOutboxStore, internalContextProvider.getIfAvailable());
     return service;
   }
