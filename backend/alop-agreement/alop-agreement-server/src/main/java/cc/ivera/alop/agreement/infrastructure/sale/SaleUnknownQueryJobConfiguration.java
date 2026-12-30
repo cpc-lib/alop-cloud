@@ -3,8 +3,12 @@ package cc.ivera.alop.agreement.infrastructure.sale;
 import cc.ivera.alop.agreement.application.sale.SaleFilingProviderPort;
 import cc.ivera.alop.agreement.application.sale.SaleMortgageQueryPort;
 import cc.ivera.alop.agreement.application.sale.SalePresaleService;
+import cc.ivera.alop.framework.lock.DistributedLockClient;
+import java.time.Duration;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -16,6 +20,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 /**
  * Opt-in scheduled reconciler for {@code UNKNOWN} online-filing and mortgage-disbursement records.
  * Defaults to fail-closed {@code unknownOnly()} adapters until real government/bank SDKs are supplied.
+ * Uses a non-blocking {@link DistributedLockClient} lease when available so only one replica queries
+ * external filing/mortgage providers per cycle.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
@@ -39,30 +45,66 @@ public class SaleUnknownQueryJobConfiguration {
       SalePresaleService service,
       SaleFilingProviderPort filingPort,
       SaleMortgageQueryPort mortgagePort,
-      @Value("${alop.sales.unknown-query-job.batch-size:50}") int batchSize) {
-    return new SaleUnknownQueryScheduler(service, filingPort, mortgagePort, batchSize);
+      ObjectProvider<DistributedLockClient> lockClientProvider,
+      @Value("${alop.sales.unknown-query-job.batch-size:50}") int batchSize,
+      @Value("${alop.sales.unknown-query-job.lease-ms:50000}") long leaseMs) {
+    return new SaleUnknownQueryScheduler(
+        service, filingPort, mortgagePort, batchSize,
+        lockClientProvider.getIfAvailable(), Duration.ofMillis(Math.max(1000L, leaseMs)));
   }
 
   static final class SaleUnknownQueryScheduler {
     private static final Logger log = LoggerFactory.getLogger(SaleUnknownQueryScheduler.class);
+    private static final String LOCK_KEY = "job:unknown-query:agreement-sales";
     private final SalePresaleService service;
     private final SaleFilingProviderPort filingPort;
     private final SaleMortgageQueryPort mortgagePort;
     private final int batchSize;
+    private final DistributedLockClient lockClient;
+    private final Duration leaseDuration;
+    private final String ownerPrefix = "agreement-" + UUID.randomUUID().toString().substring(0, 8);
 
     SaleUnknownQueryScheduler(
         SalePresaleService service,
         SaleFilingProviderPort filingPort,
         SaleMortgageQueryPort mortgagePort,
         int batchSize) {
+      this(service, filingPort, mortgagePort, batchSize, null, Duration.ofSeconds(50));
+    }
+
+    SaleUnknownQueryScheduler(
+        SalePresaleService service,
+        SaleFilingProviderPort filingPort,
+        SaleMortgageQueryPort mortgagePort,
+        int batchSize,
+        DistributedLockClient lockClient,
+        Duration leaseDuration) {
       this.service = service;
       this.filingPort = filingPort;
       this.mortgagePort = mortgagePort;
       this.batchSize = batchSize;
+      this.lockClient = lockClient;
+      this.leaseDuration = leaseDuration == null ? Duration.ofSeconds(50) : leaseDuration;
     }
 
     @Scheduled(fixedDelayString = "${alop.sales.unknown-query-job.delay-ms:60000}")
     void run() {
+      if (lockClient != null) {
+        try {
+          boolean ran = lockClient.runIfAcquired(
+              LOCK_KEY, ownerPrefix + "-" + UUID.randomUUID(), leaseDuration, this::executeOnce);
+          if (!ran) {
+            log.debug("Skipping sale UNKNOWN query cycle: lease held by another replica");
+          }
+        } catch (Exception ex) {
+          log.warn("Sale UNKNOWN query distributed lease check failed (skipping cycle): {}", ex.getMessage());
+        }
+        return;
+      }
+      executeOnce();
+    }
+
+    private void executeOnce() {
       try {
         int filings = service.reconcileUnknownFilings(filingPort, batchSize);
         int mortgages = service.reconcileUnknownMortgages(mortgagePort, batchSize);

@@ -13,6 +13,12 @@
   <dependencies>
     <dependency>
       <groupId>cc.ivera.alop</groupId>
+      <artifactId>alop-spring-boot-starter-redis</artifactId>
+      <version>${revision}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>cc.ivera.alop</groupId>
       <artifactId>alop-iam-server</artifactId>
       <version>${revision}</version>
       <scope>test</scope>

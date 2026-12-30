@@ -17,6 +17,16 @@
       <version>${revision}</version>
     </dependency>
     <dependency>
+      <groupId>cc.ivera.alop</groupId>
+      <artifactId>alop-spring-boot-starter-lock</artifactId>
+      <version>${revision}</version>
+    </dependency>
+    <dependency>
+      <groupId>cc.ivera.alop</groupId>
+      <artifactId>alop-spring-boot-starter-idempotency</artifactId>
+      <version>${revision}</version>
+    </dependency>
+    <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-data-redis</artifactId>
     </dependency>

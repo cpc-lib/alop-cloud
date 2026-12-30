@@ -78,6 +78,7 @@ INTEGRATION_TESTS = [
     "IntegrationIamPlatformAuthorizationIT",
     "IntegrationTenantLifecycleAndAdmissionIT",
     "IntegrationTenantProvisioningIT",
+    "IntegrationRedisConcurrencyIT",
     "ReservationConcurrencyIT",
     "PaymentCallbackConcurrencyIT",
     "FinanceAllocationConcurrencyIT",
