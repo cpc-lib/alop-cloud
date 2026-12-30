@@ -21,7 +21,21 @@ interface RuleRow {
   businessEventType?: string;
   category?: string;
   channels?: string[];
+  channelJson?: string;
   status?: string;
+}
+
+function parseRuleChannels(row: RuleRow): string[] {
+  if (Array.isArray(row.channels)) return row.channels;
+  if (typeof row.channelJson === 'string' && row.channelJson.trim()) {
+    try {
+      const parsed = JSON.parse(row.channelJson);
+      if (Array.isArray(parsed)) return parsed.map(String);
+    } catch {
+      return [];
+    }
+  }
+  return [];
 }
 
 const CHANNEL_OPTIONS = [
@@ -83,10 +97,11 @@ export const NotificationTenantConsole: React.FC = () => {
     { title: '触发事件', dataIndex: 'businessEventType', key: 'businessEventType', render: (v) => <Tag color="blue">{v || '-'}</Tag> },
     {
       title: '触达通道',
-      dataIndex: 'channels',
       key: 'channels',
-      render: (list?: string[]) =>
-        Array.isArray(list) ? list.map((c) => <Tag key={c}>{c}</Tag>) : '-',
+      render: (_, row) => {
+        const list = parseRuleChannels(row);
+        return list.length > 0 ? list.map((c) => <Tag key={c}>{c}</Tag>) : '-';
+      },
     },
     { title: '状态', dataIndex: 'status', key: 'status', render: (v) => <Tag color="green">{v || 'ACTIVE'}</Tag> },
   ];

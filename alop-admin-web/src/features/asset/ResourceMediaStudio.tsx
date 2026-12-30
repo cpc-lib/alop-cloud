@@ -116,8 +116,8 @@ export const ResourceMediaStudio: React.FC = () => {
         sizeBytes: file.size,
         sha256,
       });
-      const presigned = await fileCenterApi.presignUpload(initiated.id, file.type || 'image/jpeg');
-      if (presigned?.configured && presigned.url) {
+      const presigned = await fileCenterApi.presignUpload(initiated.id);
+      if (presigned?.url) {
         const putResp = await fetch(presigned.url, {
           method: 'PUT',
           headers: { 'Content-Type': file.type || 'image/jpeg' },

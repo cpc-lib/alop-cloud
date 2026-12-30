@@ -452,21 +452,79 @@ export interface AwardedDraftResult {
   idempotentReplay: boolean;
 }
 
+export interface CrmLeadItem {
+  id: number;
+  tenantId: number;
+  leadNo: string;
+  source: string;
+  name?: string | null;
+  ownerUserId?: number | null;
+  status: string;
+  version: number;
+}
+
+export interface CrmOpportunityItem {
+  opportunityId: number;
+  tenantId: number;
+  opportunityNo: string;
+  customerId: number;
+  opportunityType: string;
+  stage: string;
+  version: number;
+}
+
 export const crmApi = {
   listScopedCustomers: (limit = 50) =>
     apiRequest<ScopedListResult<ScopedCustomerItem>>(`/api/admin/v1/customers?limit=${limit}`, { method: 'GET' }),
   listScopedBills: (limit = 50) =>
     apiRequest<ScopedListResult<ScopedBillItem>>(`/api/admin/v1/bills?limit=${limit}`, { method: 'GET' }),
+  listLeads: (status?: string, limit = 30) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (status) qs.set('status', status);
+    return apiRequest<CrmLeadItem[]>(`/api/admin/v1/leads?${qs.toString()}`, { method: 'GET' });
+  },
   createLead: (payload: Record<string, unknown>) =>
-    apiRequest('/api/admin/v1/leads', { method: 'POST', body: JSON.stringify(payload) }),
+    apiRequest<{ leadId: number }>('/api/admin/v1/leads', { method: 'POST', body: JSON.stringify(payload) }),
   convertLead: (leadId: number | string, payload: Record<string, unknown>) =>
-    apiRequest(`/api/admin/v1/leads/${leadId}/convert`, { method: 'POST', body: JSON.stringify(payload) }),
+    apiRequest<{ leadId: number; customer: { id: number; customerNo: string; customerName: string; version: number } }>(
+      `/api/admin/v1/leads/${leadId}/convert`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
   createCustomer: (payload: Record<string, unknown>) =>
     apiRequest('/api/admin/v1/customers', { method: 'POST', body: JSON.stringify(payload) }),
   getCustomer: (customerId: number | string) =>
     apiRequest(`/api/admin/v1/customers/${customerId}`, { method: 'GET' }),
+  listOpportunities: (customerId?: number | string, stage?: string, limit = 30) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (customerId) qs.set('customerId', String(customerId));
+    if (stage) qs.set('stage', stage);
+    return apiRequest<CrmOpportunityItem[]>(`/api/admin/v1/opportunities?${qs.toString()}`, { method: 'GET' });
+  },
   createOpportunity: (payload: Record<string, unknown>) =>
-    apiRequest('/api/admin/v1/opportunities', { method: 'POST', body: JSON.stringify(payload) }),
+    apiRequest<CrmOpportunityItem>('/api/admin/v1/opportunities', { method: 'POST', body: JSON.stringify(payload) }),
+  advanceOpportunityStage: (
+    opportunityId: number | string,
+    payload: { version: number; targetStage: string; reason?: string; lostReasonCode?: string },
+  ) =>
+    apiRequest<CrmOpportunityItem>(`/api/admin/v1/opportunities/${opportunityId}/stage`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   createQuotation: (payload: Record<string, unknown>) =>
-    apiRequest('/api/admin/v1/quotations', { method: 'POST', body: JSON.stringify(payload) }),
+    apiRequest<{ quotationId: number; quotationNo: string; quotationVersionId: number; versionNo: number; totalAmount: number; status: string }>(
+      '/api/admin/v1/quotations',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  sendQuotation: (quotationId: number | string, versionNo = 1) =>
+    apiRequest(`/api/admin/v1/quotations/${quotationId}/versions/${versionNo}/send`, { method: 'POST' }),
+  acceptQuotation: (quotationId: number | string, versionNo = 1) =>
+    apiRequest(`/api/admin/v1/quotations/${quotationId}/versions/${versionNo}/accept`, { method: 'POST' }),
+  completeViewing: (
+    viewingId: number | string,
+    payload?: { customerFeedback?: string; intentionLevel?: string; advisorComment?: string },
+  ) =>
+    apiRequest(`/api/admin/v1/viewings/${viewingId}/complete`, {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
 };

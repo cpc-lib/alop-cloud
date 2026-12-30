@@ -8,7 +8,13 @@ import {
   CheckCircle,
   UserPlus,
 } from '@phosphor-icons/react';
-import { crmApi, reservationApi, type ScopedCustomerItem, type ScopedListResult } from '@/api/business';
+import {
+  crmApi,
+  reservationApi,
+  type CrmOpportunityItem,
+  type ScopedCustomerItem,
+  type ScopedListResult,
+} from '@/api/business';
 import { DataScopeStrip } from '@/components/DataScopeStrip';
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 import { useLeasingFlowStore } from '@/stores/leasingFlowStore';
@@ -45,6 +51,13 @@ export const CrmReservationConsole: React.FC<CrmReservationConsoleProps> = ({
   const [resourceUnitId, setResourceUnitId] = useState(flow.resourceUnitId || '101');
   const [reservationId, setReservationId] = useState(flow.reservationId || '1');
   const [leadNo, setLeadNo] = useState(flow.leadNo || '');
+  const [leadId, setLeadId] = useState('');
+  const [opportunityId, setOpportunityId] = useState('');
+  const [opportunityVersion, setOpportunityVersion] = useState(0);
+  const [opportunityStage, setOpportunityStage] = useState('');
+  const [quotationId, setQuotationId] = useState('');
+  const [quotationVersionId, setQuotationVersionId] = useState('1');
+  const [opportunities, setOpportunities] = useState<CrmOpportunityItem[]>([]);
   const [rows, setRows] = useState<ReservationRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [scopedCustomerInfo, setScopedCustomerInfo] = useState<ScopedListResult<ScopedCustomerItem> | null>(null);
@@ -88,8 +101,18 @@ export const CrmReservationConsole: React.FC<CrmReservationConsoleProps> = ({
     }
   }, [flow]);
 
+  const fetchOpportunities = useCallback(async () => {
+    try {
+      const list = await crmApi.listOpportunities(undefined, undefined, 20);
+      setOpportunities(Array.isArray(list) ? list : []);
+    } catch {
+      setOpportunities([]);
+    }
+  }, []);
+
   useEffect(() => {
     fetchReservations();
+    fetchOpportunities();
     crmApi
       .listScopedCustomers(50)
       .then((res) => setScopedCustomerInfo(res))
@@ -253,15 +276,39 @@ export const CrmReservationConsole: React.FC<CrmReservationConsoleProps> = ({
                             ownerUserId: 1001,
                           }),
                         `线索 ${nextLeadNo} 已创建`,
-                        () => {
+                        (data) => {
                           setLeadNo(nextLeadNo);
+                          if (data?.leadId) setLeadId(String(data.leadId));
                           flow.setLead(nextLeadNo);
                         }
                       );
                     }}
                   >
                     <UserPlus size={15} />
-                    <span>新建线索</span>
+                    <span>1. 新建线索</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!leadId}
+                    onClick={() =>
+                      runAction(
+                        () =>
+                          crmApi.convertLead(leadId, {
+                            customerNo: `CUS-${Date.now()}`,
+                            customerType: 'ENTERPRISE',
+                            customerName,
+                            ownerUserId: 1001,
+                          }),
+                        `线索 #${leadId} 已原子转化为客户`,
+                        (data) => {
+                          const cid = String(data?.customer?.id ?? customerId);
+                          setCustomerId(cid);
+                          flow.setCustomer(cid, customerName);
+                        }
+                      )
+                    }
+                  >
+                    <span>2. 转化线索为客户</span>
                   </button>
                 </PermissionGuard>
                 <PermissionGuard code="crm:customer:edit">
@@ -286,10 +333,135 @@ export const CrmReservationConsole: React.FC<CrmReservationConsoleProps> = ({
                       )
                     }
                   >
-                    <span>新建客户</span>
+                    <span>直接新建客户</span>
                   </button>
                 </PermissionGuard>
               </div>
+            </div>
+          </div>
+
+          <div className="alop-panel">
+            <div className="alop-toolbar" style={{ marginBottom: 12 }}>
+              <h2 className="alop-page-h2">商机阶段与报价单流转</h2>
+              {opportunityStage && <Tag color="processing">{opportunityStage}</Tag>}
+            </div>
+
+            <div className="alop-form-stack">
+              <div className="alop-btn-row">
+                <PermissionGuard code="crm:customer:edit">
+                  <button
+                    type="button"
+                    className="alop-action-primary"
+                    disabled={!customerId}
+                    onClick={() =>
+                      runAction(
+                        () =>
+                          crmApi.createOpportunity({
+                            opportunityNo: `OPP-${Date.now()}`,
+                            customerId: Number(customerId),
+                            opportunityType: 'LEASE',
+                            expectedStart: new Date(Date.now() + 86400_000).toISOString(),
+                            expectedEnd: new Date(Date.now() + 366 * 86400_000).toISOString(),
+                            ownerUserId: 1001,
+                          }),
+                        '租赁商机已建立 (QUALIFIED)',
+                        (opp) => {
+                          setOpportunityId(String(opp.opportunityId));
+                          setOpportunityVersion(opp.version ?? 0);
+                          setOpportunityStage(opp.stage);
+                          void fetchOpportunities();
+                        }
+                      )
+                    }
+                  >
+                    <span>3. 创建商机</span>
+                  </button>
+                </PermissionGuard>
+                <PermissionGuard code="crm:quotation:create">
+                  <button
+                    type="button"
+                    disabled={!customerId || !opportunityId}
+                    onClick={() =>
+                      runAction(
+                        async () => {
+                          const q = await crmApi.createQuotation({
+                            quotationNo: `QT-${Date.now()}`,
+                            customerId: Number(customerId),
+                            opportunityId: Number(opportunityId),
+                            validUntil: new Date(Date.now() + 7 * 86400_000).toISOString(),
+                            currency: 'CNY',
+                            discountAmount: 200,
+                            depositAmount: 5000,
+                            billingCycleMonths: 1,
+                            items: [
+                              {
+                                resourceUnitId: Number(resourceUnitId) || 9001,
+                                offeringId: 1,
+                                startTime: new Date(Date.now() + 86400_000).toISOString(),
+                                endTime: new Date(Date.now() + 366 * 86400_000).toISOString(),
+                                quantity: 1,
+                                unitPrice: 5200,
+                                discountAmount: 0,
+                              },
+                            ],
+                          });
+                          await crmApi.sendQuotation(q.quotationId, q.versionNo);
+                          return q;
+                        },
+                        '报价单已生成并发送客户 (SENT)',
+                        (q) => {
+                          setQuotationId(String(q.quotationId));
+                          setQuotationVersionId(String(q.quotationVersionId));
+                        }
+                      )
+                    }
+                  >
+                    <span>4. 报价并发送</span>
+                  </button>
+                </PermissionGuard>
+                <PermissionGuard code="crm:quotation:approve">
+                  <button
+                    type="button"
+                    disabled={!quotationId}
+                    onClick={() =>
+                      runAction(
+                        async () => {
+                          const acc = await crmApi.acceptQuotation(quotationId, 1);
+                          if (opportunityId && opportunityStage === 'QUALIFIED') {
+                            const s1 = await crmApi.advanceOpportunityStage(opportunityId, {
+                              version: opportunityVersion,
+                              targetStage: 'QUOTATION',
+                              reason: '报价单已确认',
+                            });
+                            const s2 = await crmApi.advanceOpportunityStage(opportunityId, {
+                              version: s1.version,
+                              targetStage: 'RESERVATION',
+                              reason: '进入排期锁房',
+                            });
+                            setOpportunityVersion(s2.version);
+                            setOpportunityStage(s2.stage);
+                            void fetchOpportunities();
+                          }
+                          return acc;
+                        },
+                        '报价单已接受，商机推进至 RESERVATION'
+                      )
+                    }
+                  >
+                    <span>5. 接受报价→推进锁房</span>
+                  </button>
+                </PermissionGuard>
+              </div>
+              {opportunities.length > 0 && (
+                <div style={{ fontSize: 12, color: 'var(--alop-ink-muted)' }}>
+                  近期商机：
+                  {opportunities.slice(0, 3).map((o) => (
+                    <Tag key={o.opportunityId} style={{ marginInlineStart: 6 }}>
+                      {o.opportunityNo} · {o.stage}
+                    </Tag>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -330,7 +502,7 @@ export const CrmReservationConsole: React.FC<CrmReservationConsoleProps> = ({
                           reservationApi.createReservation({
                             reservationNo: resNo,
                             customerId: Number(customerId),
-                            quotationVersionId: 1,
+                            quotationVersionId: Number(quotationVersionId) || 1,
                             holdExpireAt: new Date(Date.now() + 86400_000).toISOString(),
                             items: [
                               {

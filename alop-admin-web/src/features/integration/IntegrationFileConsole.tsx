@@ -18,7 +18,9 @@ import {
   fileCenterApi,
   integrationApi,
   type AuditLogRecord,
+  type ExportTaskRecord,
   type FileBindingRecord,
+  type ImportTaskRecord,
   type IntegrationTaskRecord,
 } from '@/api/integrationFile';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
@@ -26,12 +28,15 @@ import { PayloadInspector, type OperationResult } from '@/components/PayloadInsp
 import { PermissionGuard } from '@/permissions/PermissionProvider';
 
 const TASK_STATUS_META: Record<string, { label: string; color: string }> = {
-  PENDING: { label: '待执行', color: 'default' },
+  OPEN: { label: '待处理', color: 'default' },
   RETRYING: { label: '重试中', color: 'processing' },
-  FAILED: { label: '失败', color: 'error' },
-  MANUAL_REQUIRED: { label: '待人工介入', color: 'warning' },
+  WAITING_MANUAL: { label: '待人工介入', color: 'warning' },
   RESOLVED: { label: '已解决', color: 'success' },
   CANCELLED: { label: '已取消', color: 'default' },
+  PENDING: { label: '排队中', color: 'default' },
+  COMPLETED: { label: '已完成', color: 'success' },
+  PARTIAL_SUCCESS: { label: '部分成功', color: 'gold' },
+  FAILED: { label: '失败', color: 'error' },
 };
 
 export const IntegrationFileConsole: React.FC = () => {
@@ -42,10 +47,13 @@ export const IntegrationFileConsole: React.FC = () => {
   // Integration tab state
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [tasks, setTasks] = useState<IntegrationTaskRecord[]>([]);
-  const [auditType, setAuditType] = useState('INVOICE');
-  const [auditId, setAuditId] = useState('980501');
+  const [exportsList, setExportsList] = useState<ExportTaskRecord[]>([]);
+  const [importsList, setImportsList] = useState<ImportTaskRecord[]>([]);
+  const [auditType, setAuditType] = useState('INTEGRATION_TASK');
+  const [auditId, setAuditId] = useState('');
   const [audits, setAudits] = useState<AuditLogRecord[]>([]);
   const [exportType, setExportType] = useState('BILL_LEDGER_CSV');
+  const [importType, setImportType] = useState('METERS_XLSX');
 
   // File center tab state
   const [bucket, setBucket] = useState('alop-assets');
@@ -93,9 +101,18 @@ export const IntegrationFileConsole: React.FC = () => {
     async (silent = false, filter = statusFilter) => {
       setBusy(true);
       try {
-        const data = await integrationApi.listTasks(filter || undefined);
-        const arr = Array.isArray(data) ? data : [];
+        const [taskData, expData, impData] = await Promise.all([
+          integrationApi.listTasks(filter || undefined),
+          integrationApi.listExports(),
+          integrationApi.listImports(),
+        ]);
+        const arr = Array.isArray(taskData) ? taskData : [];
         setTasks(arr);
+        setExportsList(Array.isArray(expData) ? expData : []);
+        setImportsList(Array.isArray(impData) ? impData : []);
+        if (arr.length > 0 && !auditId) {
+          setAuditId(String(arr[0].id));
+        }
         if (!silent) message.success(`已加载 ${arr.length} 条集成任务`);
       } catch (err) {
         if (!silent) {
@@ -105,7 +122,7 @@ export const IntegrationFileConsole: React.FC = () => {
         setBusy(false);
       }
     },
-    [message, statusFilter],
+    [auditId, message, statusFilter],
   );
 
   const loadBindings = useCallback(
@@ -240,10 +257,92 @@ export const IntegrationFileConsole: React.FC = () => {
   ];
 
   const auditColumns: ColumnsType<AuditLogRecord> = [
-    { title: 'ID', dataIndex: 'id', width: 90, render: (v) => <span className="alop-mono">#{v}</span> },
-    { title: '动作码', dataIndex: 'actionCode', width: 170, render: (v) => <Tag color="blue">{v}</Tag> },
+    { title: 'ID', dataIndex: 'id', width: 100, render: (v) => <span className="alop-mono" style={{ whiteSpace: 'nowrap' }}>#{v}</span> },
+    { title: '动作码', dataIndex: 'action', width: 165, render: (v) => <Tag color="blue" style={{ whiteSpace: 'nowrap' }}>{v}</Tag> },
     { title: '说明 / 原因', dataIndex: 'reason', render: (v) => v || '-' },
-    { title: 'Trace ID', dataIndex: 'traceId', width: 160, render: (v) => <span className="alop-mono">{v || '-'}</span> },
+    { title: 'Trace ID', dataIndex: 'traceId', width: 170, render: (v) => <span className="alop-mono" style={{ whiteSpace: 'nowrap' }}>{v || '-'}</span> },
+  ];
+
+  const exportColumns: ColumnsType<ExportTaskRecord> = [
+    { title: '导出单号', dataIndex: 'taskNo', width: 165, render: (v) => <span className="alop-mono" style={{ whiteSpace: 'nowrap' }}>{v}</span> },
+    { title: '导出类型', dataIndex: 'exportType', width: 150, render: (v) => <Tag color="cyan">{v}</Tag> },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 100,
+      render: (v: string) => {
+        const m = TASK_STATUS_META[v] ?? { label: v, color: 'default' };
+        return <Tag color={m.color}>{m.label}</Tag>;
+      },
+    },
+    { title: '产物文件', dataIndex: 'fileId', width: 110, render: (v) => <span className="alop-mono">{v ? `#${v}` : '-'}</span> },
+    {
+      title: '操作',
+      key: 'ops',
+      width: 120,
+      render: (_, r) =>
+        r.status === 'PENDING' ? (
+          <PermissionGuard code="platform:integration:retry">
+            <button
+              type="button"
+              disabled={busy || !activeFileId}
+              onClick={async () => {
+                await run(`完成导出任务 #${r.id}`, () => integrationApi.completeExport(r.id, Number(activeFileId)));
+                void loadTasks(true);
+              }}
+            >
+              关联文件完成
+            </button>
+          </PermissionGuard>
+        ) : (
+          <span style={{ color: '#94a3b8', fontSize: 12 }}>已归档</span>
+        ),
+    },
+  ];
+
+  const importColumns: ColumnsType<ImportTaskRecord> = [
+    { title: '导入单号', dataIndex: 'taskNo', width: 165, render: (v) => <span className="alop-mono" style={{ whiteSpace: 'nowrap' }}>{v}</span> },
+    { title: '源文件', dataIndex: 'sourceFileId', width: 100, render: (v) => <span className="alop-mono">#{v}</span> },
+    {
+      title: '状态 / 行统计',
+      key: 'st',
+      width: 180,
+      render: (_, r) => {
+        const m = TASK_STATUS_META[r.status] ?? { label: r.status, color: 'default' };
+        return (
+          <Space size={4}>
+            <Tag color={m.color}>{m.label}</Tag>
+            <span className="alop-mono" style={{ fontSize: 12 }}>
+              {r.successRows}/{r.totalRows} (败 {r.failedRows})
+            </span>
+          </Space>
+        );
+      },
+    },
+    {
+      title: '操作',
+      key: 'ops',
+      width: 110,
+      render: (_, r) =>
+        r.status === 'PENDING' ? (
+          <PermissionGuard code="platform:integration:retry">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                await run(`完结导入任务 #${r.id}`, () =>
+                  integrationApi.completeImport(r.id, { totalRows: 20, successRows: 20, failedRows: 0 }),
+                );
+                void loadTasks(true);
+              }}
+            >
+              完结核验
+            </button>
+          </PermissionGuard>
+        ) : (
+          <span style={{ color: '#94a3b8', fontSize: 12 }}>已完结</span>
+        ),
+    },
   ];
 
   const bindingColumns: ColumnsType<FileBindingRecord> = [
@@ -317,13 +416,40 @@ export const IntegrationFileConsole: React.FC = () => {
                         }}
                         options={[
                           { value: '', label: '全部状态' },
-                          { value: 'FAILED', label: '失败 (FAILED)' },
-                          { value: 'MANUAL_REQUIRED', label: '待人工介入' },
+                          { value: 'OPEN', label: '待处理 (OPEN)' },
+                          { value: 'WAITING_MANUAL', label: '待人工介入' },
                           { value: 'RETRYING', label: '重试中' },
                           { value: 'RESOLVED', label: '已解决' },
                           { value: 'CANCELLED', label: '已取消' },
                         ]}
                       />
+                      <PermissionGuard code="platform:integration:retry">
+                        <button
+                          type="button"
+                          className="alop-action-primary"
+                          disabled={busy}
+                          onClick={async () => {
+                            const created = await run('登记集成异常任务', () =>
+                              integrationApi.createTask({
+                                taskType: 'OUTBOX_DELIVERY',
+                                businessType: 'AGREEMENT',
+                                businessId: 988001,
+                                eventId: `evt-manual-${Date.now()}`,
+                                lastErrorCode: 'PROVIDER_TIMEOUT',
+                                lastErrorMessage: '外部通道响应超时，等待重试或人工核验',
+                              }),
+                            );
+                            if (created?.id) {
+                              setAuditType('INTEGRATION_TASK');
+                              setAuditId(String(created.id));
+                            }
+                            void loadTasks(true);
+                          }}
+                        >
+                          <FilePlus size={14} aria-hidden="true" />
+                          <span>登记异常任务</span>
+                        </button>
+                      </PermissionGuard>
                       <PermissionGuard code="platform:integration:retry">
                         <button type="button" disabled={busy} onClick={() => void loadTasks(false)}>
                           <ArrowClockwise size={14} aria-hidden="true" />
@@ -338,6 +464,7 @@ export const IntegrationFileConsole: React.FC = () => {
                     loading={busy}
                     columns={taskColumns}
                     dataSource={tasks}
+                    scroll={{ x: 'max-content' }}
                     pagination={{ pageSize: 8, hideOnSinglePage: true }}
                     locale={{
                       emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无集成任务" />,
@@ -387,41 +514,92 @@ export const IntegrationFileConsole: React.FC = () => {
 
                   <div className="alop-panel">
                     <div className="alop-panel-head">
-                      <h2 className="alop-page-h2">创建异步导出任务</h2>
+                      <h2 className="alop-page-h2">异步导出与文件导入任务</h2>
                     </div>
                     <div className="alop-form-stack">
-                      <div className="alop-inline-field">
-                        <label htmlFor="exp-type">导出类型</label>
-                        <Select
-                          id="exp-type"
-                          value={exportType}
-                          onChange={setExportType}
-                          options={[
-                            { value: 'BILL_LEDGER_CSV', label: '账单与应收台账 (CSV)' },
-                            { value: 'RECONCILIATION_XLSX', label: '对账差异报表 (XLSX)' },
-                            { value: 'ASSET_PORTFOLIO_CSV', label: '房源资产清单 (CSV)' },
-                          ]}
-                        />
+                      <div className="alop-form-row-2">
+                        <div className="alop-inline-field">
+                          <label htmlFor="exp-type">导出类型</label>
+                          <Select
+                            id="exp-type"
+                            value={exportType}
+                            onChange={setExportType}
+                            options={[
+                              { value: 'BILL_LEDGER_CSV', label: '账单与应收台账 (CSV)' },
+                              { value: 'RECONCILIATION_XLSX', label: '对账差异报表 (XLSX)' },
+                              { value: 'ASSET_PORTFOLIO_CSV', label: '房源资产清单 (CSV)' },
+                            ]}
+                          />
+                        </div>
+                        <div className="alop-inline-field">
+                          <label htmlFor="imp-type">导入类型（关联文件 #{activeFileId || '未选'}）</label>
+                          <Select
+                            id="imp-type"
+                            value={importType}
+                            onChange={setImportType}
+                            options={[
+                              { value: 'METERS_XLSX', label: '水电抄表批量导入 (XLSX)' },
+                              { value: 'CRM_LEADS_CSV', label: '招商线索批量导入 (CSV)' },
+                            ]}
+                          />
+                        </div>
                       </div>
-                      <PermissionGuard code="platform:integration:retry">
-                        <button
-                          type="button"
-                          className="alop-action-primary"
-                          disabled={busy}
-                          onClick={() =>
-                            run('创建异步导出任务', () =>
-                              integrationApi.createExport({
-                                taskNo: `EXP-${Date.now()}`,
-                                exportType,
-                                requestJson: JSON.stringify({ tenantScoped: true }),
-                              }),
-                            )
-                          }
-                        >
-                          <FilePlus size={15} aria-hidden="true" />
-                          <span>提交导出任务</span>
-                        </button>
-                      </PermissionGuard>
+                      <div className="alop-btn-row">
+                        <PermissionGuard code="platform:integration:retry">
+                          <button
+                            type="button"
+                            className="alop-action-primary"
+                            disabled={busy}
+                            onClick={async () => {
+                              await run('创建异步导出任务', () =>
+                                integrationApi.createExport({
+                                  taskNo: `EXP-${Date.now()}`,
+                                  exportType,
+                                  requestJson: JSON.stringify({ tenantScoped: true }),
+                                }),
+                              );
+                              void loadTasks(true);
+                            }}
+                          >
+                            <FilePlus size={15} aria-hidden="true" />
+                            <span>提交导出任务</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || !activeFileId}
+                            onClick={async () => {
+                              await run('创建文件导入任务', () =>
+                                integrationApi.createImport({
+                                  taskNo: `IMP-${Date.now()}`,
+                                  importType,
+                                  sourceFileId: Number(activeFileId),
+                                }),
+                              );
+                              void loadTasks(true);
+                            }}
+                          >
+                            <span>使用文件 #{activeFileId || '-'} 创建导入</span>
+                          </button>
+                        </PermissionGuard>
+                      </div>
+                      <Table<ExportTaskRecord>
+                        size="small"
+                        rowKey="id"
+                        columns={exportColumns}
+                        dataSource={exportsList}
+                        scroll={{ x: 'max-content' }}
+                        pagination={{ pageSize: 4, hideOnSinglePage: true }}
+                        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无导出任务" /> }}
+                      />
+                      <Table<ImportTaskRecord>
+                        size="small"
+                        rowKey="id"
+                        columns={importColumns}
+                        dataSource={importsList}
+                        scroll={{ x: 'max-content' }}
+                        pagination={{ pageSize: 4, hideOnSinglePage: true }}
+                        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无导入任务" /> }}
+                      />
                     </div>
                   </div>
                 </div>
@@ -493,7 +671,7 @@ export const IntegrationFileConsole: React.FC = () => {
                             disabled={busy || !activeFileId}
                             onClick={() =>
                               run(`获取文件 #${activeFileId} 上传预签名 URL`, () =>
-                                fileCenterApi.presignUpload(Number(activeFileId), contentType.trim()),
+                                fileCenterApi.presignUpload(Number(activeFileId)),
                               )
                             }
                           >
