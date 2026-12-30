@@ -129,3 +129,26 @@ python scripts/verify_miniapp_release.py --prod-api-url https://app.alop.example
 | `alop.saga.reconciliation` | `AlopSagaManualInterventionBacklog`、`AlopSagaLeaseExpiredStalled`、`AlopSagaRefundReservationUnreconciled` | 查 `GET /api/admin/v1/reconciliation/saga-discrepancies`，核对 `alop.saga.recovery.enabled=true` |
 | `alop.security.certificates` | `AlopTenantDirectCertExpiringSoon` | 提前 30 天通过 Vault / ESO 轮换 `TENANT_DIRECT` 商户证书 |
 | `alop.governance.sentinel_rpc` | `AlopGatewaySentinelRateLimitSpike`、`AlopServiceSentinelBlockSpike`、`AlopRpcSentinelCircuitBreakActive`、`AlopRpcAuthRejectionDetected` | 通过管理端「微服务治理」控制台核对 Nacos 规则与 `ALOP_INTERNAL_AUTH_TOKEN` 一致性 |
+
+### Grafana 生产监控大盘与 Alertmanager 路由模板
+- **Grafana 大盘（3 份 / 24 条 PromQL，已纳入 `verify_production_readiness.py` 校验）**：
+  - [alop-gateway-sentinel.json](../../deployment/monitoring/grafana/alop-gateway-sentinel.json)：Gateway RPS / 5xx SLO / p50-p95-p99 延迟、Gateway/MVC/Dubbo 3 Sentinel 限流熔断与 RPC 鉴权拦截趋势；
+  - [alop-finance-saga-health.json](../../deployment/monitoring/grafana/alop-finance-saga-health.json)：零容忍 `CRITICAL` 对账异常、Durable Saga `MANUAL_INTERVENTION` / 过期租约积压、`withdraw_order` `UNKNOWN` 驻留时长、退款预留差异、回调结果与 `TENANT_DIRECT` 证书剩余天数；
+  - [alop-rpc-runtime-overview.json](../../deployment/monitoring/grafana/alop-rpc-runtime-overview.json)：22 服务存活数、Pod 重启次数、JVM 堆占比、下游 HTTP p95 与 HikariCP 连接池活跃/等待监控。
+- **Alertmanager 路由模板**：[deployment/k8s/alertmanager.example.yaml](../../deployment/k8s/alertmanager.example.yaml)（按 `severity=critical` + 财务/Saga/RPC 鉴权告警专项分流至财务 SRE 通道，含 `critical` 抑制 `warning` 规则，全部 Webhook URL 采用 `CHANGE_ME_*` Secret 占位）。
+
+---
+
+## 六、21 库热备/异库冷恢复灾备演练与 CI 全门禁流水线
+
+### 自动化灾备演练（`scripts/backup_and_restore_drill.py`）
+- **演练内容**：基于全量 21 库（16 Flyway 域库 + 5 辅助服务库）初始化源 MySQL 8.4 并写入 6 域金丝雀样本行 → 执行一致性热备 `mysqldump --single-transaction --routines --triggers --hex-blob --set-gtid-purged=OFF --databases <21 DBs>` 并 gzip 压缩与 SHA-256 校验 → 冷恢复至全新目标 MySQL 8.4 容器 → 校验 21/21 库、全部表数量、并发生成列唯一索引及 6/6 金丝雀行 100% 一致，完成后清理双容器。
+- **最新实测结果**：
+  - `python scripts/backup_and_restore_drill.py` → **`BACKUP_RESTORE_DRILL: ALL CHECKS PASSED`**（**`21/21` 数据库、`394/394` 张表完全一致**，热备 `510,314 B → 32,024 B gzip` 耗时 `3.56s`，异库冷恢复耗时 `39.14s`，`5/5` 并发唯一索引与 `6/6` 跨库金丝雀行 100% 匹配，临时容器零残留）；
+  - `python scripts/verify_empty_db_extensions_smoke.py` → **21/21 服务空库迁移、扩展表与全部并发护栏列/索引验证通过**。
+
+### GitHub Actions 4 阶段全门禁 CI（[.github/workflows/ci.yml](../../.github/workflows/ci.yml)）
+1. `static-and-security-gate`：冻结规范 `spec/alop-v7.0/`、`validate_project.py`、`verify_production_readiness.py`（82 份 K8s + 3 份 Grafana + 5 份 Nacos + 75/75 RBAC + 零悲观锁/零 Map）及 `rotate_mtls_certs.py`（真实 JDK 21 TLS 1.3 三阶段轮换）；
+2. `ddl-and-dr-smoke`：21 库空库 DDL 烟雾 + 21 库热备/冷恢复灾备演练；
+3. `backend-build-and-docker-it`：单次 88 模块 `mvn clean package`（1,106 单测 + 22 Fat JAR）+ 真实 MySQL 8.4 / RabbitMQ / Redis Docker IT（13 类 / 53 项）；
+4. `frontend-tests-and-builds`：管理端单元测试（5/5）与生产构建 + 小程序 `vue-tsc --noEmit` 类型校验、单元测试（4/4）、H5 构建与 `verify_miniapp_release.py`（`mp-weixin` 2MB 包体与零内网泄露门禁）。
