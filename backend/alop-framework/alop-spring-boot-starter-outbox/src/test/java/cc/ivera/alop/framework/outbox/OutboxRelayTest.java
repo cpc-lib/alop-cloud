@@ -61,6 +61,91 @@ class OutboxRelayTest {
     assertTrue(sqls.stream().anyMatch(s -> s.contains("INSERT INTO integration_task")));
   }
 
+  @Test
+  void lostClaimOnFirstItemSkipsGracefullyAndStillPublishesRemainingBatch() throws Exception {
+    AtomicInteger selectCalls = new AtomicInteger();
+    AtomicInteger rowsReturned = new AtomicInteger();
+    AtomicInteger publishUpdateCalls = new AtomicInteger();
+
+    String[] columns = {"id", "tenant_id", "event_id", "event_type", "event_version",
+        "payload_json", "retry_count"};
+    ResultSetMetaData metaData = (ResultSetMetaData) Proxy.newProxyInstance(
+        OutboxRelayTest.class.getClassLoader(),
+        new Class<?>[] {ResultSetMetaData.class},
+        (p, m, a) -> switch (m.getName()) {
+          case "getColumnCount" -> columns.length;
+          case "getColumnLabel", "getColumnName" -> columns[(int) a[0] - 1];
+          case "getColumnType" -> ((int) a[0] <= 2 || (int) a[0] == 7) ? Types.BIGINT : Types.VARCHAR;
+          case "getColumnClassName" -> ((int) a[0] <= 2 || (int) a[0] == 7) ? "java.lang.Long" : "java.lang.String";
+          default -> defaultValue(m.getReturnType());
+        });
+
+    ResultSet rs = (ResultSet) Proxy.newProxyInstance(
+        OutboxRelayTest.class.getClassLoader(),
+        new Class<?>[] {ResultSet.class},
+        (p, m, a) -> switch (m.getName()) {
+          case "getMetaData" -> metaData;
+          case "next" -> selectCalls.get() == 1 && rowsReturned.incrementAndGet() <= 2;
+          case "getLong" -> columnIndex(a[0]) == 1 ? (200L + rowsReturned.get()) : 10L;
+          case "getString" -> switch (columnIndex(a[0])) {
+            case 3 -> "evt-" + rowsReturned.get();
+            case 4 -> "payment.payment.succeeded.v1";
+            case 5 -> "1.0";
+            default -> "{}";
+          };
+          case "getInt" -> 0;
+          case "wasNull" -> false;
+          default -> defaultValue(m.getReturnType());
+        });
+
+    boolean[] autoCommit = {true};
+    Connection conn = (Connection) Proxy.newProxyInstance(
+        OutboxRelayTest.class.getClassLoader(),
+        new Class<?>[] {Connection.class},
+        (p, m, a) -> switch (m.getName()) {
+          case "getAutoCommit" -> autoCommit[0];
+          case "setAutoCommit" -> { autoCommit[0] = (Boolean) a[0]; yield null; }
+          case "prepareStatement" -> {
+            String sql = ((String) a[0]).trim();
+            if (sql.startsWith("SELECT")) selectCalls.incrementAndGet();
+            boolean isMarkPublished = sql.contains("status='PUBLISHED'");
+            yield (PreparedStatement) Proxy.newProxyInstance(
+                OutboxRelayTest.class.getClassLoader(),
+                new Class<?>[] {PreparedStatement.class},
+                (pp, pm, pa) -> switch (pm.getName()) {
+                  case "execute", "executeQuery" -> true;
+                  case "getResultSet" -> rs;
+                  case "getUpdateCount", "executeUpdate" -> {
+                    if (isMarkPublished) {
+                      // First item's claim expired (0 rows updated), second item succeeds (1 row updated)
+                      yield publishUpdateCalls.incrementAndGet() == 1 ? 0 : 1;
+                    }
+                    yield 1;
+                  }
+                  default -> defaultValue(pm.getReturnType());
+                });
+          }
+          default -> defaultValue(m.getReturnType());
+        });
+
+    DataSource ds = (DataSource) Proxy.newProxyInstance(
+        OutboxRelayTest.class.getClassLoader(),
+        new Class<?>[] {DataSource.class},
+        (p, m, a) -> "getConnection".equals(m.getName()) ? conn : defaultValue(m.getReturnType()));
+
+    AtomicInteger publishedIds = new AtomicInteger();
+    OutboxRelay relay = new OutboxRelay(
+        ds, new JdbcOutboxStore(), claim -> publishedIds.incrementAndGet(),
+        new AtomicLong(990L)::incrementAndGet, "worker-a", 10, 30, 3, 5);
+
+    OutboxRelay.RelayReport report = relay.relayOnce();
+    assertEquals(2, report.claimed());
+    assertEquals(1, report.published(), "Second item must still be finalized after first item lost claim");
+    assertEquals(0, report.retried());
+    assertEquals(0, report.dead());
+    assertEquals(2, publishedIds.get());
+  }
+
   private static DataSource stubOutboxDataSource(
       List<String> sqls, List<Boolean> autoCommitCalls, AtomicInteger commits, int retryCount) {
     Savepoint sp = (Savepoint) Proxy.newProxyInstance(

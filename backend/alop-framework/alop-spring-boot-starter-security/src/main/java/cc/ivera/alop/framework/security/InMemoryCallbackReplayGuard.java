@@ -32,6 +32,16 @@ public final class InMemoryCallbackReplayGuard implements CallbackReplayGuard {
     long nowMs = clock.instant().toEpochMilli();
     if (seen.size() >= maxEntries) {
       seen.entrySet().removeIf(e -> e.getValue() < nowMs);
+      if (seen.size() >= maxEntries) {
+        int drop = Math.max(1, maxEntries / 10);
+        var it = seen.entrySet().iterator();
+        while (it.hasNext() && drop > 0) {
+          var e = it.next();
+          if (seen.remove(e.getKey(), e.getValue())) {
+            drop--;
+          }
+        }
+      }
     }
     long expiresAtMs = nowMs + ttl.toMillis();
     Long existing = seen.putIfAbsent(key, expiresAtMs);
@@ -42,5 +52,12 @@ public final class InMemoryCallbackReplayGuard implements CallbackReplayGuard {
       return seen.replace(key, existing, expiresAtMs);
     }
     return false;
+  }
+
+  @Override
+  public void release(String key) {
+    if (key != null && !key.isBlank()) {
+      seen.remove(key);
+    }
   }
 }

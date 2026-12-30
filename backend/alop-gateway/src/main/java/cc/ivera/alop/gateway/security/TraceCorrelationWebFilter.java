@@ -74,10 +74,10 @@ public class TraceCorrelationWebFilter implements WebFilter, Ordered {
       Span activeSpan = resolveActiveSpan(ctxView);
       String activeTraceId = activeSpan != null && activeSpan.context() != null
           ? activeSpan.context().traceId()
-          : MDC.get("traceId");
+          : null;
       String activeSpanId = activeSpan != null && activeSpan.context() != null
           ? activeSpan.context().spanId()
-          : MDC.get("spanId");
+          : null;
 
       var parsedW3c = TraceHeaderPropagator.parseTraceparent(
           exchange.getRequest().getHeaders().getFirst(TraceHeaderPropagator.HEADER_TRACEPARENT));
@@ -108,14 +108,27 @@ public class TraceCorrelationWebFilter implements WebFilter, Ordered {
           .build();
       exchange.getResponse().getHeaders().set(HEADER_TRACE_ID, traceId);
 
+      Mono<Void> downstream;
       MDC.put("traceId", traceId);
       MDC.put("spanId", spanId);
       MDC.put("httpMethod", method);
       MDC.put("httpPath", resolvedPath);
       if (!maskedQuery.isEmpty()) {
         MDC.put("httpQuery", maskedQuery);
+      } else {
+        MDC.remove("httpQuery");
       }
-      return chain.filter(exchange.mutate().request(mutatedRequest).build())
+      try {
+        downstream = chain.filter(exchange.mutate().request(mutatedRequest).build());
+      } finally {
+        // Never leave ThreadLocal MDC populated on the Netty event-loop thread across async boundaries.
+        MDC.remove("traceId");
+        MDC.remove("spanId");
+        MDC.remove("httpMethod");
+        MDC.remove("httpPath");
+        MDC.remove("httpQuery");
+      }
+      return downstream
           .doFinally(signal -> {
             long durationMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
             HttpStatusCode statusCode = exchange.getResponse().getStatusCode();

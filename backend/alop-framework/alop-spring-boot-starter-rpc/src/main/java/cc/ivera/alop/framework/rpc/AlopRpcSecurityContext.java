@@ -10,12 +10,19 @@ import java.util.Set;
  */
 public final class AlopRpcSecurityContext {
 
-  private static volatile String serviceName = "alop-service";
-  private static volatile boolean securityEnabled = false;
-  private static volatile String internalToken = "";
-  private static volatile InternalTokenVerifier tokenVerifier = new InternalTokenVerifier("");
-  private static volatile Set<String> tenantExemptMethods = Set.of();
-  private static volatile MeterRegistry meterRegistry;
+  private record Snapshot(
+      String serviceName,
+      boolean securityEnabled,
+      String internalToken,
+      InternalTokenVerifier tokenVerifier,
+      Set<String> tenantExemptMethods,
+      MeterRegistry meterRegistry) {
+  }
+
+  private static final Snapshot DEFAULT =
+      new Snapshot("alop-service", false, "", new InternalTokenVerifier(""), Set.of(), null);
+
+  private static volatile Snapshot current = DEFAULT;
 
   private AlopRpcSecurityContext() {
   }
@@ -26,43 +33,43 @@ public final class AlopRpcSecurityContext {
       String token,
       Set<String> exemptMethods,
       MeterRegistry registry) {
-    serviceName = (appName == null || appName.isBlank()) ? "alop-service" : appName.trim();
-    securityEnabled = enforceSecurity;
-    internalToken = token == null ? "" : token.trim();
-    tokenVerifier = new InternalTokenVerifier(internalToken);
-    tenantExemptMethods = exemptMethods == null ? Set.of() : Set.copyOf(exemptMethods);
-    meterRegistry = registry;
+    String cleanApp = (appName == null || appName.isBlank()) ? "alop-service" : appName.trim();
+    String cleanToken = token == null ? "" : token.trim();
+    Set<String> cleanExempt = exemptMethods == null ? Set.of() : Set.copyOf(exemptMethods);
+    current = new Snapshot(
+        cleanApp, enforceSecurity, cleanToken, new InternalTokenVerifier(cleanToken), cleanExempt, registry);
   }
 
   public static void reset() {
-    configure("alop-service", false, "", Set.of(), null);
+    current = DEFAULT;
   }
 
   public static String serviceName() {
-    return serviceName;
+    return current.serviceName();
   }
 
   public static boolean isSecurityEnabled() {
-    return securityEnabled;
+    return current.securityEnabled();
   }
 
   public static String internalToken() {
-    return internalToken;
+    return current.internalToken();
   }
 
   public static InternalTokenVerifier tokenVerifier() {
-    return tokenVerifier;
+    return current.tokenVerifier();
   }
 
   public static boolean isTenantExempt(String interfaceName, String methodName) {
-    if (tenantExemptMethods.isEmpty()) {
+    Set<String> exempt = current.tenantExemptMethods();
+    if (exempt.isEmpty()) {
       return false;
     }
-    return tenantExemptMethods.contains(interfaceName + "#" + methodName)
-        || tenantExemptMethods.contains(methodName);
+    return exempt.contains(interfaceName + "#" + methodName)
+        || exempt.contains(methodName);
   }
 
   public static MeterRegistry meterRegistry() {
-    return meterRegistry;
+    return current.meterRegistry();
   }
 }

@@ -41,13 +41,19 @@
        next_retry_at,claim_token,lease_until,version,created_at,updated_at)
     VALUES
       (#{id},#{tenantId},#{sagaType},#{sagaKey},#{status},#{payload,jdbcType=VARCHAR},0,NULL,
-       NULL,NULL,NULL,0,#{now},#{now})
+       NULL,#{claimToken,jdbcType=VARCHAR},#{leaseUntil,jdbcType=TIMESTAMP},0,#{now},#{now})
   </insert>
 
   <select id="selectByKey" resultMap="sagaInstanceRow">
     SELECT <include refid="instanceColumns"/>
     FROM saga_instance
     WHERE tenant_id = #{tenantId} AND saga_type = #{sagaType} AND saga_key = #{sagaKey}
+  </select>
+
+  <select id="selectByIdAndClaim" resultMap="sagaInstanceRow">
+    SELECT <include refid="instanceColumns"/>
+    FROM saga_instance
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND claim_token = #{claimToken}
   </select>
 
   <select id="selectDue" resultMap="sagaInstanceRow">
@@ -66,6 +72,24 @@
     SET claim_token = #{claimToken}, lease_until = #{leaseUntil}, updated_at = #{now},
         version = version + 1
     WHERE id = #{id} AND tenant_id = #{tenantId}
+      AND status IN ('RUNNING','RETRY_WAIT','COMPENSATING')
+      AND (next_retry_at IS NULL OR next_retry_at &lt;= #{now})
+      AND (claim_token IS NULL OR lease_until IS NULL OR lease_until &lt;= #{now})
+  </update>
+
+  <update id="claimForDirectDrive">
+    UPDATE saga_instance
+    SET claim_token = #{claimToken}, lease_until = #{leaseUntil}, updated_at = #{now},
+        version = version + 1
+    WHERE id = #{id} AND tenant_id = #{tenantId}
+      <choose>
+        <when test="includeCompleted">
+          AND status IN ('RUNNING','RETRY_WAIT','COMPENSATING','COMPLETED')
+        </when>
+        <otherwise>
+          AND status IN ('RUNNING','RETRY_WAIT','COMPENSATING')
+        </otherwise>
+      </choose>
       AND (claim_token IS NULL OR lease_until IS NULL OR lease_until &lt;= #{now})
   </update>
 
@@ -79,15 +103,23 @@
     UPDATE saga_instance
     SET status = #{next}, attempt_count = #{attemptCount},
         last_error = #{lastError,jdbcType=VARCHAR},
-        next_retry_at = #{nextRetryAt,jdbcType=TIMESTAMP}, claim_token = NULL, lease_until = NULL,
+        next_retry_at = #{nextRetryAt,jdbcType=TIMESTAMP},
+        claim_token = CASE WHEN #{next} = 'COMPENSATING' THEN #{claimToken,jdbcType=VARCHAR} ELSE NULL END,
+        lease_until = CASE WHEN #{next} = 'COMPENSATING' THEN lease_until ELSE NULL END,
         updated_at = #{now}, version = version + 1
     WHERE id = #{id} AND tenant_id = #{tenantId} AND status = #{expected}
+      <if test="claimToken != null">
+        AND claim_token = #{claimToken}
+      </if>
   </update>
 
   <update id="updatePayload">
     UPDATE saga_instance
     SET payload = #{payload,jdbcType=VARCHAR}, updated_at = #{now}, version = version + 1
     WHERE id = #{id} AND tenant_id = #{tenantId}
+      <if test="claimToken != null">
+        AND claim_token = #{claimToken}
+      </if>
   </update>
 
   <select id="selectSteps" resultMap="sagaStepRow">

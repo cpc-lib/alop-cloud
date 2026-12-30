@@ -50,7 +50,7 @@ public final class JdbcSagaStore implements SagaStore {
     try {
       SagaMapperSupport.onConnection(connection, mapper -> {
         mapper.insertInstance(idGenerator.getAsLong(), tenantId, sagaType, sagaKey,
-            SagaStatus.RUNNING.name(), payloadJson, Timestamp.from(now));
+            SagaStatus.RUNNING.name(), payloadJson, null, null, Timestamp.from(now));
         return null;
       });
     } catch (SQLException insertFailure) {
@@ -64,6 +64,75 @@ public final class JdbcSagaStore implements SagaStore {
     return findByKey(connection, tenantId, sagaType, sagaKey)
         .orElseThrow(() -> new IllegalStateException(
             "saga row vanished after insert: " + sagaType + "/" + sagaKey));
+  }
+
+  @Override
+  public Optional<SagaInstance> createOrClaimForDrive(
+      Connection connection, long tenantId, String sagaType, String sagaKey, String payloadJson,
+      String claimToken, Instant now, Instant leaseUntil) throws SQLException {
+    Objects.requireNonNull(claimToken, "claimToken must not be null");
+    Objects.requireNonNull(leaseUntil, "leaseUntil must not be null");
+    Optional<SagaInstance> existing = findByKey(connection, tenantId, sagaType, sagaKey);
+    if (existing.isEmpty()) {
+      long newId = idGenerator.getAsLong();
+      try {
+        SagaMapperSupport.onConnection(connection, mapper -> {
+          mapper.insertInstance(newId, tenantId, sagaType, sagaKey,
+              SagaStatus.RUNNING.name(), payloadJson, claimToken, Timestamp.from(leaseUntil),
+              Timestamp.from(now));
+          return null;
+        });
+        SagaInstanceRow inserted = SagaMapperSupport.onConnection(connection,
+            mapper -> mapper.selectByIdAndClaim(tenantId, newId, claimToken));
+        if (inserted != null) {
+          return Optional.of(toInstance(inserted));
+        }
+      } catch (SQLException insertFailure) {
+        existing = findByKey(connection, tenantId, sagaType, sagaKey);
+        if (existing.isEmpty()) {
+          throw insertFailure;
+        }
+      }
+    }
+    SagaInstance row = existing.orElseThrow();
+    if (row.status().isTerminal()) {
+      return Optional.empty();
+    }
+    int claimed = SagaMapperSupport.onConnection(connection, mapper -> mapper.claimForDirectDrive(
+        row.id(), tenantId, claimToken, Timestamp.from(leaseUntil), Timestamp.from(now), false));
+    if (claimed != 1) {
+      return Optional.empty();
+    }
+    SagaInstanceRow fresh = SagaMapperSupport.onConnection(connection,
+        mapper -> mapper.selectByIdAndClaim(tenantId, row.id(), claimToken));
+    return Optional.ofNullable(fresh).map(JdbcSagaStore::toInstance);
+  }
+
+  @Override
+  public Optional<SagaInstance> claimForCompensation(
+      Connection connection, long tenantId, long id, String claimToken, Instant now,
+      Instant leaseUntil) throws SQLException {
+    Objects.requireNonNull(claimToken, "claimToken must not be null");
+    Objects.requireNonNull(leaseUntil, "leaseUntil must not be null");
+    int claimed = SagaMapperSupport.onConnection(connection, mapper -> mapper.claimForDirectDrive(
+        id, tenantId, claimToken, Timestamp.from(leaseUntil), Timestamp.from(now), true));
+    if (claimed != 1) {
+      return Optional.empty();
+    }
+    SagaInstanceRow fresh = SagaMapperSupport.onConnection(connection,
+        mapper -> mapper.selectByIdAndClaim(tenantId, id, claimToken));
+    return Optional.ofNullable(fresh).map(JdbcSagaStore::toInstance);
+  }
+
+  @Override
+  public boolean holdsClaim(
+      Connection connection, long tenantId, long id, String claimToken) throws SQLException {
+    if (claimToken == null) {
+      return true;
+    }
+    SagaInstanceRow row = SagaMapperSupport.onConnection(connection,
+        mapper -> mapper.selectByIdAndClaim(tenantId, id, claimToken));
+    return row != null;
   }
 
   @Override
@@ -90,7 +159,11 @@ public final class JdbcSagaStore implements SagaStore {
           row.getId(), row.getTenantId(), claimToken, Timestamp.from(leaseUntil),
           Timestamp.from(now)));
       if (updated == 1) {
-        claimed.add(toInstance(row));
+        SagaInstanceRow fresh = SagaMapperSupport.onConnection(connection,
+            mapper -> mapper.selectByIdAndClaim(row.getTenantId(), row.getId(), claimToken));
+        if (fresh != null) {
+          claimed.add(toInstance(fresh));
+        }
       }
     }
     return claimed;
@@ -126,10 +199,19 @@ public final class JdbcSagaStore implements SagaStore {
         step.tenantId(), step.sagaId(), step.stepName(), step.status().name(),
         step.attemptCount(), truncatedError, executedAt));
     if (updated == 0) {
-      SagaMapperSupport.onConnection(connection, mapper -> mapper.insertStep(
-          idGenerator.getAsLong(), step.tenantId(), step.sagaId(), step.stepName(),
-          step.stepSeq(), step.status().name(), step.attemptCount(), truncatedError,
-          executedAt));
+      try {
+        SagaMapperSupport.onConnection(connection, mapper -> mapper.insertStep(
+            idGenerator.getAsLong(), step.tenantId(), step.sagaId(), step.stepName(),
+            step.stepSeq(), step.status().name(), step.attemptCount(), truncatedError,
+            executedAt));
+      } catch (SQLException insertEx) {
+        if (!isDuplicateKey(insertEx)) {
+          throw insertEx;
+        }
+        SagaMapperSupport.onConnection(connection, mapper -> mapper.updateStep(
+            step.tenantId(), step.sagaId(), step.stepName(), step.status().name(),
+            step.attemptCount(), truncatedError, executedAt));
+      }
     }
   }
 
@@ -137,22 +219,50 @@ public final class JdbcSagaStore implements SagaStore {
   public int transition(
       Connection connection, long tenantId, long id, SagaStatus expected, SagaStatus next,
       int attemptCount, String lastError, Instant nextRetryAt, Instant now) throws SQLException {
+    return transitionFenced(connection, tenantId, id, expected, next, attemptCount, lastError,
+        nextRetryAt, null, now);
+  }
+
+  @Override
+  public int transitionFenced(
+      Connection connection, long tenantId, long id, SagaStatus expected, SagaStatus next,
+      int attemptCount, String lastError, Instant nextRetryAt, String claimToken, Instant now)
+      throws SQLException {
     Objects.requireNonNull(expected, "expected status must not be null");
     Objects.requireNonNull(next, "next status must not be null");
     Timestamp retryAt = nextRetryAt == null ? null : Timestamp.from(nextRetryAt);
     String truncatedError = truncateError(lastError);
     return SagaMapperSupport.onConnection(connection, mapper -> mapper.transition(
         tenantId, id, expected.name(), next.name(), attemptCount, truncatedError, retryAt,
-        Timestamp.from(now)));
+        claimToken, Timestamp.from(now)));
   }
 
   @Override
   public int updatePayload(
       Connection connection, long tenantId, long id, String payloadJson, Instant now)
       throws SQLException {
+    return updatePayloadFenced(connection, tenantId, id, payloadJson, null, now);
+  }
+
+  @Override
+  public int updatePayloadFenced(
+      Connection connection, long tenantId, long id, String payloadJson, String claimToken,
+      Instant now) throws SQLException {
     Objects.requireNonNull(now, "now must not be null");
     return SagaMapperSupport.onConnection(connection, mapper -> mapper.updatePayload(
-        tenantId, id, payloadJson, Timestamp.from(now)));
+        tenantId, id, payloadJson, claimToken, Timestamp.from(now)));
+  }
+
+  private static boolean isDuplicateKey(SQLException ex) {
+    for (Throwable t = ex; t != null; t = t.getCause()) {
+      if (t instanceof SQLException sqlEx) {
+        if (sqlEx.getErrorCode() == 1062 || "23505".equals(sqlEx.getSQLState())
+            || "23000".equals(sqlEx.getSQLState())) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   public Instant now() {

@@ -174,4 +174,43 @@ class DownstreamTraceMdcFilterTest {
       MDC.remove(DownstreamTraceMdcFilter.MDC_SPAN_ID);
     }
   }
+
+  @Test
+  void clearsAllMdcKeysEvenWhenCopyBodyToResponseThrowsIoException() {
+    DownstreamTraceMdcFilter filter = new DownstreamTraceMdcFilter();
+    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/admin/v1/assets");
+    request.addHeader(DownstreamTraceMdcFilter.HEADER_TRACE_ID, "trace-abort-999");
+    request.setAttribute(
+        DownstreamTenantJwtFilter.TENANT_CONTEXT_ATTRIBUTE,
+        new TenantContext(1001L, 11L, 101L));
+
+    MockHttpServletResponse brokenResponse = new MockHttpServletResponse() {
+      @Override
+      public jakarta.servlet.ServletOutputStream getOutputStream() {
+        return new jakarta.servlet.ServletOutputStream() {
+          @Override public boolean isReady() { return true; }
+          @Override public void setWriteListener(jakarta.servlet.WriteListener writeListener) {}
+          @Override public void write(int b) throws java.io.IOException {
+            throw new java.io.IOException("Broken pipe (ClientAbortException)");
+          }
+          @Override public void write(byte[] b, int off, int len) throws java.io.IOException {
+            throw new java.io.IOException("Broken pipe (ClientAbortException)");
+          }
+        };
+      }
+    };
+
+    org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class, () ->
+        filter.doFilter(request, brokenResponse, (req, res) -> {
+          res.setContentType("application/json");
+          res.getWriter().write("{\"ok\":true}");
+        }));
+
+    assertNull(MDC.get(DownstreamTraceMdcFilter.MDC_TRACE_ID));
+    assertNull(MDC.get(DownstreamTraceMdcFilter.MDC_SPAN_ID));
+    assertNull(MDC.get(DownstreamTraceMdcFilter.MDC_TENANT_ID));
+    assertNull(MDC.get(DownstreamTraceMdcFilter.MDC_USER_ID));
+    assertNull(MDC.get(DownstreamTraceMdcFilter.MDC_HTTP_PATH));
+    assertNull(MDC.get(DownstreamTraceMdcFilter.MDC_HTTP_STATUS));
+  }
 }

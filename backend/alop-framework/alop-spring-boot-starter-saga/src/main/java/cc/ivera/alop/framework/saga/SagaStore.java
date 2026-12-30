@@ -20,6 +20,34 @@ public interface SagaStore {
       Connection connection, long tenantId, String sagaType, String sagaKey, String payloadJson,
       Instant now) throws SQLException;
 
+  /**
+   * Atomically creates a new leased saga row (if absent) or claims an existing non-terminal row whose
+   * lease is free/expired. Returns {@link Optional#empty()} when another worker currently holds a live
+   * unexpired lease on the saga so callers must not drive it concurrently.
+   */
+  default Optional<SagaInstance> createOrClaimForDrive(
+      Connection connection, long tenantId, String sagaType, String sagaKey, String payloadJson,
+      String claimToken, Instant now, Instant leaseUntil) throws SQLException {
+    return Optional.of(createIfAbsent(connection, tenantId, sagaType, sagaKey, payloadJson, now));
+  }
+
+  /**
+   * Claims an existing saga row for direct compensation (including {@code COMPLETED} sagas when
+   * explicitly compensated). Returns {@link Optional#empty()} if held by another live lease or already
+   * terminal ({@code COMPENSATED}/{@code MANUAL_INTERVENTION}).
+   */
+  default Optional<SagaInstance> claimForCompensation(
+      Connection connection, long tenantId, long id, String claimToken, Instant now,
+      Instant leaseUntil) throws SQLException {
+    return Optional.empty();
+  }
+
+  /** Returns true if the caller still owns the active fencing lease token on this saga row. */
+  default boolean holdsClaim(
+      Connection connection, long tenantId, long id, String claimToken) throws SQLException {
+    return true;
+  }
+
   Optional<SagaInstance> findByKey(
       Connection connection, long tenantId, String sagaType, String sagaKey) throws SQLException;
 
@@ -44,10 +72,26 @@ public interface SagaStore {
       Connection connection, long tenantId, long id, SagaStatus expected, SagaStatus next,
       int attemptCount, String lastError, Instant nextRetryAt, Instant now) throws SQLException;
 
+  /** Fenced transition that only succeeds when the caller still owns {@code claimToken}. */
+  default int transitionFenced(
+      Connection connection, long tenantId, long id, SagaStatus expected, SagaStatus next,
+      int attemptCount, String lastError, Instant nextRetryAt, String claimToken, Instant now)
+      throws SQLException {
+    return transition(connection, tenantId, id, expected, next, attemptCount, lastError,
+        nextRetryAt, now);
+  }
+
   /** Updates the durable saga payload so downstream steps and compensations observe outputs. */
   default int updatePayload(
       Connection connection, long tenantId, long id, String payloadJson, Instant now)
       throws SQLException {
     return 0;
+  }
+
+  /** Fenced payload update that only succeeds when the caller still owns {@code claimToken}. */
+  default int updatePayloadFenced(
+      Connection connection, long tenantId, long id, String payloadJson, String claimToken,
+      Instant now) throws SQLException {
+    return updatePayload(connection, tenantId, id, payloadJson, now);
   }
 }

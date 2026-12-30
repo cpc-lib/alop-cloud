@@ -82,7 +82,7 @@ public final class SagaRecoveryJob {
         skipped++;
         continue;
       }
-      SagaInstance result = executor.drive(connection, definition, saga);
+      SagaInstance result = executor.drive(connection, definition, saga, claimToken);
       driven++;
       if (result.status() == SagaStatus.MANUAL_INTERVENTION) {
         parked++;

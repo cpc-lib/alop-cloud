@@ -19,12 +19,19 @@ public interface SagaMapper {
       @Param("sagaKey") String sagaKey,
       @Param("status") String status,
       @Param("payload") String payload,
+      @Param("claimToken") String claimToken,
+      @Param("leaseUntil") Timestamp leaseUntil,
       @Param("now") Timestamp now);
 
   SagaInstanceRow selectByKey(
       @Param("tenantId") long tenantId,
       @Param("sagaType") String sagaType,
       @Param("sagaKey") String sagaKey);
+
+  SagaInstanceRow selectByIdAndClaim(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("claimToken") String claimToken);
 
   List<SagaInstanceRow> selectDue(
       @Param("now") Timestamp now,
@@ -36,6 +43,14 @@ public interface SagaMapper {
       @Param("claimToken") String claimToken,
       @Param("leaseUntil") Timestamp leaseUntil,
       @Param("now") Timestamp now);
+
+  int claimForDirectDrive(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("claimToken") String claimToken,
+      @Param("leaseUntil") Timestamp leaseUntil,
+      @Param("now") Timestamp now,
+      @Param("includeCompleted") boolean includeCompleted);
 
   int releaseClaim(
       @Param("tenantId") long tenantId,
@@ -50,12 +65,14 @@ public interface SagaMapper {
       @Param("attemptCount") int attemptCount,
       @Param("lastError") String lastError,
       @Param("nextRetryAt") Timestamp nextRetryAt,
+      @Param("claimToken") String claimToken,
       @Param("now") Timestamp now);
 
   int updatePayload(
       @Param("tenantId") long tenantId,
       @Param("id") long id,
       @Param("payload") String payload,
+      @Param("claimToken") String claimToken,
       @Param("now") Timestamp now);
 
   List<SagaStepRow> selectSteps(

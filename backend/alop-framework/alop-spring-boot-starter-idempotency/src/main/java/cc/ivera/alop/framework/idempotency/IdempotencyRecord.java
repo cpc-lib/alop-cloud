@@ -12,13 +12,24 @@ public record IdempotencyRecord(
         Status status,
         String resultReference,
         Instant createdAt,
-        Instant expiresAt
+        Instant expiresAt,
+        String executionToken
 ) {
 
     public enum Status {
         PROCESSING,
         COMPLETED,
         FAILED
+    }
+
+    public IdempotencyRecord(
+            IdempotencyKey idempotencyKey,
+            String payloadHash,
+            Status status,
+            String resultReference,
+            Instant createdAt,
+            Instant expiresAt) {
+        this(idempotencyKey, payloadHash, status, resultReference, createdAt, expiresAt, "");
     }
 
     public IdempotencyRecord {
@@ -34,6 +45,7 @@ public record IdempotencyRecord(
         }
         payloadHash = payloadHash.trim();
         resultReference = resultReference == null ? "" : resultReference.trim();
+        executionToken = executionToken == null ? "" : executionToken.trim();
     }
 
     public boolean isExpired(Instant now) {
@@ -46,6 +58,7 @@ public record IdempotencyRecord(
     }
 
     public IdempotencyRecord withStatus(Status newStatus, String newResultReference) {
-        return new IdempotencyRecord(idempotencyKey, payloadHash, newStatus, newResultReference, createdAt, expiresAt);
+        return new IdempotencyRecord(
+                idempotencyKey, payloadHash, newStatus, newResultReference, createdAt, expiresAt, executionToken);
     }
 }

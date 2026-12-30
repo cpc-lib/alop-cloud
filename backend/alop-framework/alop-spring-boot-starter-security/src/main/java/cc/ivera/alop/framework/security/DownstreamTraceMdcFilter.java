@@ -154,28 +154,31 @@ public class DownstreamTraceMdcFilter extends OncePerRequestFilter implements Or
           }
         }
       } finally {
-        if (responseWrapper != null) {
-          responseWrapper.copyBodyToResponse();
+        try {
+          if (responseWrapper != null) {
+            responseWrapper.copyBodyToResponse();
+          }
+        } finally {
+          if (prevMdcTraceId != null) {
+            MDC.put(MDC_TRACE_ID, prevMdcTraceId);
+          } else {
+            MDC.remove(MDC_TRACE_ID);
+          }
+          if (prevMdcSpanId != null) {
+            MDC.put(MDC_SPAN_ID, prevMdcSpanId);
+          } else {
+            MDC.remove(MDC_SPAN_ID);
+          }
+          MDC.remove(MDC_TENANT_ID);
+          MDC.remove(MDC_USER_ID);
+          MDC.remove(MDC_HTTP_METHOD);
+          MDC.remove(MDC_HTTP_PATH);
+          MDC.remove(MDC_HTTP_QUERY);
+          MDC.remove(MDC_HTTP_STATUS);
+          MDC.remove(MDC_DURATION_MS);
+          MDC.remove(MDC_REQUEST_BODY);
+          MDC.remove(MDC_RESPONSE_BODY);
         }
-        if (prevMdcTraceId != null) {
-          MDC.put(MDC_TRACE_ID, prevMdcTraceId);
-        } else {
-          MDC.remove(MDC_TRACE_ID);
-        }
-        if (prevMdcSpanId != null) {
-          MDC.put(MDC_SPAN_ID, prevMdcSpanId);
-        } else {
-          MDC.remove(MDC_SPAN_ID);
-        }
-        MDC.remove(MDC_TENANT_ID);
-        MDC.remove(MDC_USER_ID);
-        MDC.remove(MDC_HTTP_METHOD);
-        MDC.remove(MDC_HTTP_PATH);
-        MDC.remove(MDC_HTTP_QUERY);
-        MDC.remove(MDC_HTTP_STATUS);
-        MDC.remove(MDC_DURATION_MS);
-        MDC.remove(MDC_REQUEST_BODY);
-        MDC.remove(MDC_RESPONSE_BODY);
       }
     }
   }

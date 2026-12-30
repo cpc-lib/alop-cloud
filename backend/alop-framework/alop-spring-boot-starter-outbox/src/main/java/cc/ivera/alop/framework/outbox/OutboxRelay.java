@@ -91,18 +91,41 @@ public final class OutboxRelay {
     int retried = 0;
     int dead = 0;
     for (JdbcOutboxStore.Claim claim : claims) {
+      boolean publishSucceeded = false;
+      Exception publishError = null;
       try {
         publisher.publish(claim);
-        finishPublished(claim);
-        published++;
+        publishSucceeded = true;
       } catch (Exception ex) {
-        if (claim.retryCount() + 1 >= maxRetries) {
-          finishDead(claim, "OUTBOX_PUBLISH_EXHAUSTED", safeMessage(ex));
-          dead++;
-        } else {
-          int delay = (int) Math.min(86400L, (long) retryDelaySeconds * (1L << Math.min(10, claim.retryCount())));
-          finishRetry(claim, Math.max(1, delay));
-          retried++;
+        publishError = ex;
+      }
+
+      if (publishSucceeded) {
+        try {
+          finishPublished(claim);
+          published++;
+        } catch (SQLException ex) {
+          if (isClaimLost(ex)) {
+            // Fencing token expired and another worker took over this item; skip cleanly and continue batch.
+            continue;
+          }
+          throw ex;
+        }
+      } else {
+        try {
+          if (claim.retryCount() + 1 >= maxRetries) {
+            finishDead(claim, "OUTBOX_PUBLISH_EXHAUSTED", safeMessage(publishError));
+            dead++;
+          } else {
+            int delay = (int) Math.min(86400L, (long) retryDelaySeconds * (1L << Math.min(10, claim.retryCount())));
+            finishRetry(claim, Math.max(1, delay));
+            retried++;
+          }
+        } catch (SQLException ex) {
+          if (isClaimLost(ex)) {
+            continue;
+          }
+          throw ex;
         }
       }
     }
@@ -172,6 +195,11 @@ public final class OutboxRelay {
         }
       }
     }
+  }
+
+  private static boolean isClaimLost(SQLException ex) {
+    String msg = ex.getMessage();
+    return msg != null && msg.contains("Outbox claim expired or already finalized");
   }
 
   private static String safeMessage(Exception ex) {

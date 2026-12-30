@@ -386,6 +386,67 @@ class DurableSagaExecutorTest {
     assertEquals(512, steps.get(0).lastError().length());
   }
 
+  @Test
+  void advanceAcquiresInitialLeaseBlockingConcurrentRecoveryAndConcurrentAdvance() throws Exception {
+    AtomicLong stepCalls = new AtomicLong();
+    AtomicLong recoveryClaimedDuringLiveStep = new AtomicLong(-1L);
+    AtomicLong concurrentAdvanceStatusChecks = new AtomicLong();
+
+    SagaDefinition definition = SagaDefinition.of("live-lease-saga",
+        step("slow-step", 1, ctx -> {
+          stepCalls.incrementAndGet();
+          try {
+            // While step 1 is actively running in T1, recovery job MUST NOT hijack this live RUNNING saga.
+            SagaRecoveryJob midFlightRecovery = new SagaRecoveryJob(
+                store,
+                executorAt(T0.plusSeconds(5)),
+                SagaRecoveryJob.registry(SagaDefinition.of("live-lease-saga",
+                    step("slow-step", 1, c -> SagaStepResult.unknown("hijacked")))),
+                SagaAlertSink.noop(),
+                Clock.fixed(T0.plusSeconds(5), ZoneOffset.UTC),
+                60);
+            recoveryClaimedDuringLiveStep.set(midFlightRecovery.runOnce(connection, 10).claimed());
+
+            // A concurrent advance() on the same sagaKey MUST NOT re-execute step 1 while lease is held.
+            SagaInstance concurrentView = executorAt(T0.plusSeconds(5)).advance(
+                connection,
+                SagaDefinition.of("live-lease-saga",
+                    step("slow-step", 1, c -> {
+                      stepCalls.incrementAndGet();
+                      return SagaStepResult.completed();
+                    })),
+                10L, "KEY-LIVE-LEASE", null);
+            if (concurrentView.status() == SagaStatus.RUNNING) {
+              concurrentAdvanceStatusChecks.incrementAndGet();
+            }
+          } catch (Exception ex) {
+            throw new RuntimeException(ex);
+          }
+          return SagaStepResult.completed();
+        }));
+
+    SagaInstance done = executorAt(T0).advance(connection, definition, 10L, "KEY-LIVE-LEASE", "{}");
+    assertEquals(SagaStatus.COMPLETED, done.status());
+    assertEquals(1L, stepCalls.get(), "Live step must execute exactly once");
+    assertEquals(0L, recoveryClaimedDuringLiveStep.get(), "Recovery must NOT steal an actively leased saga");
+    assertEquals(1L, concurrentAdvanceStatusChecks.get(), "Concurrent advance must observe RUNNING and back off");
+  }
+
+  @Test
+  void claimByIdRejectsAlreadyTerminalSagaEvenAfterClaimTokenCleared() throws Exception {
+    SagaDefinition definition = SagaDefinition.of("terminal-guard-saga",
+        step("fail-unknown", 1, ctx -> SagaStepResult.unknown("provider timeout")));
+    SagaInstance parked = executorAt(T0).advance(connection, definition, 10L, "KEY-TERM", null);
+    assertEquals(SagaStatus.MANUAL_INTERVENTION, parked.status());
+
+    // Even direct claimById on a MANUAL_INTERVENTION row with NULL claim_token must return 0.
+    int stolen = SagaMapperSupport.onConnection(connection, mapper -> mapper.claimById(
+        parked.id(), 10L, "lagging-worker",
+        java.sql.Timestamp.from(T0.plusSeconds(60)),
+        java.sql.Timestamp.from(T0.plusSeconds(10))));
+    assertEquals(0, stolen, "Terminal MANUAL_INTERVENTION saga must never be claimable");
+  }
+
   private DurableSagaExecutor executorAt(Instant now) {
     return executorAt(now, SagaRetryPolicy.defaults(), SagaAlertSink.noop());
   }

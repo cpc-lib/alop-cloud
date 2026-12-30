@@ -99,4 +99,53 @@ class TraceCorrelationWebFilterTest {
         "00-" + downstreamTraceId.get() + "-" + downstreamSpanId.get() + "-01",
         downstreamTraceparent.get());
   }
+
+  @Test
+  void isolatesTraceContextAcrossOverlappingAsyncRequestsOnSameThread() {
+    TraceCorrelationWebFilter filter = new TraceCorrelationWebFilter();
+    reactor.core.publisher.Sinks.One<Void> req1Sink = reactor.core.publisher.Sinks.one();
+    reactor.core.publisher.Sinks.One<Void> req2Sink = reactor.core.publisher.Sinks.one();
+
+    MockServerWebExchange ex1 = MockServerWebExchange.from(
+        MockServerHttpRequest.get("/api/admin/v1/assets?q=one")
+            .header(TraceCorrelationWebFilter.HEADER_TRACE_ID, "trace-req-1111111111111111111111")
+            .build());
+    MockServerWebExchange ex2 = MockServerWebExchange.from(
+        MockServerHttpRequest.get("/api/admin/v1/bills?q=two")
+            .header(TraceCorrelationWebFilter.HEADER_TRACE_ID, "trace-req-2222222222222222222222")
+            .build());
+
+    AtomicReference<String> seen1 = new AtomicReference<>();
+    AtomicReference<String> seen2 = new AtomicReference<>();
+
+    // Subscribe to req1 (suspends on req1Sink while thread is freed)
+    filter.filter(ex1, mutated -> {
+      seen1.set(mutated.getRequest().getHeaders().getFirst(TraceCorrelationWebFilter.HEADER_TRACE_ID));
+      return req1Sink.asMono();
+    }).subscribe();
+
+    // ThreadLocal MDC MUST be clean immediately after req1 yields the event-loop thread!
+    assertNull(MDC.get("traceId"));
+    assertNull(MDC.get("httpPath"));
+
+    // Even if unrelated code left a stale MDC value on the thread, req2 MUST ignore it
+    MDC.put("traceId", "stale-poison-trace-id");
+    try {
+      filter.filter(ex2, mutated -> {
+        seen2.set(mutated.getRequest().getHeaders().getFirst(TraceCorrelationWebFilter.HEADER_TRACE_ID));
+        return req2Sink.asMono();
+      }).subscribe();
+    } finally {
+      MDC.clear();
+    }
+
+    assertEquals("trace-req-1111111111111111111111", seen1.get());
+    assertEquals("trace-req-2222222222222222222222", seen2.get());
+    assertEquals("trace-req-2222222222222222222222",
+        ex2.getResponse().getHeaders().getFirst(TraceCorrelationWebFilter.HEADER_TRACE_ID));
+
+    req1Sink.tryEmitEmpty();
+    req2Sink.tryEmitEmpty();
+    assertNull(MDC.get("traceId"));
+  }
 }

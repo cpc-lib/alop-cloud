@@ -39,4 +39,16 @@ public final class RedisCallbackReplayGuard implements CallbackReplayGuard {
       throw new CallbackReplayStoreException("Redis callback replay store unavailable", ex);
     }
   }
+
+  @Override
+  public void release(String key) {
+    if (key == null || key.isBlank()) {
+      return;
+    }
+    try {
+      redisTemplate.delete(keyPrefix + key);
+    } catch (RuntimeException ignored) {
+      // Best-effort release on retryable 5xx
+    }
+  }
 }

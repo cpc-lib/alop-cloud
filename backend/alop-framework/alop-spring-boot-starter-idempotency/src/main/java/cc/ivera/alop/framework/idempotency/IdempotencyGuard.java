@@ -11,6 +11,7 @@ public interface IdempotencyGuard {
 
     enum Decision {
         ACQUIRED,
+        IN_PROGRESS,
         REPLAY,
         CONFLICT
     }
@@ -18,6 +19,10 @@ public interface IdempotencyGuard {
     record CheckResult(Decision decision, IdempotencyRecord record) {
         public boolean acquired() {
             return decision == Decision.ACQUIRED;
+        }
+
+        public boolean isInProgress() {
+            return decision == Decision.IN_PROGRESS;
         }
 
         public boolean isReplay() {
@@ -33,7 +38,17 @@ public interface IdempotencyGuard {
 
     Optional<IdempotencyRecord> complete(IdempotencyKey key, String resultReference, Instant now);
 
+    default Optional<IdempotencyRecord> complete(
+            IdempotencyKey key, String executionToken, String resultReference, Instant now) {
+        return complete(key, resultReference, now);
+    }
+
     Optional<IdempotencyRecord> fail(IdempotencyKey key, String errorReference, Instant now);
+
+    default Optional<IdempotencyRecord> fail(
+            IdempotencyKey key, String executionToken, String errorReference, Instant now) {
+        return fail(key, errorReference, now);
+    }
 
     Optional<IdempotencyRecord> find(IdempotencyKey key);
 }

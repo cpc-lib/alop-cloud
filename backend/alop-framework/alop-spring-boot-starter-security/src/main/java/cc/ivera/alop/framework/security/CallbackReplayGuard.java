@@ -14,6 +14,14 @@ public interface CallbackReplayGuard {
 
   boolean tryAcquire(String key, Duration ttl);
 
+  /**
+   * Releases a previously acquired nonce when downstream callback processing fails with a
+   * retryable 5xx error so the provider's legitimate retry is not rejected as a replay (P1-23).
+   */
+  default void release(String key) {
+    // Optional best-effort rollback for implementations that support deletion.
+  }
+
   final class CallbackReplayStoreException extends RuntimeException {
     public CallbackReplayStoreException(String message, Throwable cause) {
       super(message, cause);

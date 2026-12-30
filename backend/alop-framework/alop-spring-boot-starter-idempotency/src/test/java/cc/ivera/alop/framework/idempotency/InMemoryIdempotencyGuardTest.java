@@ -67,23 +67,40 @@ class InMemoryIdempotencyGuardTest {
 
         IdempotencyGuard.CheckResult first = guard.tryAcquire(key, "hash-a", BASE_TIME, ttl);
         assertTrue(first.acquired());
+        assertFalse(first.isInProgress());
         assertFalse(first.isReplay());
         assertFalse(first.isConflict());
         assertEquals(IdempotencyRecord.Status.PROCESSING, first.record().status());
 
-        IdempotencyGuard.CheckResult replay = guard.tryAcquire(key, " hash-a ", BASE_TIME.plusSeconds(10), ttl);
-        assertTrue(replay.isReplay());
-        assertEquals(first.record(), replay.record());
+        IdempotencyGuard.CheckResult inProgress = guard.tryAcquire(key, " hash-a ", BASE_TIME.plusSeconds(10), ttl);
+        assertTrue(inProgress.isInProgress());
+        assertFalse(inProgress.isReplay());
+        assertEquals(first.record(), inProgress.record());
 
         IdempotencyGuard.CheckResult conflict = guard.tryAcquire(key, "hash-b", BASE_TIME.plusSeconds(20), ttl);
         assertTrue(conflict.isConflict());
         assertEquals("hash-a", conflict.record().payloadHash());
+
+        assertTrue(guard.complete(key, first.record().executionToken(), "res-a", BASE_TIME.plusSeconds(25)).isPresent());
+        IdempotencyGuard.CheckResult replay = guard.tryAcquire(key, "hash-a", BASE_TIME.plusSeconds(30), ttl);
+        assertTrue(replay.isReplay());
+        assertEquals("res-a", replay.record().resultReference());
 
         Instant atExpiry = BASE_TIME.plus(ttl);
         IdempotencyGuard.CheckResult reacquired = guard.tryAcquire(key, "hash-b", atExpiry, ttl);
         assertTrue(reacquired.acquired());
         assertEquals("hash-b", reacquired.record().payloadHash());
         assertEquals(atExpiry, reacquired.record().createdAt());
+
+        // Stale execution token from expired first attempt cannot clobber the newly acquired entry.
+        assertTrue(guard.complete(key, first.record().executionToken(), "stale-res", atExpiry.plusSeconds(1)).isEmpty());
+        assertEquals(IdempotencyRecord.Status.PROCESSING, guard.find(key).orElseThrow().status());
+
+        // FAILED entry can be re-acquired cleanly by a retry without waiting for TTL expiry.
+        assertTrue(guard.fail(key, reacquired.record().executionToken(), "transient-err", atExpiry.plusSeconds(2)).isPresent());
+        IdempotencyGuard.CheckResult retry = guard.tryAcquire(key, "hash-b", atExpiry.plusSeconds(3), ttl);
+        assertTrue(retry.acquired());
+        assertEquals(IdempotencyRecord.Status.PROCESSING, retry.record().status());
     }
 
     @Test
