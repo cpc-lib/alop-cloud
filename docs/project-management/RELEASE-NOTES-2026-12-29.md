@@ -48,6 +48,7 @@
 - **业主托管分成双向闭环（Loop 11）**：打通 `alop-owner-settlement`（审批写 `owner-settlement.statement.approved.v1` Outbox）→ RabbitMQ → `alop-ap`（Inbox 自动生成 `AP-OSB-*`）→ Dubbo 3 Triple → `alop-payment`（新增 `POST /api/admin/v1/withdraws/{id}/confirm-bank-receipt` SoD 双人银行回单确认并写 `payment.withdraw.succeeded.v1` Outbox）→ RabbitMQ → `alop-ap`（批量核销 `PAID` + `payout_order` 回执并写 `ap.payout.completed.v1`）→ RabbitMQ → `alop-owner-settlement`（批次自动置为 `SETTLED`）。
 - **预售与产权销售全生命周期闭环（Loop 12）**：`SalePresaleV1Controller` 补全定金确认、里程碑查询/结清、按揭放款、佣金计提/生效 6 项端点，端到端贯通 `alop-agreement` → `alop-billing`（`SBILL-*` + 3% 面积补差账单）、`alop-ap`（`AP-COM-*` 佣金应付）、`alop-asset`（5-Gate 过户落 `SOLD` + `asset.resource.sold.v1`）、C 端 `/api/app/v1/sales/progress` IDOR 隔离及 SoD 退房双人复核。
 - **供应商多单批量请款与完整出款回执闭环（Loop 13）**：验证强 Token `/internal/ap/v1/operations/payables`、跨供应商混拼拦 `400`、多笔应付合并请款经 Dubbo 3 桥接 `alop-payment` 双人回单确认后，自动反向批量核销全部应付单并落 `payout_order` 回执与 `audit_log`；同步修复全仓 9 处 MySQL `UPDATE ... SET` 从左到右求值状态缺陷（`ApMapper` / `SalePresaleMapper` / `FinanceMapper`）与 5 个服务的 Spring `SqlSessionFactory` 显式本地事务边界缺陷。
+- **管理端 / 小程序 UI 对齐与静态上线门禁**：管理端补齐出款「登记回单（SoD 双人复核）」弹窗、应付多选批量请款与请款单/业主结算批次台账（同步修复 `approveSettlement` `?version=` 传参）、预售里程碑结清/按揭放款/渠道佣金生效；小程序补齐 `NOT_SUBMITTED`/`REJECTED`/`REVOKED` 备案中文状态；新增 `scripts/verify_production_readiness.py` 固化冻结规范、K8s `36/36` Secret 双向对齐、Nacos 规则、前端 `@/` 导入与 Mapper XML 安全审计。
 
 ---
 
@@ -55,12 +56,12 @@
 
 | 校验项 | 验证命令 / 环境 | 最新实测结果 |
 | --- | --- | --- |
-| **后端全仓 88 模块打包与单测** | `mvn -f backend/pom.xml clean package -B` + 9 模块增量回归 | **88/88 模块 `BUILD SUCCESS`，`22/22` Fat JAR，`1,079/1,079 PASS`**；本轮 `alop-common` / `datascope` / `asset` / `agreement` / `finance` / `payment` / `ap` / `owner-settlement` / `infra` 全量单测 PASS |
+| **后端全仓 88 模块打包与单测** | `mvn -f backend/pom.xml clean package "-Dmaven.compiler.useIncrementalCompilation=false" -B` | **88/88 模块 `BUILD SUCCESS`，`22/22` Fat JAR，`1,083/1,083 PASS`（42 个测试子模块，`0 Failures / 0 Errors / 0 Skipped`）** |
 | **真实中间件并发与故障注入 IT** | `python scripts/verify_rabbit_mysql_docker.py`（MySQL 8.4 + RabbitMQ 3.13 + Redis 7） | **13/13 IT 类 / `50/50 PASS`**（含 `DurableSagaFaultInjectionIT` 3/3，临时容器零残留） |
 | **32 容器空库冷启动 13 大全链路闭环** | `start_local_stack.py --skip-build --nacos-rpc` → `seed_demo_data.py` → `verify_closed_loops.py --nacos-url http://127.0.0.1:8848` | **32/32 容器 healthy，SUMMARY: `65/65 PASSED, 0 FAILED`**（L1–L13 全绿：覆盖租赁/支付/报修/开票/Saga/强Token/Nacos+Sentinel+Dubbo3/治理审计，以及 **L11 业主托管分成 3/3**、**L12 预售认购过户 6/6**、**L13 供应商多单批量付款回执 2/2**） |
-| **三端前端生产构建** | `alop-admin-web` (`tsc --noEmit && vite build`) + `alop-miniapp` (`build:h5` & `build:mp-weixin`) | **3/3 全部 PASS**（最新 `alop-admin-web` `9.00s`），零跨目录相对导入（`frontend_rel_imports=0`） |
+| **三端前端生产构建** | `alop-admin-web` (`tsc --noEmit && vite build`) + `alop-miniapp` (`build:h5` & `build:mp-weixin`) | **3/3 全部 PASS**（最新 `alop-admin-web` `12.46s`），零跨目录相对导入（`frontend_rel_imports=0`） |
 | **双端真机浏览器 E2E 核验** | `5173` 管理端（含微服务治理控制台 22 服务 / 6 契约 / 13 规则）+ `5174` 用户端 H5 | **0 控制台报错、0 异常 5xx**，实景房源图正常渲染 |
-| **K8s 清单与 Nacos 规则审计** | PyYAML 全量 Schema/秘钥/端口/告警审计 + `scripts/seed_nacos_sentinel_rules.py --dry-run` | **全部通过**：`k8s_docs=68`、`dubbo_deployments=21`、`nacos_ns=alop`、`infra_gw_url=True`、`gov_alerts=4`、全部 Secret 仅含 `CHANGE_ME*` 占位、5 份 Nacos JSON（13 条规则）`DRY-RUN OK` 零密文 |
+| **上线前静态门禁（K8s / Nacos / 红线审计）** | `python scripts/verify_production_readiness.py` | **`GO_LIVE_GATE: ALL CHECKS PASSED`**：`SPEC_EXIT=0`、`k8s_docs=68`、`dubbo_ports=21/21`、`nacos_ns=alop`、`gov_alerts=4/4`、`secret_parity=36/36`、5 份 Nacos JSON 零密文、前端 0 相对导入、Mapper XML 0 悲观锁 / 0 `Map resultType` / 0 MySQL `SET` 求值隐患 |
 | **冻结基线与代码门禁** | `git diff --exit-code -- spec/alop-v7.0/` | **`SPEC_EXIT=0`** |
 
 ---

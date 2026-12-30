@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""
+ALOP Cloud V7.0 Production Go-Live & Repository Hygiene Gate.
+
+Verifies in a single fast command (no Docker required):
+  1. Frozen baseline spec/alop-v7.0/ is untouched (git diff exit code 0).
+  2. All deployment/k8s/*.yaml parse cleanly with PyYAML:
+     - 21/21 StatefulSet services declare dubbo-tri port
+     - alop-common-config uses explicit ALOP_NACOS_NAMESPACE=alop
+     - alop-infra declares ALOP_GOVERNANCE_GATEWAY_ACTUATOR_URL
+     - alop-owner-settlement enables ALOP_OUTBOX_RELAY_ENABLED & ALOP_OWNER_SETTLEMENT_CONSUMER_ENABLED
+     - alop.governance.sentinel_rpc PrometheusRule contains all 4 governance alerts
+     - Every secretKeyRef across services.yaml & gateway.yaml exists in BOTH
+       secrets.example.yaml and external-secrets.example.yaml
+     - Every Secret stringData value starts with CHANGE_ME (zero real secrets)
+  3. scripts/seed_nacos_sentinel_rules.py --dry-run passes (zero secrets in Nacos JSONs).
+  4. Zero cross-directory relative imports (./ or ../) in alop-admin-web/src & alop-miniapp/src.
+  5. Zero pessimistic locks (SELECT ... FOR UPDATE / LOCK IN SHARE MODE), zero
+     untyped Map resultTypes, and zero MySQL left-to-right SET status=CASE WHEN
+     ordering bugs in backend/**/mapper/*.xml.
+
+Usage:
+  python scripts/verify_production_readiness.py
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def check_frozen_spec() -> None:
+    res = subprocess.run(
+        ["git", "diff", "--exit-code", "--", "spec/alop-v7.0/"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        raise AssertionError(f"Frozen baseline spec/alop-v7.0/ was modified!\n{res.stdout}\n{res.stderr}")
+    print("[PASS] Frozen baseline spec/alop-v7.0/ untouched (exit 0)")
+
+
+def check_k8s_manifests() -> None:
+    k8s_dir = ROOT / "deployment" / "k8s"
+    docs = 0
+    dubbo_ports = 0
+    infra_gw_url = False
+    owner_outbox = False
+    owner_consumer = False
+    nacos_ns = None
+    sentinel_alerts: list[str] = []
+    referenced_secret_keys: set[str] = set()
+    example_secret_keys: set[str] = set()
+    eso_secret_keys: set[str] = set()
+
+    for p in sorted(k8s_dir.glob("*.yaml")):
+        for d in yaml.safe_load_all(p.read_text(encoding="utf-8")):
+            if not d:
+                continue
+            docs += 1
+            kind = d.get("kind")
+            name = (d.get("metadata") or {}).get("name", "")
+            if kind == "Secret":
+                for k, v in (d.get("stringData") or {}).items():
+                    if not str(v).startswith("CHANGE_ME"):
+                        raise AssertionError(f"Non-placeholder secret in {p.name}:{k}={v}")
+                    if name == "alop-runtime-secrets":
+                        example_secret_keys.add(k)
+            if kind == "ExternalSecret":
+                target_name = ((d.get("spec") or {}).get("target") or {}).get("name", "")
+                if target_name == "alop-runtime-secrets":
+                    for item in (d.get("spec") or {}).get("data") or []:
+                        sk = item.get("secretKey")
+                        if sk:
+                            eso_secret_keys.add(sk)
+            if kind == "ConfigMap" and name == "alop-common-config":
+                nacos_ns = (d.get("data") or {}).get("ALOP_NACOS_NAMESPACE")
+            if kind in ("Deployment", "StatefulSet"):
+                containers = ((d.get("spec") or {}).get("template") or {}).get("spec", {}).get("containers", [])
+                for c in containers:
+                    for port in c.get("ports") or []:
+                        if port.get("name") == "dubbo-tri":
+                            dubbo_ports += 1
+                    for e in c.get("env") or []:
+                        ref = (e.get("valueFrom") or {}).get("secretKeyRef")
+                        if ref and ref.get("name") == "alop-runtime-secrets" and ref.get("key"):
+                            referenced_secret_keys.add(ref["key"])
+                        if c.get("name") == "alop-infra" and e.get("name") == "ALOP_GOVERNANCE_GATEWAY_ACTUATOR_URL":
+                            infra_gw_url = True
+                        if c.get("name") == "alop-owner-settlement" and e.get("name") == "ALOP_OUTBOX_RELAY_ENABLED":
+                            owner_outbox = str(e.get("value")).lower() == "true"
+                        if (
+                            c.get("name") == "alop-owner-settlement"
+                            and e.get("name") == "ALOP_OWNER_SETTLEMENT_CONSUMER_ENABLED"
+                        ):
+                            owner_consumer = str(e.get("value")).lower() == "true"
+            if kind == "PrometheusRule":
+                for g in (d.get("spec") or {}).get("groups", []):
+                    if g.get("name") == "alop.governance.sentinel_rpc":
+                        sentinel_alerts = [r.get("alert") for r in g.get("rules", [])]
+
+    assert nacos_ns == "alop", f"Expected ALOP_NACOS_NAMESPACE=alop, got {nacos_ns}"
+    assert dubbo_ports == 21, f"Expected 21 StatefulSet dubbo-tri ports, got {dubbo_ports}"
+    assert infra_gw_url, "alop-infra missing ALOP_GOVERNANCE_GATEWAY_ACTUATOR_URL"
+    assert owner_outbox and owner_consumer, "alop-owner-settlement missing Outbox/Consumer flags"
+    assert len(sentinel_alerts) == 4, f"Expected 4 governance alerts, got {sentinel_alerts}"
+
+    missing_in_example = sorted(referenced_secret_keys - example_secret_keys)
+    missing_in_eso = sorted(referenced_secret_keys - eso_secret_keys)
+    assert not missing_in_example, f"secretKeyRef missing in secrets.example.yaml: {missing_in_example}"
+    assert not missing_in_eso, f"secretKeyRef missing in external-secrets.example.yaml: {missing_in_eso}"
+
+    print(
+        f"[PASS] K8s manifests: docs={docs}, dubbo_ports={dubbo_ports}/21, nacos_ns={nacos_ns}, "
+        f"gov_alerts={len(sentinel_alerts)}/4, secret_parity={len(referenced_secret_keys)}/{len(referenced_secret_keys)}"
+    )
+
+
+def check_nacos_rules_dry_run() -> None:
+    res = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "seed_nacos_sentinel_rules.py"), "--dry-run"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        raise AssertionError(f"seed_nacos_sentinel_rules.py --dry-run failed:\n{res.stdout}\n{res.stderr}")
+    lines = [l for l in res.stdout.splitlines() if "[DRY-RUN OK]" in l]
+    assert len(lines) >= 5, f"Expected >=5 Nacos Sentinel rule files, got {len(lines)}"
+    print(f"[PASS] Nacos Sentinel rule JSON dry-run: {len(lines)} files verified (zero secrets)")
+
+
+def check_frontend_imports() -> None:
+    rel_re = re.compile(r"""from\s+['"]\.\.?/""")
+    hits: list[str] = []
+    for root_dir in [ROOT / "alop-admin-web" / "src", ROOT / "alop-miniapp" / "src"]:
+        for f in root_dir.rglob("*"):
+            if f.suffix in (".ts", ".tsx", ".vue", ".js"):
+                txt = f.read_text(encoding="utf-8", errors="ignore")
+                for i, line in enumerate(txt.splitlines(), 1):
+                    if rel_re.search(line):
+                        hits.append(f"{f.relative_to(ROOT)}:{i}: {line.strip()}")
+    assert not hits, f"Relative imports found: {hits[:10]}"
+    print("[PASS] Frontend import hygiene: 0 relative cross-directory imports across admin & miniapp")
+
+
+def check_backend_mapper_safety() -> None:
+    lock_re = re.compile(r"\b(FOR\s+UPDATE|LOCK\s+IN\s+SHARE\s+MODE)\b", re.IGNORECASE)
+    map_result_re = re.compile(r'resultType\s*=\s*"[^"]*map"', re.IGNORECASE)
+    update_re = re.compile(r"<update\b[^>]*>(.*?)</update>", re.DOTALL | re.IGNORECASE)
+    case_col_re = re.compile(r"status\s*=\s*CASE\s+WHEN\s+([a-z_]+)\s*[+-]", re.IGNORECASE)
+
+    lock_hits: list[str] = []
+    map_hits: list[str] = []
+    mysql_set_hits: list[str] = []
+
+    for xml_file in (ROOT / "backend").rglob("*.xml"):
+        if "target" in xml_file.parts or "mapper" not in xml_file.parts:
+            continue
+        txt = xml_file.read_text(encoding="utf-8", errors="ignore")
+        if lock_re.search(txt):
+            lock_hits.append(str(xml_file.relative_to(ROOT)))
+        if map_result_re.search(txt):
+            map_hits.append(str(xml_file.relative_to(ROOT)))
+        for m in update_re.finditer(txt):
+            block = m.group(1)
+            cm = case_col_re.search(block)
+            if cm:
+                col = cm.group(1)
+                before_case = block[: cm.start()]
+                if re.search(rf"\b{re.escape(col)}\s*=", before_case, re.IGNORECASE):
+                    mysql_set_hits.append(f"{xml_file.relative_to(ROOT)} (mutates '{col}' before status=CASE WHEN)")
+
+    assert not lock_hits, f"Forbidden pessimistic lock in mapper XML: {lock_hits}"
+    assert not map_hits, f"Forbidden untyped Map resultType in mapper XML: {map_hits}"
+    assert not mysql_set_hits, f"MySQL left-to-right SET evaluation hazard: {mysql_set_hits}"
+    print("[PASS] Backend Mapper XML audit: 0 pessimistic locks, 0 Map resultTypes, 0 MySQL SET ordering hazards")
+
+
+def main() -> int:
+    check_frozen_spec()
+    check_k8s_manifests()
+    check_nacos_rules_dry_run()
+    check_frontend_imports()
+    check_backend_mapper_safety()
+    print("\nGO_LIVE_GATE: ALL CHECKS PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

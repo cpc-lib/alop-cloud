@@ -10,12 +10,12 @@
 
 | 校验项 | 入口 / 范围 | 最新实测结果 |
 | --- | --- | --- |
-| **全仓 88 模块打包** | `mvn -f backend/pom.xml clean package -DskipTests -B` | **88/88 BUILD SUCCESS**（`22/22` 可执行 Fat JAR，含 `alop-spring-boot-starter-sentinel` & `alop-spring-boot-starter-rpc`） |
-| **全仓单元测试** | `mvn -f backend/pom.xml clean package -B` | **1079/1079 PASS**（全仓 88/88 模块基线）+ 本轮增量回归（`alop-common`、`alop-datascope`、`alop-asset`、`alop-agreement`、`alop-finance`、`alop-payment`、`alop-ap`、`alop-owner-settlement`、`alop-infra` 全部 PASS，新增银行回单 SoD/Outbox、业主结算与提现回执双消费端单测） |
-| **真实中间件 Docker IT** | `python scripts/verify_rabbit_mysql_docker.py`（MySQL 8.4 + RabbitMQ 3.13 + Redis 7） | **13/13 IT 类 / 50/50 PASS**（含 `DurableSagaFaultInjectionIT` 3/3，临时容器零残留） |
+| **全仓 88 模块打包** | `mvn -f backend/pom.xml clean package "-Dmaven.compiler.useIncrementalCompilation=false" -B` | **88/88 BUILD SUCCESS**（`22/22` 可执行 Fat JAR，含 `alop-spring-boot-starter-sentinel` & `alop-spring-boot-starter-rpc`） |
+| **全仓单元测试** | `mvn -f backend/pom.xml clean package "-Dmaven.compiler.useIncrementalCompilation=false" -B` | **1,083/1,083 PASS**（全仓 88/88 模块 / 42 个测试子模块，`0 Failures / 0 Errors / 0 Skipped`） |
+| **真实中间件 Docker IT** | `python scripts/verify_rabbit_mysql_docker.py`（MySQL 8.4 + RabbitMQ 3.13 + Redis 7） | **13/13 IT 类 / 50/50 PASS**（含 `DurableSagaFaultInjectionIT` 3/3，临时容器零残留；启动 Docker Desktop 后可随时复跑） |
 | **Nacos + Sentinel + Dubbo 3 + 强 Token 13 大全业务闭环（空库冷启动）** | `start_local_stack.py --nacos-rpc` → `seed_demo_data.py` → `verify_closed_loops.py --nacos-url http://127.0.0.1:8848`（`alop-local-e2e` **32/32 容器 healthy**） | **65/65 PASSED, 0 FAILED**（L1–L13 全绿：覆盖全部 22 服务核心与次级业务域，新增 L11 业主托管分成全链路、L12 预售认购/网签/面积差/佣金/5-Gate 过户/C 端进度与 SoD 退房、L13 供应商多单批量请款与出款回执全闭环） |
-| **三端前端生产构建** | `alop-admin-web` (`vite build`) + `alop-miniapp` (`build:h5` & `build:mp-weixin`) | **3/3 全部 PASS**（零 `./`/`../` 跨目录相对导入，5173/5174 真机浏览器 E2E 零 5xx/控制台报错） |
-| **K8s 清单与 Nacos 规则校验** | PyYAML 严格 Schema/秘钥/端口/告警审计 + `scripts/seed_nacos_sentinel_rules.py --dry-run` | **全部通过**（`k8s_docs=68`、`dubbo_deployments=21`、`nacos_ns=alop`、`infra_gw_url=True`、`gov_alerts=4`，无密文入 Nacos，全部秘钥 `CHANGE_ME*` 占位） |
+| **三端前端生产构建** | `alop-admin-web` (`tsc --noEmit && vite build`) + `alop-miniapp` (`build:h5` & `build:mp-weixin`) | **3/3 全部 PASS**（最新 `alop-admin-web` `12.46s`；零 `./`/`../` 跨目录相对导入，5173/5174 真机浏览器 E2E 零 5xx/控制台报错） |
+| **上线前静态门禁（K8s / Nacos / 红线审计）** | `python scripts/verify_production_readiness.py`（含 PyYAML Schema/Secret 校验 + `seed_nacos_sentinel_rules.py --dry-run`） | **`GO_LIVE_GATE: ALL CHECKS PASSED`**（`SPEC_EXIT=0`、`k8s_docs=68`、`dubbo_ports=21/21`、`nacos_ns=alop`、`gov_alerts=4/4`、`secret_parity=36/36`、5 份 Nacos JSON 零密文、前端 0 相对导入、Mapper XML 0 悲观锁 / 0 `Map resultType` / 0 MySQL `SET` 求值隐患） |
 | **冻结基线与代码门禁** | `git diff --exit-code -- spec/alop-v7.0/`、前端 `@/` 别名、Mapper/Controller/RPC 零无类型 `Map` | **全部通过（`SPEC_EXIT=0`）** |
 
 ---
@@ -44,7 +44,7 @@
   - [docker-compose.local.yml](../../deployment/docker-compose/docker-compose.local.yml) 与 [docker-compose.full.yml](../../deployment/docker-compose/docker-compose.full.yml) 新增 `nacos`（`v2.5.1`，`8848`/`9848`）与 `sentinel-dashboard`（`1.8.8`，`8858`）；[start_local_stack.py](../../scripts/start_local_stack.py) 新增 `--nacos-rpc` 一键拉起并调用 [seed_nacos_sentinel_rules.py](../../scripts/seed_nacos_sentinel_rules.py) 自动创建 `alop` 命名空间并发布 [deployment/nacos/sentinel-rules/](../../deployment/nacos/sentinel-rules/) 非密文 JSON 规则；
   - 新增 [deployment/k8s/nacos-sentinel.yaml](../../deployment/k8s/nacos-sentinel.yaml)、同步 21 服务 K8s `dubbo-tri` 端口、`alop-infra` `ALOP_GOVERNANCE_GATEWAY_ACTUATOR_URL`、`configmap-common.yaml`、`secrets.example.yaml` / `external-secrets.example.yaml`（全部 `CHANGE_ME*`）及 `prometheus-alerts.yaml`（完整 4 项 Sentinel/RPC 告警：`AlopGatewaySentinelBlockSpike` / `AlopServiceSentinelBlockSpike` / `AlopDubboRpcDegradeSpike` / `AlopDubboRpcAuthRejected`）；
   - **微服务治理与流控观测中心（`alop-infra` + `alop-admin-web`）**：提供观测接口 `GET /api/admin/v1/infra/governance/snapshot`、`GET /sentinel-rules`、`GET /audit-logs`（`@RequirePermission("audit:view")`）及受控热调接口 `PUT /api/admin/v1/infra/governance/sentinel-rules/{dataId}`（`@RequirePermission("tenant:role:manage")`、严格 5 份 `dataId` 白名单、数值边界与敏感词拦截、热推 Nacos 并写入不可变 `SECURITY` 审计日志），同步实时抓取 `alop-gateway` Prometheus `alop_sentinel_gateway_blocked_total`；管理端「组织与治理 / 微服务治理」页（[GovernanceConsole.tsx](../../alop-admin-web/src/features/governance/GovernanceConsole.tsx)）完整支持 4 大视图（拓扑筛选、6/6 Dubbo 3 契约观测、Sentinel 阈值在线热调与 JSON 原文抽屉、不可变「变更审计」日志表）；[seed_demo_data.py](../../scripts/seed_demo_data.py) 新增零依赖 AWS SigV4 灌数器自动初始化 RustFS `alop-listings-public` 匿名只读桶与 6 张实景房源图（彻底消除冷启动图片 `ERR_BLOCKED_BY_ORB`）；
-  - **实测结果（`alop-local-e2e`，100% 空库冷启动 32/32 容器 healthy）**：全仓单测 **`1079/1079 PASS`** + 本轮 9 模块增量单测全绿、13 类真实中间件 Docker IT **`50/50 PASS`**、三端前端（Admin Web + MiniApp H5 + 微信小程序）全部构建通过、`verify_closed_loops.py --nacos-url http://127.0.0.1:8848` **`65/65 PASSED, 0 FAILED`**——L1–L10 全绿并新增 **L11（业主托管分成）3/3**、**L12（预售认购/网签/面积差/佣金/5-Gate 过户/C 端进度与 SoD 退房）6/6**、**L13（供应商多单批量请款与出款回执）2/2**。
+  - **实测结果（`alop-local-e2e`，100% 空库冷启动 32/32 容器 healthy）**：全仓 88 模块打包与单测 **`1,083/1,083 PASS`**（`22/22` Fat JAR）、13 类真实中间件 Docker IT **`50/50 PASS`**、三端前端（Admin Web + MiniApp H5 + 微信小程序）全部构建通过、`scripts/verify_production_readiness.py` 静态上线门禁全绿、`verify_closed_loops.py --nacos-url http://127.0.0.1:8848` **`65/65 PASSED, 0 FAILED`**——L1–L10 全绿并新增 **L11（业主托管分成）3/3**、**L12（预售认购/网签/面积差/佣金/5-Gate 过户/C 端进度与 SoD 退房）6/6**、**L13（供应商多单批量请款与出款回执）2/2**。
 
 ### 次级业务域全闭环加固（L11–L13）与真实 MySQL 8.4 缺陷根除（2026-12-29）
 - **业主托管分成双向事件闭环（L11，`alop-owner-settlement` ↔ `alop-ap` ↔ `alop-payment`）**：
@@ -59,6 +59,11 @@
   1. **MySQL `UPDATE ... SET` 从左到右求值陷阱（全仓 9 处修复）**：将 `ApMapper.xml`（2 处）、`SalePresaleMapper.xml`（2 处）、`FinanceMapper.xml`（5 处）中的 `status = CASE WHEN ...` 全部前置到金额列变更之前，根除全额付款/核销/冲正/部分定金在 MySQL 8.4 下状态误判问题；
   2. **Spring 托管 `SqlSessionFactory` 显式本地事务边界（5 服务统一加固）**：为 `OwnerSettlementService`、`WithdrawOrderService`、`SalePresaleService`、`ApPayableService` 与 `JdbcAssetRepository`（3 处 Outbox 写入点）统一补齐 `autoCommit=false` 本地事务切换，保障业务写与 Outbox 严格同事务提交；
   3. **Dubbo 3 DataScope 首调超时加固**：`AlopDataScopeAutoConfiguration` 中 `OrganizationDataScopeRpcService` 超时由 `1500ms` 调整为 `3000ms`，消除 32 容器冷启动首调超时。
+- **管理端 / 小程序 UI 全链路对齐与仓库级上线门禁固化**：
+  - [WithdrawApprovalPanel.tsx](../../alop-admin-web/src/features/payment/WithdrawApprovalPanel.tsx) 新增**「登记回单（SoD 双人复核）」**弹窗对接 `POST /api/admin/v1/withdraws/{id}/confirm-bank-receipt`；
+  - [ApOwnerConsole.tsx](../../alop-admin-web/src/features/ap/ApOwnerConsole.tsx) 新增应付多选批量请款、**「批量请款单台账」**（一键填入出款桥）与**「业主结算批次台账」**（行内审批转 AP），并修复 [finance.ts](../../alop-admin-web/src/api/finance.ts) `approveSettlement` 误将 `version` 放在 JSON body 而非 `?version=` 查询参数的契约缺陷；
+  - [SalesPresaleConsole.tsx](../../alop-admin-web/src/features/sales/SalesPresaleConsole.tsx) 与 [sales.ts](../../alop-admin-web/src/api/sales.ts) 补齐付款里程碑加载与单期结清、按揭放款登记、渠道佣金计提生效（自动转 AP）；[alop-miniapp/src/pages/sales/list.vue](../../alop-miniapp/src/pages/sales/list.vue) 补齐 `NOT_SUBMITTED` / `REJECTED` / `REVOKED` 备案状态中文文案；
+  - 沉淀仓库级上线静态门禁 [scripts/verify_production_readiness.py](../../scripts/verify_production_readiness.py)，单命令校验冻结基线 `spec/alop-v7.0/`、K8s 68 份清单与 `36/36` `secretKeyRef` 双向一致性、Nacos 5 份 Sentinel JSON 零密文、双端 0 相对导入及后端 Mapper XML 0 悲观锁 / 0 `Map resultType` / 0 MySQL `SET` 从左到右求值隐患。
 
 ---
 
