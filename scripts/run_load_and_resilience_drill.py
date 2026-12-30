@@ -13,6 +13,12 @@ Runs against a live 32-container Nacos + Sentinel + Dubbo 3 stack (http://127.0.
               verify real 429 RATE_LIMITED & Prometheus alop_sentinel_gateway_blocked_total increment ->
               restore baseline count=300 -> verify 100% 200 OK post-recovery burst)
   Scenario E: Prometheus scrape readiness across Gateway, Finance, Payment & Asset management ports
+  Scenario F: High-contention lock-free AP createPaymentRequest race (12 concurrent workers on the
+              same payable) -> strictly 1 winner (200) & 11 clean conflicts (409), 0 over-requests
+  Scenario G: High-contention Organization replaceDepartments race (12 concurrent workers alternating
+              primary dept on the same membership) -> 0 deadlocks (5xx=0), strictly 1 primary dept
+  Scenario H: Gateway Netty EventLoop X-Trace-Id isolation burst (20 workers x 100 reqs) ->
+              100/100 exact trace echo, 0 cross-request bleed, 0% 5xx
 
 Usage:
   python scripts/run_load_and_resilience_drill.py --nacos-url http://127.0.0.1:8848
@@ -38,6 +44,44 @@ ROOT = Path(__file__).resolve().parent.parent
 GW = "http://127.0.0.1:48080"
 
 
+def http_req_with_headers(
+    method: str,
+    url: str,
+    body: dict | None = None,
+    token: str | None = None,
+    tenant_id: str | None = "100",
+    timeout: float = 15.0,
+    extra_headers: dict[str, str] | None = None,
+) -> tuple[int, dict, dict[str, str], float]:
+    headers = {"Content-Type": "application/json"}
+    if tenant_id:
+        headers["X-Tenant-Id"] = tenant_id
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if extra_headers:
+        headers.update(extra_headers)
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    t0 = time.perf_counter()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            ms = (time.perf_counter() - t0) * 1000.0
+            resp_hdrs = {k.lower(): v for k, v in resp.headers.items()}
+            return resp.status, (json.loads(raw) if raw else {}), resp_hdrs, ms
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        ms = (time.perf_counter() - t0) * 1000.0
+        resp_hdrs = {k.lower(): v for k, v in e.headers.items()} if e.headers else {}
+        try:
+            return e.code, (json.loads(raw) if raw else {}), resp_hdrs, ms
+        except Exception:
+            return e.code, {"raw": raw}, resp_hdrs, ms
+    except Exception as ex:
+        ms = (time.perf_counter() - t0) * 1000.0
+        return 599, {"error": str(ex)}, {}, ms
+
+
 def http_req(
     method: str,
     url: str,
@@ -46,29 +90,10 @@ def http_req(
     tenant_id: str | None = "100",
     timeout: float = 15.0,
 ) -> tuple[int, dict, float]:
-    headers = {"Content-Type": "application/json"}
-    if tenant_id:
-        headers["X-Tenant-Id"] = tenant_id
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    t0 = time.perf_counter()
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            ms = (time.perf_counter() - t0) * 1000.0
-            return resp.status, (json.loads(raw) if raw else {}), ms
-    except urllib.error.HTTPError as e:
-        raw = e.read().decode("utf-8", errors="replace")
-        ms = (time.perf_counter() - t0) * 1000.0
-        try:
-            return e.code, (json.loads(raw) if raw else {}), ms
-        except Exception:
-            return e.code, {"raw": raw}, ms
-    except Exception as ex:
-        ms = (time.perf_counter() - t0) * 1000.0
-        return 599, {"error": str(ex)}, ms
+    code, payload, _hdrs, ms = http_req_with_headers(
+        method, url, body=body, token=token, tenant_id=tenant_id, timeout=timeout
+    )
+    return code, payload, ms
 
 
 def login(account: str, tenant_id: str = "100") -> str:
@@ -305,6 +330,129 @@ def main() -> int:
         f"dubbo={sd.get('dubboProviderCount')}, sentinelRules={sd.get('sentinelRuleTotalCount')}, "
         f"gatewayBlockedTotal={sd.get('gatewaySentinelBlockedTotal')}"
     )
+
+    # Scenario F: High-contention lock-free AP createPaymentRequest race (12 concurrent workers on same payable)
+    ap_supplier_id = 98901
+    ap_payable_id = 98901
+    ap_winner_ids: list[int] = []
+    http_req("GET", f"{GW}/api/admin/v1/payables", token=alice_tok)
+    mysql_exec(
+        "alop_ap",
+        f"DELETE FROM payment_request_item WHERE tenant_id = 100 AND payable_id = {ap_payable_id}; "
+        f"DELETE FROM payment_request WHERE tenant_id = 100 AND supplier_id = {ap_supplier_id}; "
+        f"DELETE FROM payable WHERE tenant_id = 100 AND id = {ap_payable_id}; "
+        f"DELETE FROM supplier WHERE tenant_id = 100 AND id = {ap_supplier_id}; "
+        f"INSERT INTO supplier (id, tenant_id, supplier_no, supplier_name, supplier_type, status, version, created_at, updated_at) "
+        f"VALUES ({ap_supplier_id}, 100, 'SUP-DRILL-{ts}', 'Drill Concurrency Supplier', 'MAINTENANCE', 'ACTIVE', 0, NOW(3), NOW(3)); "
+        f"INSERT INTO payable (id, tenant_id, payable_no, supplier_id, source_type, source_id, currency, original_amount, adjustment_amount, payable_amount, paid_amount, outstanding_amount, due_date, status, version, created_at, updated_at) "
+        f"VALUES ({ap_payable_id}, 100, 'AP-DRILL-{ts}', {ap_supplier_id}, 'WORK_ORDER', {ap_payable_id}, 'CNY', 1000.00, 0.00, 1000.00, 0.00, 1000.00, '2027-06-30', 'OPEN', 0, NOW(3), NOW(3));",
+    )
+    try:
+        def _race_ap_request(_idx: int):
+            c, b, m = http_req(
+                "POST",
+                f"{GW}/api/admin/v1/payment-requests",
+                {
+                    "currency": "CNY",
+                    "items": [{"payableId": ap_payable_id, "amount": 1000.00}],
+                    "reason": "concurrency-drill",
+                },
+                token=alice_tok,
+            )
+            req_id = (b.get("data") or {}).get("id")
+            if c == 200 and req_id is not None:
+                ap_winner_ids.append(int(req_id))
+            return c, m, c in (200, 409)
+
+        res_f = run_burst("Scenario-F ApPaymentRequestRace", workers=12, total_reqs=12, fn=_race_ap_request)
+        assert res_f["err_5xx"] == 0, f"Scenario F had 5xx: {res_f}"
+        assert res_f["codes"].get(200, 0) == 1 and res_f["codes"].get(409, 0) == 11, (
+            f"Expected exact 1 AP winner (200) and 11 conflicts (409), got {res_f['codes']}"
+        )
+        print(f"[PASS] Scenario F AP PaymentRequest Race: exact 1 winner (id={ap_winner_ids[0]}) & 11 clean 409 conflicts, 0 over-requests")
+    finally:
+        mysql_exec(
+            "alop_ap",
+            f"DELETE FROM payment_request_item WHERE tenant_id = 100 AND payable_id = {ap_payable_id}; "
+            f"DELETE FROM payment_request WHERE tenant_id = 100 AND supplier_id = {ap_supplier_id}; "
+            f"DELETE FROM payable WHERE tenant_id = 100 AND id = {ap_payable_id}; "
+            f"DELETE FROM supplier WHERE tenant_id = 100 AND id = {ap_supplier_id};",
+        )
+
+    # Scenario G: High-contention Organization replaceDepartments race (12 workers alternating primary dept)
+    c_orgs, r_orgs, _ = http_req("GET", f"{GW}/api/admin/v1/organizations", token=alice_tok)
+    org_items = r_orgs.get("data") or []
+    assert c_orgs == 200 and len(org_items) >= 2, f"Expected >=2 organizations for Scenario G, got {c_orgs} {r_orgs}"
+    org_a = int(org_items[0]["id"])
+    org_b = int(org_items[1]["id"])
+    drill_membership_id = 98902
+    mysql_exec(
+        "alop_organization",
+        f"DELETE FROM membership_department_rel WHERE tenant_id = 100 AND membership_id = {drill_membership_id}; "
+        f"DELETE FROM membership_dept_guard WHERE tenant_id = 100 AND membership_id = {drill_membership_id};",
+    )
+    try:
+        def _race_replace_depts(idx: int):
+            if idx % 2 == 0:
+                depts = [
+                    {"orgId": org_a, "isPrimary": True, "title": f"Lead-{idx}"},
+                    {"orgId": org_b, "isPrimary": False, "title": f"Support-{idx}"},
+                ]
+            else:
+                depts = [
+                    {"orgId": org_b, "isPrimary": True, "title": f"Lead-{idx}"},
+                    {"orgId": org_a, "isPrimary": False, "title": f"Support-{idx}"},
+                ]
+            c, _b, m = http_req(
+                "PUT",
+                f"{GW}/api/admin/v1/organizations/memberships/{drill_membership_id}/departments",
+                {"departments": depts},
+                token=alice_tok,
+            )
+            return c, m, c in (200, 409)
+
+        res_g = run_burst("Scenario-G OrgReplaceDepartmentsRace", workers=12, total_reqs=12, fn=_race_replace_depts)
+        assert res_g["err_5xx"] == 0, f"Scenario G had 5xx/deadlock: {res_g}"
+        assert res_g["codes"].get(200, 0) >= 1 and res_g["extra_ok"] == 12, f"Scenario G unexpected codes: {res_g}"
+        c_mem, r_mem, _ = http_req("GET", f"{GW}/api/admin/v1/organizations/memberships", token=alice_tok)
+        mem_rows = [row for row in (r_mem.get("data") or []) if int(row.get("membershipId", -1)) == drill_membership_id]
+        primary_rows = [row for row in mem_rows if row.get("isPrimary") is True]
+        assert c_mem == 200 and len(mem_rows) == 2 and len(primary_rows) == 1, (
+            f"Expected 2 active rows and strictly 1 primary department, got {mem_rows}"
+        )
+        print(
+            f"[PASS] Scenario G Org ReplaceDepartments Race: 0 deadlocks/5xx, codes={res_g['codes']}, "
+            f"post-race active={len(mem_rows)}, primary={len(primary_rows)}"
+        )
+    finally:
+        mysql_exec(
+            "alop_organization",
+            f"DELETE FROM membership_department_rel WHERE tenant_id = 100 AND membership_id = {drill_membership_id}; "
+            f"DELETE FROM membership_dept_guard WHERE tenant_id = 100 AND membership_id = {drill_membership_id};",
+        )
+
+    # Scenario H: Gateway Netty EventLoop X-Trace-Id concurrent isolation check (20 workers x 100 reqs)
+    def _trace_isolation(idx: int):
+        sent_trace = f"{ts:016x}{(idx + 1):016x}"
+        sent_span = f"{(idx + 1):016x}"
+        c, b, hdrs, m = http_req_with_headers(
+            "GET",
+            f"{GW}/api/app/v1/public/resources/cities",
+            extra_headers={
+                "X-Trace-Id": sent_trace,
+                "traceparent": f"00-{sent_trace}-{sent_span}-01",
+            },
+        )
+        echoed_hdr = hdrs.get("x-trace-id", "")
+        echoed_body = b.get("traceId") if isinstance(b, dict) else None
+        body_ok = (echoed_body is None) or (echoed_body == sent_trace)
+        return c, m, (c == 200 and echoed_hdr == sent_trace and body_ok)
+
+    res_h = run_burst("Scenario-H GatewayTraceIdIsolation", workers=20, total_reqs=100, fn=_trace_isolation)
+    assert res_h["err_5xx"] == 0 and res_h["codes"].get(200, 0) == 100 and res_h["extra_ok"] == 100, (
+        f"Scenario H trace isolation failed: {res_h}"
+    )
+    print("[PASS] Scenario H Gateway X-Trace-Id Isolation: 100/100 exact trace echo, 0 cross-request bleed")
 
     print("\nLOAD_AND_RESILIENCE_DRILL: ALL SCENARIOS PASSED")
     return 0

@@ -34,6 +34,10 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -314,5 +318,70 @@ class DurableSagaFaultInjectionIT {
     assertEquals(
         RefundReservationStatus.CONFIRMED,
         realRepo.findByRequestId(tenantId, "req-it-lease").orElseThrow().status);
+  }
+
+  @Test
+  void concurrentAdvanceExecutesExternalQueryStrictlyOnceUnderClaimTokenFencingOnMysql84() throws Exception {
+    MysqlDataSource ds = requireMysql();
+    long tenantId = 8814L;
+    cleanTenant(ds, tenantId);
+
+    AtomicLong ids = new AtomicLong(8814000L);
+    MybatisFinanceRepository realRepo = new MybatisFinanceRepository(ds, ids::incrementAndGet);
+    realRepo.save(newReservation(881401L, tenantId, "RR-IT-FENCE", "req-it-fence", new BigDecimal("420.00")));
+
+    AtomicInteger queryCalls = new AtomicInteger();
+    PaymentRefundPort slowConfirmedPort = (tId, reqId) -> {
+      queryCalls.incrementAndGet();
+      try {
+        Thread.sleep(60L);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      return PaymentRefundPort.Outcome.CONFIRMED;
+    };
+
+    Clock fixedClock = Clock.fixed(T0, ZoneOffset.UTC);
+    int threads = 8;
+    ExecutorService pool = Executors.newFixedThreadPool(threads);
+    CountDownLatch ready = new CountDownLatch(threads);
+    CountDownLatch go = new CountDownLatch(1);
+    AtomicInteger errors = new AtomicInteger();
+    List<Future<?>> futures = new ArrayList<>();
+    for (int i = 0; i < threads; i++) {
+      futures.add(pool.submit(() -> {
+        JdbcSagaStore store = new JdbcSagaStore(ids::incrementAndGet, fixedClock);
+        DurableSagaExecutor exec = new DurableSagaExecutor(
+            store, new SagaRetryPolicy(10, 3), SagaAlertSink.noop(), fixedClock);
+        RefundReservationSagaCoordinator coord =
+            new RefundReservationSagaCoordinator(realRepo, slowConfirmedPort, ds, store, exec);
+        ready.countDown();
+        try {
+          go.await();
+          coord.advance(tenantId, "req-it-fence");
+        } catch (Exception ex) {
+          errors.incrementAndGet();
+        }
+      }));
+    }
+    ready.await();
+    go.countDown();
+    for (Future<?> f : futures) {
+      f.get();
+    }
+    pool.shutdown();
+
+    assertEquals(0, errors.get(), "Zero unhandled exceptions under 8-thread Saga advance race");
+    assertEquals(1, queryCalls.get(),
+        "Atomic initial claim + claim_token fencing must execute Step 1 external query strictly once");
+    assertEquals(
+        RefundReservationStatus.CONFIRMED,
+        realRepo.findByRequestId(tenantId, "req-it-fence").orElseThrow().status);
+    JdbcSagaStore verifyStore = new JdbcSagaStore(ids::incrementAndGet, fixedClock);
+    try (Connection conn = ds.getConnection()) {
+      assertEquals(SagaStatus.COMPLETED,
+          verifyStore.findByKey(conn, tenantId, RefundReservationSagaCoordinator.SAGA_TYPE, "req-it-fence")
+              .orElseThrow().status());
+    }
   }
 }

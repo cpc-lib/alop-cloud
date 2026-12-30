@@ -87,7 +87,7 @@ python scripts/verify_miniapp_release.py --prod-api-url https://app.alop.example
 
 ---
 
-## 四、32 容器全栈 5 场景压测、高并发 CAS 竞态与 Sentinel 限流演练
+## 四、32 容器全栈 8 场景压测、高并发 CAS 竞态与 Sentinel 限流演练
 
 脚本入口：[scripts/run_load_and_resilience_drill.py](../../scripts/run_load_and_resilience_drill.py)。
 
@@ -99,18 +99,21 @@ python scripts/verify_miniapp_release.py --prod-api-url https://app.alop.example
   - 非 Spring 事务下显式调用 `openSession(false)` 时返回真实 `autoCommit=false` 的 `LocalJdbcTransaction`，严格保障多语句原子提交、InnoDB 行锁生命周期与未提交关闭前安全回滚；
   - 补充 [AlopTransactionFactoryTest.java](../../backend/alop-framework/alop-spring-boot-starter-mybatis/src/test/java/cc/ivera/alop/framework/mybatis/AlopTransactionFactoryTest.java)（含 12 线程无锁 CAS 竞态验证，2/2 PASS），全仓 88 模块回归 **1,085/1,085 PASS** + 真实中间件 Docker IT **13/13 IT 类 / 50/50 PASS**。
 
-### 修复后实机 32 容器 5 场景压测实测数据
+### 修复后实机 32 容器 8 场景压测实测数据（含全仓 53 项 P0–P2 无锁并发清零加固）
 
-> 运行环境：`alop-local-e2e` 32 容器全栈（MySQL 8.4 + Redis 7 + RabbitMQ 3.13 + ES 8.15 + RustFS + Nacos 2.5.1 + Sentinel 1.8.8 + Zipkin + 22 Java 服务，强 Token 内部区与 Dubbo 3 Triple 全开），执行命令：`python scripts/run_load_and_resilience_drill.py --nacos-url http://127.0.0.1:8848`。
+> 运行环境：`alop-local-e2e` 32 容器全栈（MySQL 8.4 + Redis 7 + RabbitMQ 3.13 + ES 8.15 + RustFS + Nacos 2.5.1 + Sentinel 1.8.8 + Zipkin + 22 Java 服务，强 Token 内部区、Dubbo 3 Triple 与全部 8 份并发加固扩展 DDL 全开），执行命令：`python scripts/run_load_and_resilience_drill.py --nacos-url http://127.0.0.1:8848`。
 
 | 演练场景 | 并发 / 请求量 | 耗时 | 实测吞吐 (RPS) | p50 / p95 / p99 延迟 | 状态码分布与核心断言 | 结论 |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Scenario A：公开房源目录读压测** | 20 并发 × 200 | `1.68s` | **`118.8`** | `86.6ms / 789.3ms / 811.5ms` | `{200: 200}`，`5xx=0` | ✅ PASS |
-| **Scenario B：Dubbo 3 多部门 DataScope 读压测**（`manager ORG_AND_SUB`） | 16 并发 × 160 | `5.14s` | **`31.1`** | `192.4ms / 3335.4ms / 3358.2ms` | `{200: 160}`，`160/160` 精确 4 行权限命中，`5xx=0` | ✅ PASS |
-| **Scenario C：无锁乐观 CAS 预订并发竞态**（同单元 9006 同时段） | 12 并发 × 12 | `0.32s` | **`37.7`** | `295.1ms / 311.3ms / 311.3ms` | **`{200: 1, 409: 11}`**，精确 1 胜出 / 11 冲突，**0 超卖**，`5xx=0` | ✅ PASS |
-| **Scenario D1：Nacos 动态 Sentinel 限流**（热推 `count=5`） | 10 并发 × 60 | `0.14s` | **`416.7`** | `9.2ms / 91.9ms / 100.6ms` | **`{200: 5, 429: 55}`**，Prometheus `alop_sentinel_gateway_blocked_total` 精确 `0.0 → 55.0`，`5xx=0` | ✅ PASS |
-| **Scenario D2：限流恢复后基线回归**（热恢复 `count=300`） | 10 并发 × 50 | `0.13s` | **`396.8`** | `16.4ms / 33.1ms / 42.4ms` | **`{200: 50}`**，`5xx=0` | ✅ PASS |
+| **Scenario A：公开房源目录读压测** | 20 并发 × 200 | `1.43s` | **`139.6`** | `60.4ms / 830.1ms / 871.7ms` | `{200: 200}`，`5xx=0` | ✅ PASS |
+| **Scenario B：Dubbo 3 多部门 DataScope 读压测**（`manager ORG_AND_SUB`） | 16 并发 × 160 | `4.23s` | **`37.8`** | `168.1ms / 2619.6ms / 2623.8ms` | `{200: 160}`，`160/160` 精确 4 行权限命中，`5xx=0` | ✅ PASS |
+| **Scenario C：无锁乐观 CAS 预订并发竞态**（同单元 9006 同时段） | 12 并发 × 12 | `0.28s` | **`42.6`** | `189.8ms / 278.3ms / 278.3ms` | **`{200: 1, 409: 11}`**，精确 1 胜出 / 11 冲突，**0 超卖**，`5xx=0` | ✅ PASS |
+| **Scenario D1：Nacos 动态 Sentinel 限流**（热推 `count=5`） | 10 并发 × 60 | `0.14s` | **`419.9`** | `10.5ms / 84.2ms / 99.7ms` | **`{200: 5, 429: 55}`**，Prometheus `alop_sentinel_gateway_blocked_total` 精确 `0.0 → 55.0`，`5xx=0` | ✅ PASS |
+| **Scenario D2：限流恢复后基线回归**（热恢复 `count=300`） | 10 并发 × 50 | `0.16s` | **`309.8`** | `21.9ms / 61.7ms / 70.5ms` | **`{200: 50}`**，`5xx=0` | ✅ PASS |
 | **Scenario E：微服务治理与监控快照** | 单次核验 | — | — | — | `svcs=22` / `dubbo=6` / `sentinelRules=13` / `gatewayBlockedTotal=55` | ✅ PASS |
+| **Scenario F：AP 应付请款高并发无锁 CAS 竞态**（同笔应付全额抢占） | 12 并发 × 12 | `0.17s` | **`71.8`** | `158.9ms / 165.4ms / 165.4ms` | **`{200: 1, 409: 11}`**，精确 1 胜出 / 11 冲突，**0 超额请款**，`5xx=0` | ✅ PASS |
+| **Scenario G：组织多部门替换并发竞态**（同成员主/兼职交替覆写） | 12 并发 × 12 | `0.45s` | **`26.5`** | `266.5ms / 445.3ms / 445.3ms` | **`{200: 12}`**，经 `membership_dept_guard` 无锁 CAS 串行收敛，**0 MySQL 1213 死锁**，终态严格 `active=2, primary=1`，`5xx=0` | ✅ PASS |
+| **Scenario H：Gateway Netty EventLoop `X-Trace-Id` 并发隔离** | 20 并发 × 100 | `0.21s` | **`480.6`** | `36.1ms / 56.7ms / 70.1ms` | **`{200: 100}`**，`100/100` 精确 Trace 回显，**0 跨请求串号**，`5xx=0` | ✅ PASS |
 
 ---
 

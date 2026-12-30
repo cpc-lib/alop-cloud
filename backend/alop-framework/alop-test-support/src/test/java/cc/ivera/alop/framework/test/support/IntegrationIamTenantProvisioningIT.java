@@ -144,7 +144,7 @@ class IntegrationIamTenantProvisioningIT {
     }
 
     @Test void roleConflictRollsBackNewMembershipAndLeavesPermissionsUntouched() throws Exception {
-        sql("INSERT INTO role VALUES(80,42,'TENANT_ADMIN','Tenant Admin','ACTIVE',1)");
+        sql("INSERT INTO role (id, tenant_id, role_code, role_name, status, risk_level) VALUES (80,42,'TENANT_ADMIN','Tenant Admin','ACTIVE',1)");
         sql("INSERT INTO role_permission VALUES(80,1),(80,2)");
         assertTrue(consumer.handle(channel(), delivery(event())));
         assertEquals("TENANT_ADMIN_ROLE_CONFLICT", value("SELECT last_error_code FROM integration_task"));

@@ -58,7 +58,11 @@
 ### 6. 生产集群高可用部署、mTLS 轮换、真机发布预检与压测演练（含 P0 事务缺陷根治）
 - **K8s 生产高可用 Overlay 与基础清单修复**：修复 `cronjobs.yaml` 3 项定时任务认证头（`X-Internal-Token` + `X-Tenant-Id`）与 `gateway-deployment.yaml` mTLS PKCS12 证书挂载；新增 `deployment/k8s/kustomization.yaml` 与 `deployment/k8s-overlays/prod-ha/`（3 节点外置 MySQL Nacos 集群、8 项 PDB、2 项零信任 NetworkPolicy、开启强 Token 内部区与 Nacos/Sentinel/Dubbo 3），通过真实 Kubernetes `v1.37.0` 服务端 Dry-Run（`72` 对象全通过，`secret_parity=38/38`）。
 - **零停机三阶段 mTLS 证书轮换与小程序真机预检**：交付 `scripts/rotate_mtls_certs.py`（JDK 21 真实 TLS 1.3 三阶段双向握手 + 实机 K8s Secret 4 阶段轮换全通）；补齐小程序隐私与定位声明并将 `mp-weixin` 主包体由 `4,586.7 KB` 优化至 **`864.4 KB / 2,048 KB`**，交付 `scripts/verify_miniapp_release.py`（零内网地址泄露）。
-- **5 场景实机压测与框架级 P0 `AlopTransactionFactory` 根治**：交付 `scripts/run_load_and_resilience_drill.py` 并在首轮 12 并发 CAS 竞态压测中捕获 `SpringManagedTransactionFactory` 忽略 `openSession(false)` 导致真实 MySQL 8.4 双重预订的框架级缺陷；在 `alop-spring-boot-starter-mybatis` 新增 `AlopTransactionFactory` 统一覆盖全部 21 个服务（36+ 调用点），重打 22 个 Fat JAR 后复测 5 场景全绿（公开目录 `118.8 RPS`、Dubbo 3 DataScope `31.1 RPS` / `160/160` 精准行级过滤、12 并发 CAS 精确 **`1` 成功 / `11` `409` 零超卖**、Sentinel 动态 `count=5` 实测 `55` 次 `429` 且 Prometheus `0→55`、恢复后 `50/50 200 OK`）。完整实测手册见 [PRODUCTION-DEPLOYMENT-AND-DRILL-RUNBOOK.md](../operations/PRODUCTION-DEPLOYMENT-AND-DRILL-RUNBOOK.md)。
+- **5 场景实机压测与框架级 P0 `AlopTransactionFactory` 根治**：交付 `scripts/run_load_and_resilience_drill.py` 并在首轮 12 并发 CAS 竞态压测中捕获 `SpringManagedTransactionFactory` 忽略 `openSession(false)` 导致真实 MySQL 8.4 双重预订的框架级缺陷；在 `alop-spring-boot-starter-mybatis` 新增 `AlopTransactionFactory` 统一覆盖全部 21 个服务（36+ 调用点），重打 22 个 Fat JAR 后复测全绿。
+
+### 7. 全仓 53 项（15 P0 / 24 P1 / 14 P2）无锁并发缺陷系统性清零与 8 场景实机压测（2026-12-30）
+- **零悲观锁全域加固**：在严守零 `FOR UPDATE`、零改 `spec/alop-v7.0/`、零无类型 `Map` 红线下，清零框架 Starter（Durable Saga 原子抢占与 `claim_token` 围栏、Gateway EventLoop MDC 隔离、`OutboxRelay`/`IdempotencyGuard`/`AlopRpcSecurityContext`）、资金与账务域（`payment_allocation` 原子开票/退款双预占计数器、押金余额预占、支付 `NOT NULL` 唯一键防跨单重复入账、父行有序 CAS 防超额退款与 AP 超额请款、回调 `503` 释放防重放 Nonce、消除 `SnowflakeIdGenerator` 重复 workerId）、组织/IAM/基础设施（单事务密钥轮换、角色版本 CAS、Redis Lua 原子登录限流与月度地理配额、单飞缓存防击穿、Nacos `casMd5`、多部门替换零死锁 `membership_dept_guard`）及资产/运维/审批流/通知/合同/文件/CRM/预订全部 53 项并发隐患，新增 8 份扩展迁移 DDL 并完整接入初始化与 Docker IT。
+- **扩展实机压测与真实 MySQL 8.4 IT 验证**：新增真实 MySQL 8.4 跨发票/退款额度互斥、Durable Saga 8 线程并发围栏、支付跨单重号/12 并发退款压测（**13/13 IT 类 / 53/53 PASS**）；32 容器实机压测扩充至 **8 场景（A–H）** 并全绿（预订 CAS `1` 胜 / `11` `409`、AP 请款 CAS `1` 胜 / `11` `409`、组织多部门替换 `12/12 200` 零死锁严格 1 主部门、Gateway `X-Trace-Id` `100/100` 零串号 `480.6 RPS`、Sentinel `429=55` / Prometheus `0→55` / 恢复 `50/50`），17 大全业务闭环复核 **`75/75 PASSED, 0 FAILED`**。完整实测手册见 [PRODUCTION-DEPLOYMENT-AND-DRILL-RUNBOOK.md](../operations/PRODUCTION-DEPLOYMENT-AND-DRILL-RUNBOOK.md)。
 
 ---
 
@@ -66,9 +70,9 @@
 
 | 校验项 | 验证命令 / 环境 | 最新实测结果 |
 | --- | --- | --- |
-| **后端全仓 88 模块打包与单测** | `mvn -f backend/pom.xml clean package "-Dmaven.compiler.useIncrementalCompilation=false" -B` | **88/88 模块 `BUILD SUCCESS`，`22/22` Fat JAR，`1,085/1,085 PASS`（43 个测试子模块，`0 Failures / 0 Errors / 0 Skipped`）** |
-| **真实中间件并发与故障注入 IT** | `python scripts/verify_rabbit_mysql_docker.py`（MySQL 8.4 + RabbitMQ 3.13 + Redis 7） | **13/13 IT 类 / `50/50 PASS`**（`27.94s`，含 `DurableSagaFaultInjectionIT` 3/3，临时容器零残留） |
-| **生产集群 Dry-Run、mTLS 轮换与压测演练** | `kubectl kustomize deployment/k8s-overlays/prod-ha \| kubectl apply --dry-run=server -f -` + `rotate_mtls_certs.py --k8s-drill` + `run_load_and_resilience_drill.py` | **K8s `v1.37.0` `72` 对象通过；mTLS 3 阶段 TLS 1.3 + Secret 轮换全通；32 容器 5 场景压测/CAS（`1` 胜 / `11` `409` 零超卖）/Sentinel（`429=55`，Prom `0→55`，恢复 `50/50`）全部 PASS** |
+| **后端全仓 88 模块打包与单测** | `mvn -f backend/pom.xml clean package "-Dmaven.compiler.useIncrementalCompilation=false" -B` | **88/88 模块 `BUILD SUCCESS`，`22/22` Fat JAR，`1,106/1,106 PASS`（43 个测试子模块，`0 Failures / 0 Errors / 0 Skipped`）** |
+| **真实中间件并发与故障注入 IT** | `python scripts/verify_rabbit_mysql_docker.py`（MySQL 8.4 + RabbitMQ 3.13 + Redis 7） | **13/13 IT 类 / `53/53 PASS`**（`31.47s`，含跨发票/退款额度互斥、Durable Saga 并发围栏与支付防重入账/防超额退款压测，临时容器零残留） |
+| **生产集群 Dry-Run、mTLS 轮换与压测演练** | `kubectl kustomize deployment/k8s-overlays/prod-ha \| kubectl apply --dry-run=server -f -` + `rotate_mtls_certs.py --k8s-drill` + `run_load_and_resilience_drill.py` | **K8s `v1.37.0` `72` 对象通过；mTLS 3 阶段 TLS 1.3 + Secret 轮换全通；32 容器 8 场景（A–H）压测/CAS（预订 `1/11`、AP `1/11`、组织替换 `12/12` 零死锁、Trace 隔离 `100/100`）/Sentinel（`429=55`，Prom `0→55`，恢复 `50/50`）全部 PASS** |
 | **32 容器空库冷启动 17 大全链路闭环** | `start_local_stack.py --skip-build --nacos-rpc` → `seed_demo_data.py` → `verify_closed_loops.py --nacos-url http://127.0.0.1:8848` | **32/32 容器 healthy，SUMMARY: `75/75 PASSED, 0 FAILED`**（L1–L17 全绿：覆盖全部 22 微服务，含 L11 业主托管分成 3/3、L12 预售认购过户 6/6、L13 供应商批量付款回执 2/2、**L14 CRM 3/3**、**L15 HR 请假审批与运维 SLA 3/3**、**L16 真实 RustFS SigV4 与集成任务 2/2**、**L17 通知多通道与 HMAC 防重放 2/2**） |
 | **三端前端生产构建与小程序发布审计** | `alop-admin-web` + `alop-miniapp` (`build:h5` & `verify_miniapp_release.py`) | **3/3 全部 PASS**，微信小程序包 **`864.4 KB / 2,048 KB`**（29 页 / 4 Tab、隐私定位合规、零内网泄露）、零跨目录相对导入 |
 | **双端真机浏览器 E2E 核验** | `5173` 管理端（含微服务治理控制台 22 服务 / 6 契约 / 13 规则）+ `5174` 用户端 H5 | **0 控制台报错、0 异常 5xx**，实景房源图正常渲染 |
