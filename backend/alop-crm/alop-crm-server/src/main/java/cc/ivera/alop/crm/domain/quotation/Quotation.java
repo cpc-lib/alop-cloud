@@ -20,6 +20,7 @@ public class Quotation {
   public int currentVersionNo;
   public QuotationStatus status;
   public int version;
+  public transient int persistedVersion;
   public final List<QuotationVersion> versions = new ArrayList<>();
 
   public static Quotation create(
@@ -56,6 +57,7 @@ public class Quotation {
     q.currentVersionNo = currentVersionNo;
     q.status = status;
     q.version = version;
+    q.persistedVersion = version;
     if (versions != null) {
       q.versions.addAll(versions);
     }

@@ -129,6 +129,20 @@ public class WorkflowApprovalService {
         session.commit();
       } catch (RuntimeException ex) {
         session.rollback();
+        Throwable cur = ex;
+        while (cur != null) {
+          if (cur instanceof SQLException sqlEx
+              && ("23000".equals(sqlEx.getSQLState()) || "23505".equals(sqlEx.getSQLState())
+                  || sqlEx.getErrorCode() == 1062 || sqlEx.getErrorCode() == 23505)) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+          String msg = cur.getMessage();
+          if (msg != null && (msg.contains("Duplicate entry") || msg.contains("Unique index")
+              || msg.contains("UNIQUE constraint") || msg.contains("23505"))) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+          cur = cur.getCause();
+        }
         throw ex;
       }
     }

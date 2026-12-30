@@ -47,7 +47,7 @@ public class HrLeaveRequestService {
   private final SqlSessionFactory sqlSessionFactory;
   private final LongSupplier idGenerator;
   private final Clock clock;
-  private WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
+  private volatile WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
 
   public record CreateLeaveCmd(
       String requestNo,
@@ -130,22 +130,40 @@ public class HrLeaveRequestService {
     if (current.applicantUserId() != applicantUserId) {
       throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
     }
-    String amountLevel = current.days().compareTo(LONG_LEAVE_THRESHOLD) > 0 ? "LONG" : "SHORT";
-    String workflowInstanceId = null;
-    if (workflowApprovalPort.isEnabled()) {
-      var snap = workflowApprovalPort.startApproval(new WorkflowApprovalPort.StartApprovalRequest(
-          tenantId, applicantUserId, "hr-leave-approval", 1, "HR_LEAVE", requestId,
-          amountLevel, null, null));
-      workflowInstanceId = snap.instanceId();
-    }
     LocalDateTime now = toUtc(clock.instant());
+    // 1. Advance local status DRAFT -> PENDING via optimistic CAS FIRST so concurrent submitters
+    //    never launch duplicate workflow approval instances (P1-22).
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       HrLeaveRequestMapper mapper = session.getMapper(HrLeaveRequestMapper.class);
-      if (mapper.submitCas(tenantId, requestId, expectedVersion, workflowInstanceId, now) != 1) {
+      if (mapper.submitCas(tenantId, requestId, expectedVersion, null, now) != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      return toView(mapper.findById(tenantId, requestId));
     }
+    String amountLevel = current.days().compareTo(LONG_LEAVE_THRESHOLD) > 0 ? "LONG" : "SHORT";
+    if (workflowApprovalPort.isEnabled()) {
+      String workflowInstanceId;
+      try {
+        var snap = workflowApprovalPort.startApproval(new WorkflowApprovalPort.StartApprovalRequest(
+            tenantId, applicantUserId, "hr-leave-approval", 1, "HR_LEAVE", requestId,
+            amountLevel, null, null));
+        workflowInstanceId = snap.instanceId();
+      } catch (RuntimeException ex) {
+        try (SqlSession revertSession = sqlSessionFactory.openSession(true)) {
+          revertSession.getMapper(HrLeaveRequestMapper.class)
+              .revertSubmitToDraft(tenantId, requestId, expectedVersion + 1, toUtc(clock.instant()));
+        } catch (RuntimeException revertEx) {
+          ex.addSuppressed(revertEx);
+        }
+        throw ex;
+      }
+      if (workflowInstanceId != null && !workflowInstanceId.isBlank()) {
+        try (SqlSession session = sqlSessionFactory.openSession(true)) {
+          session.getMapper(HrLeaveRequestMapper.class)
+              .attachWorkflowInstanceId(tenantId, requestId, workflowInstanceId, toUtc(clock.instant()));
+        }
+      }
+    }
+    return getOrThrow(tenantId, requestId);
   }
 
   public LeaveRequestView approve(

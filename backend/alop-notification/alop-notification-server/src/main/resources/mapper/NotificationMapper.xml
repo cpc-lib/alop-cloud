@@ -216,7 +216,10 @@
         next_retry_at = #{nextRetryAt},
         updated_at = #{updatedAt},
         version = version + 1
-    WHERE tenant_id = #{tenantId} AND id = #{deliveryId} AND version = #{version}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{deliveryId}
+      AND status IN ('FAILED', 'RETRYABLE', 'PENDING')
+      AND version = #{version}
   </update>
 
   <insert id="insertDeliveryAttempt">

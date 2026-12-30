@@ -486,10 +486,13 @@
     INSERT INTO handover_item (
       id, tenant_id, handover_order_id, item_type, item_name, before_value, after_value,
       amount, evidence_file_id
-    ) VALUES (
-      #{id}, #{tenantId}, #{handoverOrderId}, #{itemType}, #{itemName}, #{beforeValue},
-      #{afterValue}, #{amount}, #{evidenceFileId}
     )
+    SELECT #{id}, #{tenantId}, #{handoverOrderId}, #{itemType}, #{itemName}, #{beforeValue},
+           #{afterValue}, #{amount}, #{evidenceFileId}
+    FROM handover_order
+    WHERE tenant_id = #{tenantId}
+      AND id = #{handoverOrderId}
+      AND status IN ('IN_PROGRESS', 'PENDING_CONFIRMATION')
   </insert>
 
   <select id="findLatestRenewalPriority" resultMap="RenewalPriorityRowResultMap">
@@ -586,11 +589,14 @@
       id, tenant_id, prelisting_id, agreement_id, bidder_type, bidder_customer_id,
       bidder_name, bid_monthly_rent, proposed_term_months, currency, remark, status,
       version, created_at, updated_at
-    ) VALUES (
-      #{id}, #{tenantId}, #{prelistingId}, #{agreementId}, #{bidderType}, #{bidderCustomerId},
-      #{bidderName}, #{bidMonthlyRent}, #{proposedTermMonths}, #{currency}, #{remark}, 'OPEN',
-      0, #{now}, #{now}
     )
+    SELECT #{id}, #{tenantId}, #{prelistingId}, #{agreementId}, #{bidderType}, #{bidderCustomerId},
+           #{bidderName}, #{bidMonthlyRent}, #{proposedTermMonths}, #{currency}, #{remark}, 'OPEN',
+           0, #{now}, #{now}
+    FROM prelisting_record
+    WHERE tenant_id = #{tenantId}
+      AND id = #{prelistingId}
+      AND status = 'PRE_LISTED'
   </insert>
 
   <update id="markBidAwarded">

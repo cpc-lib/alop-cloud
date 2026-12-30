@@ -110,6 +110,9 @@ public class FileV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> {
       FileStorageService.FileObjectRecord file = service.findFileForTenant(actor.tenantId(), fileId);
+      if (!"PENDING".equals(file.status())) {
+        throw new BusinessException(CommonErrors.TENANT_INVALID_STATE);
+      }
       ObjectStoragePresignPort port = presignPortProvider == null
           ? ObjectStoragePresignPort.unconfigured()
           : presignPortProvider.getIfAvailable(ObjectStoragePresignPort::unconfigured);

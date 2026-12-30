@@ -200,7 +200,7 @@ public class AgreementLifecycleService {
       "AGREEMENT_APPROVAL_REQUIRED", 409, false,
       "Agreement must have an APPROVED agreement-approval workflow before signing");
 
-  private WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
+  private volatile WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
 
   public void setWorkflowApprovalPort(WorkflowApprovalPort port) {
     this.workflowApprovalPort = port == null ? WorkflowApprovalPort.disabled() : port;

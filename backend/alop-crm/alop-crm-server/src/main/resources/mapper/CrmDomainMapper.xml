@@ -18,7 +18,7 @@
       owner_user_id = #{ownerUserId}, owner_team_id = #{ownerTeamId}, status = #{status},
       first_contact_due_at = #{firstContactDueAt}, first_contact_at = #{firstContactAt},
       version = #{version}, updated_at = #{updatedAt}
-    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{expectedVersion} AND version &lt; #{version}
   </update>
 
   <select id="findLeadById" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.LeadEntity">
@@ -62,7 +62,7 @@
       merged_to_customer_id = #{mergedToCustomerId}, version = #{version},
       updated_at = #{updatedAt}, email_verified_at = #{emailVerifiedAt},
       phone_verified_at = #{phoneVerifiedAt}
-    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{expectedVersion} AND version &lt; #{version}
   </update>
 
   <select id="findCustomerById" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerEntity">
@@ -131,7 +131,7 @@
     UPDATE opportunity SET owner_user_id = #{ownerUserId}, stage = #{stage},
       stage_enter_at = #{stageEnterAt}, lost_reason_code = #{lostReasonCode},
       lost_reason = #{lostReason}, version = #{version}
-    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{expectedVersion} AND version &lt; #{version}
   </update>
 
   <select id="findOpportunityById" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.OpportunityEntity">
@@ -205,7 +205,7 @@
   <update id="updateQuotation" parameterType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationEntity">
     UPDATE quotation SET current_version_no = #{currentVersionNo}, status = #{status},
       version = #{version}
-    WHERE tenant_id = #{tenantId} AND id = #{id} AND version &lt; #{version}
+    WHERE tenant_id = #{tenantId} AND id = #{id} AND version = #{expectedVersion} AND version &lt; #{version}
   </update>
 
   <select id="findQuotationById" resultType="cc.ivera.alop.crm.infrastructure.persistence.entity.QuotationEntity">

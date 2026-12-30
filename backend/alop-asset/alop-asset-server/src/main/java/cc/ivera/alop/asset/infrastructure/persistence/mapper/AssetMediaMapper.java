@@ -98,4 +98,14 @@ public interface AssetMediaMapper {
   ListingSyncSnapshotRowEntity findListingSyncSnapshot(
       @Param("tenantId") long tenantId,
       @Param("resourceUnitId") long resourceUnitId);
+
+  Long findListingProfileVersion(
+      @Param("tenantId") long tenantId,
+      @Param("resourceUnitId") long resourceUnitId);
+
+  int bumpListingProfileVersionCas(
+      @Param("tenantId") long tenantId,
+      @Param("resourceUnitId") long resourceUnitId,
+      @Param("expectedDataVersion") long expectedDataVersion,
+      @Param("now") LocalDateTime now);
 }

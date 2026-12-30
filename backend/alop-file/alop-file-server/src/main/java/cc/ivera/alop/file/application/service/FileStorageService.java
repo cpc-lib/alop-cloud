@@ -121,12 +121,44 @@ public class FileStorageService {
       throw new BusinessException(CommonErrors.TENANT_INVALID_STATE);
     }
     long id = idGenerator.getAsLong();
+    String cleanType = businessType.trim();
     String cleanTag = (tag != null && !tag.isBlank()) ? tag.trim() : "ATTACHMENT";
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      session.getMapper(FileStorageMapper.class).insertBinding(
-          id, tenantId, fileId, businessType.trim(), businessId, cleanTag, userId, toUtc(clock.instant()));
+      try {
+        session.getMapper(FileStorageMapper.class).insertBinding(
+            id, tenantId, fileId, cleanType, businessId, cleanTag, userId, toUtc(clock.instant()));
+      } catch (RuntimeException dupEx) {
+        if (isDuplicateKey(dupEx)) {
+          for (FileBindingRecord existing : listBindings(tenantId, cleanType, businessId)) {
+            if (existing.fileId() == fileId && cleanTag.equals(existing.tag())) {
+              return existing;
+            }
+          }
+        }
+        throw dupEx;
+      }
     }
-    return new FileBindingRecord(id, tenantId, fileId, businessType.trim(), businessId, cleanTag, userId);
+    return new FileBindingRecord(id, tenantId, fileId, cleanType, businessId, cleanTag, userId);
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    Throwable cur = ex;
+    while (cur != null) {
+      if (cur instanceof SQLException sqlEx) {
+        String state = sqlEx.getSQLState();
+        int code = sqlEx.getErrorCode();
+        if ("23000".equals(state) || "23505".equals(state) || code == 1062 || code == 23505) {
+          return true;
+        }
+      }
+      String msg = cur.getMessage();
+      if (msg != null && (msg.contains("Duplicate entry") || msg.contains("Unique index")
+          || msg.contains("UNIQUE constraint") || msg.contains("23505"))) {
+        return true;
+      }
+      cur = cur.getCause();
+    }
+    return false;
   }
 
   public List<FileBindingRecord> listBindings(long tenantId, String businessType, long businessId) throws SQLException {

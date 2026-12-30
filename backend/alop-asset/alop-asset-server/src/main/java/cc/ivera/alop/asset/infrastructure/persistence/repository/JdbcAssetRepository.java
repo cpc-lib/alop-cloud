@@ -213,19 +213,32 @@ public class JdbcAssetRepository {
           profile.longitude(), profile.latitude(), profile.highlights(),
           status, nextVersion, preservedCoverUrl);
       if (existing == null) {
-        mapper.insertListingProfile(
-            persisted.resourceUnitId(), persisted.tenantId(), persisted.cityCode(), persisted.cityName(),
-            persisted.monthlyRent(), persisted.orientation(),
-            persisted.distanceMeters(), persisted.nearbyLandmark(), persisted.districtName(),
-            persisted.longitude(), persisted.latitude(), persisted.highlights(),
-            persisted.listingStatus(), persisted.dataVersion(), toUtc(now));
+        try {
+          mapper.insertListingProfile(
+              persisted.resourceUnitId(), persisted.tenantId(), persisted.cityCode(), persisted.cityName(),
+              persisted.monthlyRent(), persisted.orientation(),
+              persisted.distanceMeters(), persisted.nearbyLandmark(), persisted.districtName(),
+              persisted.longitude(), persisted.latitude(), persisted.highlights(),
+              persisted.listingStatus(), persisted.dataVersion(), toUtc(now));
+        } catch (RuntimeException dupEx) {
+          if (isDuplicateKey(dupEx)) {
+            throw new cc.ivera.alop.framework.common.error.BusinessException(
+                cc.ivera.alop.framework.common.error.CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+          throw dupEx;
+        }
       } else {
-        mapper.updateListingProfile(
+        long expectedDataVer = existing.getDataVersion() == null ? 0L : existing.getDataVersion();
+        int updated = mapper.updateListingProfile(
             persisted.resourceUnitId(), persisted.tenantId(), persisted.cityCode(), persisted.cityName(),
             persisted.monthlyRent(), persisted.orientation(),
             persisted.distanceMeters(), persisted.nearbyLandmark(), persisted.districtName(),
             persisted.longitude(), persisted.latitude(), persisted.highlights(),
-            persisted.listingStatus(), persisted.dataVersion(), toUtc(now));
+            persisted.listingStatus(), persisted.dataVersion(), expectedDataVer, toUtc(now));
+        if (updated != 1) {
+          throw new cc.ivera.alop.framework.common.error.BusinessException(
+              cc.ivera.alop.framework.common.error.CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
       }
       if (outboxHook != null) {
         outboxHook.accept(conn, persisted);
@@ -241,11 +254,13 @@ public class JdbcAssetRepository {
       if (existing == null) {
         return Optional.empty();
       }
-      int updated = mapper.markListingOffline(tenantId, resourceUnitId, toUtc(now));
+      long expectedDataVer = existing.getDataVersion() == null ? 0L : existing.getDataVersion();
+      int updated = mapper.markListingOffline(tenantId, resourceUnitId, expectedDataVer, toUtc(now));
       if (updated != 1) {
-        return Optional.empty();
+        throw new cc.ivera.alop.framework.common.error.BusinessException(
+            cc.ivera.alop.framework.common.error.CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
-      long nextVersion = (existing.getDataVersion() == null ? 0L : existing.getDataVersion()) + 1L;
+      long nextVersion = expectedDataVer + 1L;
       ListingProfileRecord persisted = new ListingProfileRecord(
           resourceUnitId, tenantId,
           existing.getCityCode(), existing.getCityName(),
@@ -355,6 +370,110 @@ public class JdbcAssetRepository {
       }
       return snapshot;
     });
+  }
+
+  /**
+   * Executes {@code markResourceUnitSold} + outbox enqueue on the caller-owned transaction
+   * connection (used by {@code SaleTitleTransferredConsumer} so {@code mq_inbox},
+   * {@code resource_unit}, and {@code mq_outbox} commit atomically in one TX — P0-11).
+   */
+  public SoldResourceSnapshot markResourceUnitSoldOnConnection(
+      Connection txConn,
+      long tenantId,
+      long resourceUnitId,
+      int expectedVersion,
+      Instant now,
+      SoldOutboxHook outboxHook) throws SQLException {
+    // Do NOT close txSession because DefaultSqlSession.close() closes the caller-owned txConn.
+    SqlSession txSession = sqlSessionFactory.openSession(txConn);
+    try {
+      AssetMapper mapper = txSession.getMapper(AssetMapper.class);
+      ResourceUnitRowEntity r = mapper.findResourceWithAssetForSale(tenantId, resourceUnitId);
+      if (r == null) {
+        return null;
+      }
+      long assetId = r.getAssetId();
+      boolean sellable = Boolean.TRUE.equals(r.getSellable());
+      String assetCode = r.getAssetCode();
+      if (!sellable) {
+        throw new IllegalStateException("RESOURCE_NOT_SELLABLE");
+      }
+      if (mapper.markResourceUnitSold(tenantId, resourceUnitId, expectedVersion, toUtc(now)) != 1) {
+        throw new IllegalStateException("OPTIMISTIC_LOCK_CONFLICT");
+      }
+      SoldResourceSnapshot snapshot = new SoldResourceSnapshot(assetId, assetCode, resourceUnitId, expectedVersion + 1);
+      if (outboxHook != null) {
+        outboxHook.accept(txConn, snapshot);
+      }
+      txSession.flushStatements();
+      return snapshot;
+    } finally {
+      txSession.clearCache();
+    }
+  }
+
+  /**
+   * Atomically schedules a renovation order across the resource's conflict group by bumping
+   * every peer's {@code resource_unit.version} in ascending ID order FIRST inside a single local TX
+   * before checking overlaps and inserting {@code renovation_order} (P1-20, zero FOR UPDATE).
+   */
+  public void scheduleRenovationAtomically(
+      long id, long tenantId, String renovationNo, long resourceUnitId,
+      Instant startTime, Instant endTime, String reason, Instant now) throws SQLException {
+    java.util.TreeSet<Long> sortedPeers = new java.util.TreeSet<>(findConflictingResourceIds(tenantId, resourceUnitId));
+    sortedPeers.add(resourceUnitId);
+    java.util.Map<Long, Integer> expectedVersions = new java.util.LinkedHashMap<>();
+    try (SqlSession readSession = sqlSessionFactory.openSession(true)) {
+      AssetMapper readMapper = readSession.getMapper(AssetMapper.class);
+      for (Long peerId : sortedPeers) {
+        ResourceUnitRowEntity peer = readMapper.findResourceUnit(tenantId, peerId);
+        if (peer == null) {
+          if (peerId == resourceUnitId) {
+            throw new cc.ivera.alop.framework.common.error.BusinessException(
+                cc.ivera.alop.framework.common.error.CommonErrors.TENANT_ACCESS_DENIED);
+          }
+          continue;
+        }
+        expectedVersions.put(peerId, peer.getVersion() == null ? 0 : peer.getVersion());
+      }
+    }
+    LocalDateTime nowUtc = toUtc(now);
+    inLocalTransaction((conn, mapper) -> {
+      for (java.util.Map.Entry<Long, Integer> entry : expectedVersions.entrySet()) {
+        if (mapper.bumpResourceUnitVersionCas(tenantId, entry.getKey(), entry.getValue(), nowUtc) != 1) {
+          throw new cc.ivera.alop.framework.common.error.BusinessException(
+              cc.ivera.alop.framework.common.error.CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+      }
+      if (mapper.findOverlappingActiveRenovation(
+          tenantId, sortedPeers, toUtc(startTime), toUtc(endTime)) != null) {
+        throw new cc.ivera.alop.framework.common.error.BusinessException(
+            cc.ivera.alop.asset.application.service.AssetHierarchyService.CONFLICT_RENOVATION_OVERLAP);
+      }
+      mapper.insertRenovationOrder(
+          id, tenantId, renovationNo, resourceUnitId, toUtc(startTime), toUtc(endTime), reason);
+      return null;
+    });
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    Throwable cur = ex;
+    while (cur != null) {
+      if (cur instanceof SQLException sqlEx) {
+        String state = sqlEx.getSQLState();
+        int code = sqlEx.getErrorCode();
+        if ("23000".equals(state) || "23505".equals(state) || code == 1062 || code == 23505) {
+          return true;
+        }
+      }
+      String msg = cur.getMessage();
+      if (msg != null && (msg.contains("Duplicate entry") || msg.contains("Unique index")
+          || msg.contains("UNIQUE constraint") || msg.contains("23505"))) {
+        return true;
+      }
+      cur = cur.getCause();
+    }
+    return false;
   }
 
   @FunctionalInterface

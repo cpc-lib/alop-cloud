@@ -175,4 +175,20 @@
      WHERE p.tenant_id = #{tenantId}
        AND p.resource_unit_id = #{resourceUnitId}
   </select>
+
+  <select id="findListingProfileVersion" resultType="java.lang.Long">
+    SELECT data_version
+      FROM resource_listing_profile
+     WHERE tenant_id = #{tenantId}
+       AND resource_unit_id = #{resourceUnitId}
+  </select>
+
+  <update id="bumpListingProfileVersionCas">
+    UPDATE resource_listing_profile
+       SET data_version = data_version + 1,
+           updated_at = #{now}
+     WHERE tenant_id = #{tenantId}
+       AND resource_unit_id = #{resourceUnitId}
+       AND data_version = #{expectedDataVersion}
+  </update>
 </mapper>

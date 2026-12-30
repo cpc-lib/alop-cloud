@@ -273,13 +273,13 @@
   </select>
 
   <select id="findContractForAreaSettlement" resultMap="SaleContractResultMap">
-    SELECT estimated_area, unit_price, escrow_account_id, customer_id
+    SELECT estimated_area, unit_price, escrow_account_id, customer_id, version
     FROM sale_contract
     WHERE tenant_id = #{tenantId} AND id = #{contractId}
   </select>
 
   <select id="findContractForTitleTransfer" resultMap="SaleContractResultMap">
-    SELECT payment_method, contract_no, customer_id, version
+    SELECT payment_method, contract_no, customer_id, status, version
     FROM sale_contract
     WHERE tenant_id = #{tenantId} AND id = #{contractId}
   </select>
@@ -287,7 +287,19 @@
   <update id="markContractTitleTransferred">
     UPDATE sale_contract
     SET status = 'TITLE_TRANSFERRED', version = version + 1, updated_at = #{now}
-    WHERE tenant_id = #{tenantId} AND id = #{contractId} AND version = #{expectedVersion}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{contractId}
+      AND status &lt;&gt; 'TITLE_TRANSFERRED'
+      AND version = #{expectedVersion}
+  </update>
+
+  <update id="bumpContractVersionCas">
+    UPDATE sale_contract
+    SET version = version + 1, updated_at = #{now}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{contractId}
+      AND status &lt;&gt; 'TITLE_TRANSFERRED'
+      AND version = #{expectedVersion}
   </update>
 
   <select id="listCustomerContracts" resultMap="SaleContractResultMap">

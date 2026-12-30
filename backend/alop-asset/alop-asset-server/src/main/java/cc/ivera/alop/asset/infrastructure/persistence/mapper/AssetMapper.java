@@ -147,11 +147,19 @@ public interface AssetMapper {
       @Param("highlights") String highlights,
       @Param("listingStatus") String listingStatus,
       @Param("dataVersion") long dataVersion,
+      @Param("expectedDataVersion") long expectedDataVersion,
       @Param("now") LocalDateTime now);
 
   int markListingOffline(
       @Param("tenantId") long tenantId,
       @Param("resourceUnitId") long resourceUnitId,
+      @Param("expectedDataVersion") long expectedDataVersion,
+      @Param("now") LocalDateTime now);
+
+  int bumpResourceUnitVersionCas(
+      @Param("tenantId") long tenantId,
+      @Param("resourceUnitId") long resourceUnitId,
+      @Param("expectedVersion") int expectedVersion,
       @Param("now") LocalDateTime now);
 
   int insertConflictGroup(

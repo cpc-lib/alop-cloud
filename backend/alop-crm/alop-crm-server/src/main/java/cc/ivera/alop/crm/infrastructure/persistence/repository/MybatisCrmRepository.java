@@ -94,12 +94,15 @@ public class MybatisCrmRepository implements LeadRepository, CustomerRepository,
   public void save(Lead lead) {
     write(m -> {
       if (m.findLeadById(lead.tenantId, lead.id) == null) {
-        return m.insertLead(CrmConverter.toEntity(lead));
+        int inserted = m.insertLead(CrmConverter.toEntity(lead));
+        lead.persistedVersion = lead.version;
+        return inserted;
       }
       int updated = m.updateLead(CrmConverter.toEntity(lead));
       if (updated != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      lead.persistedVersion = lead.version;
       return updated;
     });
   }
@@ -126,12 +129,15 @@ public class MybatisCrmRepository implements LeadRepository, CustomerRepository,
   public void save(Customer customer) {
     write(m -> {
       if (m.findCustomerById(customer.tenantId, customer.id) == null) {
-        return m.insertCustomer(CrmConverter.toEntity(customer));
+        int inserted = m.insertCustomer(CrmConverter.toEntity(customer));
+        customer.persistedVersion = customer.version;
+        return inserted;
       }
       int updated = m.updateCustomer(CrmConverter.toEntity(customer));
       if (updated != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      customer.persistedVersion = customer.version;
       return updated;
     });
   }
@@ -191,12 +197,15 @@ public class MybatisCrmRepository implements LeadRepository, CustomerRepository,
   public void save(Opportunity opportunity) {
     write(m -> {
       if (m.findOpportunityById(opportunity.tenantId, opportunity.id) == null) {
-        return m.insertOpportunity(CrmConverter.toEntity(opportunity));
+        int inserted = m.insertOpportunity(CrmConverter.toEntity(opportunity));
+        opportunity.persistedVersion = opportunity.version;
+        return inserted;
       }
       int updated = m.updateOpportunity(CrmConverter.toEntity(opportunity));
       if (updated != 1) {
         throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
       }
+      opportunity.persistedVersion = opportunity.version;
       return updated;
     });
   }
@@ -298,11 +307,13 @@ public class MybatisCrmRepository implements LeadRepository, CustomerRepository,
     write(m -> {
       if (m.findQuotationById(quotation.tenantId, quotation.id) == null) {
         m.insertQuotation(CrmConverter.toEntity(quotation));
+        quotation.persistedVersion = quotation.version;
       } else {
         int updated = m.updateQuotation(CrmConverter.toEntity(quotation));
         if (updated != 1) {
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
+        quotation.persistedVersion = quotation.version;
       }
       for (QuotationVersion version : quotation.versions) {
         if (m.findQuotationVersionById(version.tenantId, version.id) == null) {

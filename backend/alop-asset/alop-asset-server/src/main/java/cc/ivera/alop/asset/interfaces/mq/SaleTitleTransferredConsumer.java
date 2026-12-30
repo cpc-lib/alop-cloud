@@ -105,18 +105,6 @@ public class SaleTitleTransferredConsumer {
       throw new IllegalArgumentException("Missing required sales.title.transferred.v1 fields");
     }
 
-    int expectedVersion;
-    String saleStatus;
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      ResourceUnitRowEntity r = session.getMapper(AssetMapper.class)
-          .findResourceUnitSaleStatus(tenantId, resourceUnitId);
-      if (r == null) {
-        throw new IllegalArgumentException("Resource unit not found: " + resourceUnitId);
-      }
-      saleStatus = r.getSaleStatus();
-      expectedVersion = r.getVersion() == null ? 0 : r.getVersion();
-    }
-
     boolean claimed;
     try (Connection conn = dataSource.getConnection()) {
       boolean prev = conn.getAutoCommit();
@@ -126,7 +114,25 @@ public class SaleTitleTransferredConsumer {
       try {
         claimed = inbox.consume(
             conn, internalContextProvider.context(), "alop-asset", tenantId, CONSUMER_GROUP,
-            eventId, aggregateVersion, txConn -> {});
+            eventId, aggregateVersion, txConn -> {
+              // Execute read + markResourceSold + outbox enqueue atomically inside the inbox TX (P0-11).
+              SqlSession txSession = sqlSessionFactory.openSession(txConn);
+              ResourceUnitRowEntity r;
+              try {
+                r = txSession.getMapper(AssetMapper.class)
+                    .findResourceUnitSaleStatus(tenantId, resourceUnitId);
+              } finally {
+                txSession.clearCache();
+              }
+              if (r == null) {
+                throw new IllegalArgumentException("Resource unit not found: " + resourceUnitId);
+              }
+              if (!"SOLD".equals(r.getSaleStatus())) {
+                int expectedVersion = r.getVersion() == null ? 0 : r.getVersion();
+                hierarchyService.markResourceSoldOnConnection(
+                    txConn, tenantId, resourceUnitId, expectedVersion, listingNo, buyerCustomerId);
+              }
+            });
         conn.commit();
         committed = true;
       } catch (SQLException | RuntimeException | Error ex) {
@@ -137,9 +143,6 @@ public class SaleTitleTransferredConsumer {
           try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
         }
       }
-    }
-    if (claimed && !"SOLD".equals(saleStatus)) {
-      hierarchyService.markResourceSold(tenantId, resourceUnitId, expectedVersion, listingNo, buyerCustomerId);
     }
     return claimed;
   }

@@ -176,10 +176,24 @@ public class SalePresaleService {
     LocalDateTime nowDt = toUtc(now);
     LocalDateTime expireDt = toUtc(expireAt);
 
+    // Sort and deduplicate by resourceUnitId asc so multi-unit subscriptions lock inventory guards
+    // in canonical order and never deadlock under concurrent overlapping orders (P1-17).
+    java.util.Map<Long, SubscriptionItemCmd> canonicalItems = new java.util.TreeMap<>();
+    for (SubscriptionItemCmd item : items) {
+      if (item == null) {
+        continue;
+      }
+      canonicalItems.putIfAbsent(item.resourceUnitId(), item);
+    }
+    if (canonicalItems.isEmpty()) {
+      throw new IllegalArgumentException("At least one resource unit item is required");
+    }
+    List<SubscriptionItemCmd> orderedItems = new ArrayList<>(canonicalItems.values());
+
     inTx((session, mapper) -> {
       ensurePermitActive(mapper, tenantId, permitId);
       if ("VACANT_DELIVERY".equals(mode)) {
-        for (SubscriptionItemCmd item : items) {
+        for (SubscriptionItemCmd item : orderedItems) {
           if (mapper.hasFutureActiveLease(tenantId, item.resourceUnitId(), expireDt) != null) {
             throw new BusinessException(SalePresaleDomain.SALE_UNIT_ALREADY_RESERVED);
           }
@@ -188,7 +202,7 @@ public class SalePresaleService {
       mapper.insertSubscription(
           subId, tenantId, subNo, permitId, assetId, customerId, mode,
           agreedTotalPrice, depositAmount, rule, expireDt, orgId, teamId, ownerUserId, nowDt);
-      for (SubscriptionItemCmd item : items) {
+      for (SubscriptionItemCmd item : orderedItems) {
         lockInventoryGuard(mapper, tenantId, item.resourceUnitId(), subId, nowDt);
         mapper.insertSubscriptionItem(
             idGenerator.getAsLong(), tenantId, subId, item.resourceUnitId(),
@@ -389,6 +403,10 @@ public class SalePresaleService {
       if (c == null) {
         throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
       }
+      int contractVer = c.getVersion() == null ? 0 : c.getVersion();
+      if (mapper.bumpContractVersionCas(tenantId, contractId, contractVer, nowDt) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
       BigDecimal estimatedArea = c.getEstimatedArea();
       BigDecimal unitPrice = c.getUnitPrice();
       long escrowId = c.getEscrowAccountId();
@@ -483,7 +501,20 @@ public class SalePresaleService {
     String transferNo = "TRF-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
     Instant now = clock.instant();
     LocalDateTime nowDt = toUtc(now);
+    SaleContractEntity pre;
+    try (SqlSession readSession = sqlSessionFactory.openSession(true)) {
+      pre = readSession.getMapper(SalePresaleMapper.class).findContractForTitleTransfer(tenantId, contractId);
+    }
+    if (pre == null) {
+      throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+    }
+    int expectedContractVer = pre.getVersion() == null ? 0 : pre.getVersion();
     inTx((session, mapper) -> {
+      // Execute CAS UPDATE FIRST inside the TX (before any SELECT opens MySQL RR's MVCC ReadView)
+      // so concurrent settleAreaDifference cannot slip an unsettled milestone past the closing gates (P1-17).
+      if (mapper.markContractTitleTransferred(tenantId, contractId, expectedContractVer, nowDt) != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
       SaleContractEntity c = mapper.findContractForTitleTransfer(tenantId, contractId);
       if (c == null) {
         throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
@@ -491,7 +522,6 @@ public class SalePresaleService {
       String paymentMethod = c.getPaymentMethod();
       String contractNo = c.getContractNo();
       long buyerCustomerId = c.getCustomerId();
-      int contractVer = c.getVersion();
 
       boolean allMilestonesSettled = mapper.countUnsettledMilestones(tenantId, contractId) == 0;
       boolean mortgageRequired = "MORTGAGE".equals(paymentMethod);
@@ -508,13 +538,11 @@ public class SalePresaleService {
           LocalDate.ofInstant(now, ZoneOffset.UTC),
           deedTaxCleared ? 1 : 0, maintenanceFundCleared ? 1 : 0, mortgageDisbursed ? 1 : 0,
           certNo, nowDt);
-      if (mapper.markContractTitleTransferred(tenantId, contractId, contractVer, nowDt) != 1) {
-        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-      }
       mapper.markInventorySoldByContract(tenantId, contractId, nowDt);
       for (Long unitId : mapper.listContractResourceUnitIds(tenantId, contractId)) {
         enqueueTitleTransferred(
-            session, tenantId, contractId, contractNo, unitId, buyerCustomerId, certNo, contractVer + 1L, now);
+            session, tenantId, contractId, contractNo, unitId, buyerCustomerId, certNo,
+            expectedContractVer + 1L, now);
       }
       appendAudit(session, tenantId, operatorId, "SALE_TRANSFER", transferId, "TITLE_TRANSFERRED",
           null, "{\"certNo\":\"" + safeJson(certNo) + "\"}", null, now);

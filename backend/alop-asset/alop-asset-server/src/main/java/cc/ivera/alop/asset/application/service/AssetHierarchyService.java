@@ -372,16 +372,11 @@ public class AssetHierarchyService {
     if (startTime == null || endTime == null || !endTime.isAfter(startTime)) {
       throw new BusinessException(CommonErrors.TENANT_CONTEXT_REQUIRED);
     }
-    repository.findResourceUnit(tenantId, resourceUnitId)
-        .orElseThrow(() -> new BusinessException(CommonErrors.TENANT_ACCESS_DENIED));
     ScheduleInterval interval = new ScheduleInterval(startTime, endTime);
-    Set<Long> conflictScope = repository.findConflictingResourceIds(tenantId, resourceUnitId);
-    if (repository.hasOverlappingActiveRenovation(tenantId, conflictScope, interval.start(), interval.end())) {
-      throw new BusinessException(CONFLICT_RENOVATION_OVERLAP);
-    }
     long id = idGenerator.getAsLong();
-    repository.insertRenovationOrder(id, tenantId, renovationNo.trim(), resourceUnitId,
-        interval.start(), interval.end(), reason);
+    repository.scheduleRenovationAtomically(
+        id, tenantId, renovationNo.trim(), resourceUnitId,
+        interval.start(), interval.end(), reason, clock.instant());
     return id;
   }
 
@@ -510,6 +505,63 @@ public class AssetHierarchyService {
     String cleanListing = listingNo.trim();
     try {
       JdbcAssetRepository.SoldResourceSnapshot snapshot = repository.markResourceUnitSold(
+          tenantId,
+          resourceUnitId,
+          expectedVersion,
+          now,
+          (conn, snap) -> {
+            if (outboxStore == null || internalContextProvider == null) {
+              return;
+            }
+            String eventId = "evt-" + UUID.randomUUID();
+            String buyerField = buyerCustomerId == null ? "null" : Long.toString(buyerCustomerId);
+            String payload = "{\"eventId\":\"" + eventId
+                + "\",\"eventType\":\"asset.resource.sold.v1\",\"eventVersion\":\"1.0\""
+                + ",\"aggregateType\":\"Asset\",\"aggregateId\":\"" + snap.assetId()
+                + "\",\"aggregateVersion\":" + snap.newVersion()
+                + ",\"tenantId\":\"" + tenantId + "\",\"traceId\":\"" + eventId
+                + "\",\"occurredAt\":\"" + now
+                + "\",\"data\":{\"assetId\":" + snap.assetId()
+                + ",\"assetCode\":\"" + escapeJson(snap.assetCode())
+                + "\",\"resourceUnitId\":" + snap.resourceUnitId()
+                + ",\"soldAt\":\"" + now
+                + "\",\"listingNo\":\"" + escapeJson(cleanListing)
+                + "\",\"buyerCustomerId\":" + buyerField + "}}";
+            OutboxEvent evt = new OutboxEvent(
+                idGenerator.getAsLong(), tenantId, eventId, "Asset",
+                Long.toString(snap.assetId()), snap.newVersion(), "asset.resource.sold.v1", "1.0", payload);
+            outboxStore.enqueue(conn, internalContextProvider.context(), "alop-asset", evt);
+          });
+      if (snapshot == null) {
+        throw new BusinessException(CommonErrors.TENANT_ACCESS_DENIED);
+      }
+      return snapshot;
+    } catch (IllegalStateException ex) {
+      if ("RESOURCE_NOT_SELLABLE".equals(ex.getMessage())) {
+        throw new BusinessException(RESOURCE_NOT_AVAILABLE);
+      }
+      if ("OPTIMISTIC_LOCK_CONFLICT".equals(ex.getMessage())) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
+      throw ex;
+    }
+  }
+
+  public JdbcAssetRepository.SoldResourceSnapshot markResourceSoldOnConnection(
+      java.sql.Connection txConn,
+      long tenantId,
+      long resourceUnitId,
+      int expectedVersion,
+      String listingNo,
+      Long buyerCustomerId) throws SQLException {
+    if (tenantId <= 0 || resourceUnitId <= 0 || listingNo == null || listingNo.isBlank()) {
+      throw new IllegalArgumentException("tenantId, resourceUnitId, and listingNo are required");
+    }
+    Instant now = clock.instant();
+    String cleanListing = listingNo.trim();
+    try {
+      JdbcAssetRepository.SoldResourceSnapshot snapshot = repository.markResourceUnitSoldOnConnection(
+          txConn,
           tenantId,
           resourceUnitId,
           expectedVersion,

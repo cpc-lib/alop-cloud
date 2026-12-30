@@ -168,22 +168,37 @@ public class NotificationManagementService {
       throw new IllegalArgumentException("templateCode, channel, category, bodyTemplate are required");
     }
     LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
-    long id = idGenerator.getAsLong();
     String code = templateCode.trim();
     String normChannel = channel.trim().toUpperCase();
     String normCategory = category.trim().toUpperCase();
     if (!CHANNELS.contains(normChannel) || !CATEGORIES.contains(normCategory)) {
       throw new IllegalArgumentException("Unsupported notification template channel or category");
     }
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      NotificationMapper mapper = session.getMapper(NotificationMapper.class);
-      int nextVer = mapper.nextTemplateVersion(tenantId, code, normChannel);
-      mapper.insertTemplate(
-          id, tenantId, code, normChannel, normCategory, nextVer,
-          subjectTemplate, bodyTemplate, plainTextTemplate, providerTemplateRef, now);
-      return new TemplateView(
-          id, tenantId, code, normChannel, normCategory, nextVer, subjectTemplate, bodyTemplate, "ACTIVE");
+    for (int attempt = 0; attempt < 3; attempt++) {
+      long id = idGenerator.getAsLong();
+      try (SqlSession session = sqlSessionFactory.openSession(false)) {
+        try {
+          NotificationMapper mapper = session.getMapper(NotificationMapper.class);
+          int nextVer = mapper.nextTemplateVersion(tenantId, code, normChannel);
+          mapper.insertTemplate(
+              id, tenantId, code, normChannel, normCategory, nextVer,
+              subjectTemplate, bodyTemplate, plainTextTemplate, providerTemplateRef, now);
+          session.commit();
+          return new TemplateView(
+              id, tenantId, code, normChannel, normCategory, nextVer, subjectTemplate, bodyTemplate, "ACTIVE");
+        } catch (RuntimeException ex) {
+          session.rollback();
+          if (isDuplicateKey(ex) && attempt < 2) {
+            continue;
+          }
+          if (isDuplicateKey(ex)) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+          throw ex;
+        }
+      }
     }
+    throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
   }
 
   public Map<String, Object> previewTemplate(
@@ -286,39 +301,83 @@ public class NotificationManagementService {
     }
     LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
     String providerRequestNo = retryRequestNo(tenantId, idempotencyKey);
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      NotificationMapper mapper = session.getMapper(NotificationMapper.class);
-      NotificationDeliveryAttemptRowEntity previous = mapper.findDeliveryAttemptByRequestNo(tenantId, providerRequestNo);
-      if (previous != null) {
-        long previousDeliveryId = previous.getDeliveryId();
-        if (previousDeliveryId != deliveryId) {
-          throw new BusinessException(CommonErrors.IDEMPOTENCY_KEY_CONFLICT);
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      boolean committed = false;
+      try {
+        NotificationMapper mapper = session.getMapper(NotificationMapper.class);
+        NotificationDeliveryAttemptRowEntity previous =
+            mapper.findDeliveryAttemptByRequestNo(tenantId, providerRequestNo);
+        if (previous != null) {
+          session.commit();
+          committed = true;
+          if (previous.getDeliveryId() != deliveryId) {
+            throw new BusinessException(CommonErrors.IDEMPOTENCY_KEY_CONFLICT);
+          }
+          return findDeliveryByIdOrThrow(tenantId, deliveryId);
         }
-        return listDeliveries(tenantId, null, null, null, null).stream()
-            .filter(d -> d.id() == deliveryId)
-            .findFirst()
-            .orElseThrow(() -> new BusinessException(NOTIFICATION_NOT_FOUND));
+        NotificationDeliveryRowEntity row = mapper.findDeliveryForRetry(tenantId, deliveryId);
+        if (row == null) {
+          throw new BusinessException(NOTIFICATION_NOT_FOUND);
+        }
+        String status = row.getStatus();
+        int retryCount = row.getRetryCount() == null ? 0 : row.getRetryCount();
+        int version = row.getVersion() == null ? 0 : row.getVersion();
+        if (!"FAILED".equals(status) && !"RETRYABLE".equals(status) && !"PENDING".equals(status)) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        if (mapper.markDeliveryRetryQueued(tenantId, deliveryId, version, now, now) != 1) {
+          session.rollback();
+          DeliveryView replayed = replayRetryIfRecorded(tenantId, deliveryId, providerRequestNo);
+          if (replayed != null) {
+            return replayed;
+          }
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        long attId = idGenerator.getAsLong();
+        try {
+          mapper.insertDeliveryAttempt(attId, tenantId, deliveryId, retryCount + 1, providerRequestNo, now);
+        } catch (RuntimeException dupEx) {
+          if (isDuplicateKey(dupEx)) {
+            session.rollback();
+            DeliveryView replayed = replayRetryIfRecorded(tenantId, deliveryId, providerRequestNo);
+            if (replayed != null) {
+              return replayed;
+            }
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+          throw dupEx;
+        }
+        session.commit();
+        committed = true;
+      } finally {
+        if (!committed) {
+          session.rollback();
+        }
       }
-      NotificationDeliveryRowEntity row = mapper.findDeliveryForRetry(tenantId, deliveryId);
-      if (row == null) {
-        throw new BusinessException(NOTIFICATION_NOT_FOUND);
-      }
-      String status = row.getStatus();
-      int retryCount = row.getRetryCount() == null ? 0 : row.getRetryCount();
-      int version = row.getVersion() == null ? 0 : row.getVersion();
-      if (!"FAILED".equals(status) && !"RETRYABLE".equals(status) && !"PENDING".equals(status)) {
-        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-      }
-      if (mapper.markDeliveryRetryQueued(tenantId, deliveryId, version, now, now) != 1) {
-        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
-      }
-      long attId = idGenerator.getAsLong();
-      mapper.insertDeliveryAttempt(attId, tenantId, deliveryId, retryCount + 1, providerRequestNo, now);
     }
+    return findDeliveryByIdOrThrow(tenantId, deliveryId);
+  }
+
+  private DeliveryView findDeliveryByIdOrThrow(long tenantId, long deliveryId) throws SQLException {
     return listDeliveries(tenantId, null, null, null, null).stream()
         .filter(d -> d.id() == deliveryId)
         .findFirst()
         .orElseThrow(() -> new BusinessException(NOTIFICATION_NOT_FOUND));
+  }
+
+  private DeliveryView replayRetryIfRecorded(long tenantId, long deliveryId, String providerRequestNo)
+      throws SQLException {
+    try (SqlSession reload = sqlSessionFactory.openSession(true)) {
+      NotificationDeliveryAttemptRowEntity raced = reload.getMapper(NotificationMapper.class)
+          .findDeliveryAttemptByRequestNo(tenantId, providerRequestNo);
+      if (raced != null) {
+        if (raced.getDeliveryId() != deliveryId) {
+          throw new BusinessException(CommonErrors.IDEMPOTENCY_KEY_CONFLICT);
+        }
+        return findDeliveryByIdOrThrow(tenantId, deliveryId);
+      }
+    }
+    return null;
   }
 
   private static String retryRequestNo(long tenantId, String idempotencyKey) {
@@ -366,9 +425,16 @@ public class NotificationManagementService {
       NotificationMapper mapper = session.getMapper(NotificationMapper.class);
       Integer existingVer = mapper.findPreferenceVersion(tenantId, normType, subjectId);
       if (existingVer == null) {
-        mapper.insertPreference(
-            idGenerator.getAsLong(), tenantId, normType, subjectId,
-            mEmail ? 1 : 0, mSms ? 1 : 0, tEmail ? 1 : 0, tSms ? 1 : 0, prefChan, now);
+        try {
+          mapper.insertPreference(
+              idGenerator.getAsLong(), tenantId, normType, subjectId,
+              mEmail ? 1 : 0, mSms ? 1 : 0, tEmail ? 1 : 0, tSms ? 1 : 0, prefChan, now);
+        } catch (RuntimeException dupEx) {
+          if (isDuplicateKey(dupEx)) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+          throw dupEx;
+        }
         return new PreferenceView(tenantId, normType, subjectId, mEmail, mSms, tEmail, tSms, prefChan, 0);
       }
       if (mapper.updatePreference(
@@ -445,5 +511,25 @@ public class NotificationManagementService {
 
   private static boolean isBlank(String value) {
     return value == null || value.isBlank();
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    Throwable cur = ex;
+    while (cur != null) {
+      if (cur instanceof SQLException sqlEx) {
+        String state = sqlEx.getSQLState();
+        int code = sqlEx.getErrorCode();
+        if ("23000".equals(state) || "23505".equals(state) || code == 1062 || code == 23505) {
+          return true;
+        }
+      }
+      String msg = cur.getMessage();
+      if (msg != null && (msg.contains("Duplicate entry") || msg.contains("Unique index")
+          || msg.contains("UNIQUE constraint") || msg.contains("23505"))) {
+        return true;
+      }
+      cur = cur.getCause();
+    }
+    return false;
   }
 }

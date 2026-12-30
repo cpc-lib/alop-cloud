@@ -159,30 +159,30 @@ public class WorkOrderBillingDispatchService {
       WorkOrderChargeEntity existing = mapper.findChargeByWorkOrder(tenantId, workOrderId);
       if (existing == null) {
         long id = idGenerator.getAsLong();
-        mapper.insertCharge(
-            id, tenantId, workOrderId, mode, payer, trimOrNull(responsibilityReason),
-            mat, lab, total, settle, normCurrency, paymentStatus, now);
+        try {
+          mapper.insertCharge(
+              id, tenantId, workOrderId, mode, payer, trimOrNull(responsibilityReason),
+              mat, lab, total, settle, normCurrency, paymentStatus, now);
+        } catch (RuntimeException dupEx) {
+          if (isDuplicateKey(dupEx)) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+          throw dupEx;
+        }
       } else {
-        int ver = expectedVersion != null ? expectedVersion : existing.getVersion();
+        if (expectedVersion == null) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
         if (mapper.updateCharge(
-            tenantId, workOrderId, ver, mode, payer, trimOrNull(responsibilityReason),
+            tenantId, workOrderId, expectedVersion, mode, payer, trimOrNull(responsibilityReason),
             mat, lab, total, settle, paymentStatus, now) != 1) {
           throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
         }
       }
       WorkOrderChargeEntity updated = mapper.findChargeByWorkOrder(tenantId, workOrderId);
       ChargeView view = toChargeView(updated);
-      enqueueEventIfConfigured(
-          conn,
-          tenantId,
-          "WorkOrderCharge",
-          Long.toString(view.id()),
-          view.version(),
-          "operations.work_order.bill_requested.v1",
-          "{\"workOrderId\":" + workOrderId
-              + ",\"totalAmount\":\"" + view.totalAmount().toPlainString()
-              + "\",\"currency\":\"" + view.currency()
-              + "\",\"payerType\":\"" + view.payerType() + "\"}");
+      // Note (P0-12): operations.work_order.bill_requested.v1 is emitted exclusively in confirmQuote()
+      // on QUOTED -> BILLED so quote revisions can never trigger duplicate bills.
       if ("PAID".equals(mode) && "QUOTED".equals(paymentStatus)) {
         Long customerId = resolveCustomerIdBestEffort(mapper, tenantId, workOrderId);
         if (customerId != null && customerId > 0) {
@@ -207,7 +207,7 @@ public class WorkOrderBillingDispatchService {
       "QUOTE_APPROVAL_REQUIRED", 409, false,
       "Work-order quote must pass internal work-order-quote-approval workflow before user confirmation");
 
-  private WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
+  private volatile WorkflowApprovalPort workflowApprovalPort = WorkflowApprovalPort.disabled();
 
   public void setWorkflowApprovalPort(WorkflowApprovalPort port) {
     this.workflowApprovalPort = port == null ? WorkflowApprovalPort.disabled() : port;
@@ -335,9 +335,16 @@ public class WorkOrderBillingDispatchService {
       boolean committed = false;
       try {
         WorkOrderBillingDispatchMapper mapper = session.getMapper(WorkOrderBillingDispatchMapper.class);
-        mapper.insertDispatch(
-            id, tenantId, workOrderId, mode, aType, assigneeId, supplierId,
-            status, respondDeadlineAt, acceptedAt, safeWarranty, now);
+        try {
+          mapper.insertDispatch(
+              id, tenantId, workOrderId, mode, aType, assigneeId, supplierId,
+              status, respondDeadlineAt, acceptedAt, safeWarranty, now);
+        } catch (RuntimeException dupEx) {
+          if (isDuplicateKey(dupEx)) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+          throw dupEx;
+        }
         WorkOrderDispatchEntity saved = mapper.findDispatchById(tenantId, id);
         session.commit();
         committed = true;
@@ -487,23 +494,25 @@ public class WorkOrderBillingDispatchService {
               || "EXTERNAL_FREELANCER".equals(updated.assigneeType());
       if (externalSettlementRequired) {
         WorkOrderChargeEntity charge = mapper.findChargeByWorkOrder(tenantId, updated.workOrderId());
-        BigDecimal settleAmt = charge != null ? scaledMoney(charge.getVendorSettleAmount()) : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
-        String currency = (charge != null && charge.getCurrency() != null && !charge.getCurrency().isBlank())
-            ? charge.getCurrency() : "CNY";
-        enqueueEventIfConfigured(
-            conn,
-            tenantId,
-            "WorkOrderDispatch",
-            Long.toString(updated.id()),
-            updated.version(),
-            "operations.work_order.ap_payable_requested.v1",
-            "{\"workOrderId\":" + updated.workOrderId()
-                + ",\"dispatchId\":" + updated.id()
-                + ",\"assigneeType\":\"" + updated.assigneeType()
-                + "\",\"assigneeId\":" + (updated.assigneeId() == null ? "null" : updated.assigneeId())
-                + ",\"supplierId\":" + (updated.supplierId() == null ? "null" : updated.supplierId())
-                + ",\"vendorSettleAmount\":\"" + settleAmt.toPlainString()
-                + "\",\"currency\":\"" + currency + "\"}");
+        if (charge == null || charge.getApPayableId() == null) {
+          BigDecimal settleAmt = charge != null ? scaledMoney(charge.getVendorSettleAmount()) : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+          String currency = (charge != null && charge.getCurrency() != null && !charge.getCurrency().isBlank())
+              ? charge.getCurrency() : "CNY";
+          enqueueEventIfConfigured(
+              conn,
+              tenantId,
+              "WorkOrderDispatch",
+              Long.toString(updated.id()),
+              updated.version(),
+              "operations.work_order.ap_payable_requested.v1",
+              "{\"workOrderId\":" + updated.workOrderId()
+                  + ",\"dispatchId\":" + updated.id()
+                  + ",\"assigneeType\":\"" + updated.assigneeType()
+                  + "\",\"assigneeId\":" + (updated.assigneeId() == null ? "null" : updated.assigneeId())
+                  + ",\"supplierId\":" + (updated.supplierId() == null ? "null" : updated.supplierId())
+                  + ",\"vendorSettleAmount\":\"" + settleAmt.toPlainString()
+                  + "\",\"currency\":\"" + currency + "\"}");
+        }
       }
       Long customerId = resolveCustomerIdBestEffort(mapper, tenantId, updated.workOrderId());
       if (customerId != null && customerId > 0) {
@@ -614,6 +623,26 @@ public class WorkOrderBillingDispatchService {
 
   private static String trimOrNull(String val) {
     return (val == null || val.isBlank()) ? null : val.trim();
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    Throwable cur = ex;
+    while (cur != null) {
+      if (cur instanceof SQLException sqlEx) {
+        String state = sqlEx.getSQLState();
+        int code = sqlEx.getErrorCode();
+        if ("23000".equals(state) || "23505".equals(state) || code == 1062 || code == 23505) {
+          return true;
+        }
+      }
+      String msg = cur.getMessage();
+      if (msg != null && (msg.contains("Duplicate entry") || msg.contains("Unique index")
+          || msg.contains("UNIQUE constraint") || msg.contains("23505"))) {
+        return true;
+      }
+      cur = cur.getCause();
+    }
+    return false;
   }
 
   private static BigDecimal scaledMoney(BigDecimal val) {

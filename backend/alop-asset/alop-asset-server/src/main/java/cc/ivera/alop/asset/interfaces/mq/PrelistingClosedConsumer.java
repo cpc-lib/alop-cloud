@@ -94,11 +94,26 @@ public class PrelistingClosedConsumer {
               try (PreparedStatement ps = txConn.prepareStatement(
                   "UPDATE resource_listing_profile SET prelisted = 0, prelisting_no = NULL, "
                       + "prelist_available_from = NULL, prelist_asking_rent = NULL, "
-                      + "prelist_incumbent_can_bid = 0, data_version = data_version + 1 "
-                      + "WHERE tenant_id = ? AND resource_unit_id = ?")) {
-                ps.setLong(1, tenantId);
-                ps.setLong(2, resourceUnitId);
+                      + "prelist_incumbent_can_bid = 0, prelist_version = ?, data_version = data_version + 1 "
+                      + "WHERE tenant_id = ? AND resource_unit_id = ? AND prelist_version < ?")) {
+                ps.setLong(1, aggregateVersion);
+                ps.setLong(2, tenantId);
+                ps.setLong(3, resourceUnitId);
+                ps.setLong(4, aggregateVersion);
                 ps.executeUpdate();
+              } catch (SQLException colEx) {
+                if (!isMissingPrelistVersionColumn(colEx)) {
+                  throw colEx;
+                }
+                try (PreparedStatement fallback = txConn.prepareStatement(
+                    "UPDATE resource_listing_profile SET prelisted = 0, prelisting_no = NULL, "
+                        + "prelist_available_from = NULL, prelist_asking_rent = NULL, "
+                        + "prelist_incumbent_can_bid = 0, data_version = data_version + 1 "
+                        + "WHERE tenant_id = ? AND resource_unit_id = ?")) {
+                  fallback.setLong(1, tenantId);
+                  fallback.setLong(2, resourceUnitId);
+                  fallback.executeUpdate();
+                }
               }
             });
         conn.commit();
@@ -115,5 +130,13 @@ public class PrelistingClosedConsumer {
         }
       }
     }
+  }
+
+  private static boolean isMissingPrelistVersionColumn(SQLException ex) {
+    String state = ex.getSQLState();
+    int code = ex.getErrorCode();
+    String msg = ex.getMessage();
+    return "42S22".equals(state) || code == 1054 || code == 42122
+        || (msg != null && msg.toUpperCase().contains("PRELIST_VERSION"));
   }
 }

@@ -28,6 +28,7 @@ public class Opportunity {
   public String lostReasonCode;
   public String lostReason;
   public int version;
+  public transient int persistedVersion;
 
   public static Opportunity create(
       long id, long tenantId, String opportunityNo, long customerId, String opportunityType,
@@ -87,6 +88,7 @@ public class Opportunity {
     o.lostReasonCode = lostReasonCode;
     o.lostReason = lostReason;
     o.version = version;
+    o.persistedVersion = version;
     return o;
   }
 

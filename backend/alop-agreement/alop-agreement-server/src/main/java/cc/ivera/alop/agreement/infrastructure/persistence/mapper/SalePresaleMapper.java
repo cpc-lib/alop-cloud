@@ -197,6 +197,12 @@ public interface SalePresaleMapper {
       @Param("expectedVersion") int expectedVersion,
       @Param("now") LocalDateTime now);
 
+  int bumpContractVersionCas(
+      @Param("tenantId") long tenantId,
+      @Param("contractId") long contractId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("now") LocalDateTime now);
+
   List<SaleContractEntity> listCustomerContracts(
       @Param("tenantId") long tenantId,
       @Param("customerId") long customerId);

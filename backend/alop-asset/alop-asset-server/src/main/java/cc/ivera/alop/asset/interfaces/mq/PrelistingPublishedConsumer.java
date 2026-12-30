@@ -111,8 +111,8 @@ public class PrelistingPublishedConsumer {
               try (PreparedStatement ps = txConn.prepareStatement(
                   "UPDATE resource_listing_profile SET prelisted = 1, prelisting_no = ?, "
                       + "prelist_available_from = ?, prelist_asking_rent = ?, "
-                      + "prelist_incumbent_can_bid = ?, data_version = data_version + 1 "
-                      + "WHERE tenant_id = ? AND resource_unit_id = ?")) {
+                      + "prelist_incumbent_can_bid = ?, prelist_version = ?, data_version = data_version + 1 "
+                      + "WHERE tenant_id = ? AND resource_unit_id = ? AND prelist_version < ?")) {
                 ps.setString(1, listingNo);
                 ps.setDate(2, Date.valueOf(availableFrom));
                 if (askingRent != null) {
@@ -121,9 +121,32 @@ public class PrelistingPublishedConsumer {
                   ps.setNull(3, java.sql.Types.DECIMAL);
                 }
                 ps.setInt(4, incumbentCanBid ? 1 : 0);
-                ps.setLong(5, tenantId);
-                ps.setLong(6, resourceUnitId);
+                ps.setLong(5, aggregateVersion);
+                ps.setLong(6, tenantId);
+                ps.setLong(7, resourceUnitId);
+                ps.setLong(8, aggregateVersion);
                 ps.executeUpdate();
+              } catch (SQLException colEx) {
+                if (!isMissingPrelistVersionColumn(colEx)) {
+                  throw colEx;
+                }
+                try (PreparedStatement fallback = txConn.prepareStatement(
+                    "UPDATE resource_listing_profile SET prelisted = 1, prelisting_no = ?, "
+                        + "prelist_available_from = ?, prelist_asking_rent = ?, "
+                        + "prelist_incumbent_can_bid = ?, data_version = data_version + 1 "
+                        + "WHERE tenant_id = ? AND resource_unit_id = ?")) {
+                  fallback.setString(1, listingNo);
+                  fallback.setDate(2, Date.valueOf(availableFrom));
+                  if (askingRent != null) {
+                    fallback.setBigDecimal(3, askingRent);
+                  } else {
+                    fallback.setNull(3, java.sql.Types.DECIMAL);
+                  }
+                  fallback.setInt(4, incumbentCanBid ? 1 : 0);
+                  fallback.setLong(5, tenantId);
+                  fallback.setLong(6, resourceUnitId);
+                  fallback.executeUpdate();
+                }
               }
             });
         conn.commit();
@@ -149,5 +172,13 @@ public class PrelistingPublishedConsumer {
     } catch (NumberFormatException ex) {
       return null;
     }
+  }
+
+  private static boolean isMissingPrelistVersionColumn(SQLException ex) {
+    String state = ex.getSQLState();
+    int code = ex.getErrorCode();
+    String msg = ex.getMessage();
+    return "42S22".equals(state) || code == 1054 || code == 42122
+        || (msg != null && msg.toUpperCase().contains("PRELIST_VERSION"));
   }
 }

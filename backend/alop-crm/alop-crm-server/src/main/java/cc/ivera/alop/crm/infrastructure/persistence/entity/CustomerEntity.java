@@ -20,6 +20,7 @@ public class CustomerEntity {
   public String status;
   public Long mergedToCustomerId;
   public int version;
+  public int expectedVersion;
   public Instant createdAt;
   public Instant updatedAt;
   public Instant emailVerifiedAt;

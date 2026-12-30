@@ -205,8 +205,19 @@ public class AgreementRenewalAndHandoverService {
         }
       }
       long id = idGenerator.getAsLong();
-      String handoverNo = "HO-OUT-" + agreementId + "-" + (id % 10000);
-      mapper.insertMoveOutHandover(id, tenantId, handoverNo, agreementId, toUtc(now));
+      String handoverNo = "HO-OUT-" + agreementId;
+      try {
+        mapper.insertMoveOutHandover(id, tenantId, handoverNo, agreementId, toUtc(now));
+      } catch (RuntimeException dupEx) {
+        if (isDuplicateKey(dupEx)) {
+          for (HandoverOrderRowEntity row : mapper.listHandoversByAgreement(tenantId, agreementId)) {
+            if ("MOVE_OUT".equals(row.getHandoverType())) {
+              return mapHandover(row);
+            }
+          }
+        }
+        throw dupEx;
+      }
       return new HandoverOrderView(id, handoverNo, agreementId, "MOVE_OUT", now, null, "IN_PROGRESS", null);
     });
   }
@@ -238,10 +249,16 @@ public class AgreementRenewalAndHandoverService {
       if (order == null) {
         throw new BusinessException(HANDOVER_NOT_FOUND);
       }
+      if ("COMPLETED".equals(order.getStatus())) {
+        throw new BusinessException(HANDOVER_ALREADY_COMPLETED);
+      }
       long id = idGenerator.getAsLong();
-      mapper.insertHandoverItemRow(
+      int inserted = mapper.insertHandoverItemRow(
           id, tenantId, handoverOrderId, normType, normName,
           normBefore, normAfter, computedAmount, evidenceFileId);
+      if (inserted != 1) {
+        throw new BusinessException(HANDOVER_ALREADY_COMPLETED);
+      }
       return new HandoverItemView(
           id, handoverOrderId, normType, normName,
           normBefore, normAfter, computedAmount, evidenceFileId);
@@ -468,16 +485,30 @@ public class AgreementRenewalAndHandoverService {
       if (rp == null || !"DECLINED".equals(rp.getStatus())) {
         throw new BusinessException(RENEWAL_NOT_DECLINED);
       }
+      // Atomically lock renewal_priority DECLINED -> PRE_LISTED in the same TX so concurrent
+      // renewal acceptance vs pre-listing publication are strictly mutually exclusive (P1-15).
+      if (mapper.updateRenewalPriorityDecision(
+          tenantId, rp.getId(), "DECLINED", "PRE_LISTED", nowDt, actorUserId,
+          trimOrNull(remark) != null ? trimOrNull(remark) : "预挂网锁定") != 1) {
+        throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+      }
 
       long resourceUnitId = resolveResourceUnitId(mapper, tenantId, agreementId);
       long prelistId = idGenerator.getAsLong();
       String listingNo = "PRE-" + agreementId + "-" + (prelistId % 10000);
       LocalDate availableFrom = endDate.plusDays(1);
       String currency = ag.getCurrency() == null ? "CNY" : ag.getCurrency();
-      mapper.insertPrelistingRecord(
-          prelistId, tenantId, agreementId, rp.getId(), resourceUnitId,
-          listingNo, normRent, currency, availableFrom, earliestPrelist,
-          1, actorUserId, nowDt, trimOrNull(remark));
+      try {
+        mapper.insertPrelistingRecord(
+            prelistId, tenantId, agreementId, rp.getId(), resourceUnitId,
+            listingNo, normRent, currency, availableFrom, earliestPrelist,
+            1, actorUserId, nowDt, trimOrNull(remark));
+      } catch (RuntimeException dupEx) {
+        if (isDuplicateKey(dupEx)) {
+          throw new BusinessException(PRELIST_ALREADY_EXISTS);
+        }
+        throw dupEx;
+      }
 
       if (outboxStore != null && internalContextProvider != null) {
         String eventId = "evt-" + UUID.randomUUID();
@@ -563,9 +594,12 @@ public class AgreementRenewalAndHandoverService {
         resolvedName = bidderName.trim();
       }
       long bidId = idGenerator.getAsLong();
-      mapper.insertRenewalBid(
+      int inserted = mapper.insertRenewalBid(
           bidId, tenantId, pl.getId(), agreementId, normType, resolvedCustomerId,
           resolvedName, normRent, termMonths, pl.getCurrency(), trimOrNull(remark), nowDt);
+      if (inserted != 1) {
+        throw new BusinessException(PRELIST_NOT_OPEN);
+      }
       if (auditLogWriter != null) {
         auditLogWriter.append(conn, AuditLogEntry.simple(
             tenantId, actorUserId, "PRELISTING_BID", bidId, "PRELISTING_BID_SUBMITTED",
@@ -691,9 +725,25 @@ public class AgreementRenewalAndHandoverService {
       String currency = pl.getCurrency() == null ? "CNY" : pl.getCurrency();
       long newAgreementId = idGenerator.getAsLong();
 
-      mapper.insertAgreement(
-          newAgreementId, tenantId, draftNo, agreementType, winBid.getBidderCustomerId(),
-          pl.getId(), winBid.getId(), startDt, endDt, currency, totalAmount, depositAmount, nowDt);
+      try {
+        mapper.insertAgreement(
+            newAgreementId, tenantId, draftNo, agreementType, winBid.getBidderCustomerId(),
+            pl.getId(), winBid.getId(), startDt, endDt, currency, totalAmount, depositAmount, nowDt);
+      } catch (RuntimeException dupEx) {
+        if (isDuplicateKey(dupEx)) {
+          AgreementRowEntity raced = mapper.findAgreementByNo(tenantId, draftNo);
+          if (raced != null) {
+            return new AwardedDraftResult(
+                raced.getId(), raced.getAgreementNo(), raced.getAgreementType(),
+                raced.getCustomerId(), pl.getResourceUnitId() == null ? 0L : pl.getResourceUnitId(),
+                toInstant(raced.getStartTime()), toInstant(raced.getEndTime()),
+                raced.getCurrency(), raced.getTotalAmount(), raced.getDepositAmount(),
+                raced.getStatus(), true);
+          }
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        throw dupEx;
+      }
       if ("RENEWAL".equals(agreementType)) {
         mapper.linkPreviousAgreement(tenantId, newAgreementId, agreementId);
       }
@@ -848,5 +898,25 @@ public class AgreementRenewalAndHandoverService {
 
   private static Instant toInstant(LocalDateTime ldt) {
     return ldt == null ? null : ldt.toInstant(ZoneOffset.UTC);
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    Throwable cur = ex;
+    while (cur != null) {
+      if (cur instanceof SQLException sqlEx) {
+        String state = sqlEx.getSQLState();
+        int code = sqlEx.getErrorCode();
+        if ("23000".equals(state) || "23505".equals(state) || code == 1062 || code == 23505) {
+          return true;
+        }
+      }
+      String msg = cur.getMessage();
+      if (msg != null && (msg.contains("Duplicate entry") || msg.contains("Unique index")
+          || msg.contains("UNIQUE constraint") || msg.contains("23505"))) {
+        return true;
+      }
+      cur = cur.getCause();
+    }
+    return false;
   }
 }

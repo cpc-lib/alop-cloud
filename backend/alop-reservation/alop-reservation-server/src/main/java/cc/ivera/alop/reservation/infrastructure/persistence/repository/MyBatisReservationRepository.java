@@ -1,5 +1,7 @@
 package cc.ivera.alop.reservation.infrastructure.persistence.repository;
 
+import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.common.error.CommonErrors;
 import cc.ivera.alop.reservation.domain.repository.ReservationRepository;
 import cc.ivera.alop.reservation.domain.reservation.Reservation;
 import cc.ivera.alop.reservation.infrastructure.persistence.converter.ReservationPersistenceConverter;
@@ -91,7 +93,7 @@ public final class MyBatisReservationRepository implements ReservationRepository
             now);
       } else {
         int currentVersion = existing.getVersion() == null ? 0 : existing.getVersion();
-        mapper.transitionReservationCas(
+        int updated = mapper.transitionReservationCas(
             reservation.tenantId(),
             reservation.id(),
             reservation.status().name(),
@@ -99,6 +101,10 @@ public final class MyBatisReservationRepository implements ReservationRepository
             List.of(existing.getStatus()),
             currentVersion,
             now);
+        if (updated != 1) {
+          session.rollback();
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
       }
       session.commit();
     }

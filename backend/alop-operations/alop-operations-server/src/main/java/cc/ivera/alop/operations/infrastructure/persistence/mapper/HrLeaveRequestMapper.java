@@ -45,6 +45,18 @@ public interface HrLeaveRequestMapper {
       @Param("workflowInstanceId") String workflowInstanceId,
       @Param("updatedAt") LocalDateTime updatedAt);
 
+  int attachWorkflowInstanceId(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("workflowInstanceId") String workflowInstanceId,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
+  int revertSubmitToDraft(
+      @Param("tenantId") long tenantId,
+      @Param("id") long id,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("updatedAt") LocalDateTime updatedAt);
+
   int approveCas(
       @Param("tenantId") long tenantId,
       @Param("id") long id,

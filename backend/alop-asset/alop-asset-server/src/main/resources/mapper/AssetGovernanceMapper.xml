@@ -151,4 +151,20 @@
       AND version = #{expectedVersion}
   </update>
 
+  <select id="findAssetVersion" resultType="java.lang.Integer">
+    SELECT version
+    FROM asset
+    WHERE tenant_id = #{tenantId}
+      AND id = #{assetId}
+  </select>
+
+  <update id="bumpAssetVersionCas">
+    UPDATE asset
+    SET version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{assetId}
+      AND version = #{expectedVersion}
+  </update>
+
 </mapper>

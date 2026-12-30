@@ -216,6 +216,13 @@ public class NotificationCallbackController {
           statusObj != null ? String.valueOf(statusObj) : "DELIVERED");
       return ResponseEntity.ok(CallbackResponse.fromMap(result));
     } catch (SQLException | RuntimeException ex) {
+      if (!nonceTrim.isEmpty()) {
+        try {
+          replayGuard.release(nonceTrim);
+        } catch (RuntimeException ignored) {
+          // Best-effort release so transient store error never masks the 503 response.
+        }
+      }
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(CallbackResponse.error("NOTIFICATION_UNAVAILABLE", "Notification callback error"));
     } catch (Exception ex) {

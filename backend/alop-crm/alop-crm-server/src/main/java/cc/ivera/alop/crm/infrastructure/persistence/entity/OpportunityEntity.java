@@ -22,4 +22,5 @@ public class OpportunityEntity {
   public String lostReasonCode;
   public String lostReason;
   public int version;
+  public int expectedVersion;
 }

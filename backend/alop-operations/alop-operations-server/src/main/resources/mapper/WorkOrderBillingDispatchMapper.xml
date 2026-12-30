@@ -108,6 +108,8 @@
     WHERE tenant_id = #{tenantId}
       AND work_order_id = #{workOrderId}
       AND version = #{expectedVersion}
+      AND payment_status NOT IN ('BILLED', 'PAID')
+      AND bill_id IS NULL
   </update>
 
   <update id="confirmChargeQuote">

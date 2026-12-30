@@ -229,12 +229,19 @@ public class UtilityParkingService {
       ParkingProfileRowEntity existing = mapper.findParkingProfile(tenantId, resourceUnitId);
       if (existing == null) {
         long id = idGenerator.getAsLong();
-        mapper.insertParkingProfile(
-            id, tenantId, resourceUnitId, normNo, zone, floorNo, normType,
-            indoor ? 1 : 0, chargingSupported ? 1 : 0, chargerMeterId, vehicleSizeLimit, now);
-        return new ParkingProfileView(
-            id, tenantId, resourceUnitId, normNo, zone, floorNo, normType,
-            indoor, chargingSupported, chargerMeterId, vehicleSizeLimit, "ACTIVE", 0);
+        try {
+          mapper.insertParkingProfile(
+              id, tenantId, resourceUnitId, normNo, zone, floorNo, normType,
+              indoor ? 1 : 0, chargingSupported ? 1 : 0, chargerMeterId, vehicleSizeLimit, now);
+          return new ParkingProfileView(
+              id, tenantId, resourceUnitId, normNo, zone, floorNo, normType,
+              indoor, chargingSupported, chargerMeterId, vehicleSizeLimit, "ACTIVE", 0);
+        } catch (RuntimeException dupEx) {
+          if (isDuplicateKey(dupEx)) {
+            throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+          }
+          throw dupEx;
+        }
       }
       long existingId = existing.getId();
       int existingVer = existing.getVersion() == null ? 0 : existing.getVersion();
@@ -247,6 +254,26 @@ public class UtilityParkingService {
           existingId, tenantId, resourceUnitId, normNo, zone, floorNo, normType,
           indoor, chargingSupported, chargerMeterId, vehicleSizeLimit, "ACTIVE", existingVer + 1);
     }
+  }
+
+  private static boolean isDuplicateKey(Throwable ex) {
+    Throwable cur = ex;
+    while (cur != null) {
+      if (cur instanceof SQLException sqlEx) {
+        String state = sqlEx.getSQLState();
+        int code = sqlEx.getErrorCode();
+        if ("23000".equals(state) || "23505".equals(state) || code == 1062 || code == 23505) {
+          return true;
+        }
+      }
+      String msg = cur.getMessage();
+      if (msg != null && (msg.contains("Duplicate entry") || msg.contains("Unique index")
+          || msg.contains("UNIQUE constraint") || msg.contains("23505"))) {
+        return true;
+      }
+      cur = cur.getCause();
+    }
+    return false;
   }
 
   private static MeterReadingView queryReading(AssetMapper mapper, long tenantId, long readingId) {

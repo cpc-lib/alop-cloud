@@ -84,6 +84,27 @@
       AND version = #{expectedVersion}
   </update>
 
+  <update id="attachWorkflowInstanceId">
+    UPDATE hr_leave_request
+    SET workflow_instance_id = #{workflowInstanceId},
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+      AND status = 'PENDING'
+  </update>
+
+  <update id="revertSubmitToDraft">
+    UPDATE hr_leave_request
+    SET status = 'DRAFT',
+        workflow_instance_id = NULL,
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{id}
+      AND status = 'PENDING'
+      AND version = #{expectedVersion}
+  </update>
+
   <update id="approveCas">
     UPDATE hr_leave_request
     SET status = 'APPROVED',

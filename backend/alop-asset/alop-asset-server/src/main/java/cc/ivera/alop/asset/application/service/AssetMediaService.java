@@ -125,7 +125,7 @@ public class AssetMediaService {
     String thumbUrl = (cmd.thumbUrl() != null && !cmd.thumbUrl().isBlank()) ? cmd.thumbUrl().trim() : url;
     LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
 
-    return inLocalTransaction((mapper, conn) -> {
+    return inSerializedMediaTransaction(tenantId, resourceUnitId, now, (mapper, conn) -> {
       List<ResourceMediaRowEntity> existing = mapper.listResourceMedia(tenantId, resourceUnitId);
       int sortOrder = cmd.sortOrder() != null ? cmd.sortOrder() : existing.size() + 1;
       boolean makeCover = cmd.isCover() || existing.isEmpty();
@@ -144,7 +144,7 @@ public class AssetMediaService {
   public List<MediaItemView> setCover(long tenantId, long resourceUnitId, long mediaId) {
     Instant instant = clock.instant();
     LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-    return inLocalTransaction((mapper, conn) -> {
+    return inSerializedMediaTransaction(tenantId, resourceUnitId, now, (mapper, conn) -> {
       mapper.clearResourceCover(tenantId, resourceUnitId, now);
       mapper.setResourceCover(tenantId, resourceUnitId, mediaId, now);
       syncProfileSnapshot(mapper, tenantId, resourceUnitId, now);
@@ -158,7 +158,7 @@ public class AssetMediaService {
   public List<MediaItemView> reorder(long tenantId, long resourceUnitId, List<ReorderMediaItem> items) {
     Instant instant = clock.instant();
     LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-    return inLocalTransaction((mapper, conn) -> {
+    return inSerializedMediaTransaction(tenantId, resourceUnitId, now, (mapper, conn) -> {
       if (items != null) {
         for (ReorderMediaItem item : items) {
           String tag = (item.roomTag() != null && !item.roomTag().isBlank()) ? normalizeRoomTag(item.roomTag()) : null;
@@ -177,7 +177,7 @@ public class AssetMediaService {
   public List<MediaItemView> softDelete(long tenantId, long resourceUnitId, long mediaId) {
     Instant instant = clock.instant();
     LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
-    return inLocalTransaction((mapper, conn) -> {
+    return inSerializedMediaTransaction(tenantId, resourceUnitId, now, (mapper, conn) -> {
       mapper.softDeleteResourceMedia(tenantId, resourceUnitId, mediaId, now);
       List<ResourceMediaRowEntity> remaining = mapper.listResourceMedia(tenantId, resourceUnitId);
       if (!remaining.isEmpty() && remaining.stream().noneMatch(r -> Boolean.TRUE.equals(r.getIsCover()))) {
@@ -198,7 +198,7 @@ public class AssetMediaService {
     Instant instant = clock.instant();
     LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
 
-    return inLocalTransaction((mapper, conn) -> {
+    return inSerializedMediaTransaction(tenantId, resourceUnitId, now, (mapper, conn) -> {
       List<ResourceMediaRowEntity> active = mapper.listResourceMedia(tenantId, resourceUnitId);
       mapper.deleteListingMediaByResourceAndChannel(tenantId, resourceUnitId, channel);
       int order = 1;
@@ -215,6 +215,44 @@ public class AssetMediaService {
           .toList();
     });
   }
+
+  /**
+   * Serializes concurrent media mutations per {@code (tenantId, resourceUnitId)} by bumping
+   * {@code resource_listing_profile.data_version} FIRST inside the TX (before any SELECT opens
+   * MySQL RR's ReadView) so stale covers can never overwrite newer snapshots or ES events (P1-18).
+   */
+  private <T> T inSerializedMediaTransaction(
+      long tenantId, long resourceUnitId, LocalDateTime now, TxWork<T> work) {
+    for (int attempt = 0; attempt < 6; attempt++) {
+      Long expectedVersion = readListingProfileVersionBestEffort(tenantId, resourceUnitId);
+      try {
+        return inLocalTransaction((mapper, conn) -> {
+          if (expectedVersion != null
+              && mapper.bumpListingProfileVersionCas(tenantId, resourceUnitId, expectedVersion, now) != 1) {
+            throw new MediaCasRetryException();
+          }
+          return work.apply(mapper, conn);
+        });
+      } catch (MediaCasRetryException retry) {
+        if (attempt == 5) {
+          throw new cc.ivera.alop.framework.common.error.BusinessException(
+              cc.ivera.alop.framework.common.error.CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+      }
+    }
+    throw new cc.ivera.alop.framework.common.error.BusinessException(
+        cc.ivera.alop.framework.common.error.CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+  }
+
+  private Long readListingProfileVersionBestEffort(long tenantId, long resourceUnitId) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(AssetMediaMapper.class).findListingProfileVersion(tenantId, resourceUnitId);
+    } catch (RuntimeException ex) {
+      return null;
+    }
+  }
+
+  private static final class MediaCasRetryException extends RuntimeException {}
 
   @FunctionalInterface
   private interface TxWork<T> {

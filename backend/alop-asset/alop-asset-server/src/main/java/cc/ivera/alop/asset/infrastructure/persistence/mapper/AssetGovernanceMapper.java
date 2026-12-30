@@ -84,4 +84,14 @@ public interface AssetGovernanceMapper {
       @Param("ownershipId") long ownershipId,
       @Param("expectedVersion") int expectedVersion,
       @Param("now") LocalDateTime now);
+
+  Integer findAssetVersion(
+      @Param("tenantId") long tenantId,
+      @Param("assetId") long assetId);
+
+  int bumpAssetVersionCas(
+      @Param("tenantId") long tenantId,
+      @Param("assetId") long assetId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("now") LocalDateTime now);
 }

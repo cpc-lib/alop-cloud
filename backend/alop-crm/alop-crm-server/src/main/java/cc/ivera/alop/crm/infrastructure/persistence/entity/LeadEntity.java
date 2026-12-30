@@ -19,6 +19,7 @@ public class LeadEntity {
   public Instant firstContactDueAt;
   public Instant firstContactAt;
   public int version;
+  public int expectedVersion;
   public Instant createdAt;
   public Instant updatedAt;
 }

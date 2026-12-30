@@ -372,7 +372,9 @@
         listing_status = #{listingStatus},
         data_version = #{dataVersion},
         updated_at = #{now}
-    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+    WHERE tenant_id = #{tenantId}
+      AND resource_unit_id = #{resourceUnitId}
+      AND data_version = #{expectedDataVersion}
   </update>
 
   <update id="markListingOffline">
@@ -380,7 +382,18 @@
     SET listing_status = 'OFFLINE',
         data_version = data_version + 1,
         updated_at = #{now}
-    WHERE tenant_id = #{tenantId} AND resource_unit_id = #{resourceUnitId}
+    WHERE tenant_id = #{tenantId}
+      AND resource_unit_id = #{resourceUnitId}
+      AND data_version = #{expectedDataVersion}
+  </update>
+
+  <update id="bumpResourceUnitVersionCas">
+    UPDATE resource_unit
+    SET version = version + 1,
+        updated_at = #{now}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{resourceUnitId}
+      AND version = #{expectedVersion}
   </update>
 
   <insert id="insertConflictGroup">

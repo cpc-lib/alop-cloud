@@ -204,30 +204,51 @@ public class AssetGovernanceService {
       throw new BusinessException(INVALID_GOVERNANCE_INPUT);
     }
 
-    try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      AssetGovernanceMapper mapper = session.getMapper(AssetGovernanceMapper.class);
-      List<AssetOwnershipUnitEntity> existing = mapper.listOwnershipUnits(tenantId, cmd.assetId(), cmd.resourceUnitId());
-      BigDecimal usedRatio = BigDecimal.ZERO;
-      for (AssetOwnershipUnitEntity row : existing) {
-        if (Objects.equals(row.getResourceUnitId(), cmd.resourceUnitId())
-            && row.getOwnershipRatio() != null) {
-          usedRatio = usedRatio.add(row.getOwnershipRatio());
+    Integer expectedAssetVer = readAssetVersionBestEffort(tenantId, cmd.assetId());
+    LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+    try (SqlSession session = sqlSessionFactory.openSession(false)) {
+      boolean committed = false;
+      try {
+        AssetGovernanceMapper mapper = session.getMapper(AssetGovernanceMapper.class);
+        if (expectedAssetVer != null
+            && mapper.bumpAssetVersionCas(tenantId, cmd.assetId(), expectedAssetVer, now) != 1) {
+          throw new BusinessException(CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        List<AssetOwnershipUnitEntity> existing = mapper.listOwnershipUnits(tenantId, cmd.assetId(), cmd.resourceUnitId());
+        BigDecimal usedRatio = BigDecimal.ZERO;
+        for (AssetOwnershipUnitEntity row : existing) {
+          if (Objects.equals(row.getResourceUnitId(), cmd.resourceUnitId())
+              && row.getOwnershipRatio() != null) {
+            usedRatio = usedRatio.add(row.getOwnershipRatio());
+          }
+        }
+        if (usedRatio.add(ratio).compareTo(new BigDecimal("100.00")) > 0) {
+          throw new BusinessException(OWNERSHIP_RATIO_EXCEEDED);
+        }
+        long id = idGenerator.getAsLong();
+        mapper.insertOwnershipUnit(
+            id, tenantId, cmd.assetId(), cmd.resourceUnitId(), refType, cmd.ownerRefId(),
+            cmd.ownerUnitName().trim(), trimOrNull(cmd.ownerCreditCode()),
+            ratio, cmd.primary() ? 1 : 0, effFrom, cmd.effectiveTo(), "ACTIVE", now);
+        session.commit();
+        committed = true;
+        return new OwnershipUnitView(
+            id, cmd.assetId(), cmd.resourceUnitId(), refType, cmd.ownerRefId(),
+            cmd.ownerUnitName().trim(), trimOrNull(cmd.ownerCreditCode()),
+            ratio, cmd.primary(), effFrom, cmd.effectiveTo(), "ACTIVE", 0);
+      } finally {
+        if (!committed) {
+          session.rollback();
         }
       }
-      if (usedRatio.add(ratio).compareTo(new BigDecimal("100.00")) > 0) {
-        throw new BusinessException(OWNERSHIP_RATIO_EXCEEDED);
-      }
-      long id = idGenerator.getAsLong();
-      LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
-      mapper.insertOwnershipUnit(
-          id, tenantId, cmd.assetId(), cmd.resourceUnitId(), refType, cmd.ownerRefId(),
-          cmd.ownerUnitName().trim(), trimOrNull(cmd.ownerCreditCode()),
-          ratio, cmd.primary() ? 1 : 0, effFrom, cmd.effectiveTo(), "ACTIVE", now);
+    }
+  }
 
-      return new OwnershipUnitView(
-          id, cmd.assetId(), cmd.resourceUnitId(), refType, cmd.ownerRefId(),
-          cmd.ownerUnitName().trim(), trimOrNull(cmd.ownerCreditCode()),
-          ratio, cmd.primary(), effFrom, cmd.effectiveTo(), "ACTIVE", 0);
+  private Integer readAssetVersionBestEffort(long tenantId, long assetId) {
+    try (SqlSession session = sqlSessionFactory.openSession(true)) {
+      return session.getMapper(AssetGovernanceMapper.class).findAssetVersion(tenantId, assetId);
+    } catch (RuntimeException ex) {
+      return null;
     }
   }
 

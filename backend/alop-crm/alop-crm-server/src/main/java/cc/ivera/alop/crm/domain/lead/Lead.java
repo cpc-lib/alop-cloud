@@ -25,6 +25,7 @@ public class Lead {
   public Instant firstContactDueAt;
   public Instant firstContactAt;
   public int version;
+  public transient int persistedVersion;
   public Instant createdAt;
   public Instant updatedAt;
 
@@ -83,6 +84,7 @@ public class Lead {
     lead.firstContactDueAt = firstContactDueAt;
     lead.firstContactAt = firstContactAt;
     lead.version = version;
+    lead.persistedVersion = version;
     lead.createdAt = createdAt;
     lead.updatedAt = updatedAt;
     return lead;

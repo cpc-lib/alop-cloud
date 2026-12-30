@@ -186,8 +186,8 @@ public class SearchProjectionConsumer {
             safeEventId,
             aggregateVersion,
             txConn -> {
-              repository.upsert(txConn, mysqlDoc, true);
-              if (listingGateway != null && resourceUnitId > 0) {
+              boolean docApplied = repository.upsert(txConn, mysqlDoc, true);
+              if (docApplied && listingGateway != null && resourceUnitId > 0) {
                 listingGateway.markPrelisted(new SearchListingGateway.PrelistingUpdate(
                     tenantId, resourceUnitId, listingNo, availableFromDate,
                     askingRent, incumbentCanBid, safeEventId, aggregateVersion));
@@ -279,8 +279,8 @@ public class SearchProjectionConsumer {
             safeEventId,
             aggregateVersion,
             txConn -> {
-              repository.upsert(txConn, mysqlDoc, true);
-              if (listingGateway != null && resourceUnitId > 0) {
+              boolean docApplied = repository.upsert(txConn, mysqlDoc, true);
+              if (docApplied && listingGateway != null && resourceUnitId > 0) {
                 listingGateway.clearPrelisted(tenantId, resourceUnitId);
               }
             });

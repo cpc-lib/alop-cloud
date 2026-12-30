@@ -54,6 +54,7 @@ public final class CrmConverter {
     e.firstContactDueAt = l.firstContactDueAt;
     e.firstContactAt = l.firstContactAt;
     e.version = l.version;
+    e.expectedVersion = l.persistedVersion;
     e.createdAt = l.createdAt;
     e.updatedAt = l.updatedAt;
     return e;
@@ -85,6 +86,7 @@ public final class CrmConverter {
     e.status = c.status.name();
     e.mergedToCustomerId = c.mergedToCustomerId;
     e.version = c.version;
+    e.expectedVersion = c.persistedVersion;
     e.createdAt = c.createdAt;
     e.updatedAt = c.updatedAt;
     e.emailVerifiedAt = c.emailVerifiedAt;
@@ -130,6 +132,7 @@ public final class CrmConverter {
     e.lostReasonCode = o.lostReasonCode;
     e.lostReason = o.lostReason;
     e.version = o.version;
+    e.expectedVersion = o.persistedVersion;
     return e;
   }
 
@@ -181,6 +184,7 @@ public final class CrmConverter {
     e.currentVersionNo = q.currentVersionNo;
     e.status = q.status.name();
     e.version = q.version;
+    e.expectedVersion = q.persistedVersion;
     return e;
   }
 

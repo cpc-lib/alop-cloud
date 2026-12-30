@@ -9,4 +9,5 @@ public class QuotationEntity {
   public int currentVersionNo;
   public String status;
   public int version;
+  public int expectedVersion;
 }

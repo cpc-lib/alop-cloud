@@ -26,6 +26,7 @@ public class Customer {
   public CustomerStatus status;
   public Long mergedToCustomerId;
   public int version;
+  public transient int persistedVersion;
   public Instant createdAt;
   public Instant updatedAt;
   public Instant emailVerifiedAt;
@@ -88,6 +89,7 @@ public class Customer {
     c.status = status;
     c.mergedToCustomerId = mergedToCustomerId;
     c.version = version;
+    c.persistedVersion = version;
     c.createdAt = createdAt;
     c.updatedAt = updatedAt;
     c.emailVerifiedAt = emailVerifiedAt;
