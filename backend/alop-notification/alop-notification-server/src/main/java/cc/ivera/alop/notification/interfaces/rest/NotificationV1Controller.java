@@ -66,7 +66,13 @@ public class NotificationV1Controller {
 
   public record EnqueueNotificationReq(
       String messageNo, String category, String businessType, long businessId,
-      String ruleCode, String triggerKey, String recipientRefType, String dedupKey) {}
+      String ruleCode, String triggerKey, String recipientRefType, Long recipientRefId, String dedupKey) {
+    public EnqueueNotificationReq(
+        String messageNo, String category, String businessType, long businessId,
+        String ruleCode, String triggerKey, String recipientRefType, String dedupKey) {
+      this(messageNo, category, businessType, businessId, ruleCode, triggerKey, recipientRefType, null, dedupKey);
+    }
+  }
 
   public record NotificationRuleReq(
       String ruleCode, String businessEventType, String category, String recipientStrategy,
@@ -99,7 +105,7 @@ public class NotificationV1Controller {
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> new EnqueueResponse(service.enqueueIdempotent(
         actor.tenantId(), req.messageNo(), req.category(), req.businessType(), req.businessId(),
-        req.ruleCode(), req.triggerKey(), req.recipientRefType(), req.dedupKey())));
+        req.ruleCode(), req.triggerKey(), req.recipientRefType(), req.recipientRefId(), req.dedupKey())));
   }
 
   @RequirePermission("notification:delivery:retry")

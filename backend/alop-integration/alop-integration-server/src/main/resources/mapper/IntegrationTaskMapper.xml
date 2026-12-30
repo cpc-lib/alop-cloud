@@ -29,6 +29,39 @@
     <result column="trace_id" property="traceId"/>
   </resultMap>
 
+  <resultMap id="ExportTaskRowMap" type="cc.ivera.alop.integration.infrastructure.persistence.entity.ExportTaskRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="task_no" property="taskNo"/>
+    <result column="export_type" property="exportType"/>
+    <result column="status" property="status"/>
+    <result column="file_id" property="fileId"/>
+    <result column="created_by" property="createdBy"/>
+  </resultMap>
+
+  <resultMap id="ImportTaskRowMap" type="cc.ivera.alop.integration.infrastructure.persistence.entity.ImportTaskRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="task_no" property="taskNo"/>
+    <result column="import_type" property="importType"/>
+    <result column="source_file_id" property="sourceFileId"/>
+    <result column="status" property="status"/>
+    <result column="total_rows" property="totalRows"/>
+    <result column="success_rows" property="successRows"/>
+    <result column="failed_rows" property="failedRows"/>
+    <result column="created_by" property="createdBy"/>
+  </resultMap>
+
+  <insert id="insertTask">
+    INSERT INTO integration_task (
+      id, tenant_id, task_type, business_type, business_id, event_id, trace_id,
+      status, retry_count, last_error_code, last_error_message, owner_user_id, manual_required, created_at, updated_at
+    ) VALUES (
+      #{id}, #{tenantId}, #{taskType}, #{businessType}, #{businessId}, #{eventId}, #{traceId},
+      'OPEN', 0, #{lastErrorCode}, #{lastErrorMessage}, #{ownerUserId}, 0, #{now}, #{now}
+    )
+  </insert>
+
   <update id="retryTaskCas">
     UPDATE integration_task
     SET status = 'RETRYING',
@@ -88,6 +121,61 @@
     INSERT INTO import_task (id, tenant_id, task_no, import_type, source_file_id, status, created_by, created_at)
     VALUES (#{id}, #{tenantId}, #{taskNo}, #{importType}, #{sourceFileId}, 'PENDING', #{createdBy}, #{createdAt})
   </insert>
+
+  <select id="listExports" resultMap="ExportTaskRowMap">
+    SELECT id, tenant_id, task_no, export_type, status, file_id, created_by
+    FROM export_task
+    WHERE tenant_id = #{tenantId}
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="findExport" resultMap="ExportTaskRowMap">
+    SELECT id, tenant_id, task_no, export_type, status, file_id, created_by
+    FROM export_task
+    WHERE id = #{id} AND tenant_id = #{tenantId}
+  </select>
+
+  <update id="completeExportCas">
+    UPDATE export_task
+    SET status = 'COMPLETED',
+        file_id = #{fileId},
+        completed_at = #{completedAt}
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+      AND status IN ('PENDING', 'RUNNING')
+  </update>
+
+  <select id="listImports" resultMap="ImportTaskRowMap">
+    SELECT id, tenant_id, task_no, import_type, source_file_id, status, total_rows, success_rows, failed_rows, created_by
+    FROM import_task
+    WHERE tenant_id = #{tenantId}
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="findImport" resultMap="ImportTaskRowMap">
+    SELECT id, tenant_id, task_no, import_type, source_file_id, status, total_rows, success_rows, failed_rows, created_by
+    FROM import_task
+    WHERE id = #{id} AND tenant_id = #{tenantId}
+  </select>
+
+  <update id="completeImportCas">
+    UPDATE import_task
+    SET status = #{status},
+        total_rows = #{totalRows},
+        success_rows = #{successRows},
+        failed_rows = #{failedRows}
+    WHERE id = #{id}
+      AND tenant_id = #{tenantId}
+      AND status IN ('PENDING', 'RUNNING')
+  </update>
 
   <insert id="insertAuditLog">
     INSERT INTO audit_log (id, tenant_id, operator_id, business_type, business_id, action, reason, trace_id, created_at)

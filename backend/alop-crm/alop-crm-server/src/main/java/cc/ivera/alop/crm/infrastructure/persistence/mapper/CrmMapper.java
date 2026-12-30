@@ -2,6 +2,8 @@ package cc.ivera.alop.crm.infrastructure.persistence.mapper;
 
 import cc.ivera.alop.crm.infrastructure.persistence.entity.AppQuotationRowEntity;
 import cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerRowEntity;
+import cc.ivera.alop.crm.infrastructure.persistence.entity.LeadRowEntity;
+import cc.ivera.alop.crm.infrastructure.persistence.entity.OpportunityRowEntity;
 import cc.ivera.alop.crm.infrastructure.persistence.entity.ViewingAppointmentRowEntity;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -20,6 +22,21 @@ public interface CrmMapper {
       @Param("name") String name,
       @Param("ownerUserId") Long ownerUserId,
       @Param("now") LocalDateTime now);
+
+  LeadRowEntity findLead(
+      @Param("tenantId") long tenantId,
+      @Param("leadId") long leadId);
+
+  List<LeadRowEntity> listLeads(
+      @Param("tenantId") long tenantId,
+      @Param("status") String status,
+      @Param("limit") int limit);
+
+  int convertLeadCas(
+      @Param("tenantId") long tenantId,
+      @Param("leadId") long leadId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("updatedAt") LocalDateTime updatedAt);
 
   int insertCustomer(
       @Param("id") long id,
@@ -64,6 +81,36 @@ public interface CrmMapper {
       @Param("expectedEnd") LocalDateTime expectedEnd,
       @Param("ownerUserId") Long ownerUserId,
       @Param("stageEnterAt") LocalDateTime stageEnterAt);
+
+  OpportunityRowEntity findOpportunity(
+      @Param("tenantId") long tenantId,
+      @Param("opportunityId") long opportunityId);
+
+  List<OpportunityRowEntity> listOpportunities(
+      @Param("tenantId") long tenantId,
+      @Param("customerId") Long customerId,
+      @Param("stage") String stage,
+      @Param("limit") int limit);
+
+  int advanceOpportunityStageCas(
+      @Param("tenantId") long tenantId,
+      @Param("opportunityId") long opportunityId,
+      @Param("expectedVersion") int expectedVersion,
+      @Param("fromStage") String fromStage,
+      @Param("toStage") String toStage,
+      @Param("stageEnterAt") LocalDateTime stageEnterAt,
+      @Param("lostReasonCode") String lostReasonCode,
+      @Param("lostReason") String lostReason);
+
+  int insertOpportunityStageHistory(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("opportunityId") long opportunityId,
+      @Param("fromStage") String fromStage,
+      @Param("toStage") String toStage,
+      @Param("changedBy") long changedBy,
+      @Param("changedAt") LocalDateTime changedAt,
+      @Param("reason") String reason);
 
   int insertQuotation(
       @Param("id") long id,
@@ -138,4 +185,16 @@ public interface CrmMapper {
       @Param("tenantId") long tenantId,
       @Param("quotationId") long quotationId,
       @Param("customerId") long customerId);
+
+  ViewingAppointmentRowEntity findViewing(
+      @Param("tenantId") long tenantId,
+      @Param("viewingId") long viewingId);
+
+  int completeViewingCas(
+      @Param("tenantId") long tenantId,
+      @Param("viewingId") long viewingId,
+      @Param("completedAt") LocalDateTime completedAt,
+      @Param("customerFeedback") String customerFeedback,
+      @Param("intentionLevel") String intentionLevel,
+      @Param("advisorComment") String advisorComment);
 }

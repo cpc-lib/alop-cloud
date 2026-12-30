@@ -57,7 +57,7 @@ spring:
             - id: alop-crm
               uri: lb://alop-crm
               predicates:
-                - Path=/api/admin/v1/leads/**,/api/admin/v1/customers/**,/api/admin/v1/opportunities/**,/api/admin/v1/quotations/**,/api/app/v1/viewings/**,/api/app/v1/quotations/**
+                - Path=/api/admin/v1/leads/**,/api/admin/v1/customers/**,/api/admin/v1/opportunities/**,/api/admin/v1/quotations/**,/api/admin/v1/viewings/**,/api/app/v1/viewings/**,/api/app/v1/quotations/**
             - id: alop-agreement
               uri: lb://alop-agreement
               predicates:

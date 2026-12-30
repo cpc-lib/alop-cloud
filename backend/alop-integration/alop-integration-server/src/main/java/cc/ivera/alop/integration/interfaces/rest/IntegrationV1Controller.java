@@ -35,10 +35,15 @@ public class IntegrationV1Controller {
     this.service = Objects.requireNonNull(service, "service must not be null");
   }
 
+  public record CreateTaskReq(
+      String taskType, String businessType, Long businessId, String eventId,
+      String lastErrorCode, String lastErrorMessage) {}
   public record TaskActionReq(String reason) {}
   public record ManualReq(String errorCode, String errorMessage) {}
   public record ExportReq(String taskNo, String exportType, String requestJson) {}
+  public record CompleteExportReq(Long fileId) {}
   public record ImportReq(String taskNo, String importType, long sourceFileId) {}
+  public record CompleteImportReq(long totalRows, long successRows, long failedRows) {}
 
   @RequirePermission("platform:integration:retry")
   @GetMapping("/tasks")
@@ -47,6 +52,18 @@ public class IntegrationV1Controller {
       @RequestParam(value = "status", required = false) String status,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> service.listTasks(actor.tenantId(), status));
+  }
+
+  @RequirePermission("platform:integration:retry")
+  @PostMapping("/tasks")
+  public ResponseEntity<ApiEnvelope<IntegrationTaskService.IntegrationTaskRecord>> createTask(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestBody CreateTaskReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    return execute(tid, () -> service.createTask(
+        actor.tenantId(), actor.userId(), req.taskType(), req.businessType(), req.businessId(),
+        req.eventId(), req.lastErrorCode(), req.lastErrorMessage(), tid));
   }
 
   @RequirePermission("platform:integration:retry")
@@ -98,6 +115,16 @@ public class IntegrationV1Controller {
   }
 
   @RequirePermission("platform:integration:retry")
+  @GetMapping("/exports")
+  public ResponseEntity<ApiEnvelope<List<IntegrationTaskService.ExportTaskRecord>>> listExports(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "status", required = false) String status,
+      @RequestParam(value = "limit", defaultValue = "50") int limit,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.listExports(actor.tenantId(), status, limit));
+  }
+
+  @RequirePermission("platform:integration:retry")
   @PostMapping("/exports")
   public ResponseEntity<ApiEnvelope<IntegrationTaskService.ExportTaskRecord>> createExport(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -109,6 +136,28 @@ public class IntegrationV1Controller {
   }
 
   @RequirePermission("platform:integration:retry")
+  @PostMapping("/exports/{exportId}/complete")
+  public ResponseEntity<ApiEnvelope<IntegrationTaskService.ExportTaskRecord>> completeExport(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("exportId") long exportId,
+      @RequestBody CompleteExportReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    return execute(tid, () -> service.completeExport(
+        actor.tenantId(), actor.userId(), exportId, req.fileId(), tid));
+  }
+
+  @RequirePermission("platform:integration:retry")
+  @GetMapping("/imports")
+  public ResponseEntity<ApiEnvelope<List<IntegrationTaskService.ImportTaskRecord>>> listImports(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "status", required = false) String status,
+      @RequestParam(value = "limit", defaultValue = "50") int limit,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.listImports(actor.tenantId(), status, limit));
+  }
+
+  @RequirePermission("platform:integration:retry")
   @PostMapping("/imports")
   public ResponseEntity<ApiEnvelope<IntegrationTaskService.ImportTaskRecord>> createImport(
       @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
@@ -117,6 +166,18 @@ public class IntegrationV1Controller {
     String tid = normalizeTraceId(traceId);
     return execute(tid, () -> service.createImport(
         actor.tenantId(), actor.userId(), req.taskNo(), req.importType(), req.sourceFileId(), tid));
+  }
+
+  @RequirePermission("platform:integration:retry")
+  @PostMapping("/imports/{importId}/complete")
+  public ResponseEntity<ApiEnvelope<IntegrationTaskService.ImportTaskRecord>> completeImport(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("importId") long importId,
+      @RequestBody CompleteImportReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    String tid = normalizeTraceId(traceId);
+    return execute(tid, () -> service.completeImport(
+        actor.tenantId(), actor.userId(), importId, req.totalRows(), req.successRows(), req.failedRows(), tid));
   }
 
   @RequirePermission("audit:view")
@@ -144,6 +205,9 @@ public class IntegrationV1Controller {
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
+    } catch (IllegalArgumentException ex) {
+      return ResponseEntity.badRequest()
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ApiEnvelope.error("INTEGRATION_UNAVAILABLE", "Integration dependency unavailable", tid));

@@ -2220,6 +2220,8 @@ spec:
           value: http://alop-workflow.alop-cloud.svc.cluster.local:48104
         - name: ALOP_OPERATIONS_QUOTE_APPROVAL_GATE_ENABLED
           value: 'true'
+        - name: ALOP_OPERATIONS_HR_LEAVE_APPROVAL_GATE_ENABLED
+          value: 'true'
         - name: ALOP_OUTBOX_RELAY_ENABLED
           value: 'true'
         - name: ALOP_OPERATIONS_CONSUMER_ENABLED

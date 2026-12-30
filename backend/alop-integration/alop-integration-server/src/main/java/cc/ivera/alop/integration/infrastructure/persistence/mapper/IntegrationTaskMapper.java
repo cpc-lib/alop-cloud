@@ -1,6 +1,8 @@
 package cc.ivera.alop.integration.infrastructure.persistence.mapper;
 
 import cc.ivera.alop.integration.infrastructure.persistence.entity.AuditLogRowEntity;
+import cc.ivera.alop.integration.infrastructure.persistence.entity.ExportTaskRowEntity;
+import cc.ivera.alop.integration.infrastructure.persistence.entity.ImportTaskRowEntity;
 import cc.ivera.alop.integration.infrastructure.persistence.entity.IntegrationTaskRowEntity;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -8,6 +10,19 @@ import org.apache.ibatis.annotations.Param;
 
 /** MyBatis-Plus XML mapper for integration tasks, export/import jobs, and audit logs. */
 public interface IntegrationTaskMapper {
+
+  int insertTask(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("taskType") String taskType,
+      @Param("businessType") String businessType,
+      @Param("businessId") Long businessId,
+      @Param("eventId") String eventId,
+      @Param("traceId") String traceId,
+      @Param("lastErrorCode") String lastErrorCode,
+      @Param("lastErrorMessage") String lastErrorMessage,
+      @Param("ownerUserId") Long ownerUserId,
+      @Param("now") LocalDateTime now);
 
   int retryTaskCas(
       @Param("taskId") long taskId,
@@ -53,6 +68,34 @@ public interface IntegrationTaskMapper {
       @Param("sourceFileId") long sourceFileId,
       @Param("createdBy") long createdBy,
       @Param("createdAt") LocalDateTime createdAt);
+
+  List<ExportTaskRowEntity> listExports(
+      @Param("tenantId") long tenantId,
+      @Param("status") String status,
+      @Param("limit") int limit);
+
+  ExportTaskRowEntity findExport(@Param("id") long id, @Param("tenantId") long tenantId);
+
+  int completeExportCas(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("fileId") Long fileId,
+      @Param("completedAt") LocalDateTime completedAt);
+
+  List<ImportTaskRowEntity> listImports(
+      @Param("tenantId") long tenantId,
+      @Param("status") String status,
+      @Param("limit") int limit);
+
+  ImportTaskRowEntity findImport(@Param("id") long id, @Param("tenantId") long tenantId);
+
+  int completeImportCas(
+      @Param("id") long id,
+      @Param("tenantId") long tenantId,
+      @Param("status") String status,
+      @Param("totalRows") long totalRows,
+      @Param("successRows") long successRows,
+      @Param("failedRows") long failedRows);
 
   int insertAuditLog(
       @Param("id") long id,

@@ -45,11 +45,20 @@ public class NotificationDispatchService {
   public long enqueueIdempotent(
       long tenantId, String messageNo, String category, String businessType, long businessId,
       String ruleCode, String triggerKey, String recipientRefType, String dedupKey) throws SQLException {
+    return enqueueIdempotent(
+        tenantId, messageNo, category, businessType, businessId,
+        ruleCode, triggerKey, recipientRefType, null, dedupKey);
+  }
+
+  public long enqueueIdempotent(
+      long tenantId, String messageNo, String category, String businessType, long businessId,
+      String ruleCode, String triggerKey, String recipientRefType, Long recipientRefId, String dedupKey)
+      throws SQLException {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
       return enqueueWithMapper(
           session.getMapper(NotificationMapper.class),
           tenantId, messageNo, category, businessType, businessId,
-          ruleCode, triggerKey, recipientRefType, null, null, null, dedupKey);
+          ruleCode, triggerKey, recipientRefType, recipientRefId, null, null, dedupKey);
     }
   }
 

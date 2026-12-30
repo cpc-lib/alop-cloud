@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -42,6 +43,8 @@ public class CrmV1Controller {
   public record CreateOpportunityReq(
       String opportunityNo, long customerId, String opportunityType,
       Instant expectedStart, Instant expectedEnd, Long ownerUserId) {}
+  public record AdvanceStageReq(int version, String targetStage, String reason, String lostReasonCode) {}
+  public record CompleteViewingReq(String customerFeedback, String intentionLevel, String advisorComment) {}
   public record CreateQuotationReq(
       String quotationNo, long customerId, long opportunityId, Instant validUntil,
       String currency, BigDecimal discountAmount, BigDecimal depositAmount,
@@ -50,6 +53,16 @@ public class CrmV1Controller {
   public record LeadIdResponse(long leadId) {}
   public record ConvertLeadResponse(long leadId, CrmCustomerService.CustomerRecord customer) {}
   public record TransferOwnerResponse(long customerId, long newOwnerId) {}
+
+  @RequirePermission("crm:lead:manage")
+  @GetMapping("/leads")
+  public ResponseEntity<ApiEnvelope<List<CrmCustomerService.LeadRecord>>> listLeads(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "status", required = false) String status,
+      @RequestParam(value = "limit", defaultValue = "50") int limit,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.listLeads(actor.tenantId(), status, limit));
+  }
 
   @RequirePermission("crm:lead:manage")
   @PostMapping("/leads")
@@ -69,7 +82,8 @@ public class CrmV1Controller {
       @RequestBody CreateCustomerReq req,
       @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
     return execute(traceId, () -> new ConvertLeadResponse(leadId,
-        service.createCustomer(actor.tenantId(), req.customerNo(), req.customerType(), req.customerName(), req.ownerUserId())));
+        service.convertLead(
+            actor.tenantId(), leadId, req.customerNo(), req.customerType(), req.customerName(), req.ownerUserId())));
   }
 
   @RequirePermission("crm:customer:edit")
@@ -105,6 +119,17 @@ public class CrmV1Controller {
     });
   }
 
+  @RequirePermission("crm:customer:view")
+  @GetMapping("/opportunities")
+  public ResponseEntity<ApiEnvelope<List<CrmCustomerService.OpportunityRecord>>> listOpportunities(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @RequestParam(value = "customerId", required = false) Long customerId,
+      @RequestParam(value = "stage", required = false) String stage,
+      @RequestParam(value = "limit", defaultValue = "50") int limit,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.listOpportunities(actor.tenantId(), customerId, stage, limit));
+  }
+
   @RequirePermission("crm:customer:edit")
   @PostMapping("/opportunities")
   public ResponseEntity<ApiEnvelope<CrmCustomerService.OpportunityRecord>> createOpportunity(
@@ -114,6 +139,32 @@ public class CrmV1Controller {
     return execute(traceId, () -> service.createOpportunity(
         actor.tenantId(), req.opportunityNo(), req.customerId(), req.opportunityType(),
         req.expectedStart(), req.expectedEnd(), req.ownerUserId()));
+  }
+
+  @RequirePermission("crm:customer:edit")
+  @PostMapping("/opportunities/{opportunityId}/stage")
+  public ResponseEntity<ApiEnvelope<CrmCustomerService.OpportunityRecord>> advanceOpportunityStage(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("opportunityId") long opportunityId,
+      @RequestBody AdvanceStageReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.advanceOpportunityStage(
+        actor.tenantId(), opportunityId, req.version(), req.targetStage(),
+        req.reason(), req.lostReasonCode(), actor.userId()));
+  }
+
+  @RequirePermission("crm:customer:edit")
+  @PostMapping("/viewings/{viewingId}/complete")
+  public ResponseEntity<ApiEnvelope<CrmCustomerService.ViewingRecord>> completeViewing(
+      @RequestAttribute(TENANT_CONTEXT_ATTR) TenantContext actor,
+      @PathVariable("viewingId") long viewingId,
+      @RequestBody(required = false) CompleteViewingReq req,
+      @RequestHeader(value = "X-Trace-Id", required = false) String traceId) {
+    return execute(traceId, () -> service.completeViewing(
+        actor.tenantId(), viewingId,
+        req != null ? req.customerFeedback() : null,
+        req != null ? req.intentionLevel() : null,
+        req != null ? req.advisorComment() : null));
   }
 
   @RequirePermission("crm:quotation:create")
@@ -159,6 +210,9 @@ public class CrmV1Controller {
     } catch (BusinessException ex) {
       return ResponseEntity.status(HttpStatus.valueOf(ex.error().httpStatus()))
           .body(ApiEnvelope.error(ex.error().code(), ex.getMessage(), tid));
+    } catch (IllegalArgumentException ex) {
+      return ResponseEntity.badRequest()
+          .body(ApiEnvelope.error("INVALID_ARGUMENT", ex.getMessage(), tid));
     } catch (SQLException | RuntimeException ex) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
           .body(ApiEnvelope.error("CRM_UNAVAILABLE", "CRM dependency unavailable", tid));

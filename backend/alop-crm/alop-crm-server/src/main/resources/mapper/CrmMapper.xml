@@ -4,6 +4,30 @@
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cc.ivera.alop.crm.infrastructure.persistence.mapper.CrmMapper">
 
+  <resultMap id="LeadRowMap" type="cc.ivera.alop.crm.infrastructure.persistence.entity.LeadRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="lead_no" property="leadNo"/>
+    <result column="source" property="source"/>
+    <result column="name" property="name"/>
+    <result column="owner_user_id" property="ownerUserId"/>
+    <result column="status" property="status"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
+  <resultMap id="OpportunityRowMap" type="cc.ivera.alop.crm.infrastructure.persistence.entity.OpportunityRowEntity">
+    <id column="id" property="id"/>
+    <result column="tenant_id" property="tenantId"/>
+    <result column="opportunity_no" property="opportunityNo"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="opportunity_type" property="opportunityType"/>
+    <result column="owner_user_id" property="ownerUserId"/>
+    <result column="stage" property="stage"/>
+    <result column="lost_reason_code" property="lostReasonCode"/>
+    <result column="lost_reason" property="lostReason"/>
+    <result column="version" property="version"/>
+  </resultMap>
+
   <resultMap id="CustomerRowMap" type="cc.ivera.alop.crm.infrastructure.persistence.entity.CustomerRowEntity">
     <id column="id" property="id"/>
     <result column="tenant_id" property="tenantId"/>
@@ -44,6 +68,34 @@
     INSERT INTO crm_lead (id, tenant_id, lead_no, source, name, owner_user_id, status, version, created_at, updated_at)
     VALUES (#{id}, #{tenantId}, #{leadNo}, #{source}, #{name}, #{ownerUserId}, 'NEW', 0, #{now}, #{now})
   </insert>
+
+  <select id="findLead" resultMap="LeadRowMap">
+    SELECT id, tenant_id, lead_no, source, name, owner_user_id, status, version
+    FROM crm_lead
+    WHERE tenant_id = #{tenantId} AND id = #{leadId}
+  </select>
+
+  <select id="listLeads" resultMap="LeadRowMap">
+    SELECT id, tenant_id, lead_no, source, name, owner_user_id, status, version
+    FROM crm_lead
+    WHERE tenant_id = #{tenantId}
+    <if test="status != null and status != ''">
+      AND status = #{status}
+    </if>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <update id="convertLeadCas">
+    UPDATE crm_lead
+    SET status = 'CONVERTED',
+        version = version + 1,
+        updated_at = #{updatedAt}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{leadId}
+      AND status IN ('NEW', 'CONTACTING', 'QUALIFIED')
+      AND version = #{expectedVersion}
+  </update>
 
   <insert id="insertCustomer">
     INSERT INTO customer (id, tenant_id, customer_no, customer_type, customer_name, owner_user_id, status, version, created_at, updated_at)
@@ -96,6 +148,49 @@
     ) VALUES (
       #{id}, #{tenantId}, #{opportunityNo}, #{customerId}, #{opportunityType},
       #{expectedStart}, #{expectedEnd}, #{ownerUserId}, 'QUALIFIED', #{stageEnterAt}, 0
+    )
+  </insert>
+
+  <select id="findOpportunity" resultMap="OpportunityRowMap">
+    SELECT id, tenant_id, opportunity_no, customer_id, opportunity_type,
+           owner_user_id, stage, lost_reason_code, lost_reason, version
+    FROM opportunity
+    WHERE tenant_id = #{tenantId} AND id = #{opportunityId}
+  </select>
+
+  <select id="listOpportunities" resultMap="OpportunityRowMap">
+    SELECT id, tenant_id, opportunity_no, customer_id, opportunity_type,
+           owner_user_id, stage, lost_reason_code, lost_reason, version
+    FROM opportunity
+    WHERE tenant_id = #{tenantId}
+    <if test="customerId != null">
+      AND customer_id = #{customerId}
+    </if>
+    <if test="stage != null and stage != ''">
+      AND stage = #{stage}
+    </if>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <update id="advanceOpportunityStageCas">
+    UPDATE opportunity
+    SET stage = #{toStage},
+        stage_enter_at = #{stageEnterAt},
+        lost_reason_code = #{lostReasonCode},
+        lost_reason = #{lostReason},
+        version = version + 1
+    WHERE tenant_id = #{tenantId}
+      AND id = #{opportunityId}
+      AND stage = #{fromStage}
+      AND version = #{expectedVersion}
+  </update>
+
+  <insert id="insertOpportunityStageHistory">
+    INSERT INTO opportunity_stage_history (
+      id, tenant_id, opportunity_id, from_stage, to_stage, changed_by, changed_at, reason
+    ) VALUES (
+      #{id}, #{tenantId}, #{opportunityId}, #{fromStage}, #{toStage}, #{changedBy}, #{changedAt}, #{reason}
     )
   </insert>
 
@@ -178,5 +273,23 @@
       ON q.id = v.quotation_id AND q.current_version_no = v.version_no AND q.tenant_id = v.tenant_id
     WHERE q.tenant_id = #{tenantId} AND q.id = #{quotationId} AND q.customer_id = #{customerId}
   </select>
+
+  <select id="findViewing" resultMap="ViewingAppointmentRowMap">
+    SELECT id, viewing_no, customer_id, appointment_time, advisor_id, status, intention_level
+    FROM viewing_appointment
+    WHERE tenant_id = #{tenantId} AND id = #{viewingId}
+  </select>
+
+  <update id="completeViewingCas">
+    UPDATE viewing_appointment
+    SET status = 'COMPLETED',
+        completed_at = #{completedAt},
+        customer_feedback = #{customerFeedback},
+        intention_level = COALESCE(#{intentionLevel}, intention_level),
+        advisor_comment = #{advisorComment}
+    WHERE tenant_id = #{tenantId}
+      AND id = #{viewingId}
+      AND status IN ('BOOKED', 'PENDING', 'CONFIRMED', 'ARRIVED')
+  </update>
 
 </mapper>

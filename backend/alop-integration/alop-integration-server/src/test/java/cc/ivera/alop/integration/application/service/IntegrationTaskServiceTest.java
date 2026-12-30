@@ -61,9 +61,23 @@ class IntegrationTaskServiceTest {
     assertEquals("RESOLVED", resolved.status());
     assertEquals(4, service.listAuditTrail(10L, "INTEGRATION_TASK", 501L).size());
 
-    // Async export & import task creation
-    assertEquals("PENDING", service.createExport(10L, 1L, "EXP-1", "BILLS_CSV", "{}", "tr-7").status());
-    assertEquals("PENDING", service.createImport(10L, 1L, "IMP-1", "METERS_XLSX", 701L, "tr-8").status());
+    // Async export & import task creation + completion lifecycle with audit trail
+    var exp = service.createExport(10L, 1L, "EXP-1", "BILLS_CSV", "{}", "tr-7");
+    assertEquals("PENDING", exp.status());
+    var expDone = service.completeExport(10L, 1L, exp.id(), 8801L, "tr-7b");
+    assertEquals("COMPLETED", expDone.status());
+    assertEquals(8801L, expDone.fileId());
+    assertEquals(1, service.listExports(10L, "COMPLETED", 10).size());
+    assertEquals(2, service.listAuditTrail(10L, "EXPORT_TASK", exp.id()).size());
+
+    var imp = service.createImport(10L, 1L, "IMP-1", "METERS_XLSX", 701L, "tr-8");
+    assertEquals("PENDING", imp.status());
+    assertThrows(IllegalArgumentException.class, () -> service.completeImport(10L, 1L, imp.id(), 10, 8, 5, "tr-8err"));
+    var impDone = service.completeImport(10L, 1L, imp.id(), 10, 9, 1, "tr-8b");
+    assertEquals("PARTIAL_SUCCESS", impDone.status());
+    assertEquals(9L, impDone.successRows());
+    assertEquals(1, service.listImports(10L, "PARTIAL_SUCCESS", 10).size());
+    assertEquals(2, service.listAuditTrail(10L, "IMPORT_TASK", imp.id()).size());
 
     // RBAC interceptor enforces 'audit:view' on GET /audits
     MockMvc mvc = MockMvcBuilders.standaloneSetup(new IntegrationV1Controller(service))
@@ -92,5 +106,12 @@ class IntegrationTaskServiceTest {
     } finally {
       DataScopeContextHolder.clear();
     }
+
+    // Create task via API (OPEN + immutable audit) & cancel path
+    var createdTask = service.createTask(10L, 1L, "WEBHOOK_DELIVERY", "INVOICE", 77L, "evt-new", "TIMEOUT", "504", "tr-0");
+    assertEquals("OPEN", createdTask.status());
+    assertEquals(1, service.listAuditTrail(10L, "INTEGRATION_TASK", createdTask.id()).size());
+    assertEquals("CANCELLED", service.cancelTask(10L, 1L, createdTask.id(), "obsolete", "tr-0b").status());
+    assertThrows(BusinessException.class, () -> service.retryTask(10L, 1L, createdTask.id(), "after_cancel", "tr-0c"));
   }
 }
