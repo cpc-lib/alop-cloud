@@ -1,0 +1,80 @@
+# Production Alertmanager routing template for ALOP Cloud V7.0.
+# Replace every CHANGE_ME_* placeholder via External Secrets Operator / SealedSecrets before applying.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: alop-alertmanager-receivers
+  namespace: alop-cloud
+  labels:
+    app.kubernetes.io/part-of: alop-cloud
+type: Opaque
+stringData:
+  ALERTMANAGER_PAGER_WEBHOOK_URL: CHANGE_ME_PAGER_WEBHOOK_URL
+  ALERTMANAGER_FINANCE_WEBHOOK_URL: CHANGE_ME_FINANCE_WEBHOOK_URL
+  ALERTMANAGER_OPS_WEBHOOK_URL: CHANGE_ME_OPS_WEBHOOK_URL
+---
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: alop-cloud-alert-routing
+  namespace: alop-cloud
+  labels:
+    release: kube-prometheus-stack
+spec:
+  route:
+    groupBy: ["alertname", "namespace", "service", "tenant_id"]
+    groupWait: 30s
+    groupInterval: 5m
+    repeatInterval: 4h
+    receiver: alop-ops-default
+    routes:
+      - matchers:
+          - name: severity
+            value: critical
+          - name: alertname
+            matchType: "=~"
+            value: "AlopReconciliation.*|AlopWithdrawUnknownStale|AlopSaga.*|AlopRpcAuthRejectionDetected"
+        receiver: alop-finance-sre-critical
+        groupWait: 10s
+        repeatInterval: 30m
+        continue: false
+      - matchers:
+          - name: severity
+            value: critical
+        receiver: alop-oncall-pager
+        groupWait: 15s
+        repeatInterval: 1h
+        continue: false
+      - matchers:
+          - name: severity
+            value: warning
+        receiver: alop-ops-default
+        groupWait: 1m
+        repeatInterval: 4h
+  inhibitRules:
+    - sourceMatch:
+        - name: severity
+          value: critical
+      targetMatch:
+        - name: severity
+          value: warning
+      equal: ["namespace", "service"]
+  receivers:
+    - name: alop-oncall-pager
+      webhookConfigs:
+        - sendResolved: true
+          urlSecret:
+            name: alop-alertmanager-receivers
+            key: ALERTMANAGER_PAGER_WEBHOOK_URL
+    - name: alop-finance-sre-critical
+      webhookConfigs:
+        - sendResolved: true
+          urlSecret:
+            name: alop-alertmanager-receivers
+            key: ALERTMANAGER_FINANCE_WEBHOOK_URL
+    - name: alop-ops-default
+      webhookConfigs:
+        - sendResolved: true
+          urlSecret:
+            name: alop-alertmanager-receivers
+            key: ALERTMANAGER_OPS_WEBHOOK_URL

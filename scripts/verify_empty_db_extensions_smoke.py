@@ -18,27 +18,62 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+from generate_full_init_sql import AUX_DBS  # noqa: E402
+
 BACKEND_DIR = ROOT / "backend"
 SPEC_FLYWAY_DIR = ROOT / "spec" / "alop-v7.0" / "03-database" / "flyway"
 VERSION_RE = re.compile(r"^V(\d+)__.+\.sql$")
 
 EXPECTED_EXTENSION_TABLES = {
-    "alop_payment": ["withdraw_order"],
-    "alop_operations": ["work_order_charge", "work_order_dispatch"],
-    "alop_asset": ["resource_listing_profile", "asset_ownership_unit", "asset_certificate"],
-    "alop_invoice": ["tenant_invoice_provider_config"],
+    "alop_iam": ["user_external_identity", "user_password_history", "user_credential_state", "saga_instance"],
+    "alop_tenant": ["saga_instance"],
+    "alop_organization": ["membership_department_rel", "membership_dept_guard", "organization_tree_version", "saga_instance"],
+    "alop_payment": ["withdraw_order", "saga_instance"],
+    "alop_operations": ["work_order_charge", "work_order_dispatch", "hr_leave_request", "saga_instance"],
+    "alop_asset": ["resource_listing_profile", "asset_ownership_unit", "asset_certificate", "resource_media", "listing_media", "saga_instance"],
+    "alop_invoice": ["tenant_invoice_provider_config", "saga_instance"],
+    "alop_finance": ["saga_instance"],
+    "alop_workflow": ["workflow_instance", "saga_instance"],
+    "alop_file": ["file_binding", "saga_instance"],
+    "alop_infra": ["tenant_geo_config", "saga_instance"],
+    "alop_integration": ["saga_instance"],
 }
 
+EXPECTED_CONCURRENCY_GUARDS = [
+    ("alop_finance", "payment_allocation", "reserved_invoice_amount", None),
+    ("alop_finance", "payment_allocation", "reserved_refund_amount", None),
+    ("alop_iam", "role", "version", None),
+    ("alop_asset", "resource_listing_profile", "prelist_version", None),
+    ("alop_asset", "listing_media", None, "uk_lm_source"),
+    ("alop_organization", "membership_department_rel", "primary_slot", "uk_mem_primary_dept"),
+    ("alop_operations", "work_order_dispatch", "active_work_order_id", "uk_wo_dispatch_active"),
+    ("alop_workflow", "workflow_instance", "active_running_slot", "uk_wf_running_biz"),
+    ("alop_file", "file_binding", None, "uk_file_binding_unique"),
+]
+
 SERVICES_TO_VERIFY = [
+    ("iam", "alop-iam", "alop-iam-server", "alop_iam"),
+    ("tenant", "alop-tenant", "alop-tenant-server", "alop_tenant"),
+    ("organization", "alop-organization", "alop-organization-server", "alop_organization"),
     ("asset", "alop-asset", "alop-asset-server", "alop_asset"),
+    ("reservation", "alop-reservation", "alop-reservation-server", "alop_reservation"),
+    ("crm", "alop-crm", "alop-crm-server", "alop_crm"),
     ("agreement", "alop-agreement", "alop-agreement-server", "alop_agreement"),
-    ("ap", "alop-ap", "alop-ap-server", "alop_ap"),
     ("billing", "alop-billing", "alop-billing-server", "alop_billing"),
+    ("tax", "alop-tax", "alop-tax-server", "alop_tax"),
+    ("payment", "alop-payment", "alop-payment-server", "alop_payment"),
     ("finance", "alop-finance", "alop-finance-server", "alop_finance"),
     ("invoice", "alop-invoice", "alop-invoice-server", "alop_invoice"),
+    ("ap", "alop-ap", "alop-ap-server", "alop_ap"),
+    ("owner-settlement", "alop-owner-settlement", "alop-owner-settlement-server", "alop_owner_settlement"),
+    ("notification", "alop-notification", "alop-notification-server", "alop_notification"),
+    ("integration", "alop-integration", "alop-integration-server", "alop_integration"),
+    ("infra", "alop-infra", "alop-infra-server", "alop_infra"),
+    ("workflow", "alop-workflow", "alop-workflow-server", "alop_workflow"),
     ("operations", "alop-operations", "alop-operations-server", "alop_operations"),
-    ("payment", "alop-payment", "alop-payment-server", "alop_payment"),
-    ("tax", "alop-tax", "alop-tax-server", "alop_tax"),
+    ("file", "alop-file", "alop-file-server", "alop_file"),
+    ("search", "alop-search", "alop-search-server", "alop_search"),
 ]
 
 
@@ -130,7 +165,7 @@ def run_docker_smoke(service_sqls: dict[str, list[Path]]) -> None:
                 "docker", "exec", container, "mysql", "-uroot", f"-p{password}",
                 "-e", f"CREATE DATABASE `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
             ])
-            # 1. Frozen spec Flyway baseline (if present for domain)
+            # 1. Frozen spec Flyway baseline (or auxiliary service baseline DDL)
             spec_dir = SPEC_FLYWAY_DIR / spec_name
             if spec_dir.exists():
                 spec_files = sorted(
@@ -145,7 +180,15 @@ def run_docker_smoke(service_sqls: dict[str, list[Path]]) -> None:
                     )
                     if res.returncode != 0:
                         raise RuntimeError(f"{db_name} failed on {f.name}: {res.stderr.decode('utf-8', 'ignore')}")
-            if int_sql.exists():
+            elif db_name in AUX_DBS:
+                res = run(
+                    ["docker", "exec", "-i", container, "mysql", "-uroot", f"-p{password}", db_name],
+                    input_bytes=AUX_DBS[db_name].encode("utf-8"),
+                    check=False,
+                )
+                if res.returncode != 0:
+                    raise RuntimeError(f"{db_name} failed on AUX_DBS baseline: {res.stderr.decode('utf-8', 'ignore')}")
+            if int_sql.exists() and spec_name != "integration":
                 run(
                     ["docker", "exec", "-i", container, "mysql", "-uroot", f"-p{password}", "--force", db_name],
                     input_bytes=int_sql.read_bytes(),
@@ -172,7 +215,39 @@ def run_docker_smoke(service_sqls: dict[str, list[Path]]) -> None:
                 ])
                 if res.stdout.decode("utf-8", "ignore").strip() != tbl:
                     raise RuntimeError(f"Expected table {db_name}.{tbl} is missing after empty-DB migration")
-        print("[PASS] All empty-DB extension tables verified cleanly")
+
+        # 4. Assert concurrency guard columns & unique indexes exist across MySQL 8.4
+        for db_name, tbl, col, idx in EXPECTED_CONCURRENCY_GUARDS:
+            if col:
+                res = run([
+                    "docker", "exec", container, "mysql", "-N", "-s", "-uroot", f"-p{password}",
+                    db_name, "-e",
+                    f"SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                    f"WHERE TABLE_SCHEMA='{db_name}' AND TABLE_NAME='{tbl}' AND COLUMN_NAME='{col}';",
+                ])
+                if res.stdout.decode("utf-8", "ignore").strip() != col:
+                    raise RuntimeError(f"Expected concurrency guard column {db_name}.{tbl}.{col} missing")
+            if idx:
+                res = run([
+                    "docker", "exec", container, "mysql", "-N", "-s", "-uroot", f"-p{password}",
+                    db_name, "-e",
+                    f"SELECT INDEX_NAME FROM information_schema.STATISTICS "
+                    f"WHERE TABLE_SCHEMA='{db_name}' AND TABLE_NAME='{tbl}' AND INDEX_NAME='{idx}' LIMIT 1;",
+                ])
+                if res.stdout.decode("utf-8", "ignore").strip() != idx:
+                    raise RuntimeError(f"Expected concurrency guard index {db_name}.{tbl}.{idx} missing")
+
+        # 5. Assert payment_transaction.provider_merchant_id is NOT NULL (P0-8 V103)
+        res = run([
+            "docker", "exec", container, "mysql", "-N", "-s", "-uroot", f"-p{password}",
+            "alop_payment", "-e",
+            "SELECT IS_NULLABLE FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA='alop_payment' AND TABLE_NAME='payment_transaction' AND COLUMN_NAME='provider_merchant_id';",
+        ])
+        if res.stdout.decode("utf-8", "ignore").strip() != "NO":
+            raise RuntimeError("Expected alop_payment.payment_transaction.provider_merchant_id IS_NULLABLE='NO'")
+
+        print(f"[PASS] All {len(SERVICES_TO_VERIFY)} empty-DB schemas, extension tables & concurrency guards verified cleanly")
     finally:
         run(["docker", "rm", "-f", container], check=False)
         print(f"[CLEANUP] Removed {container}")

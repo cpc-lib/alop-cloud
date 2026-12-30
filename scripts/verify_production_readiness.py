@@ -27,6 +27,7 @@ Usage:
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -235,10 +236,41 @@ def check_rbac_permission_seeding() -> None:
     print(f"[PASS] RBAC permission seeding parity: {len(code_perms)}/{len(code_perms)} controller permissions seeded")
 
 
+def check_grafana_dashboards() -> None:
+    grafana_dir = ROOT / "deployment" / "monitoring" / "grafana"
+    dashboards = sorted(grafana_dir.glob("*.json")) if grafana_dir.is_dir() else []
+    assert len(dashboards) >= 3, f"Expected >=3 Grafana dashboards under {grafana_dir}, got {len(dashboards)}"
+    all_exprs: list[str] = []
+    uids: set[str] = set()
+    for p in dashboards:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        uid = doc.get("uid")
+        panels = doc.get("panels") or []
+        assert uid and uid not in uids, f"Missing or duplicate Grafana uid in {p.name}"
+        assert len(panels) >= 4, f"Expected >=4 panels in {p.name}, got {len(panels)}"
+        uids.add(uid)
+        for panel in panels:
+            for tgt in panel.get("targets") or []:
+                expr = str(tgt.get("expr") or "")
+                assert expr.strip(), f"Empty PromQL expr in {p.name} panel {panel.get('title')}"
+                all_exprs.append(expr)
+    joined = "\n".join(all_exprs)
+    for required_metric in (
+        "alop_sentinel_gateway_blocked_total",
+        "alop_sentinel_rpc_blocked_total",
+        "alop_saga_backlog",
+        "alop_reconciliation_exceptions_open",
+        "alop_withdraw_unknown_max_age_seconds",
+    ):
+        assert required_metric in joined, f"Grafana dashboards missing required alert metric: {required_metric}"
+    print(f"[PASS] Grafana production dashboards: {len(dashboards)} valid JSONs, {len(all_exprs)} PromQL queries verified")
+
+
 def main() -> int:
     check_frozen_spec()
     check_k8s_manifests()
     check_nacos_rules_dry_run()
+    check_grafana_dashboards()
     check_frontend_imports()
     check_backend_mapper_safety()
     check_rbac_permission_seeding()
