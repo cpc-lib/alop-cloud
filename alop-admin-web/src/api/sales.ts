@@ -32,6 +32,31 @@ export interface SaleAreaSettlementView {
   status: string;
 }
 
+export interface SaleMilestoneView {
+  id: number;
+  contractId: number;
+  milestoneSeq: number;
+  milestoneType: string;
+  dueDate: string;
+  plannedAmount: number;
+  paidAmount: number;
+  escrowRequired: boolean;
+  escrowAccountId?: number | null;
+  status: string;
+  version: number;
+}
+
+export interface SaleCommissionView {
+  id: number;
+  commissionNo: string;
+  contractId: number;
+  beneficiarySupplierId: number;
+  grossCommission: number;
+  clawbackAmount: number;
+  triggerStage: string;
+  status: string;
+}
+
 export function createSalePermit(payload: {
   assetId: number;
   permitNo: string;
@@ -167,6 +192,66 @@ export function applySaleCancellation(payload: {
 
 export function approveSaleCancellation(cancelId: number, version: number): Promise<{ id: number; status: string }> {
   return apiRequest(`/api/admin/v1/sales/cancellations/${cancelId}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ version }),
+  });
+}
+
+export function listSaleMilestones(contractId: number): Promise<{ items: SaleMilestoneView[] }> {
+  return apiRequest(`/api/admin/v1/sales/contracts/${contractId}/milestones`, {
+    method: 'GET',
+  });
+}
+
+export function settleSaleMilestone(
+  milestoneId: number,
+  payload: { paidAmount: number; version: number }
+): Promise<{ id: number; status: string }> {
+  return apiRequest(`/api/admin/v1/sales/milestones/${milestoneId}/settle`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function recordSaleMortgage(
+  contractId: number,
+  payload: {
+    bankCode: string;
+    bankName: string;
+    loanAmount: number;
+    termMonths: number;
+    escrowAccountId: number;
+    status: 'APPROVED' | 'DISBURSED' | 'UNKNOWN';
+  }
+): Promise<{ id: number }> {
+  return apiRequest(`/api/admin/v1/sales/contracts/${contractId}/mortgages`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function accrueSaleCommission(
+  contractId: number,
+  payload: {
+    channelType: 'AGENCY' | 'INTERNAL';
+    supplierId: number;
+    baseAmount: number;
+    rate: number;
+    triggerStage: 'SIGNED' | 'FILED' | 'TITLE_TRANSFERRED';
+    initialStatus?: 'ACCRUED' | 'ELIGIBLE';
+  }
+): Promise<SaleCommissionView> {
+  return apiRequest(`/api/admin/v1/sales/contracts/${contractId}/commissions`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function markSaleCommissionEligible(
+  commissionId: number,
+  version: number
+): Promise<{ id: number; status: string }> {
+  return apiRequest(`/api/admin/v1/sales/commissions/${commissionId}/eligible`, {
     method: 'POST',
     body: JSON.stringify({ version }),
   });

@@ -170,6 +170,10 @@ export const apOwnerApi = {
   createSupplier: (payload: Record<string, unknown>) =>
     apiRequest('/api/admin/v1/suppliers', { method: 'POST', body: JSON.stringify(payload) }),
   listPayables: () => apiRequest('/api/admin/v1/payables', { method: 'GET' }),
+  listPaymentRequests: (status?: string) => {
+    const suffix = status ? `?status=${encodeURIComponent(status)}` : '';
+    return apiRequest(`/api/admin/v1/payment-requests${suffix}`, { method: 'GET' });
+  },
   createPaymentRequest: (payload: Record<string, unknown>) =>
     apiRequest('/api/admin/v1/payment-requests', { method: 'POST', body: JSON.stringify(payload) }),
   executePaymentRequest: (requestId: number) =>
@@ -181,9 +185,8 @@ export const apOwnerApi = {
   createSettlement: (payload: Record<string, unknown>) =>
     apiRequest('/api/admin/v1/owner-settlements', { method: 'POST', body: JSON.stringify(payload) }),
   approveSettlement: (batchId: number, version = 0) =>
-    apiRequest(`/api/admin/v1/owner-settlements/${batchId}/approve`, {
+    apiRequest(`/api/admin/v1/owner-settlements/${batchId}/approve?version=${version}`, {
       method: 'POST',
-      body: JSON.stringify({ version }),
     }),
   createWithdrawFromPaymentRequest: (
     requestId: number,
@@ -464,6 +467,11 @@ export const withdrawAdminApi = {
     apiRequest<WithdrawAdminItem>(`/api/admin/v1/withdraws/${withdrawId}/dispatch`, {
       method: 'POST',
       body: JSON.stringify({ version, rawPayeeAccount: rawPayeeAccount || undefined }),
+    }),
+  confirmBankReceipt: (withdrawId: number, version: number, bankReceiptNo: string, remark?: string) =>
+    apiRequest<WithdrawAdminItem>(`/api/admin/v1/withdraws/${withdrawId}/confirm-bank-receipt`, {
+      method: 'POST',
+      body: JSON.stringify({ version, bankReceiptNo, remark: remark || undefined }),
     }),
   reconcileUnknown: (withdrawId: number, version: number) =>
     apiRequest<WithdrawAdminItem>(`/api/admin/v1/withdraws/${withdrawId}/reconcile-unknown`, {

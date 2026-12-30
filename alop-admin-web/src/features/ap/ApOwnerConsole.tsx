@@ -21,27 +21,44 @@ interface GenericRow {
   supplierName?: string;
   supplierType?: string;
   payableNo?: string;
+  requestNo?: string;
+  requestedAmount?: number;
   sourceType?: string;
   sourceId?: number | string;
   payableAmount?: number;
+  outstandingAmount?: number;
+  grossEligibleAmount?: number;
+  deductionAmount?: number;
   amount?: number;
   dueDate?: string;
+  batchNo?: string;
+  ownerId?: number | string;
+  periodStart?: string;
+  periodEnd?: string;
   ownerNo?: string;
   ownerName?: string;
   ownerType?: string;
   status?: string;
+  version?: number;
 }
 
 const AP_SOURCE_LABEL: Record<string, string> = {
   WORK_ORDER_DISPATCH: '维修派单结算',
   SERVICE_CONTRACT: '服务外包合同',
   SALES_COMMISSION: '渠道佣金结算',
+  SALE_COMMISSION: '渠道佣金结算',
+  OWNER_SETTLEMENT: '业主托管分成',
 };
 
 const AP_STATUS_META: Record<string, { label: string; color: string }> = {
   OPEN: { label: '待审核结算', color: 'processing' },
+  PARTIAL: { label: '部分已付', color: 'gold' },
   APPROVED: { label: '已审核待付', color: 'cyan' },
+  SUBMITTED: { label: '请款待付', color: 'blue' },
+  EXECUTED: { label: '已出款核销', color: 'green' },
   PAID: { label: '已结清打款', color: 'green' },
+  DRAFT: { label: '草稿试算', color: 'default' },
+  SETTLED: { label: '已结算到账', color: 'green' },
   CLOSED: { label: '已关闭', color: 'default' },
 };
 
@@ -74,16 +91,26 @@ export const ApOwnerConsole: React.FC = () => {
 
   const [suppliers, setSuppliers] = useState<GenericRow[]>([]);
   const [payables, setPayables] = useState<GenericRow[]>([]);
+  const [paymentRequests, setPaymentRequests] = useState<GenericRow[]>([]);
+  const [selectedPayableIds, setSelectedPayableIds] = useState<React.Key[]>([]);
   const [owners, setOwners] = useState<GenericRow[]>([]);
+  const [settlements, setSettlements] = useState<GenericRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<OperationResult | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    Promise.allSettled([apOwnerApi.listPayables(), apOwnerApi.listSuppliers()]).then(([pRes, sRes]) => {
+    Promise.allSettled([
+      apOwnerApi.listPayables(),
+      apOwnerApi.listSuppliers(),
+      apOwnerApi.listPaymentRequests(),
+      apOwnerApi.listSettlements(),
+    ]).then(([pRes, sRes, prRes, stRes]) => {
       if (cancelled) return;
       if (pRes.status === 'fulfilled' && pRes.value) setPayables(asArray(pRes.value));
       if (sRes.status === 'fulfilled' && sRes.value) setSuppliers(asArray(sRes.value));
+      if (prRes.status === 'fulfilled' && prRes.value) setPaymentRequests(asArray(prRes.value));
+      if (stRes.status === 'fulfilled' && stRes.value) setSettlements(asArray(stRes.value));
     });
     return () => {
       cancelled = true;
@@ -182,6 +209,167 @@ export const ApOwnerConsole: React.FC = () => {
       render: (v?: string) => <span className="alop-mono" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{v || '-'}</span>,
     },
   ];
+
+  const paymentRequestCols: ColumnsType<GenericRow> = [
+    {
+      title: '请款单号',
+      key: 'requestNo',
+      width: 170,
+      render: (_, r) => <span className="alop-mono" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{r.requestNo || `#${r.id}`}</span>,
+    },
+    {
+      title: '供应商/业主 ID',
+      dataIndex: 'supplierId',
+      key: 'supplierId',
+      width: 130,
+      render: (v) => <span className="alop-mono" style={{ whiteSpace: 'nowrap' }}>#{v ?? '-'}</span>,
+    },
+    {
+      title: '请款总额',
+      dataIndex: 'requestedAmount',
+      key: 'requestedAmount',
+      width: 120,
+      align: 'right',
+      render: (v) => <span className="alop-mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>¥{Number(v ?? 0).toFixed(2)}</span>,
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      width: 115,
+      render: (v?: string) => {
+        const meta = AP_STATUS_META[v || 'SUBMITTED'] || { label: v || '处理中', color: 'default' };
+        return <Tag color={meta.color} style={{ marginInlineEnd: 0, whiteSpace: 'nowrap' }}>{meta.label}</Tag>;
+      },
+    },
+    {
+      title: '操作',
+      key: 'act',
+      width: 120,
+      render: (_, r) => (
+        <button
+          type="button"
+          style={{ padding: '2px 8px', fontSize: 12, whiteSpace: 'nowrap' }}
+          disabled={r.status === 'EXECUTED'}
+          onClick={() => {
+            setWdRequestId(String(r.id ?? ''));
+            setWdAmount(String(r.requestedAmount ?? '0'));
+            message.info(`已将请款单 #${r.id}（¥${Number(r.requestedAmount ?? 0).toFixed(2)}）填入下方出款桥`);
+          }}
+        >
+          填入出款桥
+        </button>
+      ),
+    },
+  ];
+
+  const settlementCols: ColumnsType<GenericRow> = [
+    {
+      title: '结算批次号',
+      key: 'batchNo',
+      width: 185,
+      render: (_, r) => <span className="alop-mono" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{r.batchNo || `#${r.id}`}</span>,
+    },
+    {
+      title: '业主 ID',
+      dataIndex: 'ownerId',
+      key: 'ownerId',
+      width: 115,
+      render: (v) => <span className="alop-mono" style={{ whiteSpace: 'nowrap' }}>#{v ?? '-'}</span>,
+    },
+    {
+      title: '结算周期',
+      key: 'period',
+      width: 175,
+      render: (_, r) => <span className="alop-mono" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{r.periodStart || '-'} ~ {r.periodEnd || '-'}</span>,
+    },
+    {
+      title: '应付业主净额',
+      dataIndex: 'payableAmount',
+      key: 'payableAmount',
+      width: 125,
+      align: 'right',
+      render: (v) => <span className="alop-mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>¥{Number(v ?? 0).toFixed(2)}</span>,
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      width: 110,
+      render: (v?: string) => {
+        const meta = AP_STATUS_META[v || 'DRAFT'] || { label: v || '草稿', color: 'default' };
+        return <Tag color={meta.color} style={{ marginInlineEnd: 0, whiteSpace: 'nowrap' }}>{meta.label}</Tag>;
+      },
+    },
+    {
+      title: '操作',
+      key: 'approve',
+      width: 110,
+      render: (_, r) =>
+        r.status === 'DRAFT' ? (
+          <PermissionGuard code="owner:settlement:approve">
+            <button
+              type="button"
+              style={{ padding: '2px 8px', fontSize: 12, whiteSpace: 'nowrap' }}
+              disabled={busy}
+              onClick={async () => {
+                const res = await run(`审批结算批次 #${r.id}`, () =>
+                  apOwnerApi.approveSettlement(Number(r.id), Number(r.version ?? 0))
+                );
+                if (res) {
+                  const fresh = await apOwnerApi.listSettlements();
+                  setSettlements(asArray(fresh));
+                }
+              }}
+            >
+              审批转 AP
+            </button>
+          </PermissionGuard>
+        ) : (
+          <span style={{ color: '#94a3b8', fontSize: 12, whiteSpace: 'nowrap' }}>—</span>
+        ),
+    },
+  ];
+
+  const handleBatchCreatePaymentRequest = async () => {
+    const selectedRows = payables.filter((p) => selectedPayableIds.includes(String(p.id ?? p.payableNo ?? '')));
+    if (selectedRows.length === 0) {
+      message.warning('请先勾选至少一笔待付应付单');
+      return;
+    }
+    const supplierSet = new Set(selectedRows.map((p) => String(p.supplierId ?? '')));
+    if (supplierSet.size > 1) {
+      message.error('同一批量请款单仅允许合并同一供应商/业主的应付单');
+      return;
+    }
+    const items = selectedRows
+      .map((p) => ({
+        payableId: Number(p.id),
+        amount: Number(p.outstandingAmount ?? p.payableAmount ?? p.amount ?? 0),
+      }))
+      .filter((i) => i.payableId > 0 && i.amount > 0);
+    if (items.length === 0) {
+      message.warning('勾选项均已结清，无待付余额');
+      return;
+    }
+    const created = (await run(`合并 ${items.length} 笔应付创建批量请款单`, () =>
+      apOwnerApi.createPaymentRequest({
+        currency: 'CNY',
+        items,
+        reason: 'Admin batched supplier/owner payout',
+      })
+    )) as { id?: number; requestedAmount?: number } | null;
+    if (created?.id) {
+      setWdRequestId(String(created.id));
+      if (created.requestedAmount !== undefined) setWdAmount(String(created.requestedAmount));
+      if (selectedRows.every((r) => r.sourceType === 'OWNER_SETTLEMENT')) {
+        setWdSourceType('OWNER_SETTLEMENT');
+      }
+      setSelectedPayableIds([]);
+      const freshPr = await apOwnerApi.listPaymentRequests();
+      setPaymentRequests(asArray(freshPr));
+    }
+  };
 
   const ownerCols: ColumnsType<GenericRow> = [
     { title: '业主 ID', dataIndex: 'id', key: 'id', width: 90, render: (v) => <span className="alop-mono">#{v ?? '-'}</span> },
@@ -303,26 +491,63 @@ export const ApOwnerConsole: React.FC = () => {
                         type="button"
                         disabled={busy}
                         onClick={async () => {
-                          const data = await run('加载应付单据', () => apOwnerApi.listPayables());
-                          if (data) setPayables(asArray(data));
+                          const [pData, prData] = await Promise.all([
+                            run('加载应付单据', () => apOwnerApi.listPayables()),
+                            apOwnerApi.listPaymentRequests().catch(() => null),
+                          ]);
+                          if (pData) setPayables(asArray(pData));
+                          if (prData) setPaymentRequests(asArray(prData));
                         }}
                       >
-                        <span>查询应付单据</span>
+                        <span>刷新应付/请款单</span>
+                      </button>
+                    </PermissionGuard>
+                    <PermissionGuard code="ap:payment-request:create">
+                      <button
+                        type="button"
+                        className="alop-action-info"
+                        disabled={busy || selectedPayableIds.length === 0}
+                        onClick={() => void handleBatchCreatePaymentRequest()}
+                      >
+                        <CheckCircle size={15} aria-hidden="true" />
+                        <span>合并勾选创建批量请款 ({selectedPayableIds.length})</span>
                       </button>
                     </PermissionGuard>
                   </div>
 
                   <div>
-                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>应付单据台账（AP Payable · 含维修工单回写）</div>
+                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>应付单据台账（支持勾选同供应商多单合并请款 · 含工单与业主分成自动入账）</div>
                     <Table<GenericRow>
                       size="middle"
                       rowKey={(r, i) => String(r.id ?? r.payableNo ?? i)}
                       columns={payableCols}
                       dataSource={payables}
+                      rowSelection={{
+                        selectedRowKeys: selectedPayableIds,
+                        onChange: (keys) => setSelectedPayableIds(keys),
+                        getCheckboxProps: (r) => ({
+                          disabled: r.status !== 'OPEN' && r.status !== 'PARTIAL',
+                        }),
+                      }}
                       scroll={{ x: 'max-content' }}
                       pagination={{ pageSize: 6, hideOnSinglePage: true }}
                       locale={{
                         emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无应付单据" />,
+                      }}
+                    />
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>批量请款单台账（Payment Request · 桥接提现回单后自动核销为已出款）</div>
+                    <Table<GenericRow>
+                      size="small"
+                      rowKey={(r, i) => String(r.id ?? r.requestNo ?? i)}
+                      columns={paymentRequestCols}
+                      dataSource={paymentRequests}
+                      scroll={{ x: 'max-content' }}
+                      pagination={{ pageSize: 5, hideOnSinglePage: true }}
+                      locale={{
+                        emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无批量请款单" />,
                       }}
                     />
                   </div>
@@ -447,6 +672,34 @@ export const ApOwnerConsole: React.FC = () => {
                         <span>审批批次</span>
                       </button>
                     </PermissionGuard>
+                    <PermissionGuard code="owner:settlement:view">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          const data = await run('加载结算批次列表', () => apOwnerApi.listSettlements());
+                          if (data) setSettlements(asArray(data));
+                        }}
+                      >
+                        <ArrowClockwise size={14} aria-hidden="true" />
+                        <span>刷新结算批次</span>
+                      </button>
+                    </PermissionGuard>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>业主结算批次台账（审批后经 RabbitMQ 自动生成 AP 应付单，回单出款后自动回写已结算）</div>
+                    <Table<GenericRow>
+                      size="small"
+                      rowKey={(r, i) => String(r.id ?? r.batchNo ?? i)}
+                      columns={settlementCols}
+                      dataSource={settlements}
+                      scroll={{ x: 'max-content' }}
+                      pagination={{ pageSize: 5, hideOnSinglePage: true }}
+                      locale={{
+                        emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无业主结算批次" />,
+                      }}
+                    />
                   </div>
 
                   <Table<GenericRow>

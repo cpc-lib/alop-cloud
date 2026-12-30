@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { App as AntApp, Steps, Tag } from 'antd';
+import { App as AntApp, Steps, Table, Tag } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import {
   Bank,
   CheckCircle,
@@ -12,6 +13,7 @@ import {
   WarningCircle,
 } from '@phosphor-icons/react';
 import {
+  accrueSaleCommission,
   applySaleCancellation,
   approveSaleCancellation,
   completeTitleTransfer,
@@ -20,9 +22,14 @@ import {
   createEscrowAccount,
   createSalePermit,
   createSaleSubscription,
+  listSaleMilestones,
+  markSaleCommissionEligible,
+  recordSaleMortgage,
   settleSaleArea,
+  settleSaleMilestone,
   signSaleContract,
   submitOnlineFiling,
+  type SaleMilestoneView,
 } from '@/api/sales';
 import { ConsoleHeader } from '@/components/ConsoleHeader';
 import { PayloadInspector, type OperationResult } from '@/components/PayloadInspector';
@@ -44,6 +51,74 @@ export const SalesPresaleConsole: React.FC = () => {
   const [areaRule, setAreaRule] = useState<'TIERED_3PCT' | 'EXACT_LINEAR'>('TIERED_3PCT');
   const [certNo, setCertNo] = useState('CERT-2026-001');
   const [govFilingNo, setGovFilingNo] = useState('GOV-2026-001');
+  const [brokerSupplierId, setBrokerSupplierId] = useState('987001');
+  const [milestones, setMilestones] = useState<SaleMilestoneView[]>([]);
+
+  const milestoneCols: ColumnsType<SaleMilestoneView> = [
+    {
+      title: '期次',
+      dataIndex: 'milestoneSeq',
+      key: 'milestoneSeq',
+      width: 64,
+      render: (v: number) => <span className="alop-mono">#{v}</span>,
+    },
+    {
+      title: '款项类型',
+      dataIndex: 'milestoneType',
+      key: 'milestoneType',
+      width: 160,
+      render: (v: string) => <span className="alop-mono" style={{ whiteSpace: 'nowrap' }}>{v}</span>,
+    },
+    {
+      title: '应收 / 已付',
+      key: 'amt',
+      width: 165,
+      render: (_, r) => (
+        <span className="alop-mono" style={{ whiteSpace: 'nowrap' }}>
+          ¥{Number(r.plannedAmount).toFixed(2)} / ¥{Number(r.paidAmount).toFixed(2)}
+        </span>
+      ),
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      width: 96,
+      render: (v: string) => (
+        <Tag color={v === 'SETTLED' ? 'green' : 'blue'} style={{ marginInlineEnd: 0, whiteSpace: 'nowrap' }}>
+          {v}
+        </Tag>
+      ),
+    },
+    {
+      title: '操作',
+      key: 'act',
+      width: 90,
+      render: (_, r) =>
+        r.status !== 'SETTLED' ? (
+          <button
+            type="button"
+            style={{ padding: '2px 8px', fontSize: 12, whiteSpace: 'nowrap' }}
+            disabled={busy}
+            onClick={() =>
+              run(`结清里程碑 #${r.milestoneSeq}`, async () => {
+                const rem = Math.max(0, Number(r.plannedAmount) - Number(r.paidAmount));
+                const res = await settleSaleMilestone(r.id, { paidAmount: rem, version: r.version });
+                if (contractId) {
+                  const list = await listSaleMilestones(Number(contractId));
+                  setMilestones(list.items || []);
+                }
+                return res;
+              })
+            }
+          >
+            结清款项
+          </button>
+        ) : (
+          <span style={{ color: '#94a3b8', fontSize: 12 }}>已结清</span>
+        ),
+    },
+  ];
 
   const run = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -415,17 +490,72 @@ export const SalesPresaleConsole: React.FC = () => {
                 className="alop-action-primary"
                 disabled={busy || !contractId}
                 onClick={() =>
-                  run(`面积补退差结算 (${areaRule})`, () =>
-                    settleSaleArea(Number(contractId), {
+                  run(`面积补退差结算 (${areaRule})`, async () => {
+                    const r = await settleSaleArea(Number(contractId), {
                       measuredArea: Number(measuredArea),
                       rule: areaRule,
                       excessRefundMultiplier: 2.0,
-                    })
-                  )
+                    });
+                    const list = await listSaleMilestones(Number(contractId));
+                    setMilestones(list.items || []);
+                    return r;
+                  })
                 }
               >
                 <Scales size={15} aria-hidden="true" />
                 <span>6. 面积补退差结算</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy || !contractId}
+                onClick={() =>
+                  run('加载付款里程碑', async () => {
+                    const list = await listSaleMilestones(Number(contractId));
+                    setMilestones(list.items || []);
+                    return list;
+                  })
+                }
+              >
+                <span>6b. 加载里程碑</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy || !contractId || !escrowId}
+                onClick={() =>
+                  run('登记按揭放款 (DISBURSED)', () =>
+                    recordSaleMortgage(Number(contractId), {
+                      bankCode: 'ICBC',
+                      bankName: '工商银行个人按揭中心',
+                      loanAmount: 1400000,
+                      termMonths: 360,
+                      escrowAccountId: Number(escrowId),
+                      status: 'DISBURSED',
+                    })
+                  )
+                }
+              >
+                <Bank size={15} aria-hidden="true" />
+                <span>6c. 登记按揭放款</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy || !contractId}
+                onClick={() =>
+                  run('计提并生效渠道佣金 (→ AP)', async () => {
+                    const comm = await accrueSaleCommission(Number(contractId), {
+                      channelType: 'AGENCY',
+                      supplierId: Number(brokerSupplierId) || 987001,
+                      baseAmount: 2000000,
+                      rate: 0.015,
+                      triggerStage: 'FILED',
+                      initialStatus: 'ACCRUED',
+                    });
+                    const eligible = await markSaleCommissionEligible(comm.id, 0);
+                    return { commission: comm, eligible };
+                  })
+                }
+              >
+                <span>6d. 渠道佣金生效</span>
               </button>
               <button
                 type="button"
@@ -445,6 +575,27 @@ export const SalesPresaleConsole: React.FC = () => {
                 <span>7. 完成产权过户</span>
               </button>
             </div>
+
+            <div className="alop-inline-field" style={{ maxWidth: 260 }}>
+              <label htmlFor="sale-broker-sup">渠道分销供应商 ID（用于步骤 6d）</label>
+              <input
+                id="sale-broker-sup"
+                value={brokerSupplierId}
+                onChange={(e) => setBrokerSupplierId(e.target.value)}
+                placeholder="987001"
+              />
+            </div>
+
+            {milestones.length > 0 && (
+              <Table<SaleMilestoneView>
+                size="small"
+                rowKey="id"
+                columns={milestoneCols}
+                dataSource={milestones}
+                pagination={false}
+                scroll={{ x: 'max-content' }}
+              />
+            )}
           </div>
         </div>
 
