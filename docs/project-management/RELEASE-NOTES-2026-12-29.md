@@ -52,8 +52,8 @@
 - **非资金辅助域深度闭环加固（Loop 14–17）与平台级契约修复**：
   - `alop-crm` 修复 `convertLead` 原子 CAS 转化并补齐商机阶段推进（含 `opportunity_stage_history`）、带看完成与网关路由；
   - `alop-operations` 在 Compose / K8s 全环境开启 `ALOP_OPERATIONS_HR_LEAVE_APPROVAL_GATE_ENABLED=true` 贯通 Dubbo 3 请假审批流与 SoD 拦截；
-  - `alop-integration` 补齐任务创建及导入/导出列表与完结闭环（关联 `alop-file` 真实 RustFS `fileId`）；`alop-notification` 支持定向 `recipientRefId` 站内信入队；
-  - 修复 `IntegrationFileConsole` / `ResourceMediaStudio` / `NotificationTenantConsole` 4 处前后端字段/枚举契约缺陷；补齐 `seed_demo_data.py` 22 项缺失权限（`75/75` 全覆盖）与 `alop-assets` 私有桶；`verify_closed_loops.py` 扩充至 **17 大闭环 / 75 项断言**。
+  - `alop-integration` 补齐任务创建及导入/导出列表与完结闭环（关联 `alop-file` 真实 RustFS `fileId`），并修复 `InternalIntegrationStatusController` 在 `/internal/**` 区解析 `X-Tenant-Id` 的缺陷；`alop-notification` 支持定向 `recipientRefId` 站内信入队；
+  - 修复 `IntegrationFileConsole` / `ResourceMediaStudio` / `NotificationTenantConsole` 4 处前后端字段/枚举契约缺陷；补齐 `seed_demo_data.py` 22 项缺失权限（`75/75` 全覆盖）与 `alop-assets` 私有桶；`verify_closed_loops.py` 扩充至 **17 大闭环 / 75 项断言** 并在 32 容器实机跑通 **`75/75 PASSED, 0 FAILED`**。
 
 ---
 
@@ -63,7 +63,7 @@
 | --- | --- | --- |
 | **后端全仓 88 模块打包与单测** | `mvn -f backend/pom.xml clean package "-Dmaven.compiler.useIncrementalCompilation=false" -B` | **88/88 模块 `BUILD SUCCESS`，`22/22` Fat JAR，`1,083/1,083 PASS`（42 个测试子模块，`0 Failures / 0 Errors / 0 Skipped`）** |
 | **真实中间件并发与故障注入 IT** | `python scripts/verify_rabbit_mysql_docker.py`（MySQL 8.4 + RabbitMQ 3.13 + Redis 7） | **13/13 IT 类 / `50/50 PASS`**（含 `DurableSagaFaultInjectionIT` 3/3，临时容器零残留） |
-| **32 容器空库冷启动 13 大全链路闭环** | `start_local_stack.py --skip-build --nacos-rpc` → `seed_demo_data.py` → `verify_closed_loops.py --nacos-url http://127.0.0.1:8848` | **32/32 容器 healthy，SUMMARY: `65/65 PASSED, 0 FAILED`**（L1–L13 全绿：覆盖租赁/支付/报修/开票/Saga/强Token/Nacos+Sentinel+Dubbo3/治理审计，以及 **L11 业主托管分成 3/3**、**L12 预售认购过户 6/6**、**L13 供应商多单批量付款回执 2/2**） |
+| **32 容器空库冷启动 17 大全链路闭环** | `start_local_stack.py --skip-build --nacos-rpc` → `seed_demo_data.py` → `verify_closed_loops.py --nacos-url http://127.0.0.1:8848` | **32/32 容器 healthy，SUMMARY: `75/75 PASSED, 0 FAILED`**（L1–L17 全绿：覆盖全部 22 微服务，含 L11 业主托管分成 3/3、L12 预售认购过户 6/6、L13 供应商批量付款回执 2/2、**L14 CRM 3/3**、**L15 HR 请假审批与运维 SLA 3/3**、**L16 真实 RustFS SigV4 与集成任务 2/2**、**L17 通知多通道与 HMAC 防重放 2/2**） |
 | **三端前端生产构建** | `alop-admin-web` (`tsc --noEmit && vite build`) + `alop-miniapp` (`build:h5` & `build:mp-weixin`) | **3/3 全部 PASS**（最新 `alop-admin-web` `12.46s`），零跨目录相对导入（`frontend_rel_imports=0`） |
 | **双端真机浏览器 E2E 核验** | `5173` 管理端（含微服务治理控制台 22 服务 / 6 契约 / 13 规则）+ `5174` 用户端 H5 | **0 控制台报错、0 异常 5xx**，实景房源图正常渲染 |
 | **上线前静态门禁（K8s / Nacos / RBAC / 红线审计）** | `python scripts/verify_production_readiness.py` | **`GO_LIVE_GATE: ALL CHECKS PASSED`**：`SPEC_EXIT=0`、`k8s_docs=68`、`dubbo_ports=21/21`、`nacos_ns=alop`、`gov_alerts=4/4`、`secret_parity=36/36`、HR/报价审批门禁双开、`RBAC 75/75` 全覆盖、5 份 Nacos JSON 零密文、前端 0 相对导入、Mapper XML 0 悲观锁 / 0 `Map resultType` / 0 MySQL `SET` 求值隐患 |

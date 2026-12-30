@@ -2926,7 +2926,8 @@ def run_loop_14_crm_lifecycle(
         )
         resv_id = (r_rv.get("data") or {}).get("id") or (r_rv.get("data") or {}).get("reservationId")
         c_rvc, _ = req("POST", f"{GW}/api/admin/v1/reservations/{resv_id}/confirm", {"version": 0}, token=alice_tok)
-        c_rvx, _ = req("POST", f"{GW}/api/admin/v1/reservations/{resv_id}/cancel", {"version": 1, "reason": "E2E cleanup"}, token=alice_tok)
+        # Confirmed reservation cannot be directly cancelled (409 guard)
+        c_rvx_409, _ = req("POST", f"{GW}/api/admin/v1/reservations/{resv_id}/cancel", {"version": 1, "reason": "after confirm"}, token=alice_tok)
 
         int_ok = True
         c_int_no, c_int_ok = 0, 0
@@ -2939,18 +2940,18 @@ def run_loop_14_crm_lifecycle(
             c_st1 == 200 and (r_st1.get("data") or {}).get("stage") == "QUOTATION"
             and c_st2 == 200 and (r_st2.get("data") or {}).get("stage") == "RESERVATION"
             and stage_hist == 2
-            and c_rv == 200 and resv_id is not None and c_rvc == 200 and c_rvx == 200
+            and c_rv == 200 and resv_id is not None and c_rvc == 200 and c_rvx_409 == 409
             and int_ok
         )
         record(
             loop,
-            "Opportunity stage history -> Reservation link (HELD->CONFIRMED->CANCELLED) -> Internal 360 strong-token",
+            "Opportunity stage history -> Reservation link (HELD->CONFIRMED, post-confirm cancel 409) -> Internal 360 strong-token",
             ok_3,
-            f"st1={c_st1}, st2={c_st2}, hist={stage_hist}, resv={resv_id}({c_rv}/{c_rvc}/{c_rvx}), int={c_int_no}/{c_int_ok}",
+            f"st1={c_st1}, st2={c_st2}, hist={stage_hist}, resv={resv_id}({c_rv}/{c_rvc}/{c_rvx_409}), int={c_int_no}/{c_int_ok}",
         )
     finally:
         if resv_id is not None:
-            mysql_exec("alop_reservation", f"DELETE FROM resource_occupancy WHERE tenant_id = 100 AND reservation_id = {resv_id};")
+            mysql_exec("alop_reservation", f"DELETE FROM resource_occupancy WHERE tenant_id = 100 AND source_type = 'RESERVATION' AND source_id = {resv_id};")
             mysql_exec("alop_reservation", f"DELETE FROM reservation_item WHERE tenant_id = 100 AND reservation_id = {resv_id};")
             mysql_exec("alop_reservation", f"DELETE FROM reservation WHERE tenant_id = 100 AND id = {resv_id};")
         if quote_id is not None:
@@ -3041,7 +3042,7 @@ def run_loop_15_hr_leave_workflow_and_ops_sla(
         wf_pk = (r_inst.get("data") or {}).get("id")
         c_pt, r_pt = req("GET", f"{GW}/api/admin/v1/workflow/tasks/pending", token=alice_tok)
         wf_task = next(
-            (t for t in (r_pt.get("data") or []) if t.get("workflowInstanceId") == wf_pk),
+            (t for t in (r_pt.get("data") or []) if t.get("instanceRecordId") == wf_pk),
             None,
         )
         c_comp, r_comp = (0, {})
@@ -3230,8 +3231,8 @@ def run_loop_16_file_rustfs_and_integration_lifecycle(
         f_int_ok = True
         c_fi_no, c_fi_ok = 0, 0
         if internal_token:
-            c_fi_no, _ = req_internal("GET", f"{FILE_DIRECT}/internal/v1/files/{clean_file_id}", internal_token=None, tenant_id="100")
-            c_fi_ok, _ = req_internal("GET", f"{FILE_DIRECT}/internal/v1/files/{clean_file_id}", internal_token=internal_token, tenant_id="100")
+            c_fi_no, _ = req_internal("GET", f"{FILE_DIRECT}/internal/v1/files/{clean_file_id}?tenantId=100", internal_token=None, tenant_id="100")
+            c_fi_ok, _ = req_internal("GET", f"{FILE_DIRECT}/internal/v1/files/{clean_file_id}?tenantId=100", internal_token=internal_token, tenant_id="100")
             f_int_ok = c_fi_no == 403 and c_fi_ok == 200
 
         ok_1 = (
