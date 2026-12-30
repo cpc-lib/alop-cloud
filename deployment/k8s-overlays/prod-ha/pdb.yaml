@@ -1,0 +1,88 @@
+# PodDisruptionBudgets ensuring zero-downtime rolling upgrades & mTLS certificate rotations.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: nacos-pdb
+  namespace: alop-cloud
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: nacos
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: alop-gateway-pdb
+  namespace: alop-cloud
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: alop-gateway
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: alop-iam-pdb
+  namespace: alop-cloud
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: alop-iam
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: alop-tenant-pdb
+  namespace: alop-cloud
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: alop-tenant
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: alop-payment-pdb
+  namespace: alop-cloud
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: alop-payment
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: alop-finance-pdb
+  namespace: alop-cloud
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: alop-finance
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: alop-agreement-pdb
+  namespace: alop-cloud
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: alop-agreement
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: alop-billing-pdb
+  namespace: alop-cloud
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: alop-billing

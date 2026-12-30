@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alop-common-config
+  namespace: alop-cloud
+data:
+  SPRING_PROFILES_ACTIVE: "prod,nacos"
+  SPRING_CLOUD_DISCOVERY_ENABLED: "true"
+  SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "true"
+  ALOP_SENTINEL_ENABLED: "true"
+  ALOP_RPC_ENABLED: "true"
+  ALOP_INTERNAL_ZONE_ENABLED: "true"

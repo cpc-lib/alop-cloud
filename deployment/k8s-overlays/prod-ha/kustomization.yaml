@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Production HA overlay for ALOP Cloud V7.0:
+#   - 3-node HA Nacos cluster backed by external MySQL (zero standalone Derby)
+#   - Enables Nacos discovery, Sentinel governance, Dubbo 3 Triple RPC & strong-token /internal/** zone
+#   - Adds PodDisruptionBudgets for critical control-plane and payment/finance services
+#   - Adds zero-trust NetworkPolicies restricting Nacos/Sentinel/Dubbo/Internal ports to alop-cloud
+resources:
+  - ../../k8s
+  - pdb.yaml
+  - networkpolicy.yaml
+
+patches:
+  - path: patch-configmap-prod-ha.yaml
+  - path: patch-nacos-ha.yaml

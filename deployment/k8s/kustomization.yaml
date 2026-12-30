@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Base Kubernetes manifests for ALOP Cloud V7.0.
+# Apply secrets via SealedSecrets / External Secrets Operator (see secrets.example.yaml / external-secrets.example.yaml).
+# Apply prometheus-alerts.yaml separately on clusters with Prometheus Operator CRDs installed.
+resources:
+  - namespace.yaml
+  - configmap-common.yaml
+  - nacos-sentinel.yaml
+  - gateway-deployment.yaml
+  - services.yaml
+  - frontends.yaml
+  - ingress.yaml
+  - cronjobs.yaml
+  - zipkin.yaml

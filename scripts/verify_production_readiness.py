@@ -64,8 +64,14 @@ def check_k8s_manifests() -> None:
     example_secret_keys: set[str] = set()
     eso_secret_keys: set[str] = set()
 
-    for p in sorted(k8s_dir.glob("*.yaml")):
-        for d in yaml.safe_load_all(p.read_text(encoding="utf-8")):
+    k8s_files = sorted(k8s_dir.rglob("*.yaml")) + sorted((ROOT / "deployment" / "k8s-overlays").rglob("*.yaml"))
+    for p in k8s_files:
+        if p.name == "kustomization.yaml":
+            continue
+        raw_txt = p.read_text(encoding="utf-8")
+        if p.name == "cronjobs.yaml" and "X-Internal-Auth-Token" in raw_txt:
+            raise AssertionError("cronjobs.yaml uses forbidden X-Internal-Auth-Token instead of X-Internal-Token")
+        for d in yaml.safe_load_all(raw_txt):
             if not d:
                 continue
             docs += 1
@@ -85,7 +91,9 @@ def check_k8s_manifests() -> None:
                         if sk:
                             eso_secret_keys.add(sk)
             if kind == "ConfigMap" and name == "alop-common-config":
-                nacos_ns = (d.get("data") or {}).get("ALOP_NACOS_NAMESPACE")
+                cm_data = d.get("data") or {}
+                if "ALOP_NACOS_NAMESPACE" in cm_data:
+                    nacos_ns = cm_data["ALOP_NACOS_NAMESPACE"]
             if kind in ("Deployment", "StatefulSet"):
                 containers = ((d.get("spec") or {}).get("template") or {}).get("spec", {}).get("containers", [])
                 for c in containers:
@@ -115,6 +123,18 @@ def check_k8s_manifests() -> None:
                             and e.get("name") == "ALOP_OPERATIONS_HR_LEAVE_APPROVAL_GATE_ENABLED"
                         ):
                             ops_hr_leave_gate = str(e.get("value")).lower() == "true"
+            if kind == "CronJob":
+                containers = (
+                    (((d.get("spec") or {}).get("jobTemplate") or {}).get("spec") or {})
+                    .get("template", {})
+                    .get("spec", {})
+                    .get("containers", [])
+                )
+                for c in containers:
+                    for e in c.get("env") or []:
+                        ref = (e.get("valueFrom") or {}).get("secretKeyRef")
+                        if ref and ref.get("name") == "alop-runtime-secrets" and ref.get("key"):
+                            referenced_secret_keys.add(ref["key"])
             if kind == "PrometheusRule":
                 for g in (d.get("spec") or {}).get("groups", []):
                     if g.get("name") == "alop.governance.sentinel_rpc":

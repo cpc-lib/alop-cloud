@@ -43,6 +43,17 @@ spec:
                 secretKeyRef:
                   name: alop-runtime-secrets
                   key: SPRING_DATA_REDIS_PASSWORD
+            - name: ALOP_MTLS_STORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: ALOP_MTLS_STORE_PASSWORD
+            - name: SPRING_APPLICATION_JSON
+              value: '{"spring":{"ssl":{"bundle":{"jks":{"iam-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
+          volumeMounts:
+            - name: mtls-certs
+              mountPath: /certs
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
@@ -62,6 +73,10 @@ spec:
             limits:
               cpu: "1000m"
               memory: "1Gi"
+      volumes:
+        - name: mtls-certs
+          secret:
+            secretName: alop-mtls-certs
 ---
 apiVersion: v1
 kind: Service

@@ -8,8 +8,19 @@
   "mp-weixin": {
     "appid": "",
     "setting": {
-      "urlCheck": true
+      "urlCheck": true,
+      "es6": true,
+      "minified": true
     },
-    "usingComponents": true
+    "usingComponents": true,
+    "__usePrivacyCheck__": true,
+    "permission": {
+      "scope.userLocation": {
+        "desc": "您的位置信息将用于查找附近可租房源与展示周边交通配套"
+      }
+    },
+    "requiredPrivateInfos": [
+      "getLocation"
+    ]
   }
 }

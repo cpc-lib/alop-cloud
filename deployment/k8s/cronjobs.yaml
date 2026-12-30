@@ -24,6 +24,8 @@ spec:
                     secretKeyRef:
                       name: alop-runtime-secrets
                       key: ALOP_INTERNAL_AUTH_TOKEN
+                - name: ALOP_CRON_TENANT_ID
+                  value: "100"
               command:
                 - sh
                 - -c
@@ -31,7 +33,8 @@ spec:
                   YESTERDAY=$(date -u -d "yesterday" +%F 2>/dev/null || date -u +%F)
                   echo "Triggering T+1 reconciliation check for ${YESTERDAY}"
                   curl -fsS -X POST "http://alop-finance:48112/internal/finance/v1/reconciliation/daily-trigger?statementDate=${YESTERDAY}" \
-                    -H "X-Internal-Auth-Token: ${ALOP_INTERNAL_AUTH_TOKEN}" || exit 1
+                    -H "X-Internal-Token: ${ALOP_INTERNAL_AUTH_TOKEN}" \
+                    -H "X-Tenant-Id: ${ALOP_CRON_TENANT_ID}" || exit 1
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -57,6 +60,8 @@ spec:
                     secretKeyRef:
                       name: alop-runtime-secrets
                       key: ALOP_INTERNAL_AUTH_TOKEN
+                - name: ALOP_CRON_TENANT_ID
+                  value: "100"
               command:
                 - sh
                 - -c
@@ -64,7 +69,8 @@ spec:
                   YESTERDAY=$(date -u -d "yesterday" +%F 2>/dev/null || date -u +%F)
                   echo "Triggering L3/L4/L5 five-layer check for ${YESTERDAY}"
                   curl -fsS -X POST "http://alop-finance:48112/internal/finance/v1/reconciliation/five-layer-trigger?statementDate=${YESTERDAY}" \
-                    -H "X-Internal-Auth-Token: ${ALOP_INTERNAL_AUTH_TOKEN}" || exit 1
+                    -H "X-Internal-Token: ${ALOP_INTERNAL_AUTH_TOKEN}" \
+                    -H "X-Tenant-Id: ${ALOP_CRON_TENANT_ID}" || exit 1
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -90,10 +96,13 @@ spec:
                     secretKeyRef:
                       name: alop-runtime-secrets
                       key: ALOP_INTERNAL_AUTH_TOKEN
+                - name: ALOP_CRON_TENANT_ID
+                  value: "100"
               command:
                 - sh
                 - -c
                 - |
                   echo "Scanning TENANT_DIRECT merchant certificate expiry (<30d alert)"
                   curl -fsS -X GET "http://alop-payment:48111/internal/payment/v1/merchants/cert-expiry-scan?warnDays=30" \
-                    -H "X-Internal-Auth-Token: ${ALOP_INTERNAL_AUTH_TOKEN}" || exit 1
+                    -H "X-Internal-Token: ${ALOP_INTERNAL_AUTH_TOKEN}" \
+                    -H "X-Tenant-Id: ${ALOP_CRON_TENANT_ID}" || exit 1

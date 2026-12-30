@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: nacos
+  namespace: alop-cloud
+spec:
+  replicas: 3
+  podManagementPolicy: Parallel
+  template:
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values: ["nacos"]
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: nacos
+          env:
+            - name: MODE
+              value: "cluster"
+            - name: NACOS_SERVERS
+              value: "nacos-0.nacos-headless.alop-cloud.svc.cluster.local:8848 nacos-1.nacos-headless.alop-cloud.svc.cluster.local:8848 nacos-2.nacos-headless.alop-cloud.svc.cluster.local:8848"
+            - name: SPRING_DATASOURCE_PLATFORM
+              value: "mysql"
+            - name: MYSQL_SERVICE_HOST
+              value: "mysql.alop-cloud.svc.cluster.local"
+            - name: MYSQL_SERVICE_PORT
+              value: "3306"
+            - name: MYSQL_SERVICE_DB_NAME
+              value: "alop_nacos"
+            - name: MYSQL_SERVICE_DB_PARAM
+              value: "characterEncoding=utf8&connectTimeout=1000&socketTimeout=3000&autoReconnect=true&useUnicode=true&useSSL=true&requireSSL=true&serverTimezone=UTC"
+            - name: MYSQL_SERVICE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: NACOS_MYSQL_USER
+            - name: MYSQL_SERVICE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alop-runtime-secrets
+                  key: NACOS_MYSQL_PASSWORD
