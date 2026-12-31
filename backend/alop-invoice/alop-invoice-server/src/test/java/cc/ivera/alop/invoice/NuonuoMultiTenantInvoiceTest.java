@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cc.ivera.alop.framework.common.error.BusinessException;
+import cc.ivera.alop.framework.security.CallbackReplayGuard;
+import cc.ivera.alop.framework.security.CallbackSecretResolver;
+import cc.ivera.alop.framework.security.InMemoryCallbackReplayGuard;
 import cc.ivera.alop.invoice.application.service.InvoiceProviderQueryPort;
 import cc.ivera.alop.invoice.application.service.InvoiceService;
 import cc.ivera.alop.invoice.domain.providerconfig.TenantInvoiceProviderConfig;
@@ -279,5 +282,95 @@ class NuonuoMultiTenantInvoiceTest {
     } finally {
       pdfServer.stop(0);
     }
+  }
+
+  @Test
+  void enforcesTimestampWindowNonceReplayGuardAndRetryableReleaseOnNuonuoCallback() {
+    Instant now = Instant.parse("2026-12-30T10:00:00Z");
+    Clock fixedClock = Clock.fixed(now, java.time.ZoneOffset.UTC);
+    String tsNow = String.valueOf(now.getEpochSecond());
+    String tsExpired = String.valueOf(now.minusSeconds(600).getEpochSecond());
+    InvoiceCallbackBinding binding = new InvoiceCallbackBinding(100L, "ISV_OAUTH", "91310000AAA", null);
+    CallbackSecretResolver secretResolver = CallbackSecretResolver.fromCsv("sec-v2", "sec-v1", "k1=sec-v1,k2=sec-v2");
+    AtomicInteger invocations = new AtomicInteger(0);
+    AtomicReference<Boolean> failNext = new AtomicReference<>(false);
+
+    InvoiceCallbackV1Controller controller = new InvoiceCallbackV1Controller(
+        orderNo -> "ORDER-REPLAY-1".equals(orderNo) ? Optional.of(binding) : Optional.empty(),
+        NuonuoCallbackKeyResolver.noop(),
+        secretResolver,
+        (b, payload) -> {
+          invocations.incrementAndGet();
+          if (Boolean.TRUE.equals(failNext.get())) {
+            throw new IllegalStateException("transient DB hiccup");
+          }
+          return new InvoiceCallbackV1Controller.CallbackResult("200", "accepted", b.tenantId(), "SYNCED");
+        },
+        true,
+        300L,
+        fixedClock,
+        new InMemoryCallbackReplayGuard(1000, fixedClock));
+
+    String body = "{\"orderNo\":\"ORDER-REPLAY-1\",\"salerTaxNum\":\"91310000AAA\"}";
+
+    // 1. Missing timestamp when requireTimestamp=true -> 403 TIMESTAMP_REQUIRED
+    String legacySig = InvoiceCallbackV1Controller.hmacSha256Hex("sec-v2", body);
+    ResponseEntity<InvoiceCallbackV1Controller.CallbackResult> noTs =
+        controller.nuonuoCallback(legacySig, null, null, null, body);
+    assertEquals(HttpStatus.FORBIDDEN, noTs.getStatusCode());
+    assertEquals("TIMESTAMP_REQUIRED", noTs.getBody().code());
+
+    // 2. Expired timestamp -> 403 TIMESTAMP_EXPIRED
+    String expiredSig = InvoiceCallbackV1Controller.hmacSha256Hex("sec-v2", tsExpired + ".n1." + body);
+    ResponseEntity<InvoiceCallbackV1Controller.CallbackResult> expired =
+        controller.nuonuoCallback(expiredSig, tsExpired, "n1", "k2", body);
+    assertEquals(HttpStatus.FORBIDDEN, expired.getStatusCode());
+    assertEquals("TIMESTAMP_EXPIRED", expired.getBody().code());
+
+    // 3. Transient 503 releases nonce so provider retry succeeds
+    failNext.set(true);
+    String retrySig = InvoiceCallbackV1Controller.hmacSha256Hex("sec-v1", tsNow + ".nonce-retry." + body);
+    ResponseEntity<InvoiceCallbackV1Controller.CallbackResult> transientErr =
+        controller.nuonuoCallback(retrySig, tsNow, "nonce-retry", "k1", body);
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, transientErr.getStatusCode());
+    assertEquals("INVOICE_CALLBACK_UNAVAILABLE", transientErr.getBody().code());
+
+    failNext.set(false);
+    ResponseEntity<InvoiceCallbackV1Controller.CallbackResult> retryOk =
+        controller.nuonuoCallback(retrySig, tsNow, "nonce-retry", "k1", body);
+    assertEquals(HttpStatus.OK, retryOk.getStatusCode());
+    assertEquals(2, invocations.get());
+
+    // 4. Replaying the same nonce after 200 -> 403 REPLAY_DETECTED
+    ResponseEntity<InvoiceCallbackV1Controller.CallbackResult> replayed =
+        controller.nuonuoCallback(retrySig, tsNow, "nonce-retry", "k1", body);
+    assertEquals(HttpStatus.FORBIDDEN, replayed.getStatusCode());
+    assertEquals("REPLAY_DETECTED", replayed.getBody().code());
+    assertEquals(2, invocations.get());
+
+    // 5. Replay store outage fails closed -> 503 REPLAY_STORE_UNAVAILABLE
+    CallbackReplayGuard failingGuard = new CallbackReplayGuard() {
+      @Override
+      public boolean tryAcquire(String key, Duration ttl) {
+        throw new CallbackReplayStoreException("redis down");
+      }
+
+      @Override
+      public void release(String key) {}
+    };
+    InvoiceCallbackV1Controller failClosedCtrl = new InvoiceCallbackV1Controller(
+        orderNo -> Optional.of(binding),
+        NuonuoCallbackKeyResolver.noop(),
+        secretResolver,
+        (b, payload) -> InvoiceCallbackV1Controller.CallbackResult.accepted(),
+        true,
+        300L,
+        fixedClock,
+        failingGuard);
+    String sigOutage = InvoiceCallbackV1Controller.hmacSha256Hex("sec-v2", tsNow + ".nonce-outage." + body);
+    ResponseEntity<InvoiceCallbackV1Controller.CallbackResult> storeDown =
+        failClosedCtrl.nuonuoCallback(sigOutage, tsNow, "nonce-outage", "k2", body);
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, storeDown.getStatusCode());
+    assertEquals("REPLAY_STORE_UNAVAILABLE", storeDown.getBody().code());
   }
 }

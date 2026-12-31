@@ -81,12 +81,19 @@ alop:
       batch-size: ${ALOP_SAGA_RECOVERY_BATCH_SIZE:50}
       lease-seconds: ${ALOP_SAGA_RECOVERY_LEASE_SECONDS:60}
   invoice:
+    callback:
+      require-timestamp: ${ALOP_INVOICE_CALLBACK_REQUIRE_TIMESTAMP:false}
+      tolerance-seconds: ${ALOP_INVOICE_CALLBACK_TOLERANCE_SECONDS:300}
+      replay-store: ${ALOP_INVOICE_CALLBACK_REPLAY_STORE:memory}
+      replay-key-prefix: ${ALOP_INVOICE_CALLBACK_REPLAY_KEY_PREFIX:alop:callback:nonce:invoice:}
     nuonuo:
       endpoint: ${ALOP_INVOICE_NUONUO_ENDPOINT:https://sdk.nuonuo.com/open/v1/services}
       app-key: ${ALOP_INVOICE_NUONUO_APP_KEY:}
       app-secret: ${ALOP_INVOICE_NUONUO_APP_SECRET:}
       access-token: ${ALOP_INVOICE_NUONUO_ACCESS_TOKEN:}
       callback-secret: ${ALOP_INVOICE_NUONUO_CALLBACK_SECRET:}
+      previous-callback-secret: ${ALOP_INVOICE_NUONUO_PREVIOUS_CALLBACK_SECRET:}
+      callback-key-secrets: ${ALOP_INVOICE_NUONUO_CALLBACK_KEY_SECRETS:}
       allowed-pdf-hosts: ${ALOP_INVOICE_NUONUO_ALLOWED_PDF_HOSTS:}
       allow-http-test-hosts: ${ALOP_INVOICE_NUONUO_ALLOW_HTTP_TEST_HOSTS:false}
       fallback-local-pdf: ${ALOP_INVOICE_NUONUO_FALLBACK_LOCAL_PDF:true}
@@ -115,6 +122,9 @@ management:
       probes:
         enabled: true
       show-details: never
+  health:
+    redis:
+      enabled: ${ALOP_REDIS_HEALTH_ENABLED:false}
   metrics:
     tags:
       application: ${spring.application.name}
