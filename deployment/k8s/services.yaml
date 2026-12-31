@@ -80,6 +80,11 @@ spec:
               key: SPRING_RABBITMQ_PASSWORD
         - name: ALOP_TENANT_EXPIRY_JOB_ENABLED
           value: 'true'
+        - name: SPRING_DATA_REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATA_REDIS_PASSWORD
         readinessProbe:
           httpGet:
             path: /actuator/health/readiness
@@ -473,6 +478,11 @@ spec:
               key: ALOP_MTLS_STORE_PASSWORD
         - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
           value: infra-client
+        - name: ALOP_INTERNAL_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INTERNAL_AUTH_TOKEN
         - name: SPRING_DATA_REDIS_PASSWORD
           valueFrom:
             secretKeyRef:
@@ -831,6 +841,11 @@ spec:
               key: ALOP_INTERNAL_AUTH_TOKEN
         - name: ALOP_RESERVATION_EXPIRE_JOB_ENABLED
           value: 'true'
+        - name: SPRING_DATA_REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATA_REDIS_PASSWORD
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"reservation-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         readinessProbe:
@@ -1051,6 +1066,13 @@ spec:
           value: agreement-client
         - name: ALOP_OUTBOX_RELAY_ENABLED
           value: 'true'
+        - name: ALOP_SALES_EXPIRE_JOB_ENABLED
+          value: 'true'
+        - name: SPRING_DATA_REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATA_REDIS_PASSWORD
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"agreement-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         - name: SPRING_RABBITMQ_USERNAME
@@ -1174,6 +1196,13 @@ spec:
           value: 'true'
         - name: ALOP_OUTBOX_RELAY_ENABLED
           value: 'true'
+        - name: ALOP_BILLING_GENERATE_JOB_ENABLED
+          value: 'true'
+        - name: SPRING_DATA_REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATA_REDIS_PASSWORD
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"billing-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         - name: SPRING_RABBITMQ_USERNAME
@@ -1573,6 +1602,11 @@ spec:
           value: 'true'
         - name: ALOP_FINANCE_OVERDUE_JOB_ENABLED
           value: 'true'
+        - name: SPRING_DATA_REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATA_REDIS_PASSWORD
         - name: ALOP_PAYMENT_INTERNAL_BASE_URL
           value: http://alop-payment.alop-cloud.svc.cluster.local:48111
         readinessProbe:
@@ -1718,6 +1752,13 @@ spec:
           value: invoice-client
         - name: ALOP_OUTBOX_RELAY_ENABLED
           value: 'true'
+        - name: ALOP_INVOICE_CALLBACK_REPLAY_STORE
+          value: redis
+        - name: SPRING_DATA_REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATA_REDIS_PASSWORD
         - name: ALOP_FINANCE_INTERNAL_BASE_URL
           value: http://alop-finance.alop-cloud.svc.cluster.local:48112
         - name: SPRING_RABBITMQ_USERNAME
@@ -1843,6 +1884,11 @@ spec:
           value: 'true'
         - name: ALOP_OUTBOX_RELAY_ENABLED
           value: 'true'
+        - name: SPRING_DATA_REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: SPRING_DATA_REDIS_PASSWORD
         - name: ALOP_AP_PAYOUT_QUERY_HMAC_SECRET
           valueFrom:
             secretKeyRef:
@@ -2102,6 +2148,11 @@ spec:
               key: SPRING_DATA_REDIS_PASSWORD
         - name: ALOP_NOTIFICATION_CALLBACK_REPLAY_STORE
           value: redis
+        - name: ALOP_INTERNAL_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INTERNAL_AUTH_TOKEN
         - name: ALOP_SMS_PROVIDER_SECRET
           valueFrom:
             secretKeyRef:
@@ -2345,6 +2396,11 @@ spec:
               key: ALOP_MTLS_STORE_PASSWORD
         - name: ALOP_DOWNSTREAM_JWKS_SSL_BUNDLE
           value: search-client
+        - name: ALOP_INTERNAL_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: alop-runtime-secrets
+              key: ALOP_INTERNAL_AUTH_TOKEN
         - name: SPRING_APPLICATION_JSON
           value: '{"spring":{"ssl":{"bundle":{"jks":{"search-client":{"keystore":{"location":"file:/certs/client.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"},"truststore":{"location":"file:/certs/truststore.p12","password":"${ALOP_MTLS_STORE_PASSWORD}","type":"PKCS12"}}}}}}}'
         - name: SPRING_RABBITMQ_USERNAME

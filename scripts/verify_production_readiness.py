@@ -60,6 +60,12 @@ def check_k8s_manifests() -> None:
     ops_quote_gate = False
     ops_hr_leave_gate = False
     nacos_ns = None
+    saga_recovery_enabled = False
+    callback_ts_flags: dict[str, bool] = {}
+    internal_token_svcs: set[str] = set()
+    redis_pw_svcs: set[str] = set()
+    outbox_relay_svcs: set[str] = set()
+    callback_replay_stores: dict[str, str] = {}
     sentinel_alerts: list[str] = []
     referenced_secret_keys: set[str] = set()
     example_secret_keys: set[str] = set()
@@ -97,6 +103,15 @@ def check_k8s_manifests() -> None:
                 cm_data = d.get("data") or {}
                 if "ALOP_NACOS_NAMESPACE" in cm_data:
                     nacos_ns = cm_data["ALOP_NACOS_NAMESPACE"]
+                if "ALOP_SAGA_RECOVERY_ENABLED" in cm_data:
+                    saga_recovery_enabled = str(cm_data["ALOP_SAGA_RECOVERY_ENABLED"]).lower() == "true"
+                for cb_key in (
+                    "ALOP_PAYMENT_CALLBACK_REQUIRE_TIMESTAMP",
+                    "ALOP_NOTIFICATION_CALLBACK_REQUIRE_TIMESTAMP",
+                    "ALOP_INVOICE_CALLBACK_REQUIRE_TIMESTAMP",
+                ):
+                    if cb_key in cm_data:
+                        callback_ts_flags[cb_key] = str(cm_data[cb_key]).lower() == "true"
             if kind in ("Deployment", "StatefulSet"):
                 containers = ((d.get("spec") or {}).get("template") or {}).get("spec", {}).get("containers", [])
                 for c in containers:
@@ -112,25 +127,41 @@ def check_k8s_manifests() -> None:
                         ref = (e.get("valueFrom") or {}).get("secretKeyRef")
                         if ref and ref.get("name") == "alop-runtime-secrets" and ref.get("key"):
                             referenced_secret_keys.add(ref["key"])
-                        if c.get("name") == "alop-infra" and e.get("name") == "ALOP_GOVERNANCE_GATEWAY_ACTUATOR_URL":
+                        svc_cname = c.get("name", "")
+                        ename = e.get("name", "")
+                        eval_str = str(e.get("value", "")).lower()
+                        if kind == "StatefulSet" and p.name == "services.yaml":
+                            if ename == "ALOP_INTERNAL_AUTH_TOKEN":
+                                internal_token_svcs.add(svc_cname)
+                            if ename == "SPRING_DATA_REDIS_PASSWORD":
+                                redis_pw_svcs.add(svc_cname)
+                            if ename == "ALOP_OUTBOX_RELAY_ENABLED" and eval_str == "true":
+                                outbox_relay_svcs.add(svc_cname)
+                            if ename in (
+                                "ALOP_PAYMENT_CALLBACK_REPLAY_STORE",
+                                "ALOP_NOTIFICATION_CALLBACK_REPLAY_STORE",
+                                "ALOP_INVOICE_CALLBACK_REPLAY_STORE",
+                            ):
+                                callback_replay_stores[ename] = eval_str
+                        if svc_cname == "alop-infra" and ename == "ALOP_GOVERNANCE_GATEWAY_ACTUATOR_URL":
                             infra_gw_url = True
-                        if c.get("name") == "alop-owner-settlement" and e.get("name") == "ALOP_OUTBOX_RELAY_ENABLED":
-                            owner_outbox = str(e.get("value")).lower() == "true"
+                        if svc_cname == "alop-owner-settlement" and ename == "ALOP_OUTBOX_RELAY_ENABLED":
+                            owner_outbox = eval_str == "true"
                         if (
-                            c.get("name") == "alop-owner-settlement"
-                            and e.get("name") == "ALOP_OWNER_SETTLEMENT_CONSUMER_ENABLED"
+                            svc_cname == "alop-owner-settlement"
+                            and ename == "ALOP_OWNER_SETTLEMENT_CONSUMER_ENABLED"
                         ):
-                            owner_consumer = str(e.get("value")).lower() == "true"
+                            owner_consumer = eval_str == "true"
                         if (
-                            c.get("name") == "alop-operations"
-                            and e.get("name") == "ALOP_OPERATIONS_QUOTE_APPROVAL_GATE_ENABLED"
+                            svc_cname == "alop-operations"
+                            and ename == "ALOP_OPERATIONS_QUOTE_APPROVAL_GATE_ENABLED"
                         ):
-                            ops_quote_gate = str(e.get("value")).lower() == "true"
+                            ops_quote_gate = eval_str == "true"
                         if (
-                            c.get("name") == "alop-operations"
-                            and e.get("name") == "ALOP_OPERATIONS_HR_LEAVE_APPROVAL_GATE_ENABLED"
+                            svc_cname == "alop-operations"
+                            and ename == "ALOP_OPERATIONS_HR_LEAVE_APPROVAL_GATE_ENABLED"
                         ):
-                            ops_hr_leave_gate = str(e.get("value")).lower() == "true"
+                            ops_hr_leave_gate = eval_str == "true"
             if kind == "CronJob":
                 containers = (
                     (((d.get("spec") or {}).get("jobTemplate") or {}).get("spec") or {})
@@ -149,7 +180,51 @@ def check_k8s_manifests() -> None:
                         sentinel_alerts = [r.get("alert") for r in g.get("rules", [])]
 
     assert nacos_ns == "alop", f"Expected ALOP_NACOS_NAMESPACE=alop, got {nacos_ns}"
+    assert saga_recovery_enabled, "alop-common-config must set ALOP_SAGA_RECOVERY_ENABLED=true"
     assert dubbo_ports == 21, f"Expected 21 StatefulSet dubbo-tri ports, got {dubbo_ports}"
+    assert len(internal_token_svcs) == 21, (
+        f"Expected 21/21 StatefulSets to mount ALOP_INTERNAL_AUTH_TOKEN, got {len(internal_token_svcs)}: {sorted(internal_token_svcs)}"
+    )
+    for cb_key in (
+        "ALOP_PAYMENT_CALLBACK_REQUIRE_TIMESTAMP",
+        "ALOP_NOTIFICATION_CALLBACK_REQUIRE_TIMESTAMP",
+        "ALOP_INVOICE_CALLBACK_REQUIRE_TIMESTAMP",
+    ):
+        assert callback_ts_flags.get(cb_key) is True, f"alop-common-config missing {cb_key}=true"
+    for store_key in (
+        "ALOP_PAYMENT_CALLBACK_REPLAY_STORE",
+        "ALOP_NOTIFICATION_CALLBACK_REPLAY_STORE",
+        "ALOP_INVOICE_CALLBACK_REPLAY_STORE",
+    ):
+        assert callback_replay_stores.get(store_key) == "redis", f"services.yaml missing {store_key}=redis"
+    expected_outbox_svcs = {
+        "alop-agreement",
+        "alop-ap",
+        "alop-asset",
+        "alop-billing",
+        "alop-finance",
+        "alop-invoice",
+        "alop-operations",
+        "alop-owner-settlement",
+        "alop-payment",
+    }
+    missing_outbox = sorted(expected_outbox_svcs - outbox_relay_svcs)
+    assert not missing_outbox, f"services.yaml missing ALOP_OUTBOX_RELAY_ENABLED=true on: {missing_outbox}"
+    expected_redis_svcs = {
+        "alop-agreement",
+        "alop-ap",
+        "alop-billing",
+        "alop-finance",
+        "alop-iam",
+        "alop-infra",
+        "alop-invoice",
+        "alop-notification",
+        "alop-payment",
+        "alop-reservation",
+        "alop-tenant",
+    }
+    missing_redis_pw = sorted(expected_redis_svcs - redis_pw_svcs)
+    assert not missing_redis_pw, f"services.yaml missing SPRING_DATA_REDIS_PASSWORD on: {missing_redis_pw}"
     assert infra_gw_url, "alop-infra missing ALOP_GOVERNANCE_GATEWAY_ACTUATOR_URL"
     assert owner_outbox and owner_consumer, "alop-owner-settlement missing Outbox/Consumer flags"
     assert ops_quote_gate and ops_hr_leave_gate, "alop-operations missing quote/HR leave approval gate flags"
@@ -172,7 +247,9 @@ def check_k8s_manifests() -> None:
             )
 
     print(
-        f"[PASS] K8s manifests: docs={docs}, dubbo_ports={dubbo_ports}/21, worker_strides=21/21(>=32), "
+        f"[PASS] K8s manifests: docs={docs}, dubbo_ports={dubbo_ports}/21, internal_tokens={len(internal_token_svcs)}/21, "
+        f"redis_mounts={len(redis_pw_svcs)}/11, outbox_relays={len(outbox_relay_svcs)}/9, saga_recovery=true, "
+        f"cb_replay=3/3(redis+ts), worker_strides=21/21(>=32), "
         f"nacos_ns={nacos_ns}, gov_alerts={len(sentinel_alerts)}/4, "
         f"secret_parity={len(referenced_secret_keys)}/{len(referenced_secret_keys)}"
     )
@@ -285,9 +362,55 @@ def check_grafana_dashboards() -> None:
     print(f"[PASS] Grafana production dashboards: {len(dashboards)} valid JSONs, {len(all_exprs)} PromQL queries verified")
 
 
+def check_scheduled_job_locks_and_redis_wiring() -> None:
+    expected_redis_modules = {
+        "alop-agreement-server",
+        "alop-ap-server",
+        "alop-billing-server",
+        "alop-finance-server",
+        "alop-iam-server",
+        "alop-infra-server",
+        "alop-invoice-server",
+        "alop-notification-server",
+        "alop-payment-server",
+        "alop-reservation-server",
+        "alop-tenant-server",
+    }
+    missing_redis_dep: list[str] = []
+    for mod in sorted(expected_redis_modules):
+        poms = list((ROOT / "backend").rglob(f"{mod}/pom.xml"))
+        assert len(poms) == 1, f"Expected single pom.xml for {mod}, found {poms}"
+        if "alop-spring-boot-starter-redis" not in poms[0].read_text(encoding="utf-8"):
+            missing_redis_dep.append(mod)
+    assert not missing_redis_dep, f"Services missing alop-spring-boot-starter-redis in pom.xml: {missing_redis_dep}"
+
+    unguarded_jobs: list[str] = []
+    guarded_count = 0
+    for java_file in sorted((ROOT / "backend").rglob("*.java")):
+        norm = str(java_file).replace("\\", "/")
+        if "/src/main/" not in norm or "target" in java_file.parts:
+            continue
+        txt = java_file.read_text(encoding="utf-8", errors="ignore")
+        if "@Scheduled" not in txt:
+            continue
+        if java_file.name.endswith("OutboxRelayConfiguration.java") or java_file.name.endswith("SagaConfiguration.java"):
+            continue
+        if "DistributedLockClient" in txt and "runIfAcquired(" in txt:
+            guarded_count += 1
+        else:
+            unguarded_jobs.append(str(java_file.relative_to(ROOT)))
+    assert not unguarded_jobs, f"Unguarded multi-replica @Scheduled jobs without DistributedLockClient: {unguarded_jobs}"
+    assert guarded_count >= 10, f"Expected >=10 guarded @Scheduled jobs, got {guarded_count}"
+    print(
+        f"[PASS] Multi-replica scheduled job locks & Redis starter wiring: "
+        f"{guarded_count}/{guarded_count} jobs guarded, {len(expected_redis_modules)}/{len(expected_redis_modules)} Redis POMs verified"
+    )
+
+
 def main() -> int:
     check_frozen_spec()
     check_k8s_manifests()
+    check_scheduled_job_locks_and_redis_wiring()
     check_nacos_rules_dry_run()
     check_grafana_dashboards()
     check_frontend_imports()

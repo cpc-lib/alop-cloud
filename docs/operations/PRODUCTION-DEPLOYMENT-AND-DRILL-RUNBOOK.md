@@ -22,7 +22,7 @@
 ### 标准生产部署与预检命令
 
 ```bash
-# 1. 上线前静态门禁（冻结规范、80 份 K8s 对象、38/38 Secret 双向对齐、75/75 RBAC、Nacos 零密文）
+# 1. 上线前静态门禁（冻结规范、82 份 K8s 对象、21/21 内部 Token & WORKER_ID 步长、11/11 Redis、10/10 定时任务锁、38/38 Secret、75/75 RBAC、Nacos 零密文）
 python scripts/verify_production_readiness.py
 
 # 2. 目标集群服务端 Dry-Run 校验（真实 APIServer Schema / Admission 校验）
@@ -38,7 +38,7 @@ python scripts/seed_nacos_sentinel_rules.py --nacos-url https://<nacos-internal>
 ```
 
 **实机集群 Dry-Run 实测记录（Kubernetes `v1.37.0` / `docker-desktop`）**：
-- `python scripts/verify_production_readiness.py` → **`GO_LIVE_GATE: ALL CHECKS PASSED`**（`SPEC_EXIT=0`，`docs=80`，`dubbo_ports=21/21`，`nacos_ns=alop`，`gov_alerts=4/4`，`secret_parity=38/38`，`RBAC 75/75`）；
+- `python scripts/verify_production_readiness.py` → **`GO_LIVE_GATE: ALL CHECKS PASSED`**（`SPEC_EXIT=0`，`docs=82`，`dubbo_ports=21/21`，`internal_tokens=21/21`，`redis_mounts=11/11`，`outbox_relays=9/9`，`saga_recovery=true`，`cb_replay=3/3(redis+ts)`，`jobs=10/10`，`worker_strides=21/21(>=32)`，`nacos_ns=alop`，`gov_alerts=4/4`，`secret_parity=38/38`，`RBAC 75/75`）；
 - `kubectl kustomize deployment/k8s-overlays/prod-ha | kubectl apply --dry-run=server -f -` → **`72` 个资源对象全部服务端校验通过（退出码 `0`）**，临时命名空间演练后已清理。
 
 ---
