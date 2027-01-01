@@ -22,6 +22,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -30,8 +31,8 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
- * Real Redis 7 Docker integration tests verifying atomic Lua concurrency semantics for
- * {@link RedisDistributedLockClient} and {@link RedisIdempotencyGuard}.
+ * Real Redis 7 Docker integration tests verifying atomic Lua concurrency and monotonic
+ * {@code fence_token} semantics for {@link RedisDistributedLockClient} and {@link RedisIdempotencyGuard}.
  */
 class IntegrationRedisConcurrencyIT {
 
@@ -48,7 +49,7 @@ class IntegrationRedisConcurrencyIT {
   }
 
   @Test
-  void redisDistributedLockEnforcesSingleWinnerOwnerFencingRenewAndExpiryTakeover() throws Exception {
+  void redisDistributedLockEnforcesSingleWinnerMonotonicFenceTokenRenewAndZombieProtection() throws Exception {
     LettuceConnectionFactory cf = connectRedis();
     try {
       StringRedisTemplate template = new StringRedisTemplate(cf);
@@ -65,7 +66,7 @@ class IntegrationRedisConcurrencyIT {
 
       List<Future<?>> futures = new ArrayList<>();
       for (int i = 0; i < threads; i++) {
-        final String owner = "pod-" + i;
+        final String owner = "10.244.0." + i + ":8080";
         futures.add(pool.submit(() -> {
           ready.countDown();
           try {
@@ -87,24 +88,45 @@ class IntegrationRedisConcurrencyIT {
       pool.shutdown();
 
       assertEquals(1, acquired.get(), "Strictly 1 of 16 concurrent pods may acquire the Redis lock");
-      LockLease lease = winnerLease.get();
+      LockLease lease1 = winnerLease.get();
+      assertEquals(1L, lease1.fenceToken());
+
       // Wrong owner cannot release or renew
       assertFalse(client.release("job:unknown:race", "intruder-pod"));
       assertFalse(client.renew("job:unknown:race", "intruder-pod", Duration.ofSeconds(10)));
-      // Owner can renew and release
-      assertTrue(client.renew("job:unknown:race", lease.ownerToken(), Duration.ofSeconds(10)));
-      lease.close();
-      // After close, another pod acquires cleanly
-      Optional<LockLease> next = client.tryAcquire("job:unknown:race", "pod-next", Duration.ofMillis(200));
-      assertTrue(next.isPresent());
-      // After TTL expiry without explicit release, a new pod takes over cleanly
+      // Active owner with matching fenceToken=1 can renew and release
+      assertTrue(client.renew(lease1, Duration.ofSeconds(10)));
+      lease1.close();
+
+      // After close, next acquisition receives strictly higher fenceToken=2
+      LockLease lease2 = client.tryAcquire("job:unknown:race", "10.244.1.9:8080", Duration.ofMillis(200)).orElseThrow();
+      assertEquals(2L, lease2.fenceToken());
+
+      // After TTL expiry without explicit release, SAME owner identity re-acquires with fenceToken=3
       Thread.sleep(280L);
-      Optional<LockLease> takenOver = client.tryAcquire("job:unknown:race", "pod-takeover", Duration.ofSeconds(5));
-      assertTrue(takenOver.isPresent());
-      // Expired previous owner's late release must NOT delete pod-takeover's lock
-      assertFalse(client.release("job:unknown:race", "pod-next"));
+      LockLease lease3 = client.tryAcquire("job:unknown:race", "10.244.1.9:8080", Duration.ofSeconds(5)).orElseThrow();
+      assertEquals(3L, lease3.fenceToken());
+      assertTrue(lease3.supersedes(lease2.fenceToken()));
+
+      // Zombie lease2 (EVEN WITH IDENTICAL ownerToken "10.244.1.9:8080") MUST fail renew & close due to fenceToken mismatch!
+      assertFalse(client.renew(lease2, Duration.ofSeconds(10)));
+      assertFalse(client.release("job:unknown:race", "10.244.1.9:8080", lease2.fenceToken()));
+      lease2.close();
       assertTrue(client.tryAcquire("job:unknown:race", "pod-blocked", Duration.ofSeconds(5)).isEmpty());
-      takenOver.get().close();
+
+      // Kleppmann downstream resource fencing on real Redis 7: fence=3 advances, stale fence=2 is rejected
+      assertTrue(client.tryAdvanceFence("payout:batch:77", lease3.fenceToken(), Duration.ofMinutes(2)));
+      assertEquals(3L, client.currentFence("payout:batch:77"));
+      assertFalse(client.tryAdvanceFence("payout:batch:77", lease2.fenceToken(), Duration.ofMinutes(2)));
+      assertFalse(client.tryAdvanceFence("payout:batch:77", lease1.fenceToken(), Duration.ofMinutes(2)));
+      assertEquals(3L, client.currentFence("payout:batch:77"));
+
+      lease3.close();
+
+      AtomicLong fourthFence = new AtomicLong();
+      assertTrue(client.runIfAcquiredFenced("job:unknown:race", "pod-final", Duration.ofSeconds(3), fourthFence::set));
+      assertEquals(4L, fourthFence.get());
+      assertEquals(4L, client.currentLockFenceSequence("job:unknown:race"));
     } finally {
       cf.destroy();
     }

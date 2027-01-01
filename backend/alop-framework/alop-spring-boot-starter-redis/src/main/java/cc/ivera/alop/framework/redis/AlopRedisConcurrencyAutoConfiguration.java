@@ -22,7 +22,7 @@ public class AlopRedisConcurrencyAutoConfiguration {
 
   @Bean
   @ConditionalOnMissingBean(DistributedLockClient.class)
-  public DistributedLockClient redisDistributedLockClient(
+  public RedisDistributedLockClient redisDistributedLockClient(
       StringRedisTemplate redisTemplate,
       @Value("${alop.redis.lock.key-prefix:alop:lock:}") String keyPrefix) {
     return new RedisDistributedLockClient(redisTemplate, keyPrefix, Clock.systemUTC());

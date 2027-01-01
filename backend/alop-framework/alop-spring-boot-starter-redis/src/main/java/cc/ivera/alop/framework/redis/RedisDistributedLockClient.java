@@ -1,6 +1,7 @@
 package cc.ivera.alop.framework.redis;
 
 import cc.ivera.alop.framework.lock.DistributedLockClient;
+import cc.ivera.alop.framework.lock.FencingTokenTracker;
 import cc.ivera.alop.framework.lock.LockLease;
 import java.time.Clock;
 import java.time.Duration;
@@ -11,17 +12,71 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 /**
- * Multi-replica {@link DistributedLockClient} backed by atomic Redis {@code SET NX PX}
- * acquisition and atomic Lua owner-token compare-and-delete release / compare-and-pexpire renewal.
+ * Multi-replica {@link DistributedLockClient} and {@link FencingTokenTracker} backed by atomic
+ * single-round-trip Redis Lua scripts.
+ *
+ * <p>Lock acquisition atomically checks {@code EXISTS KEYS[1] == 0}, increments a persistent
+ * per-lock monotonic sequence {@code INCR KEYS[2]}, and stores {@code "<fenceToken>:<ownerToken>"}
+ * with {@code PX} millisecond TTL. Using the first {@code ':'} delimiter allows arbitrary
+ * {@code ownerToken} values (including host:port strings containing colons) while ensuring
+ * {@link LockLease#close()} and {@link #renew(LockLease, Duration)} fence on both
+ * {@code ownerToken} and {@code fenceToken} — preventing a zombie pod that re-uses an owner ID
+ * after GC pause / TTL expiry from releasing or extending a newer lease.
  */
-public final class RedisDistributedLockClient implements DistributedLockClient {
+public final class RedisDistributedLockClient implements DistributedLockClient, FencingTokenTracker {
+
+  private static final DefaultRedisScript<Long> ACQUIRE_SCRIPT = new DefaultRedisScript<>(
+      "if redis.call('EXISTS', KEYS[1]) == 0 then "
+          + "local fence = redis.call('INCR', KEYS[2]); "
+          + "redis.call('SET', KEYS[1], tostring(fence) .. ':' .. ARGV[1], 'PX', ARGV[2]); "
+          + "return fence "
+          + "end; "
+          + "return 0",
+      Long.class);
 
   private static final DefaultRedisScript<Long> RELEASE_SCRIPT = new DefaultRedisScript<>(
-      "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+      "local cur = redis.call('GET', KEYS[1]); "
+          + "if not cur then return 0 end; "
+          + "local sep = string.find(cur, ':', 1, true); "
+          + "local curFence = ''; "
+          + "local curOwner = cur; "
+          + "if sep then "
+          + "curFence = string.sub(cur, 1, sep - 1); "
+          + "curOwner = string.sub(cur, sep + 1); "
+          + "end; "
+          + "if curOwner ~= ARGV[1] then return 0 end; "
+          + "if ARGV[2] ~= '' and curFence ~= ARGV[2] then return 0 end; "
+          + "return redis.call('DEL', KEYS[1])",
       Long.class);
 
   private static final DefaultRedisScript<Long> RENEW_SCRIPT = new DefaultRedisScript<>(
-      "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) else return 0 end",
+      "local cur = redis.call('GET', KEYS[1]); "
+          + "if not cur then return 0 end; "
+          + "local sep = string.find(cur, ':', 1, true); "
+          + "local curFence = ''; "
+          + "local curOwner = cur; "
+          + "if sep then "
+          + "curFence = string.sub(cur, 1, sep - 1); "
+          + "curOwner = string.sub(cur, sep + 1); "
+          + "end; "
+          + "if curOwner ~= ARGV[1] then return 0 end; "
+          + "if ARGV[3] ~= '' and curFence ~= ARGV[3] then return 0 end; "
+          + "return redis.call('PEXPIRE', KEYS[1], ARGV[2])",
+      Long.class);
+
+  private static final DefaultRedisScript<Long> ADVANCE_FENCE_SCRIPT = new DefaultRedisScript<>(
+      "local cur = tonumber(redis.call('GET', KEYS[1]) or '0'); "
+          + "local incoming = tonumber(ARGV[1]); "
+          + "if incoming > cur then "
+          + "local ttl = tonumber(ARGV[2]); "
+          + "if ttl and ttl > 0 then "
+          + "redis.call('SET', KEYS[1], tostring(incoming), 'PX', ARGV[2]); "
+          + "else "
+          + "redis.call('SET', KEYS[1], tostring(incoming)); "
+          + "end; "
+          + "return 1; "
+          + "end; "
+          + "return 0",
       Long.class);
 
   private final StringRedisTemplate redisTemplate;
@@ -46,42 +101,160 @@ public final class RedisDistributedLockClient implements DistributedLockClient {
   public Optional<LockLease> tryAcquire(String key, String ownerToken, Duration leaseDuration) {
     String cleanKey = requireNonBlank(key, "key");
     String cleanOwner = requireNonBlank(ownerToken, "ownerToken");
-    if (leaseDuration == null || leaseDuration.isZero() || leaseDuration.isNegative()) {
-      throw new IllegalArgumentException("leaseDuration must be positive");
-    }
-    Duration effectiveTtl = Duration.ofMillis(Math.max(1L, leaseDuration.toMillis()));
-    Boolean acquired = redisTemplate.opsForValue().setIfAbsent(keyPrefix + cleanKey, cleanOwner, effectiveTtl);
-    if (!Boolean.TRUE.equals(acquired)) {
+    requirePositiveDuration(leaseDuration, "leaseDuration");
+
+    long ttlMs = Math.max(1L, leaseDuration.toMillis());
+    Duration effectiveTtl = Duration.ofMillis(ttlMs);
+    Long fenceToken = redisTemplate.execute(
+        ACQUIRE_SCRIPT,
+        List.of(lockKey(cleanKey), fenceSequenceKey(cleanKey)),
+        cleanOwner,
+        Long.toString(ttlMs));
+    if (fenceToken == null || fenceToken <= 0L) {
       return Optional.empty();
     }
+    long issuedFence = fenceToken;
     return Optional.of(new LockLease(
         cleanKey,
         cleanOwner,
+        issuedFence,
         clock.instant().plus(effectiveTtl),
-        () -> release(cleanKey, cleanOwner)));
+        () -> release(cleanKey, cleanOwner, issuedFence)));
   }
 
   @Override
   public boolean release(String key, String ownerToken) {
     String cleanKey = requireNonBlank(key, "key");
     String cleanOwner = requireNonBlank(ownerToken, "ownerToken");
-    Long removed = redisTemplate.execute(RELEASE_SCRIPT, List.of(keyPrefix + cleanKey), cleanOwner);
+    Long removed = redisTemplate.execute(
+        RELEASE_SCRIPT, List.of(lockKey(cleanKey)), cleanOwner, "");
+    return Long.valueOf(1L).equals(removed);
+  }
+
+  @Override
+  public boolean release(String key, String ownerToken, long fenceToken) {
+    String cleanKey = requireNonBlank(key, "key");
+    String cleanOwner = requireNonBlank(ownerToken, "ownerToken");
+    if (fenceToken <= 0L) {
+      throw new IllegalArgumentException("fenceToken must be positive");
+    }
+    Long removed = redisTemplate.execute(
+        RELEASE_SCRIPT, List.of(lockKey(cleanKey)), cleanOwner, Long.toString(fenceToken));
     return Long.valueOf(1L).equals(removed);
   }
 
   /**
    * Atomically extends the lock TTL only if {@code ownerToken} still holds the lock.
    */
+  @Override
   public boolean renew(String key, String ownerToken, Duration leaseDuration) {
     String cleanKey = requireNonBlank(key, "key");
     String cleanOwner = requireNonBlank(ownerToken, "ownerToken");
-    if (leaseDuration == null || leaseDuration.isZero() || leaseDuration.isNegative()) {
-      throw new IllegalArgumentException("leaseDuration must be positive");
-    }
+    requirePositiveDuration(leaseDuration, "leaseDuration");
     long ttlMs = Math.max(1L, leaseDuration.toMillis());
     Long renewed = redisTemplate.execute(
-        RENEW_SCRIPT, List.of(keyPrefix + cleanKey), cleanOwner, Long.toString(ttlMs));
+        RENEW_SCRIPT, List.of(lockKey(cleanKey)), cleanOwner, Long.toString(ttlMs), "");
     return Long.valueOf(1L).equals(renewed);
+  }
+
+  /**
+   * Atomically extends the lock TTL only if both {@code ownerToken} and {@code fenceToken} still
+   * match the active lock holder.
+   */
+  @Override
+  public boolean renew(String key, String ownerToken, long fenceToken, Duration leaseDuration) {
+    String cleanKey = requireNonBlank(key, "key");
+    String cleanOwner = requireNonBlank(ownerToken, "ownerToken");
+    if (fenceToken <= 0L) {
+      throw new IllegalArgumentException("fenceToken must be positive");
+    }
+    requirePositiveDuration(leaseDuration, "leaseDuration");
+    long ttlMs = Math.max(1L, leaseDuration.toMillis());
+    Long renewed = redisTemplate.execute(
+        RENEW_SCRIPT,
+        List.of(lockKey(cleanKey)),
+        cleanOwner,
+        Long.toString(ttlMs),
+        Long.toString(fenceToken));
+    return Long.valueOf(1L).equals(renewed);
+  }
+
+  @Override
+  public boolean tryAdvanceFence(String resourceKey, long fenceToken) {
+    String cleanResource = requireNonBlank(resourceKey, "resourceKey");
+    if (fenceToken <= 0L) {
+      throw new IllegalArgumentException("fenceToken must be positive");
+    }
+    Long advanced = redisTemplate.execute(
+        ADVANCE_FENCE_SCRIPT,
+        List.of(resourceFenceKey(cleanResource)),
+        Long.toString(fenceToken),
+        "0");
+    return Long.valueOf(1L).equals(advanced);
+  }
+
+  @Override
+  public boolean tryAdvanceFence(String resourceKey, long fenceToken, Duration retentionTtl) {
+    String cleanResource = requireNonBlank(resourceKey, "resourceKey");
+    if (fenceToken <= 0L) {
+      throw new IllegalArgumentException("fenceToken must be positive");
+    }
+    requirePositiveDuration(retentionTtl, "retentionTtl");
+    long ttlMs = Math.max(1L, retentionTtl.toMillis());
+    Long advanced = redisTemplate.execute(
+        ADVANCE_FENCE_SCRIPT,
+        List.of(resourceFenceKey(cleanResource)),
+        Long.toString(fenceToken),
+        Long.toString(ttlMs));
+    return Long.valueOf(1L).equals(advanced);
+  }
+
+  @Override
+  public long currentFence(String resourceKey) {
+    String cleanResource = requireNonBlank(resourceKey, "resourceKey");
+    String raw = redisTemplate.opsForValue().get(resourceFenceKey(cleanResource));
+    if (raw == null || raw.isBlank()) {
+      return 0L;
+    }
+    try {
+      return Long.parseLong(raw.trim());
+    } catch (NumberFormatException ex) {
+      return 0L;
+    }
+  }
+
+  /**
+   * Returns the latest {@code fence_token} sequence issued for {@code key}, or {@code 0L} if never acquired.
+   */
+  public long currentLockFenceSequence(String key) {
+    String cleanKey = requireNonBlank(key, "key");
+    String raw = redisTemplate.opsForValue().get(fenceSequenceKey(cleanKey));
+    if (raw == null || raw.isBlank()) {
+      return 0L;
+    }
+    try {
+      return Long.parseLong(raw.trim());
+    } catch (NumberFormatException ex) {
+      return 0L;
+    }
+  }
+
+  private String lockKey(String cleanKey) {
+    return keyPrefix + cleanKey;
+  }
+
+  private String fenceSequenceKey(String cleanKey) {
+    return keyPrefix + "fence:" + cleanKey;
+  }
+
+  private String resourceFenceKey(String cleanResourceKey) {
+    return keyPrefix + "resource-fence:" + cleanResourceKey;
+  }
+
+  private static void requirePositiveDuration(Duration duration, String field) {
+    if (duration == null || duration.isZero() || duration.isNegative()) {
+      throw new IllegalArgumentException(field + " must be positive");
+    }
   }
 
   private static String requireNonBlank(String value, String field) {
