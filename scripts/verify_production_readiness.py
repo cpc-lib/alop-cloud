@@ -407,10 +407,48 @@ def check_scheduled_job_locks_and_redis_wiring() -> None:
     )
 
 
+def check_dubbo_rpc_providers_and_exemptions() -> None:
+    dubbo_providers: list[str] = []
+    for java_file in sorted((ROOT / "backend").rglob("*.java")):
+        norm = str(java_file).replace("\\", "/")
+        if "/src/main/" not in norm or "target" in java_file.parts:
+            continue
+        txt = java_file.read_text(encoding="utf-8", errors="ignore")
+        if "@DubboService" in txt:
+            dubbo_providers.append(java_file.name)
+    assert len(dubbo_providers) == 18, (
+        f"Expected 18 unified @DubboService providers across 16 services, got {len(dubbo_providers)}: {dubbo_providers}"
+    )
+
+    iam_yml = yaml.safe_load(
+        (ROOT / "backend/alop-iam/alop-iam-server/src/main/resources/application.yml").read_text(encoding="utf-8")
+    )
+    iam_exempt = (((iam_yml.get("alop") or {}).get("rpc") or {}).get("security") or {}).get(
+        "tenant-header-exempt-methods"
+    ) or []
+    assert "authorizePlatform" in iam_exempt, f"alop-iam missing authorizePlatform RPC tenant exemption: {iam_exempt}"
+
+    tenant_yml = yaml.safe_load(
+        (ROOT / "backend/alop-tenant/alop-tenant-server/src/main/resources/application.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    tenant_exempt = (((tenant_yml.get("alop") or {}).get("rpc") or {}).get("security") or {}).get(
+        "tenant-header-exempt-methods"
+    ) or []
+    for req_method in ("batchQueryDirectory", "createSupportSession", "revokeSupportSession"):
+        assert req_method in tenant_exempt, f"alop-tenant missing {req_method} RPC tenant exemption: {tenant_exempt}"
+    print(
+        f"[PASS] Unified Dubbo 3 Triple RPC coverage: {len(dubbo_providers)}/18 @DubboService providers & "
+        f"IAM/Tenant platform RPC exemptions verified"
+    )
+
+
 def main() -> int:
     check_frozen_spec()
     check_k8s_manifests()
     check_scheduled_job_locks_and_redis_wiring()
+    check_dubbo_rpc_providers_and_exemptions()
     check_nacos_rules_dry_run()
     check_grafana_dashboards()
     check_frontend_imports()

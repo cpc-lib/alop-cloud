@@ -68,29 +68,77 @@ public class ServiceGovernanceService {
 
   private static final List<KnownDubboContract> KNOWN_DUBBO_CONTRACTS = List.of(
       new KnownDubboContract(
+          "cc.ivera.alop.tenant.api.rpc.TenantInternalRpcService",
+          "TenantInternalRpcService", "alop-tenant", 20800, "alop",
+          "跨租户目录批量查询、平台运维代管会话创建/吊销与租户准入校验（IAM 消费）"),
+      new KnownDubboContract(
+          "cc.ivera.alop.iam.api.rpc.IamPlatformRpcService",
+          "IamPlatformRpcService", "alop-iam", 20801, "alop",
+          "平台级 RBAC 令牌鉴权与成员归属实时校验（Tenant 平台域消费）"),
+      new KnownDubboContract(
           "cc.ivera.alop.organization.api.rpc.OrganizationDataScopeRpcService",
-          "OrganizationDataScopeRpcService", "alop-organization", 20802,
+          "OrganizationDataScopeRpcService", "alop-organization", 20802, "alop",
           "组织树与兼职部门行级 DataScope 解析（全下游业务服务）"),
       new KnownDubboContract(
           "cc.ivera.alop.workflow.api.rpc.WorkflowApprovalRpcService",
-          "WorkflowApprovalRpcService", "alop-workflow", 20804,
+          "WorkflowApprovalRpcService", "alop-workflow", 20804, "alop",
           "统一审批流起草/查询（工单报价、HR 请假、合同、退租结算、大额出款）"),
       new KnownDubboContract(
           "cc.ivera.alop.asset.api.rpc.AssetReservationVerifyRpcService",
-          "AssetReservationVerifyRpcService", "alop-asset", 20805,
+          "AssetReservationVerifyRpcService", "alop-asset", 20805, "alop",
           "房源权威价目与冲突资源组校验（预订中心）"),
       new KnownDubboContract(
           "cc.ivera.alop.reservation.api.rpc.ReservationCommitRpcService",
-          "ReservationCommitRpcService", "alop-reservation", 20806,
+          "ReservationCommitRpcService", "alop-reservation", 20806, "alop",
           "签约 Saga 预订提交、状态对账与失败补偿释放（合同中心）"),
       new KnownDubboContract(
+          "cc.ivera.alop.crm.api.rpc.CrmInternalRpcService",
+          "CrmInternalRpcService", "alop-crm", 20807, "alop",
+          "客户主档与 Customer-360 商机/带看/报价聚合读取"),
+      new KnownDubboContract(
           "cc.ivera.alop.payment.api.rpc.PaymentInternalRpcService",
-          "PaymentInternalRpcService", "alop-payment", 20811,
+          "PaymentInternalRpcService", "alop-payment", 20811, "alop",
           "退款真态查单、押金出款单与 AP 提现桥接（严守 UNKNOWN 禁盲重试）"),
       new KnownDubboContract(
           "cc.ivera.alop.finance.api.rpc.FinanceInternalRpcService",
-          "FinanceInternalRpcService", "alop-finance", 20812,
-          "发票额度预占/释放、退款额度预占、关单门禁与押金出款回写")
+          "FinanceInternalRpcService", "alop-finance", 20812, "alop",
+          "发票额度预占/释放、退款额度预占、关单门禁与押金出款回写"),
+      new KnownDubboContract(
+          "cc.ivera.alop.operations.api.rpc.OperationsInternalRpcService",
+          "OperationsInternalRpcService", "alop-operations", 20817, "alop",
+          "工单详情与在途工单列表跨服务只读查询"),
+      new KnownDubboContract(
+          "cc.ivera.alop.framework.common.rpc.TenantTerminationReadinessRpcService",
+          "TenantTerminationReadinessRpcService", "alop-agreement", 20808, "alop-readiness-agreement",
+          "租户注销前置门禁：在途租赁/销售合同、变更与交接单清零核验"),
+      new KnownDubboContract(
+          "cc.ivera.alop.framework.common.rpc.TenantTerminationReadinessRpcService",
+          "TenantTerminationReadinessRpcService", "alop-billing", 20809, "alop-readiness-billing",
+          "租户注销前置门禁：未结清账单清零核验"),
+      new KnownDubboContract(
+          "cc.ivera.alop.framework.common.rpc.TenantTerminationReadinessRpcService",
+          "TenantTerminationReadinessRpcService", "alop-tax", 20810, "alop-readiness-tax",
+          "租户注销前置门禁：租户专属生效税率规则清零核验"),
+      new KnownDubboContract(
+          "cc.ivera.alop.framework.common.rpc.TenantTerminationReadinessRpcService",
+          "TenantTerminationReadinessRpcService", "alop-payment", 20811, "alop-readiness-payment",
+          "租户注销前置门禁：在途或 UNKNOWN 支付单/退款单清零核验"),
+      new KnownDubboContract(
+          "cc.ivera.alop.framework.common.rpc.TenantTerminationReadinessRpcService",
+          "TenantTerminationReadinessRpcService", "alop-finance", 20812, "alop-readiness-finance",
+          "租户注销前置门禁：未核销应收、在管押金、未识别收款与对账差异清零核验"),
+      new KnownDubboContract(
+          "cc.ivera.alop.framework.common.rpc.TenantTerminationReadinessRpcService",
+          "TenantTerminationReadinessRpcService", "alop-invoice", 20813, "alop-readiness-invoice",
+          "租户注销前置门禁：在途开票与红冲申请清零核验"),
+      new KnownDubboContract(
+          "cc.ivera.alop.framework.common.rpc.TenantTerminationReadinessRpcService",
+          "TenantTerminationReadinessRpcService", "alop-ap", 20814, "alop-readiness-ap",
+          "租户注销前置门禁：未结应付单与请款批次清零核验"),
+      new KnownDubboContract(
+          "cc.ivera.alop.framework.common.rpc.TenantTerminationReadinessRpcService",
+          "TenantTerminationReadinessRpcService", "alop-owner-settlement", 20815, "alop-readiness-owner-settlement",
+          "租户注销前置门禁：生效业主托管协议与未结算批次清零核验")
   );
 
   private static final List<KnownSentinelRuleFile> KNOWN_SENTINEL_RULE_FILES = List.of(
@@ -185,7 +233,12 @@ public class ServiceGovernanceService {
   }
 
   private record KnownDubboContract(
-      String interfaceName, String simpleName, String providerService, int triplePort, String roleSummary) {}
+      String interfaceName,
+      String simpleName,
+      String providerService,
+      int triplePort,
+      String group,
+      String roleSummary) {}
 
   private record KnownSentinelRuleFile(String dataId, String ruleCategory, String label) {}
 
@@ -596,24 +649,25 @@ public class ServiceGovernanceService {
 
   private List<DubboProviderItem> fetchDubboProviders() {
     List<String> defaultNames = fetchServiceNames("DEFAULT_GROUP");
-    Map<String, String> registeredInterfaces = new LinkedHashMap<>();
+    Map<String, String> registeredByIfaceAndGroup = new LinkedHashMap<>();
     for (String dom : defaultNames) {
       if (dom.startsWith("providers:")) {
-        String[] parts = dom.split(":");
-        if (parts.length >= 2) {
-          registeredInterfaces.put(parts[1], dom);
+        String[] parts = dom.split(":", -1);
+        if (parts.length >= 2 && !parts[1].isBlank()) {
+          String grp = (parts.length >= 4 && !parts[3].isBlank()) ? parts[3] : "alop";
+          registeredByIfaceAndGroup.put(parts[1] + ":" + grp, dom);
         }
       }
     }
 
     List<DubboProviderItem> items = new ArrayList<>();
     for (KnownDubboContract c : KNOWN_DUBBO_CONTRACTS) {
-      String matchedDom = registeredInterfaces.get(c.interfaceName());
+      String matchedDom = registeredByIfaceAndGroup.get(c.interfaceName() + ":" + c.group());
       int healthy = 0;
       if (matchedDom != null) {
         List<ServiceInstanceItem> insts = fetchInstances(matchedDom, "DEFAULT_GROUP");
         healthy = (int) insts.stream().filter(ServiceInstanceItem::healthy).count();
-      } else if (defaultNames.contains(c.providerService())) {
+      } else if (registeredByIfaceAndGroup.isEmpty() && defaultNames.contains(c.providerService())) {
         List<ServiceInstanceItem> insts = fetchInstances(c.providerService(), "DEFAULT_GROUP");
         healthy = (int) insts.stream().filter(ServiceInstanceItem::healthy).count();
       }
@@ -622,7 +676,7 @@ public class ServiceGovernanceService {
           c.simpleName(),
           c.providerService(),
           "1.0.0",
-          "alop",
+          c.group(),
           c.triplePort(),
           healthy,
           healthy > 0,
@@ -636,7 +690,7 @@ public class ServiceGovernanceService {
     for (KnownDubboContract c : KNOWN_DUBBO_CONTRACTS) {
       items.add(new DubboProviderItem(
           c.interfaceName(), c.simpleName(), c.providerService(),
-          "1.0.0", "alop", c.triplePort(), 0, false, c.roleSummary()));
+          "1.0.0", c.group(), c.triplePort(), 0, false, c.roleSummary()));
     }
     return items;
   }

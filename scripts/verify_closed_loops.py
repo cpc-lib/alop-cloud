@@ -1710,14 +1710,24 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(
         f"hit429={hit_429}, code={rate_code}",
     )
 
-    # 3. Verify core Dubbo 3 Triple RPC provider ports inside Docker network
+    # 3. Verify all 16 Dubbo 3 Triple RPC provider ports inside Docker network
     rpc_checks = [
+        ("alop-tenant", 20800),
+        ("alop-iam", 20801),
         ("alop-organization", 20802),
         ("alop-workflow", 20804),
         ("alop-asset", 20805),
         ("alop-reservation", 20806),
+        ("alop-crm", 20807),
+        ("alop-agreement", 20808),
+        ("alop-billing", 20809),
+        ("alop-tax", 20810),
         ("alop-payment", 20811),
         ("alop-finance", 20812),
+        ("alop-invoice", 20813),
+        ("alop-ap", 20814),
+        ("alop-owner-settlement", 20815),
+        ("alop-operations", 20817),
     ]
     open_ports = []
     for svc, port in rpc_checks:
@@ -1731,9 +1741,9 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(
             open_ports.append(f"{svc}:{port}")
     record(
         loop,
-        "Dubbo 3 Triple RPC provider ports listening across core 6 providers",
+        "Dubbo 3 Triple RPC provider ports listening across all 16 provider services",
         len(open_ports) == len(rpc_checks),
-        f"listening={open_ports}",
+        f"listening={len(open_ports)}/{len(rpc_checks)}: {open_ports}",
     )
 
     # 4. Verify Admin Governance Snapshot API (/api/admin/v1/infra/governance/snapshot) + RBAC gates
@@ -1748,13 +1758,13 @@ def run_loop_10_nacos_sentinel_dubbo_rpc(
         and gd.get("nacosReachable") is True
         and int(gd.get("registeredServiceCount", 0)) >= 22
         and int(gd.get("mtlsSecuredServiceCount", 0)) >= 2
-        and int(gd.get("dubboProviderCount", 0)) == 6
+        and int(gd.get("dubboProviderCount", 0)) == 18
         and int(gd.get("sentinelRuleFileCount", 0)) == 5
         and int(gd.get("sentinelRuleTotalCount", 0)) >= 13
     )
     record(
         loop,
-        "Admin Governance Snapshot API (22 svcs / 2 mTLS / 6 Dubbo 3 / 13 Sentinel rules, 401/403 gated)",
+        "Admin Governance Snapshot API (22 svcs / 2 mTLS / 18 Dubbo 3 / 13 Sentinel rules, 401/403 gated)",
         ok_gov,
         f"unauth={cg_unauth}, mgr={cg_mgr}, ok={cg_ok}, svcs={gd.get('registeredServiceCount')}, mtls={gd.get('mtlsSecuredServiceCount')}, dubbo={gd.get('dubboProviderCount')}, rules={gd.get('sentinelRuleTotalCount')}, blocked={gd.get('gatewaySentinelBlockedTotal')}",
     )

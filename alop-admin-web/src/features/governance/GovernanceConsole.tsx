@@ -304,7 +304,7 @@ export const GovernanceConsole: React.FC = () => {
     {
       title: '契约版本 / 分组',
       key: 'ver',
-      width: 136,
+      width: 210,
       render: (_, row) => (
         <span style={{ fontFamily: 'var(--alop-font-mono)', fontSize: 12, whiteSpace: 'nowrap' }}>
           {row.version} / {row.group}
@@ -508,7 +508,7 @@ export const GovernanceConsole: React.FC = () => {
             </Tag>
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--alop-ink)', fontFamily: 'var(--alop-font-mono)' }}>
-            {snapshot?.dubboProviderCount ?? 0} / {snapshot?.dubboProviders.length ?? 6}
+            {snapshot?.dubboProviderCount ?? 0} / {snapshot?.dubboProviders.length ?? 18}
             <span style={{ fontSize: 12.5, fontWeight: 400, color: 'var(--alop-ink-muted)', marginLeft: 6 }}>
               核心契约 Provider 在线
             </span>
@@ -592,7 +592,7 @@ export const GovernanceConsole: React.FC = () => {
             },
             {
               key: 'dubbo',
-              label: `Dubbo 3 Triple RPC (${snapshot?.dubboProviderCount ?? 0}/${snapshot?.dubboProviders.length ?? 6})`,
+              label: `Dubbo 3 Triple RPC (${snapshot?.dubboProviderCount ?? 0}/${snapshot?.dubboProviders.length ?? 18})`,
               children: (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div
@@ -609,7 +609,7 @@ export const GovernanceConsole: React.FC = () => {
                     <code>alop.rpc.enabled</code>；鉴权过滤器强制校验强 Token 与正整数 <code>x-tenant-id</code> 并在验签后立即剥离密钥头。
                   </div>
                   <Table<DubboProviderItem>
-                    rowKey="interfaceName"
+                    rowKey={(row) => `${row.interfaceName}:${row.group}:${row.providerService}`}
                     size="small"
                     loading={loading}
                     columns={dubboColumns}

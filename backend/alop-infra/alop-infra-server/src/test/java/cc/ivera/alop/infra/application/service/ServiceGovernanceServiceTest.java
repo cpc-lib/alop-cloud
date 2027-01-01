@@ -149,7 +149,7 @@ class ServiceGovernanceServiceTest {
     assertEquals("UNREACHABLE", snap.nacosStatus());
     assertEquals(0, snap.registeredServiceCount());
     assertEquals(0L, snap.gatewaySentinelBlockedTotal());
-    assertEquals(6, snap.dubboProviders().size());
+    assertEquals(18, snap.dubboProviders().size());
     assertTrue(snap.dubboProviders().stream().noneMatch(ServiceGovernanceService.DubboProviderItem::active));
   }
 
