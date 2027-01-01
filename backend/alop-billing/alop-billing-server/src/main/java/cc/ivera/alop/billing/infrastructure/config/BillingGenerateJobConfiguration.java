@@ -67,27 +67,27 @@ public class BillingGenerateJobConfiguration {
     void run() {
       if (lockClient != null) {
         try {
-          boolean ran = lockClient.runIfAcquired(
+          boolean ran = lockClient.runIfAcquiredFenced(
               LOCK_KEY, ownerPrefix + "-" + UUID.randomUUID(), leaseDuration, this::executeOnce);
           if (!ran) {
-            log.debug("Skipping periodic bill generation cycle: lease held by another replica");
+            log.debug("Skipping periodic bill generation cycle: lease held or fence superseded");
           }
         } catch (Exception ex) {
           log.warn("Periodic bill generation distributed lease check failed (skipping cycle): {}", ex.getMessage());
         }
         return;
       }
-      executeOnce();
+      executeOnce(0L);
     }
 
-    private void executeOnce() {
+    private void executeOnce(long fenceToken) {
       try {
         int created = billingService.generateDuePeriodicBills(LocalDate.now(ZoneOffset.UTC), batchSize);
         if (created > 0) {
-          log.info("Generated {} periodic DRAFT bills", created);
+          log.info("Generated {} periodic DRAFT bills (fenceToken={})", created, fenceToken);
         }
       } catch (Exception ex) {
-        log.warn("Periodic bill generation cycle failed: {}", ex.getMessage());
+        log.warn("Periodic bill generation cycle failed (fenceToken={}): {}", fenceToken, ex.getMessage());
       }
     }
   }

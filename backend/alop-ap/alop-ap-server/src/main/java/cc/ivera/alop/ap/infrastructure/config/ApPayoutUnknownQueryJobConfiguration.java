@@ -81,27 +81,27 @@ public class ApPayoutUnknownQueryJobConfiguration {
     void run() {
       if (lockClient != null) {
         try {
-          boolean ran = lockClient.runIfAcquired(
+          boolean ran = lockClient.runIfAcquiredFenced(
               LOCK_KEY, ownerPrefix + "-" + UUID.randomUUID(), leaseDuration, this::executeOnce);
           if (!ran) {
-            log.debug("Skipping AP payout UNKNOWN query cycle: lease held by another replica");
+            log.debug("Skipping AP payout UNKNOWN query cycle: lease held or fence superseded");
           }
         } catch (Exception ex) {
           log.warn("AP payout UNKNOWN query distributed lease check failed (skipping cycle): {}", ex.getMessage());
         }
         return;
       }
-      executeOnce();
+      executeOnce(0L);
     }
 
-    private void executeOnce() {
+    private void executeOnce(long fenceToken) {
       try {
         int reconciled = payableService.reconcileUnknownPayouts(queryPort, batchSize);
         if (reconciled > 0) {
-          log.info("Reconciled {} UNKNOWN AP payout requests", reconciled);
+          log.info("Reconciled {} UNKNOWN AP payout requests (fenceToken={})", reconciled, fenceToken);
         }
       } catch (Exception ex) {
-        log.warn("AP payout UNKNOWN reconciliation cycle failed: {}", ex.getMessage());
+        log.warn("AP payout UNKNOWN reconciliation cycle failed (fenceToken={}): {}", fenceToken, ex.getMessage());
       }
     }
   }

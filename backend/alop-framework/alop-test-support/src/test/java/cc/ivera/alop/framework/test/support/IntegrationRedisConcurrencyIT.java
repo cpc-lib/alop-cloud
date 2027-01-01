@@ -127,6 +127,14 @@ class IntegrationRedisConcurrencyIT {
       assertTrue(client.runIfAcquiredFenced("job:unknown:race", "pod-final", Duration.ofSeconds(3), fourthFence::set));
       assertEquals(4L, fourthFence.get());
       assertEquals(4L, client.currentLockFenceSequence("job:unknown:race"));
+      assertEquals(4L, client.currentFence("job:unknown:race"));
+      assertTrue(client.isFenceCurrent("job:unknown:race", 4L));
+      assertFalse(client.isFenceCurrent("job:unknown:race", 3L));
+
+      // Verify persistent fence sequence key carries a positive 24h sliding TTL on real Redis 7 (no memory leak)
+      Long seqTtlSeconds = template.getExpire(prefix + "fence:{" + prefix + "job:unknown:race}");
+      assertTrue(seqTtlSeconds != null && seqTtlSeconds > 3600L,
+          "Fence sequence key must carry positive sliding TTL (>1h), actual=" + seqTtlSeconds);
     } finally {
       cf.destroy();
     }

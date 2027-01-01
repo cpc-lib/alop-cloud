@@ -65,27 +65,27 @@ public class ReservationExpireJobConfiguration {
     void run() {
       if (lockClient != null) {
         try {
-          boolean ran = lockClient.runIfAcquired(
+          boolean ran = lockClient.runIfAcquiredFenced(
               LOCK_KEY, ownerPrefix + "-" + UUID.randomUUID(), leaseDuration, this::executeOnce);
           if (!ran) {
-            log.debug("Skipping reservation expiry cycle: lease held by another replica");
+            log.debug("Skipping reservation expiry cycle: lease held or fence superseded");
           }
         } catch (Exception ex) {
           log.warn("Reservation expiry distributed lease check failed (skipping cycle): {}", ex.getMessage());
         }
         return;
       }
-      executeOnce();
+      executeOnce(0L);
     }
 
-    private void executeOnce() {
+    private void executeOnce(long fenceToken) {
       try {
         int expired = reservationService.expireOverdueReservations(batchSize);
         if (expired > 0) {
-          log.info("Expired {} overdue reservation(s)", expired);
+          log.info("Expired {} overdue reservation(s) (fenceToken={})", expired, fenceToken);
         }
       } catch (Exception ex) {
-        log.warn("Reservation expiry cycle failed: {}", ex.getMessage());
+        log.warn("Reservation expiry cycle failed (fenceToken={}): {}", fenceToken, ex.getMessage());
       }
     }
   }

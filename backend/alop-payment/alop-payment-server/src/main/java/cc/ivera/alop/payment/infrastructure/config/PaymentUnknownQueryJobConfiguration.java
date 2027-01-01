@@ -87,28 +87,33 @@ public class PaymentUnknownQueryJobConfiguration {
     void run() {
       if (lockClient != null) {
         try {
-          boolean ran = lockClient.runIfAcquired(
+          boolean ran = lockClient.runIfAcquiredFenced(
               LOCK_KEY, ownerPrefix + "-" + UUID.randomUUID(), leaseDuration, this::executeOnce);
           if (!ran) {
-            log.debug("Skipping UNKNOWN payment/refund query cycle: lease held by another replica");
+            log.debug("Skipping UNKNOWN payment/refund query cycle: lease held or fence superseded");
           }
         } catch (Exception ex) {
           log.warn("UNKNOWN payment/refund query distributed lease check failed (skipping cycle): {}", ex.getMessage());
         }
         return;
       }
-      executeOnce();
+      executeOnce(0L);
     }
 
-    private void executeOnce() {
+    private void executeOnce(long fenceToken) {
       try {
         int payments = lifecycleService.reconcileUnknownPayments(providerQueryPort, batchSize);
+        if (fenceToken > 0L && lockClient != null && !lockClient.isFenceCurrent(LOCK_KEY, fenceToken)) {
+          log.warn("Aborting UNKNOWN refund query batch: fenceToken={} superseded mid-cycle", fenceToken);
+          return;
+        }
         int refunds = lifecycleService.reconcileUnknownRefunds(providerQueryPort, batchSize);
         if (payments > 0 || refunds > 0) {
-          log.info("Reconciled {} UNKNOWN payment(s) and {} UNKNOWN refund(s)", payments, refunds);
+          log.info("Reconciled {} UNKNOWN payment(s) and {} UNKNOWN refund(s) (fenceToken={})",
+              payments, refunds, fenceToken);
         }
       } catch (Exception ex) {
-        log.warn("UNKNOWN payment/refund reconciliation cycle failed: {}", ex.getMessage());
+        log.warn("UNKNOWN payment/refund reconciliation cycle failed (fenceToken={}): {}", fenceToken, ex.getMessage());
       }
     }
   }

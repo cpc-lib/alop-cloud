@@ -13,6 +13,9 @@ import java.util.function.LongConsumer;
  */
 public interface DistributedLockClient {
 
+    /** Minimum sliding retention (24 hours) for automatic per-lock high-water-mark fence tracking. */
+    Duration MIN_FENCE_RETENTION = Duration.ofHours(24);
+
     /**
      * Attempts to acquire a lock immediately without blocking indefinitely, issuing a new
      * monotonically increasing {@link LockLease#fenceToken()} when acquired.
@@ -65,10 +68,24 @@ public interface DistributedLockClient {
     }
 
     /**
-     * Attempts a non-blocking lease acquisition and executes {@code action} only if acquired,
-     * releasing the lease automatically via {@link LockLease#close()} when done.
+     * Checks whether {@code fenceToken} is still the latest high-water mark for {@code key} when
+     * this client implements {@link FencingTokenTracker} (always {@code true} for custom minimal stubs).
+     */
+    default boolean isFenceCurrent(String key, long fenceToken) {
+        if (fenceToken <= 0L) {
+            return false;
+        }
+        if (this instanceof FencingTokenTracker tracker) {
+            return tracker.isFenceCurrent(key, fenceToken);
+        }
+        return true;
+    }
+
+    /**
+     * Attempts a non-blocking lease acquisition and executes {@code action} only if acquired
+     * and not overtaken by a newer {@code fence_token}, releasing via {@link LockLease#close()}.
      *
-     * @return {@code true} if the lease was acquired and {@code action} executed, {@code false} if already held.
+     * @return {@code true} if the lease was acquired, passed fencing validation, and {@code action} executed.
      */
     default boolean runIfAcquired(String key, String ownerToken, Duration leaseDuration, Runnable action) {
         Objects.requireNonNull(action, "action must not be null");
@@ -76,8 +93,9 @@ public interface DistributedLockClient {
     }
 
     /**
-     * Attempts a non-blocking lease acquisition and invokes {@code fencedAction} with the strictly
-     * monotonic {@link LockLease#fenceToken()} only if acquired, releasing via {@link LockLease#close()}.
+     * Attempts a non-blocking lease acquisition, validates that the issued {@code fence_token}
+     * advances the lock's high-water mark, and invokes {@code fencedAction} with the strictly
+     * monotonic {@link LockLease#fenceToken()}, releasing via {@link LockLease#close()}.
      */
     default boolean runIfAcquiredFenced(
             String key, String ownerToken, Duration leaseDuration, LongConsumer fencedAction) {
@@ -86,8 +104,10 @@ public interface DistributedLockClient {
     }
 
     /**
-     * Attempts a non-blocking lease acquisition and passes the full {@link LockLease} (including
-     * {@link LockLease#fenceToken()}) to {@code leaseConsumer}, releasing via {@link LockLease#close()}.
+     * Attempts a non-blocking lease acquisition, automatically advances and validates the lock's
+     * {@code fence_token} high-water mark when backed by {@link FencingTokenTracker} (rejecting
+     * threads stalled in a GC pause past TTL right after {@link #tryAcquire}), and passes the
+     * {@link LockLease} to {@code leaseConsumer}.
      */
     default boolean runWithLease(
             String key, String ownerToken, Duration leaseDuration, Consumer<LockLease> leaseConsumer) {
@@ -97,6 +117,14 @@ public interface DistributedLockClient {
             return false;
         }
         try (LockLease held = lease.get()) {
+            if (this instanceof FencingTokenTracker tracker) {
+                long ttlMs = leaseDuration == null ? 1_000L : Math.max(1L, leaseDuration.toMillis());
+                Duration retention = Duration.ofMillis(
+                        Math.max(ttlMs * 60L, MIN_FENCE_RETENTION.toMillis()));
+                if (!tracker.tryAdvanceFence(held.key(), held.fenceToken(), retention)) {
+                    return false;
+                }
+            }
             leaseConsumer.accept(held);
             return true;
         }

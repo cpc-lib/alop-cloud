@@ -69,5 +69,31 @@ class PaymentUnknownQueryJobSchedulerTest {
     failClosedScheduler.run();
     assertEquals(1, paymentCalls.get());
     assertEquals(1, refundCalls.get());
+
+    // Mid-cycle fence_token preemption: if lease expires during payment batch and a newer replica
+    // advances the fence high-water mark, the stale replica MUST abort the refund batch immediately!
+    InMemoryDistributedLockClient fencedLock = new InMemoryDistributedLockClient();
+    AtomicInteger fencedPaymentCalls = new AtomicInteger();
+    AtomicInteger fencedRefundCalls = new AtomicInteger();
+    PaymentLifecycleService preemptedLifecycle = new PaymentLifecycleService(ds) {
+      @Override
+      public int reconcileUnknownPayments(PaymentProviderQueryPort queryPort, int batchSize) {
+        fencedPaymentCalls.incrementAndGet();
+        // Simulate newer replica winning fenceToken=99 while this replica paused during payment batch
+        fencedLock.tryAdvanceFence("job:unknown-query:payment-order-refund", 99L);
+        return 1;
+      }
+
+      @Override
+      public int reconcileUnknownRefunds(PaymentProviderQueryPort queryPort, int batchSize) {
+        fencedRefundCalls.incrementAndGet();
+        return 1;
+      }
+    };
+    var fencedScheduler = new PaymentUnknownQueryJobConfiguration.PaymentUnknownQueryJobScheduler(
+        preemptedLifecycle, PaymentProviderQueryPort.unknownOnly(), 25, fencedLock, Duration.ofSeconds(30));
+    fencedScheduler.run();
+    assertEquals(1, fencedPaymentCalls.get());
+    assertEquals(0, fencedRefundCalls.get(), "Superseded fenceToken must abort subsequent refund query batch");
   }
 }

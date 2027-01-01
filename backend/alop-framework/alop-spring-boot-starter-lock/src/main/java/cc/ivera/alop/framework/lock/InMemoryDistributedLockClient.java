@@ -159,6 +159,11 @@ public final class InMemoryDistributedLockClient implements DistributedLockClien
         return highWaterMark == null ? 0L : highWaterMark.get();
     }
 
+    @Override
+    public boolean isFenceCurrent(String resourceKey, long fenceToken) {
+        return fenceToken > 0L && fenceToken >= currentFence(resourceKey);
+    }
+
     private static void requirePositiveDuration(Duration leaseDuration) {
         Objects.requireNonNull(leaseDuration, "leaseDuration must not be null");
         if (leaseDuration.isZero() || leaseDuration.isNegative()) {

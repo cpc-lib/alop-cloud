@@ -65,27 +65,27 @@ public class SaleSubscriptionExpireJobConfiguration {
     void run() {
       if (lockClient != null) {
         try {
-          boolean ran = lockClient.runIfAcquired(
+          boolean ran = lockClient.runIfAcquiredFenced(
               LOCK_KEY, ownerPrefix + "-" + UUID.randomUUID(), leaseDuration, this::executeOnce);
           if (!ran) {
-            log.debug("Skipping sale subscription expiry cycle: lease held by another replica");
+            log.debug("Skipping sale subscription expiry cycle: lease held or fence superseded");
           }
         } catch (Exception ex) {
           log.warn("Sale subscription expiry distributed lease check failed (skipping cycle): {}", ex.getMessage());
         }
         return;
       }
-      executeOnce();
+      executeOnce(0L);
     }
 
-    private void executeOnce() {
+    private void executeOnce(long fenceToken) {
       try {
         int expired = service.expireOverdueSubscriptions(batchSize);
         if (expired > 0) {
-          log.info("Expired {} overdue presale subscriptions", expired);
+          log.info("Expired {} overdue presale subscriptions (fenceToken={})", expired, fenceToken);
         }
       } catch (Exception ex) {
-        log.warn("Sale subscription expiry job failed: {}", ex.getMessage());
+        log.warn("Sale subscription expiry job failed (fenceToken={}): {}", fenceToken, ex.getMessage());
       }
     }
   }

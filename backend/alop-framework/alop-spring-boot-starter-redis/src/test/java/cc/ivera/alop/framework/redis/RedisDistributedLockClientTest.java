@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cc.ivera.alop.framework.lock.LockLease;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -24,7 +25,7 @@ import org.springframework.data.redis.core.script.RedisScript;
 class RedisDistributedLockClientTest {
 
   @Test
-  void acquiresReleasesRenewsWithMonotonicFenceTokenColonOwnerAndZombieWriteProtection() {
+  void acquiresReleasesRenewsWithMonotonicFenceTokenSlidingTtlAndZombieWriteProtection() {
     Map<String, String> values = new HashMap<>();
     Map<String, Long> ttls = new HashMap<>();
 
@@ -57,11 +58,11 @@ class RedisDistributedLockClientTest {
           }
           long nextFence = Long.parseLong(values.getOrDefault(fenceKey, "0")) + 1L;
           values.put(fenceKey, Long.toString(nextFence));
+          ttls.put(fenceKey, Long.parseLong(String.valueOf(args[2])));
           values.put(lockKey, nextFence + ":" + args[0]);
           ttls.put(lockKey, Long.parseLong(String.valueOf(args[1])));
           return (T) Long.valueOf(nextFence);
-        }
-        if (body.contains("DEL")) {
+        } else if (body.contains("DEL")) {
           String lockKey = keys.get(0);
           String cur = values.get(lockKey);
           if (cur == null) {
@@ -81,8 +82,20 @@ class RedisDistributedLockClientTest {
           values.remove(lockKey);
           ttls.remove(lockKey);
           return (T) Long.valueOf(1L);
-        }
-        if (body.contains("PEXPIRE")) {
+        } else if (body.contains("incoming > cur")) {
+          String resourceFenceKey = keys.get(0);
+          long cur = Long.parseLong(values.getOrDefault(resourceFenceKey, "0"));
+          long incoming = Long.parseLong(String.valueOf(args[0]));
+          long ttlMs = Long.parseLong(String.valueOf(args[1]));
+          if (incoming > cur) {
+            values.put(resourceFenceKey, Long.toString(incoming));
+            if (ttlMs > 0L) {
+              ttls.put(resourceFenceKey, ttlMs);
+            }
+            return (T) Long.valueOf(1L);
+          }
+          return (T) Long.valueOf(0L);
+        } else if (body.contains("PEXPIRE")) {
           String lockKey = keys.get(0);
           String cur = values.get(lockKey);
           if (cur == null) {
@@ -103,20 +116,6 @@ class RedisDistributedLockClientTest {
           ttls.put(lockKey, newTtl);
           return (T) Long.valueOf(1L);
         }
-        if (body.contains("incoming > cur")) {
-          String resourceFenceKey = keys.get(0);
-          long cur = Long.parseLong(values.getOrDefault(resourceFenceKey, "0"));
-          long incoming = Long.parseLong(String.valueOf(args[0]));
-          long ttlMs = Long.parseLong(String.valueOf(args[1]));
-          if (incoming > cur) {
-            values.put(resourceFenceKey, Long.toString(incoming));
-            if (ttlMs > 0L) {
-              ttls.put(resourceFenceKey, ttlMs);
-            }
-            return (T) Long.valueOf(1L);
-          }
-          return (T) Long.valueOf(0L);
-        }
         return null;
       }
     };
@@ -124,11 +123,15 @@ class RedisDistributedLockClientTest {
     Clock fixed = Clock.fixed(Instant.parse("2026-12-30T07:00:00Z"), ZoneOffset.UTC);
     RedisDistributedLockClient client = new RedisDistributedLockClient(template, "alop:lock:", fixed);
 
-    // Owner token containing colons (e.g. pod IP:port) parses cleanly
+    // Owner token containing colons (e.g. pod IP:port) parses cleanly and sets 24h sequence TTL
     Optional<LockLease> lease1 = client.tryAcquire("job:unknown:ap", "10.244.0.8:8080-pod-0", Duration.ofSeconds(30));
     assertTrue(lease1.isPresent());
     assertEquals(1L, lease1.get().fenceToken());
     assertEquals(1L, client.currentLockFenceSequence("job:unknown:ap"));
+    assertEquals(
+        Duration.ofHours(24).toMillis(),
+        ttls.get(client.fenceSequenceKey("job:unknown:ap")),
+        "Fence sequence key must carry a 24h sliding retention TTL so ephemeral keys never leak memory");
     assertTrue(client.tryAcquire("job:unknown:ap", "pod-1", Duration.ofSeconds(30)).isEmpty());
 
     // Wrong owner cannot release or renew
@@ -154,11 +157,12 @@ class RedisDistributedLockClientTest {
     // Downstream resource high-water-mark fencing rejects stale fence=1 after fence=2 commits
     assertTrue(client.tryAdvanceFence("ap:payout:req-99", lease2.fenceToken(), Duration.ofMinutes(10)));
     assertEquals(2L, client.currentFence("ap:payout:req-99"));
+    assertTrue(client.isFenceCurrent("ap:payout:req-99", 2L));
+    assertFalse(client.isFenceCurrent("ap:payout:req-99", 1L));
     assertFalse(client.tryAdvanceFence("ap:payout:req-99", lease1.get().fenceToken(), Duration.ofMinutes(10)));
-    assertFalse(client.tryAdvanceFence("ap:payout:req-99", lease2.fenceToken(), Duration.ofMinutes(10)));
     assertEquals(2L, client.currentFence("ap:payout:req-99"));
 
-    // Active lease2 closes cleanly and next acquisition gets fence=3
+    // Active lease2 closes cleanly and next acquisition via runIfAcquiredFenced gets fence=3
     lease2.close();
     assertFalse(values.containsKey("alop:lock:job:unknown:ap"));
 
@@ -167,11 +171,62 @@ class RedisDistributedLockClientTest {
     assertTrue(client.runIfAcquiredFenced("job:unknown:ap", "pod-1", Duration.ofSeconds(10), fence -> {
       runs.incrementAndGet();
       fencedToken.set(fence);
+      assertTrue(client.isFenceCurrent("job:unknown:ap", fence));
       assertFalse(client.runIfAcquired("job:unknown:ap", "pod-2", Duration.ofSeconds(10), runs::incrementAndGet));
     }));
     assertEquals(1, runs.get());
     assertEquals(3L, fencedToken.get());
+    assertEquals(3L, client.currentFence("job:unknown:ap"));
     assertEquals(3L, client.currentLockFenceSequence("job:unknown:ap"));
     assertFalse(values.containsKey("alop:lock:job:unknown:ap"));
+  }
+
+  @Test
+  void lockKeyAndFenceSequenceKeyAlwaysMapToIdenticalRedisClusterCrc16Slot() {
+    RedisDistributedLockClient client = new RedisDistributedLockClient(new StringRedisTemplate());
+    List<String> sampleKeys = List.of(
+        "job:unknown-query:payment-order-refund",
+        "job:unknown-query:payment-withdraw",
+        "job:unknown-query:ap-payout",
+        "job:unknown-query:invoice",
+        "job:unknown-query:agreement-sales",
+        "job:periodic:billing-generate",
+        "alop:t:100:room:9001",
+        "{tenant:100}:payout:batch:88",
+        "order:{991827}:lock");
+
+    for (String key : sampleKeys) {
+      String lk = client.lockKey(key);
+      String fk = client.fenceSequenceKey(key);
+      assertEquals(
+          redisClusterHashSlot(lk),
+          redisClusterHashSlot(fk),
+          "KEYS[1] (" + lk + ") and KEYS[2] (" + fk + ") must share the exact same Redis Cluster CRC16 slot");
+    }
+  }
+
+  /** Reference Redis Cluster CRC16-CCITT (XMODEM, poly 0x1021) hash slot implementation (0..16383). */
+  private static int redisClusterHashSlot(String key) {
+    int s = key.indexOf('{');
+    String effective = key;
+    if (s >= 0) {
+      int e = key.indexOf('}', s + 1);
+      if (e > s + 1) {
+        effective = key.substring(s + 1, e);
+      }
+    }
+    byte[] bytes = effective.getBytes(StandardCharsets.UTF_8);
+    int crc = 0;
+    for (byte b : bytes) {
+      crc ^= (b & 0xFF) << 8;
+      for (int i = 0; i < 8; i++) {
+        if ((crc & 0x8000) != 0) {
+          crc = ((crc << 1) ^ 0x1021) & 0xFFFF;
+        } else {
+          crc = (crc << 1) & 0xFFFF;
+        }
+      }
+    }
+    return crc & 0x3FFF;
   }
 }

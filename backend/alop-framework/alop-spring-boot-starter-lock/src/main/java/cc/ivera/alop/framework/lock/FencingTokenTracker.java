@@ -39,4 +39,16 @@ public interface FencingTokenTracker {
      * Returns the highest {@code fenceToken} accepted so far for {@code resourceKey}, or {@code 0L} if none.
      */
     long currentFence(String resourceKey);
+
+    /**
+     * Returns {@code true} iff {@code fenceToken} has not been superseded by a newer lock holder
+     * on {@code resourceKey} ({@code fenceToken > 0 && fenceToken >= currentFence(resourceKey)}).
+     * Useful for mid-batch checkpoints inside multi-step background jobs.
+     */
+    default boolean isFenceCurrent(String resourceKey, long fenceToken) {
+        if (fenceToken <= 0L) {
+            return false;
+        }
+        return fenceToken >= currentFence(resourceKey);
+    }
 }

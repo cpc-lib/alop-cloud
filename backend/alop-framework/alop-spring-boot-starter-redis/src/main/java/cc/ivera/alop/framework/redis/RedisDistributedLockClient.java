@@ -13,21 +13,27 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 /**
  * Multi-replica {@link DistributedLockClient} and {@link FencingTokenTracker} backed by atomic
- * single-round-trip Redis Lua scripts.
+ * single-round-trip Redis Lua scripts, compatible with Redis Standalone, Sentinel, and Cluster.
  *
  * <p>Lock acquisition atomically checks {@code EXISTS KEYS[1] == 0}, increments a persistent
- * per-lock monotonic sequence {@code INCR KEYS[2]}, and stores {@code "<fenceToken>:<ownerToken>"}
- * with {@code PX} millisecond TTL. Using the first {@code ':'} delimiter allows arbitrary
- * {@code ownerToken} values (including host:port strings containing colons) while ensuring
- * {@link LockLease#close()} and {@link #renew(LockLease, Duration)} fence on both
- * {@code ownerToken} and {@code fenceToken} — preventing a zombie pod that re-uses an owner ID
- * after GC pause / TTL expiry from releasing or extending a newer lease.
+ * per-lock monotonic sequence {@code INCR KEYS[2]} (with a 24h+ sliding retention TTL so ephemeral
+ * lock keys never leak memory), and stores {@code "<fenceToken>:<ownerToken>"} with {@code PX}
+ * millisecond TTL.
+ *
+ * <p><b>Redis Cluster slot safety:</b> when {@code lockKey} does not already carry a {@code {tag}}
+ * hash tag, {@code fenceSequenceKey} embeds {@code "{" + lockKey + "}"} so Redis Cluster hashes
+ * the exact {@code lockKey} bytes for both {@code KEYS[1]} and {@code KEYS[2]}, guaranteeing
+ * identical CRC16 hash slots without {@code CROSSSLOT} errors while keeping {@code KEYS[1]} in
+ * its canonical {@code <prefix><key>} format.
  */
 public final class RedisDistributedLockClient implements DistributedLockClient, FencingTokenTracker {
+
+  private static final long MIN_SEQUENCE_RETENTION_MS = Duration.ofHours(24).toMillis();
 
   private static final DefaultRedisScript<Long> ACQUIRE_SCRIPT = new DefaultRedisScript<>(
       "if redis.call('EXISTS', KEYS[1]) == 0 then "
           + "local fence = redis.call('INCR', KEYS[2]); "
+          + "redis.call('PEXPIRE', KEYS[2], ARGV[3]); "
           + "redis.call('SET', KEYS[1], tostring(fence) .. ':' .. ARGV[1], 'PX', ARGV[2]); "
           + "return fence "
           + "end; "
@@ -104,12 +110,14 @@ public final class RedisDistributedLockClient implements DistributedLockClient, 
     requirePositiveDuration(leaseDuration, "leaseDuration");
 
     long ttlMs = Math.max(1L, leaseDuration.toMillis());
+    long sequenceRetentionMs = Math.max(ttlMs * 60L, MIN_SEQUENCE_RETENTION_MS);
     Duration effectiveTtl = Duration.ofMillis(ttlMs);
     Long fenceToken = redisTemplate.execute(
         ACQUIRE_SCRIPT,
         List.of(lockKey(cleanKey), fenceSequenceKey(cleanKey)),
         cleanOwner,
-        Long.toString(ttlMs));
+        Long.toString(ttlMs),
+        Long.toString(sequenceRetentionMs));
     if (fenceToken == null || fenceToken <= 0L) {
       return Optional.empty();
     }
@@ -223,6 +231,11 @@ public final class RedisDistributedLockClient implements DistributedLockClient, 
     }
   }
 
+  @Override
+  public boolean isFenceCurrent(String resourceKey, long fenceToken) {
+    return fenceToken > 0L && fenceToken >= currentFence(resourceKey);
+  }
+
   /**
    * Returns the latest {@code fence_token} sequence issued for {@code key}, or {@code 0L} if never acquired.
    */
@@ -239,16 +252,36 @@ public final class RedisDistributedLockClient implements DistributedLockClient, 
     }
   }
 
-  private String lockKey(String cleanKey) {
+  String lockKey(String cleanKey) {
     return keyPrefix + cleanKey;
   }
 
-  private String fenceSequenceKey(String cleanKey) {
+  /**
+   * Computes the companion monotonic sequence key guaranteed to hash to the exact same Redis
+   * Cluster CRC16 slot as {@link #lockKey(String)}.
+   */
+  String fenceSequenceKey(String cleanKey) {
+    String fullLockKey = lockKey(cleanKey);
+    if (hasValidRedisHashTag(fullLockKey)) {
+      return keyPrefix + "fence:" + cleanKey;
+    }
+    if (fullLockKey.indexOf('{') < 0 && fullLockKey.indexOf('}') < 0) {
+      return keyPrefix + "fence:{" + fullLockKey + "}";
+    }
     return keyPrefix + "fence:" + cleanKey;
   }
 
   private String resourceFenceKey(String cleanResourceKey) {
     return keyPrefix + "resource-fence:" + cleanResourceKey;
+  }
+
+  private static boolean hasValidRedisHashTag(String key) {
+    int open = key.indexOf('{');
+    if (open < 0) {
+      return false;
+    }
+    int close = key.indexOf('}', open + 1);
+    return close > open + 1;
   }
 
   private static void requirePositiveDuration(Duration duration, String field) {

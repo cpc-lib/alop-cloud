@@ -81,29 +81,33 @@ public class InvoiceUnknownQueryJobConfiguration {
     void run() {
       if (lockClient != null) {
         try {
-          boolean ran = lockClient.runIfAcquired(
+          boolean ran = lockClient.runIfAcquiredFenced(
               LOCK_KEY, ownerPrefix + "-" + UUID.randomUUID(), leaseDuration, this::executeOnce);
           if (!ran) {
-            log.debug("Skipping invoice UNKNOWN query cycle: lease held by another replica");
+            log.debug("Skipping invoice UNKNOWN query cycle: lease held or fence superseded");
           }
         } catch (Exception ex) {
           log.warn("Invoice UNKNOWN query distributed lease check failed (skipping cycle): {}", ex.getMessage());
         }
         return;
       }
-      executeOnce();
+      executeOnce(0L);
     }
 
-    private void executeOnce() {
+    private void executeOnce(long fenceToken) {
       try {
         int issued = invoiceService.reconcileUnknownInvoices(queryPort, batchSize);
+        if (fenceToken > 0L && lockClient != null && !lockClient.isFenceCurrent(LOCK_KEY, fenceToken)) {
+          log.warn("Aborting UNKNOWN red-flush query batch: fenceToken={} superseded mid-cycle", fenceToken);
+          return;
+        }
         int redFlushed = invoiceService.reconcileUnknownRedFlushes(queryPort, batchSize);
         if (issued > 0 || redFlushed > 0) {
-          log.info("Reconciled {} UNKNOWN invoice applications and {} UNKNOWN red-flush applications",
-              issued, redFlushed);
+          log.info("Reconciled {} UNKNOWN invoice applications and {} UNKNOWN red-flush applications (fenceToken={})",
+              issued, redFlushed, fenceToken);
         }
       } catch (Exception ex) {
-        log.warn("Invoice UNKNOWN reconciliation job failed: {}", ex.getMessage());
+        log.warn("Invoice UNKNOWN reconciliation job failed (fenceToken={}): {}", fenceToken, ex.getMessage());
       }
     }
   }

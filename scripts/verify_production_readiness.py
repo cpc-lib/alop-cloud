@@ -395,15 +395,37 @@ def check_scheduled_job_locks_and_redis_wiring() -> None:
             continue
         if java_file.name.endswith("OutboxRelayConfiguration.java") or java_file.name.endswith("SagaConfiguration.java"):
             continue
-        if "DistributedLockClient" in txt and "runIfAcquired(" in txt:
+        if "DistributedLockClient" in txt and "runIfAcquiredFenced(" in txt:
             guarded_count += 1
         else:
             unguarded_jobs.append(str(java_file.relative_to(ROOT)))
-    assert not unguarded_jobs, f"Unguarded multi-replica @Scheduled jobs without DistributedLockClient: {unguarded_jobs}"
-    assert guarded_count >= 10, f"Expected >=10 guarded @Scheduled jobs, got {guarded_count}"
+    assert not unguarded_jobs, (
+        f"Unguarded multi-replica @Scheduled jobs without fenced DistributedLockClient (runIfAcquiredFenced): {unguarded_jobs}"
+    )
+    assert guarded_count >= 10, f"Expected >=10 fence_token-guarded @Scheduled jobs, got {guarded_count}"
+
+    redis_lock_src = (
+        ROOT
+        / "backend"
+        / "alop-framework"
+        / "alop-spring-boot-starter-redis"
+        / "src"
+        / "main"
+        / "java"
+        / "cc"
+        / "ivera"
+        / "alop"
+        / "framework"
+        / "redis"
+        / "RedisDistributedLockClient.java"
+    ).read_text(encoding="utf-8")
+    for required_token in ("FencingTokenTracker", "ACQUIRE_SCRIPT", "ADVANCE_FENCE_SCRIPT", "fenceSequenceKey"):
+        assert required_token in redis_lock_src, (
+            f"RedisDistributedLockClient missing required fence_token mechanism: {required_token}"
+        )
     print(
-        f"[PASS] Multi-replica scheduled job locks & Redis starter wiring: "
-        f"{guarded_count}/{guarded_count} jobs guarded, {len(expected_redis_modules)}/{len(expected_redis_modules)} Redis POMs verified"
+        f"[PASS] Multi-replica scheduled job fence_token locks & Redis starter wiring: "
+        f"{guarded_count}/{guarded_count} jobs fenced, {len(expected_redis_modules)}/{len(expected_redis_modules)} Redis POMs verified"
     )
 
 

@@ -91,28 +91,33 @@ public class SaleUnknownQueryJobConfiguration {
     void run() {
       if (lockClient != null) {
         try {
-          boolean ran = lockClient.runIfAcquired(
+          boolean ran = lockClient.runIfAcquiredFenced(
               LOCK_KEY, ownerPrefix + "-" + UUID.randomUUID(), leaseDuration, this::executeOnce);
           if (!ran) {
-            log.debug("Skipping sale UNKNOWN query cycle: lease held by another replica");
+            log.debug("Skipping sale UNKNOWN query cycle: lease held or fence superseded");
           }
         } catch (Exception ex) {
           log.warn("Sale UNKNOWN query distributed lease check failed (skipping cycle): {}", ex.getMessage());
         }
         return;
       }
-      executeOnce();
+      executeOnce(0L);
     }
 
-    private void executeOnce() {
+    private void executeOnce(long fenceToken) {
       try {
         int filings = service.reconcileUnknownFilings(filingPort, batchSize);
+        if (fenceToken > 0L && lockClient != null && !lockClient.isFenceCurrent(LOCK_KEY, fenceToken)) {
+          log.warn("Aborting sale UNKNOWN mortgage query batch: fenceToken={} superseded mid-cycle", fenceToken);
+          return;
+        }
         int mortgages = service.reconcileUnknownMortgages(mortgagePort, batchSize);
         if (filings > 0 || mortgages > 0) {
-          log.info("Reconciled {} UNKNOWN filings and {} UNKNOWN mortgages", filings, mortgages);
+          log.info("Reconciled {} UNKNOWN filings and {} UNKNOWN mortgages (fenceToken={})",
+              filings, mortgages, fenceToken);
         }
       } catch (Exception ex) {
-        log.warn("Sale UNKNOWN reconciliation job failed: {}", ex.getMessage());
+        log.warn("Sale UNKNOWN reconciliation job failed (fenceToken={}): {}", fenceToken, ex.getMessage());
       }
     }
   }

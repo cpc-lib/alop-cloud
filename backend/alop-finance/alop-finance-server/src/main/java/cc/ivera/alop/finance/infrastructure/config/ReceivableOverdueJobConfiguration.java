@@ -65,27 +65,27 @@ public class ReceivableOverdueJobConfiguration {
     void run() {
       if (lockClient != null) {
         try {
-          boolean ran = lockClient.runIfAcquired(
+          boolean ran = lockClient.runIfAcquiredFenced(
               LOCK_KEY, ownerPrefix + "-" + UUID.randomUUID(), leaseDuration, this::executeOnce);
           if (!ran) {
-            log.debug("Skipping receivable overdue cycle: lease held by another replica");
+            log.debug("Skipping receivable overdue cycle: lease held or fence superseded");
           }
         } catch (Exception ex) {
           log.warn("Receivable overdue distributed lease check failed (skipping cycle): {}", ex.getMessage());
         }
         return;
       }
-      executeOnce();
+      executeOnce(0L);
     }
 
-    private void executeOnce() {
+    private void executeOnce(long fenceToken) {
       try {
         int updated = allocationService.markOverdueReceivables(batchSize);
         if (updated > 0) {
-          log.info("Marked {} receivable(s) as OVERDUE", updated);
+          log.info("Marked {} receivable(s) as OVERDUE (fenceToken={})", updated, fenceToken);
         }
       } catch (Exception ex) {
-        log.warn("Receivable overdue job cycle failed: {}", ex.getMessage());
+        log.warn("Receivable overdue job cycle failed (fenceToken={}): {}", fenceToken, ex.getMessage());
       }
     }
   }

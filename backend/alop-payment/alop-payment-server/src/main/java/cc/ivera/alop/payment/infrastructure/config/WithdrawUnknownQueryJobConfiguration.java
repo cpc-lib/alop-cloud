@@ -64,27 +64,28 @@ public class WithdrawUnknownQueryJobConfiguration {
     void run() {
       if (lockClient != null) {
         try {
-          boolean ran = lockClient.runIfAcquired(
+          boolean ran = lockClient.runIfAcquiredFenced(
               LOCK_KEY, ownerPrefix + "-" + UUID.randomUUID(), leaseDuration, this::executeOnce);
           if (!ran) {
-            log.debug("Skipping UNKNOWN withdraw query cycle: lease held by another replica");
+            log.debug("Skipping UNKNOWN withdraw query cycle: lease held or fence superseded");
           }
         } catch (Exception ex) {
           log.warn("UNKNOWN withdraw query distributed lease check failed (skipping cycle): {}", ex.getMessage());
         }
         return;
       }
-      executeOnce();
+      executeOnce(0L);
     }
 
-    private void executeOnce() {
+    private void executeOnce(long fenceToken) {
       try {
         int resolved = withdrawOrderService.reconcileUnknownWithdrawsBatch(batchSize);
         if (resolved > 0) {
-          log.info("Reconciled {} UNKNOWN withdraw order(s) via provider status query", resolved);
+          log.info("Reconciled {} UNKNOWN withdraw order(s) via provider status query (fenceToken={})",
+              resolved, fenceToken);
         }
       } catch (Exception ex) {
-        log.warn("UNKNOWN withdraw reconciliation cycle failed: {}", ex.getMessage());
+        log.warn("UNKNOWN withdraw reconciliation cycle failed (fenceToken={}): {}", fenceToken, ex.getMessage());
       }
     }
   }
