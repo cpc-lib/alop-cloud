@@ -5,6 +5,8 @@ import cc.ivera.alop.tenant.infrastructure.security.IamPlatformAuthorizationClie
 import cc.ivera.alop.tenant.infrastructure.security.IamPlatformAuthorizationClientProperties;
 import java.net.http.HttpClient;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.SslBundles;
@@ -14,9 +16,11 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(prefix = "alop.rpc", name = "enabled", havingValue = "false", matchIfMissing = true)
 @EnableConfigurationProperties(IamPlatformAuthorizationClientProperties.class)
 public class IamPlatformAuthorizationClientConfiguration {
     @Bean
+    @ConditionalOnMissingBean(PlatformAuthorizationPort.class)
     PlatformAuthorizationPort platformAuthorizationPort(
             IamPlatformAuthorizationClientProperties properties, SslBundles sslBundles,
             @Value("${alop.internal.auth-token:}") String internalAuthToken) {

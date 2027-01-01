@@ -70,6 +70,12 @@ server:
 alop:
   rpc:
     enabled: ${ALOP_RPC_ENABLED:false}
+    security:
+      # 跨租户目录查询与平台代管会话按设计无单一 x-tenant-id；仅豁免租户头校验，强 x-internal-token 仍强制
+      tenant-header-exempt-methods:
+        - batchQueryDirectory
+        - createSupportSession
+        - revokeSupportSession
   sentinel:
     enabled: ${ALOP_SENTINEL_ENABLED:false}
   internal:

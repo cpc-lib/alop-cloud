@@ -149,55 +149,62 @@ public class IamAuthConfiguration {
     return new RedisAuthSessionStore(redisTemplate);
   }
 
-  @Bean
-  @ConditionalOnProperty(prefix = "alop.security.tenant", name = "base-url")
-  TenantDirectoryClient tenantDirectoryClient(
-      @Value("${alop.security.tenant.base-url}") String tenantBaseUrl,
-      @Value("${alop.security.tenant.ssl-bundle:}") String sslBundleName,
-      @Value("${alop.security.tenant.directory-timeout:500ms}") Duration timeout,
-      @Value("${alop.internal.auth-token:}") String internalAuthToken,
-      SslBundles sslBundles) {
-    URI uri = validateHttpsBaseUrl(tenantBaseUrl);
-    if (sslBundleName == null || sslBundleName.isBlank()) {
-      throw new IllegalArgumentException("alop.security.tenant.ssl-bundle is required for mTLS");
-    }
-    if (timeout == null || timeout.compareTo(MIN_TIMEOUT) < 0 || timeout.compareTo(MAX_TIMEOUT) > 0) {
-      throw new IllegalArgumentException("alop.security.tenant.directory-timeout must be between 1ms and 5s");
-    }
-    SslBundle bundle = sslBundles.getBundle(sslBundleName.trim());
-    SSLParameters sslParams = new SSLParameters();
-    sslParams.setEndpointIdentificationAlgorithm("HTTPS");
-    HttpClient client = HttpClient.newBuilder()
-        .sslContext(bundle.createSslContext())
-        .sslParameters(sslParams)
-        .followRedirects(HttpClient.Redirect.NEVER)
-        .connectTimeout(timeout)
-        .build();
-    return new HttpTenantDirectoryClient(client, uri.toString(), timeout, internalAuthToken);
-  }
+  @Configuration(proxyBeanMethods = false)
+  @ConditionalOnProperty(prefix = "alop.rpc", name = "enabled", havingValue = "false", matchIfMissing = true)
+  static class HttpTenantMtlsClientsConfiguration {
 
-  @Bean
-  @ConditionalOnProperty(prefix = "alop.security.tenant", name = "base-url")
-  SupportSessionStore supportSessionStore(
-      @Value("${alop.security.tenant.base-url}") String tenantBaseUrl,
-      @Value("${alop.security.tenant.ssl-bundle:}") String sslBundleName,
-      @Value("${alop.security.tenant.directory-timeout:500ms}") Duration timeout,
-      @Value("${alop.internal.auth-token:}") String internalAuthToken,
-      SslBundles sslBundles) {
-    URI uri = validateHttpsBaseUrl(tenantBaseUrl);
-    if (sslBundleName == null || sslBundleName.isBlank()) {
-      throw new IllegalArgumentException("alop.security.tenant.ssl-bundle is required for mTLS");
+    @Bean
+    @ConditionalOnMissingBean(TenantDirectoryClient.class)
+    @ConditionalOnProperty(prefix = "alop.security.tenant", name = "base-url")
+    TenantDirectoryClient tenantDirectoryClient(
+        @Value("${alop.security.tenant.base-url}") String tenantBaseUrl,
+        @Value("${alop.security.tenant.ssl-bundle:}") String sslBundleName,
+        @Value("${alop.security.tenant.directory-timeout:500ms}") Duration timeout,
+        @Value("${alop.internal.auth-token:}") String internalAuthToken,
+        SslBundles sslBundles) {
+      URI uri = validateHttpsBaseUrl(tenantBaseUrl);
+      if (sslBundleName == null || sslBundleName.isBlank()) {
+        throw new IllegalArgumentException("alop.security.tenant.ssl-bundle is required for mTLS");
+      }
+      if (timeout == null || timeout.compareTo(MIN_TIMEOUT) < 0 || timeout.compareTo(MAX_TIMEOUT) > 0) {
+        throw new IllegalArgumentException("alop.security.tenant.directory-timeout must be between 1ms and 5s");
+      }
+      SslBundle bundle = sslBundles.getBundle(sslBundleName.trim());
+      SSLParameters sslParams = new SSLParameters();
+      sslParams.setEndpointIdentificationAlgorithm("HTTPS");
+      HttpClient client = HttpClient.newBuilder()
+          .sslContext(bundle.createSslContext())
+          .sslParameters(sslParams)
+          .followRedirects(HttpClient.Redirect.NEVER)
+          .connectTimeout(timeout)
+          .build();
+      return new HttpTenantDirectoryClient(client, uri.toString(), timeout, internalAuthToken);
     }
-    SslBundle bundle = sslBundles.getBundle(sslBundleName.trim());
-    SSLParameters sslParams = new SSLParameters();
-    sslParams.setEndpointIdentificationAlgorithm("HTTPS");
-    HttpClient client = HttpClient.newBuilder()
-        .sslContext(bundle.createSslContext())
-        .sslParameters(sslParams)
-        .followRedirects(HttpClient.Redirect.NEVER)
-        .connectTimeout(timeout)
-        .build();
-    return new HttpTenantSupportSessionStore(client, uri.toString(), internalAuthToken, timeout);
+
+    @Bean
+    @ConditionalOnMissingBean(SupportSessionStore.class)
+    @ConditionalOnProperty(prefix = "alop.security.tenant", name = "base-url")
+    SupportSessionStore supportSessionStore(
+        @Value("${alop.security.tenant.base-url}") String tenantBaseUrl,
+        @Value("${alop.security.tenant.ssl-bundle:}") String sslBundleName,
+        @Value("${alop.security.tenant.directory-timeout:500ms}") Duration timeout,
+        @Value("${alop.internal.auth-token:}") String internalAuthToken,
+        SslBundles sslBundles) {
+      URI uri = validateHttpsBaseUrl(tenantBaseUrl);
+      if (sslBundleName == null || sslBundleName.isBlank()) {
+        throw new IllegalArgumentException("alop.security.tenant.ssl-bundle is required for mTLS");
+      }
+      SslBundle bundle = sslBundles.getBundle(sslBundleName.trim());
+      SSLParameters sslParams = new SSLParameters();
+      sslParams.setEndpointIdentificationAlgorithm("HTTPS");
+      HttpClient client = HttpClient.newBuilder()
+          .sslContext(bundle.createSslContext())
+          .sslParameters(sslParams)
+          .followRedirects(HttpClient.Redirect.NEVER)
+          .connectTimeout(timeout)
+          .build();
+      return new HttpTenantSupportSessionStore(client, uri.toString(), internalAuthToken, timeout);
+    }
   }
 
   @Bean

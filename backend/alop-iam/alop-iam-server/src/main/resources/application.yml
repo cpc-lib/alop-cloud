@@ -70,6 +70,10 @@ server:
 alop:
   rpc:
     enabled: ${ALOP_RPC_ENABLED:false}
+    security:
+      # 平台级鉴权按设计无单一 x-tenant-id；仅豁免租户头校验，强 x-internal-token 仍强制
+      tenant-header-exempt-methods:
+        - authorizePlatform
   sentinel:
     enabled: ${ALOP_SENTINEL_ENABLED:false}
   internal:
