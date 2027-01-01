@@ -189,10 +189,13 @@ public class JdbcTenantRbacRepository implements TenantRbacRepository {
     if (roleIds == null || roleIds.isEmpty()) {
       return;
     }
-    for (Long roleId : roleIds) {
-      if (roleId != null && roleId > 0) {
-        mapper.insertUserRole(tenantId, membershipId, roleId);
-      }
+    List<Long> sortedUniqueRoles = roleIds.stream()
+        .filter(roleId -> roleId != null && roleId > 0)
+        .distinct()
+        .sorted()
+        .toList();
+    for (Long roleId : sortedUniqueRoles) {
+      mapper.insertUserRole(tenantId, membershipId, roleId);
     }
   }
 
@@ -201,10 +204,13 @@ public class JdbcTenantRbacRepository implements TenantRbacRepository {
     if (permissionIds == null || permissionIds.isEmpty()) {
       return;
     }
-    for (Long permId : permissionIds) {
-      if (permId != null && permId > 0) {
-        mapper.insertRolePermission(roleId, permId);
-      }
+    List<Long> sortedUniquePerms = permissionIds.stream()
+        .filter(permId -> permId != null && permId > 0)
+        .distinct()
+        .sorted()
+        .toList();
+    for (Long permId : sortedUniquePerms) {
+      mapper.insertRolePermission(roleId, permId);
     }
   }
 

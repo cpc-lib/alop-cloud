@@ -443,7 +443,10 @@ public class ApPayableService {
         try {
           int updated = mapper.resolveUnknownPaymentRequestCas(tenantId, reqId, targetStatus, version, nowUtc);
           if (updated == 1 && succeeded) {
-            for (PaymentRequestItemRowEntity itemRow : mapper.listPaymentRequestItems(tenantId, reqId)) {
+            List<PaymentRequestItemRowEntity> sortedItems = mapper.listPaymentRequestItems(tenantId, reqId).stream()
+                .sorted(Comparator.comparingLong(PaymentRequestItemRowEntity::getPayableId))
+                .toList();
+            for (PaymentRequestItemRowEntity itemRow : sortedItems) {
               long payableId = itemRow.getPayableId();
               BigDecimal amount = itemRow.getAmount() == null ? BigDecimal.ZERO : itemRow.getAmount();
               if (mapper.recordPayoutWithoutVersion(tenantId, payableId, amount, nowUtc) != 1) {

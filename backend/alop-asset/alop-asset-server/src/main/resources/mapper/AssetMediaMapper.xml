@@ -183,6 +183,17 @@
        AND resource_unit_id = #{resourceUnitId}
   </select>
 
+  <insert id="insertListingProfileGuard">
+    INSERT INTO resource_listing_profile (
+      resource_unit_id, tenant_id, listing_status, data_version, updated_at
+    )
+    SELECT #{resourceUnitId}, #{tenantId}, 'OFFLINE', 1, #{now}
+      FROM resource_unit
+     WHERE tenant_id = #{tenantId}
+       AND id = #{resourceUnitId}
+       AND deleted = 0
+  </insert>
+
   <update id="bumpListingProfileVersionCas">
     UPDATE resource_listing_profile
        SET data_version = data_version + 1,

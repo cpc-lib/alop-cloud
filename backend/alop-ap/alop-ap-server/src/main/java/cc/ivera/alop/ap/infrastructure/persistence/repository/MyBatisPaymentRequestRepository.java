@@ -107,7 +107,10 @@ public class MyBatisPaymentRequestRepository implements PaymentRequestRepository
             null,
             request.version(),
             now);
-        for (PaymentRequestItem item : request.items()) {
+        List<PaymentRequestItem> sortedItems = request.items().stream()
+            .sorted(java.util.Comparator.comparingLong(PaymentRequestItem::payableId))
+            .toList();
+        for (PaymentRequestItem item : sortedItems) {
           mapper.insertPaymentRequestItem(
               idGenerator.getAsLong(),
               request.tenantId(),

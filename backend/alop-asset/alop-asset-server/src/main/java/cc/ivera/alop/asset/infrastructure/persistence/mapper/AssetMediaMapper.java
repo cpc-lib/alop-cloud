@@ -103,6 +103,11 @@ public interface AssetMediaMapper {
       @Param("tenantId") long tenantId,
       @Param("resourceUnitId") long resourceUnitId);
 
+  int insertListingProfileGuard(
+      @Param("tenantId") long tenantId,
+      @Param("resourceUnitId") long resourceUnitId,
+      @Param("now") LocalDateTime now);
+
   int bumpListingProfileVersionCas(
       @Param("tenantId") long tenantId,
       @Param("resourceUnitId") long resourceUnitId,

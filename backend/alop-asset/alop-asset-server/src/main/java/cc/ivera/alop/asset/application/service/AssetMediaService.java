@@ -160,7 +160,11 @@ public class AssetMediaService {
     LocalDateTime now = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
     return inSerializedMediaTransaction(tenantId, resourceUnitId, now, (mapper, conn) -> {
       if (items != null) {
-        for (ReorderMediaItem item : items) {
+        List<ReorderMediaItem> sortedItems = items.stream()
+            .filter(Objects::nonNull)
+            .sorted(java.util.Comparator.comparingLong(ReorderMediaItem::mediaId))
+            .toList();
+        for (ReorderMediaItem item : sortedItems) {
           String tag = (item.roomTag() != null && !item.roomTag().isBlank()) ? normalizeRoomTag(item.roomTag()) : null;
           mapper.updateResourceMediaOrderAndCaption(
               tenantId, resourceUnitId, item.mediaId(), item.sortOrder(), tag, trimOrNull(item.caption()), now);
@@ -224,7 +228,7 @@ public class AssetMediaService {
   private <T> T inSerializedMediaTransaction(
       long tenantId, long resourceUnitId, LocalDateTime now, TxWork<T> work) {
     for (int attempt = 0; attempt < 6; attempt++) {
-      Long expectedVersion = readListingProfileVersionBestEffort(tenantId, resourceUnitId);
+      Long expectedVersion = readListingProfileVersionBestEffort(tenantId, resourceUnitId, now);
       try {
         return inLocalTransaction((mapper, conn) -> {
           if (expectedVersion != null
@@ -244,9 +248,21 @@ public class AssetMediaService {
         cc.ivera.alop.framework.common.error.CommonErrors.OPTIMISTIC_LOCK_CONFLICT);
   }
 
-  private Long readListingProfileVersionBestEffort(long tenantId, long resourceUnitId) {
+  private Long readListingProfileVersionBestEffort(long tenantId, long resourceUnitId, LocalDateTime now) {
     try (SqlSession session = sqlSessionFactory.openSession(true)) {
-      return session.getMapper(AssetMediaMapper.class).findListingProfileVersion(tenantId, resourceUnitId);
+      AssetMediaMapper mapper = session.getMapper(AssetMediaMapper.class);
+      Long version = mapper.findListingProfileVersion(tenantId, resourceUnitId);
+      if (version != null) {
+        return version;
+      }
+      try {
+        if (mapper.insertListingProfileGuard(tenantId, resourceUnitId, now) == 1) {
+          return 1L;
+        }
+      } catch (RuntimeException dupIgnored) {
+        // Concurrent initialization won; fall through and read persisted data_version.
+      }
+      return mapper.findListingProfileVersion(tenantId, resourceUnitId);
     } catch (RuntimeException ex) {
       return null;
     }

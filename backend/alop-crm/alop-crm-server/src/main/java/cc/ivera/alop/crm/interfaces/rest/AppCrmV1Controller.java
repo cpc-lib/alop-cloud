@@ -88,7 +88,12 @@ public class AppCrmV1Controller {
         mapper.insertViewing(viewingId, tenantId, viewingNo, customerId, req.opportunityId(),
             LocalDateTime.ofInstant(appt, ZoneOffset.UTC), advisorId, req.intentionLevel());
         if (req.resourceUnitIds() != null) {
-          for (Long resId : req.resourceUnitIds()) {
+          List<Long> sortedUniqueResIds = req.resourceUnitIds().stream()
+              .filter(resId -> resId != null && resId > 0)
+              .distinct()
+              .sorted()
+              .toList();
+          for (Long resId : sortedUniqueResIds) {
             mapper.insertViewingResource(tenantId, viewingId, resId);
           }
         }

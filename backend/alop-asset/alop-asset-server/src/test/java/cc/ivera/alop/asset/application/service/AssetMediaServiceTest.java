@@ -121,4 +121,36 @@ class AssetMediaServiceTest {
     assertEquals(1, afterDelete.size());
     assertTrue(afterDelete.get(0).isCover());
   }
+
+  @Test
+  void publishAndReorderWithoutPreexistingListingProfile_initializesOfflineGuardRowAndSerializesCleanly()
+      throws Exception {
+    try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {
+      s.execute("INSERT INTO resource_unit VALUES (9002, 100, 101, 'APT-9002', '无档案新房源', 'APARTMENT_UNIT', 45.00, 0)");
+    }
+
+    MediaItemView m1 = service.addResourceMedia(100L, 9002L, new AddResourceMediaCmd(
+        101L, 801L, "IMAGE", "BEDROOM", "http://rustfs/pub/bed1.jpg", null, false, null, "主卧"));
+    MediaItemView m2 = service.addResourceMedia(100L, 9002L, new AddResourceMediaCmd(
+        101L, 802L, "IMAGE", "KITCHEN", "http://rustfs/pub/kit1.jpg", null, false, null, "厨房"));
+
+    // Reverse mediaId order input verifies canonical ascending mediaId update ordering
+    List<MediaItemView> reordered = service.reorder(100L, 9002L, List.of(
+        new ReorderMediaItem(m2.id(), 1, "KITCHEN", "明厨"),
+        new ReorderMediaItem(m1.id(), 2, "BEDROOM", "南向主卧")));
+    assertEquals(2, reordered.size());
+
+    List<MediaItemView> published = service.publishToListing(
+        100L, 9002L, new PublishListingMediaCmd(9002L, "MINIAPP", true));
+    assertEquals(2, published.size());
+
+    try (Connection c = ds.getConnection(); Statement s = c.createStatement();
+         ResultSet rs = s.executeQuery(
+             "SELECT listing_status, data_version, cover_url FROM resource_listing_profile WHERE resource_unit_id=9002")) {
+      assertTrue(rs.next());
+      assertEquals("OFFLINE", rs.getString("listing_status"));
+      assertTrue(rs.getLong("data_version") >= 4L);
+      assertEquals("http://rustfs/pub/bed1.jpg", rs.getString("cover_url"));
+    }
+  }
 }

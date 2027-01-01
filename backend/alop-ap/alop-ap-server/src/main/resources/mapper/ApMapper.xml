@@ -215,6 +215,7 @@
     SELECT payable_id, amount
     FROM payment_request_item
     WHERE tenant_id = #{tenantId} AND payment_request_id = #{paymentRequestId}
+    ORDER BY payable_id ASC, id ASC
   </select>
 
   <select id="listUnknownPaymentRequests" resultMap="PaymentRequestRowMap">
