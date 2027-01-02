@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cc.ivera.alop.framework.lock.LockLease;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -25,7 +26,7 @@ import org.springframework.data.redis.core.script.RedisScript;
 class RedisDistributedLockClientTest {
 
   @Test
-  void acquiresReleasesRenewsWithMonotonicFenceTokenSlidingTtlAndZombieWriteProtection() {
+  void acquiresReleasesRenewsWithMonotonicFenceTokenSlidingTtlMetricsAndZombieWriteProtection() {
     Map<String, String> values = new HashMap<>();
     Map<String, Long> ttls = new HashMap<>();
 
@@ -77,7 +78,7 @@ class RedisDistributedLockClientTest {
             return (T) Long.valueOf(0L);
           }
           if (!expectedFence.isEmpty() && !curFence.equals(expectedFence)) {
-            return (T) Long.valueOf(0L);
+            return (T) Long.valueOf(-1L);
           }
           values.remove(lockKey);
           ttls.remove(lockKey);
@@ -111,7 +112,7 @@ class RedisDistributedLockClientTest {
             return (T) Long.valueOf(0L);
           }
           if (!expectedFence.isEmpty() && !curFence.equals(expectedFence)) {
-            return (T) Long.valueOf(0L);
+            return (T) Long.valueOf(-1L);
           }
           ttls.put(lockKey, newTtl);
           return (T) Long.valueOf(1L);
@@ -121,7 +122,8 @@ class RedisDistributedLockClientTest {
     };
 
     Clock fixed = Clock.fixed(Instant.parse("2026-12-30T07:00:00Z"), ZoneOffset.UTC);
-    RedisDistributedLockClient client = new RedisDistributedLockClient(template, "alop:lock:", fixed);
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    RedisDistributedLockClient client = new RedisDistributedLockClient(template, "alop:lock:", fixed, meters);
 
     // Owner token containing colons (e.g. pod IP:port) parses cleanly and sets 24h sequence TTL
     Optional<LockLease> lease1 = client.tryAcquire("job:unknown:ap", "10.244.0.8:8080-pod-0", Duration.ofSeconds(30));
@@ -179,6 +181,13 @@ class RedisDistributedLockClientTest {
     assertEquals(3L, client.currentFence("job:unknown:ap"));
     assertEquals(3L, client.currentLockFenceSequence("job:unknown:ap"));
     assertFalse(values.containsKey("alop:lock:job:unknown:ap"));
+
+    // Verify Micrometer Prometheus metrics for acquisitions, contentions, and fence rejections
+    assertEquals(3.0, meters.counter(RedisDistributedLockClient.METRIC_LOCK_ACQUISITIONS, "outcome", "acquired").count());
+    assertEquals(2.0, meters.counter(RedisDistributedLockClient.METRIC_LOCK_ACQUISITIONS, "outcome", "contended").count());
+    assertEquals(1.0, meters.counter(RedisDistributedLockClient.METRIC_FENCE_REJECTIONS, "operation", "renew").count());
+    assertEquals(2.0, meters.counter(RedisDistributedLockClient.METRIC_FENCE_REJECTIONS, "operation", "release").count());
+    assertEquals(1.0, meters.counter(RedisDistributedLockClient.METRIC_FENCE_REJECTIONS, "operation", "advance").count());
   }
 
   @Test

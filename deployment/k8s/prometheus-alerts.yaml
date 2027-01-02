@@ -155,3 +155,21 @@ spec:
           annotations:
             summary: "Dubbo 3 provider rejected unauthorized internal RPC call"
             description: "Check ALOP_INTERNAL_AUTH_TOKEN alignment and x-tenant-id propagation across callers."
+    - name: alop.concurrency.distributed_locks
+      rules:
+        - alert: AlopDistributedLockFenceRejectionDetected
+          expr: sum by (application, operation) (increase(alop_distributed_lock_fence_rejections_total{namespace="alop-cloud"}[5m])) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Distributed lock stale fence_token rejection detected (zombie lease holder fenced)"
+            description: "A replica paused past its Redis lock TTL (JVM GC or network stall) and was safely fenced out. Inspect JVM GC logs and job lease-ms tuning."
+        - alert: AlopDistributedLockErrorSpike
+          expr: sum by (application) (increase(alop_distributed_lock_acquisitions_total{namespace="alop-cloud",outcome="error"}[5m])) > 3
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Redis distributed lock acquisition errors detected"
+            description: "Inspect Redis cluster connectivity, SPRING_DATA_REDIS_PASSWORD secret alignment, and Lettuce pool health."

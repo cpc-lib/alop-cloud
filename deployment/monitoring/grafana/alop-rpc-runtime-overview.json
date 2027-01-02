@@ -104,6 +104,23 @@
           "legendFormat": "{{application}} pending"
         }
       ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Redis Distributed Lock Acquisitions & Stale fence_token Rejections",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "expr": "sum by (application, outcome) (rate(alop_distributed_lock_acquisitions_total{namespace=\"$namespace\"}[5m]))",
+          "legendFormat": "{{application}} lock ({{outcome}})"
+        },
+        {
+          "expr": "sum by (application, operation) (increase(alop_distributed_lock_fence_rejections_total{namespace=\"$namespace\"}[5m]))",
+          "legendFormat": "{{application}} fence_rejected ({{operation}})"
+        }
+      ]
     }
   ]
 }

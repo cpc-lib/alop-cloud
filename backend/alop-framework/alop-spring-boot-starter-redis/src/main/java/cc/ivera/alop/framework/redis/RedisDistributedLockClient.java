@@ -3,6 +3,7 @@ package cc.ivera.alop.framework.redis;
 import cc.ivera.alop.framework.lock.DistributedLockClient;
 import cc.ivera.alop.framework.lock.FencingTokenTracker;
 import cc.ivera.alop.framework.lock.LockLease;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -25,8 +26,15 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
  * the exact {@code lockKey} bytes for both {@code KEYS[1]} and {@code KEYS[2]}, guaranteeing
  * identical CRC16 hash slots without {@code CROSSSLOT} errors while keeping {@code KEYS[1]} in
  * its canonical {@code <prefix><key>} format.
+ *
+ * <p><b>Observability:</b> when an optional {@link MeterRegistry} is supplied, emits low-cardinality
+ * Prometheus counters {@code alop.distributed.lock.acquisitions} ({@code outcome=acquired|contended|error})
+ * and {@code alop.distributed.lock.fence.rejections} ({@code operation=advance|release|renew}).
  */
 public final class RedisDistributedLockClient implements DistributedLockClient, FencingTokenTracker {
+
+  public static final String METRIC_LOCK_ACQUISITIONS = "alop.distributed.lock.acquisitions";
+  public static final String METRIC_FENCE_REJECTIONS = "alop.distributed.lock.fence.rejections";
 
   private static final long MIN_SEQUENCE_RETENTION_MS = Duration.ofHours(24).toMillis();
 
@@ -51,7 +59,7 @@ public final class RedisDistributedLockClient implements DistributedLockClient, 
           + "curOwner = string.sub(cur, sep + 1); "
           + "end; "
           + "if curOwner ~= ARGV[1] then return 0 end; "
-          + "if ARGV[2] ~= '' and curFence ~= ARGV[2] then return 0 end; "
+          + "if ARGV[2] ~= '' and curFence ~= ARGV[2] then return -1 end; "
           + "return redis.call('DEL', KEYS[1])",
       Long.class);
 
@@ -66,7 +74,7 @@ public final class RedisDistributedLockClient implements DistributedLockClient, 
           + "curOwner = string.sub(cur, sep + 1); "
           + "end; "
           + "if curOwner ~= ARGV[1] then return 0 end; "
-          + "if ARGV[3] ~= '' and curFence ~= ARGV[3] then return 0 end; "
+          + "if ARGV[3] ~= '' and curFence ~= ARGV[3] then return -1 end; "
           + "return redis.call('PEXPIRE', KEYS[1], ARGV[2])",
       Long.class);
 
@@ -88,19 +96,29 @@ public final class RedisDistributedLockClient implements DistributedLockClient, 
   private final StringRedisTemplate redisTemplate;
   private final String keyPrefix;
   private final Clock clock;
+  private final MeterRegistry meterRegistry;
 
   public RedisDistributedLockClient(StringRedisTemplate redisTemplate) {
-    this(redisTemplate, "alop:lock:", Clock.systemUTC());
+    this(redisTemplate, "alop:lock:", Clock.systemUTC(), null);
   }
 
   public RedisDistributedLockClient(StringRedisTemplate redisTemplate, String keyPrefix) {
-    this(redisTemplate, keyPrefix, Clock.systemUTC());
+    this(redisTemplate, keyPrefix, Clock.systemUTC(), null);
   }
 
   public RedisDistributedLockClient(StringRedisTemplate redisTemplate, String keyPrefix, Clock clock) {
+    this(redisTemplate, keyPrefix, clock, null);
+  }
+
+  public RedisDistributedLockClient(
+      StringRedisTemplate redisTemplate,
+      String keyPrefix,
+      Clock clock,
+      MeterRegistry meterRegistry) {
     this.redisTemplate = Objects.requireNonNull(redisTemplate, "redisTemplate must not be null");
     this.keyPrefix = (keyPrefix == null || keyPrefix.isBlank()) ? "alop:lock:" : keyPrefix.trim();
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    this.meterRegistry = meterRegistry;
   }
 
   @Override
@@ -112,15 +130,23 @@ public final class RedisDistributedLockClient implements DistributedLockClient, 
     long ttlMs = Math.max(1L, leaseDuration.toMillis());
     long sequenceRetentionMs = Math.max(ttlMs * 60L, MIN_SEQUENCE_RETENTION_MS);
     Duration effectiveTtl = Duration.ofMillis(ttlMs);
-    Long fenceToken = redisTemplate.execute(
-        ACQUIRE_SCRIPT,
-        List.of(lockKey(cleanKey), fenceSequenceKey(cleanKey)),
-        cleanOwner,
-        Long.toString(ttlMs),
-        Long.toString(sequenceRetentionMs));
+    Long fenceToken;
+    try {
+      fenceToken = redisTemplate.execute(
+          ACQUIRE_SCRIPT,
+          List.of(lockKey(cleanKey), fenceSequenceKey(cleanKey)),
+          cleanOwner,
+          Long.toString(ttlMs),
+          Long.toString(sequenceRetentionMs));
+    } catch (RuntimeException ex) {
+      recordAcquisition("error");
+      throw ex;
+    }
     if (fenceToken == null || fenceToken <= 0L) {
+      recordAcquisition("contended");
       return Optional.empty();
     }
+    recordAcquisition("acquired");
     long issuedFence = fenceToken;
     return Optional.of(new LockLease(
         cleanKey,
@@ -148,6 +174,9 @@ public final class RedisDistributedLockClient implements DistributedLockClient, 
     }
     Long removed = redisTemplate.execute(
         RELEASE_SCRIPT, List.of(lockKey(cleanKey)), cleanOwner, Long.toString(fenceToken));
+    if (Long.valueOf(-1L).equals(removed)) {
+      recordFenceRejection("release");
+    }
     return Long.valueOf(1L).equals(removed);
   }
 
@@ -184,6 +213,9 @@ public final class RedisDistributedLockClient implements DistributedLockClient, 
         cleanOwner,
         Long.toString(ttlMs),
         Long.toString(fenceToken));
+    if (Long.valueOf(-1L).equals(renewed)) {
+      recordFenceRejection("renew");
+    }
     return Long.valueOf(1L).equals(renewed);
   }
 
@@ -198,7 +230,11 @@ public final class RedisDistributedLockClient implements DistributedLockClient, 
         List.of(resourceFenceKey(cleanResource)),
         Long.toString(fenceToken),
         "0");
-    return Long.valueOf(1L).equals(advanced);
+    boolean accepted = Long.valueOf(1L).equals(advanced);
+    if (!accepted) {
+      recordFenceRejection("advance");
+    }
+    return accepted;
   }
 
   @Override
@@ -214,7 +250,11 @@ public final class RedisDistributedLockClient implements DistributedLockClient, 
         List.of(resourceFenceKey(cleanResource)),
         Long.toString(fenceToken),
         Long.toString(ttlMs));
-    return Long.valueOf(1L).equals(advanced);
+    boolean accepted = Long.valueOf(1L).equals(advanced);
+    if (!accepted) {
+      recordFenceRejection("advance");
+    }
+    return accepted;
   }
 
   @Override
@@ -249,6 +289,18 @@ public final class RedisDistributedLockClient implements DistributedLockClient, 
       return Long.parseLong(raw.trim());
     } catch (NumberFormatException ex) {
       return 0L;
+    }
+  }
+
+  private void recordAcquisition(String outcome) {
+    if (meterRegistry != null) {
+      meterRegistry.counter(METRIC_LOCK_ACQUISITIONS, "outcome", outcome).increment();
+    }
+  }
+
+  private void recordFenceRejection(String operation) {
+    if (meterRegistry != null) {
+      meterRegistry.counter(METRIC_FENCE_REJECTIONS, "operation", operation).increment();
     }
   }
 
