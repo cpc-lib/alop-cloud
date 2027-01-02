@@ -357,6 +357,7 @@ def check_grafana_dashboards() -> None:
         "alop_saga_backlog",
         "alop_reconciliation_exceptions_open",
         "alop_withdraw_unknown_max_age_seconds",
+        "alop_distributed_lock_fence_rejections_total",
     ):
         assert required_metric in joined, f"Grafana dashboards missing required alert metric: {required_metric}"
     print(f"[PASS] Grafana production dashboards: {len(dashboards)} valid JSONs, {len(all_exprs)} PromQL queries verified")
@@ -419,10 +420,20 @@ def check_scheduled_job_locks_and_redis_wiring() -> None:
         / "redis"
         / "RedisDistributedLockClient.java"
     ).read_text(encoding="utf-8")
-    for required_token in ("FencingTokenTracker", "ACQUIRE_SCRIPT", "ADVANCE_FENCE_SCRIPT", "fenceSequenceKey"):
+    for required_token in (
+        "FencingTokenTracker",
+        "ACQUIRE_SCRIPT",
+        "ADVANCE_FENCE_SCRIPT",
+        "fenceSequenceKey",
+        "METRIC_FENCE_REJECTIONS",
+    ):
         assert required_token in redis_lock_src, (
             f"RedisDistributedLockClient missing required fence_token mechanism: {required_token}"
         )
+    alerts_txt = (ROOT / "deployment/k8s/prometheus-alerts.yaml").read_text(encoding="utf-8")
+    assert "AlopDistributedLockFenceRejectionDetected" in alerts_txt, (
+        "prometheus-alerts.yaml missing AlopDistributedLockFenceRejectionDetected alert"
+    )
     print(
         f"[PASS] Multi-replica scheduled job fence_token locks & Redis starter wiring: "
         f"{guarded_count}/{guarded_count} jobs fenced, {len(expected_redis_modules)}/{len(expected_redis_modules)} Redis POMs verified"
@@ -466,9 +477,48 @@ def check_dubbo_rpc_providers_and_exemptions() -> None:
     )
 
 
+def check_compose_stacks_and_canonical_docs() -> None:
+    redis_svcs = {
+        "alop-agreement",
+        "alop-ap",
+        "alop-billing",
+        "alop-finance",
+        "alop-iam",
+        "alop-infra",
+        "alop-invoice",
+        "alop-notification",
+        "alop-payment",
+        "alop-reservation",
+        "alop-tenant",
+    }
+    for rel in ("deployment/docker-compose/docker-compose.local.yml", "deployment/docker-compose/docker-compose.full.yml"):
+        doc = yaml.safe_load((ROOT / rel).read_text(encoding="utf-8"))
+        services = doc.get("services") or {}
+        assert len(services) == 32, f"{rel} expected 32 services, got {len(services)}"
+        for svc in sorted(redis_svcs):
+            env = (services.get(svc) or {}).get("environment") or {}
+            assert env.get("SPRING_DATA_REDIS_HOST") == "redis", f"{rel} {svc} missing SPRING_DATA_REDIS_HOST=redis"
+        for svc, cfg in services.items():
+            if svc.startswith("alop-") and svc not in ("alop-admin-web", "alop-miniapp-h5"):
+                env = cfg.get("environment") or {}
+                assert "ALOP_INTERNAL_AUTH_TOKEN" in env, f"{rel} {svc} missing ALOP_INTERNAL_AUTH_TOKEN"
+
+    required_docs = (
+        "docs/README.md",
+        "docs/architecture/README.md",
+        "docs/development/implementation/README.md",
+        "docs/project-management/PROGRESS.md",
+    )
+    for rel in required_docs:
+        p = ROOT / rel
+        assert p.is_file() and p.stat().st_size > 200, f"Missing or empty canonical doc referenced by AGENTS.md: {rel}"
+    print("[PASS] Compose 32-container stacks (local & full, 11/11 Redis, 22/22 internal tokens) & 4/4 canonical docs verified")
+
+
 def main() -> int:
     check_frozen_spec()
     check_k8s_manifests()
+    check_compose_stacks_and_canonical_docs()
     check_scheduled_job_locks_and_redis_wiring()
     check_dubbo_rpc_providers_and_exemptions()
     check_nacos_rules_dry_run()
