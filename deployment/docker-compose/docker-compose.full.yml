@@ -57,6 +57,38 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    environment:
+    - discovery.type=single-node
+    - xpack.security.enabled=false
+    - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    ports:
+    - 49200:9200
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - curl -fsS http://127.0.0.1:9200/_cluster/health | grep -qE '"status":"(green|yellow)"'
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  rustfs:
+    image: rustfs/rustfs:latest
+    command: /data
+    environment:
+      RUSTFS_ACCESS_KEY: ${ALOP_RUSTFS_ACCESS_KEY:-rustfsadmin}
+      RUSTFS_SECRET_KEY: ${ALOP_RUSTFS_SECRET_KEY:-rustfsadmin123}
+      RUSTFS_CONSOLE_ENABLE: 'true'
+    ports:
+    - 49000:9000
+    - 49001:9001
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - nc -z 127.0.0.1 9000
+      interval: 5s
+      timeout: 3s
+      retries: 20
   nacos:
     image: nacos/nacos-server:v2.5.1
     environment:
@@ -94,6 +126,8 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
     - ../../backend/alop-tenant/alop-tenant-server/target/alop-tenant-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
     - ./.local-certs:/certs:ro
@@ -124,6 +158,11 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20800'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -136,7 +175,8 @@ services:
       - nc -z 127.0.0.1 48100
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-iam:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -182,6 +222,9 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20801'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -194,7 +237,8 @@ services:
       - nc -z 127.0.0.1 48101
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-organization:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -229,6 +273,9 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20802'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -241,13 +288,16 @@ services:
       - nc -z 127.0.0.1 48102
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-infra:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
       mysql:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
     - ../../backend/alop-infra/alop-infra-server/target/alop-infra-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
@@ -276,6 +326,11 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20803'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -288,7 +343,8 @@ services:
       - nc -z 127.0.0.1 48103
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-workflow:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -323,6 +379,9 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20804'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -335,7 +394,8 @@ services:
       - nc -z 127.0.0.1 48104
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-asset:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -373,6 +433,9 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20805'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -385,13 +448,16 @@ services:
       - nc -z 127.0.0.1 48105
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-reservation:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
       mysql:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
     - ../../backend/alop-reservation/alop-reservation-server/target/alop-reservation-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
@@ -420,6 +486,11 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20806'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -432,7 +503,8 @@ services:
       - nc -z 127.0.0.1 48106
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-crm:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -467,6 +539,9 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20807'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -479,13 +554,16 @@ services:
       - nc -z 127.0.0.1 48107
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-agreement:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
       mysql:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
     - ../../backend/alop-agreement/alop-agreement-server/target/alop-agreement-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
@@ -514,6 +592,11 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20808'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -526,13 +609,16 @@ services:
       - nc -z 127.0.0.1 48108
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-billing:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
       mysql:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
     - ../../backend/alop-billing/alop-billing-server/target/alop-billing-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
@@ -561,6 +647,11 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20809'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -573,7 +664,8 @@ services:
       - nc -z 127.0.0.1 48109
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-tax:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -608,6 +700,9 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20810'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -620,13 +715,16 @@ services:
       - nc -z 127.0.0.1 48110
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-payment:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
       mysql:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
     - ../../backend/alop-payment/alop-payment-server/target/alop-payment-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
@@ -655,6 +753,12 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20811'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
+      ALOP_PAYMENT_CALLBACK_REPLAY_STORE: ${ALOP_PAYMENT_CALLBACK_REPLAY_STORE:-redis}
     command:
     - java
     - -jar
@@ -667,13 +771,16 @@ services:
       - nc -z 127.0.0.1 48111
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-finance:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
       mysql:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
     - ../../backend/alop-finance/alop-finance-server/target/alop-finance-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
@@ -703,6 +810,11 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20812'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -715,13 +827,16 @@ services:
       - nc -z 127.0.0.1 48112
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-invoice:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
       mysql:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
     - ../../backend/alop-invoice/alop-invoice-server/target/alop-invoice-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
@@ -750,6 +865,12 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20813'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
+      ALOP_INVOICE_CALLBACK_REPLAY_STORE: ${ALOP_INVOICE_CALLBACK_REPLAY_STORE:-redis}
     command:
     - java
     - -jar
@@ -762,13 +883,16 @@ services:
       - nc -z 127.0.0.1 48113
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-ap:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
       mysql:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
     - ../../backend/alop-ap/alop-ap-server/target/alop-ap-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
@@ -797,6 +921,11 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20814'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -809,7 +938,8 @@ services:
       - nc -z 127.0.0.1 48114
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-owner-settlement:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -848,6 +978,9 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20815'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -860,13 +993,16 @@ services:
       - nc -z 127.0.0.1 48115
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-notification:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
       mysql:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
     - ../../backend/alop-notification/alop-notification-server/target/alop-notification-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
@@ -895,6 +1031,12 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20816'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
+      ALOP_NOTIFICATION_CALLBACK_REPLAY_STORE: ${ALOP_NOTIFICATION_CALLBACK_REPLAY_STORE:-redis}
     command:
     - java
     - -jar
@@ -907,7 +1049,8 @@ services:
       - nc -z 127.0.0.1 48116
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-operations:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -947,6 +1090,9 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20817'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -959,7 +1105,8 @@ services:
       - nc -z 127.0.0.1 48117
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-search:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -968,6 +1115,8 @@ services:
       rabbitmq:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      elasticsearch:
         condition: service_healthy
     volumes:
     - ../../backend/alop-search/alop-search-server/target/alop-search-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
@@ -998,6 +1147,12 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20818'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
+      ALOP_SEARCH_ES_ENABLED: 'true'
+      ALOP_SEARCH_ES_BASE_URL: http://elasticsearch:9200
+      ALOP_SEARCH_ES_INDEX_ALIAS: alop_listing_read
     command:
     - java
     - -jar
@@ -1010,13 +1165,16 @@ services:
       - nc -z 127.0.0.1 48118
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-file:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
       mysql:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      rustfs:
         condition: service_healthy
     volumes:
     - ../../backend/alop-file/alop-file-server/target/alop-file-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
@@ -1045,6 +1203,12 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20819'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
+      ALOP_FILE_STORAGE_ENDPOINT: http://rustfs:9000
+      ALOP_FILE_STORAGE_ACCESS_KEY: ${ALOP_RUSTFS_ACCESS_KEY:-rustfsadmin}
+      ALOP_FILE_STORAGE_SECRET_KEY: ${ALOP_RUSTFS_SECRET_KEY:-rustfsadmin123}
     command:
     - java
     - -jar
@@ -1057,7 +1221,8 @@ services:
       - nc -z 127.0.0.1 48119
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-integration:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1092,6 +1257,9 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20820'
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
+      ALOP_INTERNAL_ZONE_ENABLED: ${ALOP_INTERNAL_ZONE_ENABLED:-false}
+      ALOP_SAGA_RECOVERY_ENABLED: ${ALOP_SAGA_RECOVERY_ENABLED:-true}
     command:
     - java
     - -jar
@@ -1104,7 +1272,8 @@ services:
       - nc -z 127.0.0.1 48120
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-gateway:
     image: eclipse-temurin:21-jre-alpine
     depends_on:
@@ -1134,6 +1303,7 @@ services:
       ALOP_NACOS_SERVER_ADDR: ${ALOP_NACOS_SERVER_ADDR:-nacos:8848}
       ALOP_SENTINEL_ENABLED: ${ALOP_SENTINEL_ENABLED:-false}
       ALOP_SENTINEL_DASHBOARD: ${ALOP_SENTINEL_DASHBOARD:-sentinel-dashboard:8858}
+      ALOP_INTERNAL_AUTH_TOKEN: ${ALOP_INTERNAL_AUTH_TOKEN:-alop-local-dev-internal-token}
     command:
     - java
     - -jar
@@ -1146,7 +1316,8 @@ services:
       - nc -z 127.0.0.1 48080
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 40
+      start_period: 60s
   alop-admin-web:
     image: nginx:1.27-alpine
     depends_on:

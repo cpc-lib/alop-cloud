@@ -128,6 +128,8 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
     - ../../backend/alop-tenant/alop-tenant-server/target/alop-tenant-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
     - ./.local-certs:/certs:ro
@@ -161,6 +163,8 @@ services:
       DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20800'
       SPRING_CLOUD_NACOS_DISCOVERY_IP: alop-tenant
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
     command:
     - java
     - -jar
@@ -301,6 +305,8 @@ services:
         condition: service_healthy
       alop-iam:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
     - ../../backend/alop-reservation/alop-reservation-server/target/alop-reservation-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
     - ./.local-certs:/certs:ro
@@ -329,6 +335,8 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20806'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
     command:
     - java
     - -jar
@@ -401,6 +409,8 @@ services:
         condition: service_healthy
       alop-iam:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
     - ../../backend/alop-billing/alop-billing-server/target/alop-billing-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
     - ./.local-certs:/certs:ro
@@ -433,6 +443,8 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20809'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
     command:
     - java
     - -jar
@@ -455,6 +467,8 @@ services:
       rabbitmq:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
     - ../../backend/alop-payment/alop-payment-server/target/alop-payment-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
@@ -490,6 +504,9 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20811'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_PAYMENT_CALLBACK_REPLAY_STORE: ${ALOP_LOCAL_PAYMENT_CALLBACK_REPLAY_STORE:-redis}
     command:
     - java
     - -jar
@@ -512,6 +529,8 @@ services:
       rabbitmq:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
     - ../../backend/alop-finance/alop-finance-server/target/alop-finance-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
@@ -549,6 +568,8 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20812'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
     command:
     - java
     - -jar
@@ -629,6 +650,8 @@ services:
         condition: service_healthy
       alop-iam:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
     - ../../backend/alop-ap/alop-ap-server/target/alop-ap-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
     - ./.local-certs:/certs:ro
@@ -661,6 +684,8 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20814'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
     command:
     - java
     - -jar
@@ -738,6 +763,8 @@ services:
         condition: service_healthy
       alop-iam:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
     - ../../backend/alop-notification/alop-notification-server/target/alop-notification-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
     - ./.local-certs:/certs:ro
@@ -769,6 +796,9 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20816'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_NOTIFICATION_CALLBACK_REPLAY_STORE: ${ALOP_LOCAL_NOTIFICATION_CALLBACK_REPLAY_STORE:-redis}
     command:
     - java
     - -jar
@@ -942,6 +972,8 @@ services:
         condition: service_healthy
       alop-iam:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
     - ../../backend/alop-agreement/alop-agreement-server/target/alop-agreement-server-1.0.0-SNAPSHOT-exec.jar:/app/app.jar:ro
     - ./.local-certs:/certs:ro
@@ -974,6 +1006,8 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20808'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
     command:
     - java
     - -jar
@@ -996,6 +1030,8 @@ services:
       rabbitmq:
         condition: service_healthy
       alop-iam:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
     - ../../backend/alop-invoice/alop-invoice-server/target/alop-invoice-server-1.0.0-SNAPSHOT.jar:/app/app.jar:ro
@@ -1036,6 +1072,9 @@ services:
       ALOP_RPC_ENABLED: ${ALOP_LOCAL_RPC_ENABLED:-false}
       DUBBO_REGISTRY_ADDRESS: ${ALOP_LOCAL_DUBBO_REGISTRY_ADDRESS:-nacos://nacos:8848?namespace=alop}
       ALOP_DUBBO_PORT: '20813'
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: '6379'
+      ALOP_INVOICE_CALLBACK_REPLAY_STORE: ${ALOP_LOCAL_INVOICE_CALLBACK_REPLAY_STORE:-redis}
     command:
     - java
     - -jar
